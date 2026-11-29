@@ -20,6 +20,12 @@ main: kit: feature: station: {
       register: true
       capture: 'meta'
     }
+    # What a Station's connect puts here beside the caller's options.
+    optspec: {
+      station: '`$ANY`'
+      calleropts: '`$MAP`'
+      as: '`$STRING`'
+    }
   }
 
   hook: {
