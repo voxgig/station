@@ -101,7 +101,7 @@ the plan depends on all of them.
 | **W5** | The proxy and the agent surface | §7, §8; Phase 1 exit | W2 for the library half | anyone; a workflow change goes in as a patch |
 | **W6** | Phase 2's remainder | §6, §17 | W5 | anyone |
 | **W7** | Phase 3 | §8.4, §9.1, §17 | W5, and upstream | anyone, plus upstream |
-| **W8** | Take voxgig/plugin as a dependency | `station-and-plugin.md`; D-2026-11-11-4 | its own design note | anyone; canonical first |
+| **W8** | Take voxgig/plugin as a dependency | `station-plugin-adoption.md`, `station-and-plugin.md`; D-2026-11-11-4 | W8.1, its design note, done | anyone; canonical first |
 | **W9** | Observe traffic locally | `station-extensions.md`; D-2026-11-16-1 | W8's item 6, done in typescript | anyone; typescript first |
 | **W10** | The extensions, complete in local TypeScript | `station-extensions.md`, §7; D-2026-11-27-1 | W9 | anyone; typescript only |
 
@@ -336,7 +336,7 @@ recommendation to defer. Station's ports replace their native
 implementation of what plugin defines with plugin's port of their
 language.
 
-None of it is designed yet, so the first item is the design:
+The first item is the design, done as `station-plugin-adoption.md`:
 
 1. A design note. It says what is replaced in a port, starting from the
    four corpus sections station already runs against plugin as C4
