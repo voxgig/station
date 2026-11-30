@@ -155,7 +155,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 | sekreto-4 | A Swift package and mini vault; AES-GCM for Dart's mini vault; a native crypto module for Lua's | — | NOT FILED | W7.4. From [#58]'s assessment of each port; not re-checked here. |
 | sekreto-5 | An OS-keychain provider (`station.md` §18) | — | NOT FILED | Nothing. Wanted by the design's first draft. |
 | sekreto-6 | Are the publish-time `aql` vault and the `boru` provider one vault or two? (`station.md` §18) | — | NOT FILED | Nothing. An open design question. |
-| sekreto-7 | Its TypeScript port takes `@voxgig/plugin` `^0.1.3` | — | NOT FILED | Found by W8.6: station's typescript takes `^0.2.0`, so an install holds 0.2.0 and sekreto's 0.1.7 (run). Harmless while the two hosts never meet; one copy once sekreto moves to 0.2. |
+| sekreto-7 | Its TypeScript port takes `@voxgig/plugin` `^0.1.3`, and its JavaScript port `@voxgig/plugin-js` `^0.1.6` | — | NOT FILED | Found by W8.6: station's typescript takes `^0.2.0`, so an install holds 0.2.0 and sekreto's 0.1.7 (run). W8.1 found the same of javascript, where sekreto-js 0.2.1 takes `^0.1.6`, which does not admit 0.2.0, and that go's module graph keeps one copy, lifting sekreto's requirement from a pseudo-version of 2026-09-01 to `v0.2.0` once station requires it. Harmless while the copies never exchange a value; one copy once sekreto releases on plugin 0.2. |
 
 
 ## voxgig/struct
@@ -184,7 +184,7 @@ The four obligations between the two repositories are in plugin's
 | # | what | upstream | state | gates, and notes |
 |---|---|---|---|---|
 | plugin-1 | `contracts.md` records C4a and C4b as `NOT STARTED`. Station has run both in CI since `ce0819b` (2026-08-24): 144 pass, 0 pinned divergences, 128 skipped with reasons, against plugin `8605cdc`. | [plugin#45] | OPEN | Filed 2026-11-12, as an issue: the draft suggested a two-row pull request, and none was asked for. Nothing here waits on it. |
-| plugin-2 | P3.1, the extraction proof against station | plugin's `progress.md`, item 3.1: `NOT STARTED` | OPEN | Nothing here. Station's half, C3, was discharged by voxgig/station#9. |
+| plugin-2 | P3.1, the extraction proof against station | plugin's `progress.md`, item 3.1: `NOT STARTED` | OPEN | Nothing here. Station's half, C3, was discharged by voxgig/station#9. W8.1's measurement is the ref, config and order half of the evidence 3.1 asks for: plugin's code took the place of station's working implementation in typescript with no corpus change (`station-plugin-adoption.md` §7). Its other half, `FeatureHost` against a generated SDK, is not exercised. |
 | plugin-3 | `station-and-plugin.md` pins plugin's design at `153c878`. plugin `main` is `8605cdc`. | — | station's to do | Re-pin after reading what changed between the two. plugin's own handover names stale cross-repo pins as the thing its discipline failed to catch. |
 | plugin-4 | Does station take the library as a dependency? | plugin's `progress.md`, item 5.2; noted in [plugin#45] | OPEN | Ruled here on 2026-11-11: yes (D-2026-11-11-4), and W8 is the work. plugin's own register still shows the decision as needed until [plugin#45] is acted on. |
 | plugin-5 | A PyPI release | — | NOT FILED | `sekreto-2`, and through it W3.3. |
