@@ -115,10 +115,9 @@ W9 (observe traffic locally) rests on W8's item 6, which is done in typescript.
 W10 (the extensions in local typescript) follows W9; its item 7 waits on an sdkgen release.
 ```
 
-W0 and W1 are done, but for one stale passage of the design (W0.8). W1
-came before any new code because the queue was the same files: every
-fix in W2 touches what those six pull requests touched, in all sixteen
-ports.
+W0 and W1 are done. W1 came before any new code because the queue was
+the same files: every fix in W2 touches what those six pull requests
+touched, in all sixteen ports.
 
 **For a change to a GitHub workflow, a patch is created on `main`.** A
 session's token cannot push a workflow file, so it writes the change as

@@ -419,21 +419,23 @@ at construction in each), because one shape does not fit 20 languages:
   `extend: [station.adapterFeature()]` plus the activation entry and
   an anchor that places the adapter where §3.3 needs it, using the
   library's carried copy of the adapter. One core prerequisite makes
-  this work: today the
-  constructor's featureorder loop would see the activation entry and
-  call `Config.makeFeature('station')` — which fails in an SDK whose
-  generated `FEATURE_CLASS` has no station — *before* `extend` is
-  processed. The generated constructor therefore learns to skip a
-  featureorder name with no registered class when an extend-supplied
-  instance carries that name (§9.3). The tolerance ships in the base
-  templates, so `adopt()` works on any SDK regenerated after it
-  lands, with or without the station feature installed; for SDKs
-  older than that, regeneration is the retrofit. There is no
+  this work: the constructor's featureorder loop sees the activation
+  entry, and on its own would call `Config.makeFeature('station')` —
+  which fails in an SDK whose generated `FEATURE_CLASS` has no
+  station — *before* `extend` is processed. So the generated
+  constructor gives a featureorder name with no registered class to
+  the extend-supplied instance that carries it, in the slot the order
+  gives that name (§9.3). Fifteen targets' base templates carry the
+  tolerance, so there `adopt()` works on any SDK generated since it
+  landed, with or without the station feature installed; for an older
+  SDK, regeneration is the retrofit. There is no
   supported late-attach of a live client in v1; a public
   `client.extend(feature)` runtime seam is noted in §9 as a possible
-  future sdkgen change. In the five targets with no `extend` seam at
-  all (c, zig, haskell, ocaml, lean), regeneration with the feature
-  is the only retrofit either way.
+  future sdkgen change. In the targets with no `extend` seam at all,
+  regeneration with the feature is the only retrofit either way: c,
+  cpp, ocaml and rust, whose options are a closed value union that
+  cannot hold a feature, and haskell and lean, which had none when
+  they were last read.
 
 If `adopt()` finds a real credential already resident in the options,
 it hoists the value into the broker, overwrites `options.apikey` with
@@ -1306,7 +1308,10 @@ compatibility is designed, not hoped.
 ## 9. The sdkgen integration
 
 What lands in sdkgen or the sdkgen-station package — the
-generator-side half:
+generator-side half. Each item says what station needs. Where each
+stands is in the register: [`upstream.md`](../plan/upstream.md)'s
+`sdkgen-*` rows for sdkgen, and W3 and W7 of
+[`progress.md`](../plan/progress.md) for sdkgen-station.
 
 1. **The `station` feature.** A feature model
    (`model/feature/station.aontu`) declaring top-level `active: true`
@@ -1315,94 +1320,122 @@ generator-side half:
    generation — the off-by-default convention lives at
    `config.options.active: false`, which station follows), hooks
    `PostConstruct`, `PrePoint`, `PreDone`, `PreUnexpected` active,
-   and `config.options`: `{ active: false, url: '', fromEnv: true,
-   profile: '', secret: '', register: true, capture: 'meta' }`.
+   `transport: 'wrap'`, and `config.options`: `{ active: false,
+   url: '', fromEnv: true, profile: '', secret: '', instance: '',
+   register: true, capture: 'meta' }`. A generated SDK refuses an
+   option its feature does not declare, so `config.optspec` also
+   types the three keys a Station's connect puts beside those:
+   `station`, `calleropts` and `as`.
    Per-target adapter source lives in each target's feature container,
    wherever the discovery walk (`ts/src/helpers/featureSource.ts`)
    finds it — `src/feature/station/` for ts/js, `feature/
    station_feature.go` for go, `pkg/feature/` for py, `lib/feature/
    station/` for dart, and so on; the walk exists precisely because
-   the container path differs per target. Six targets declare
+   the container path differs per target. Five targets declare
    `feature.trim: false`, in two distinct shapes: **zig and scala**
    keep per-feature files but statically reference every feature
    (root.zig/build.zig; SdkTestMain.scala) — a station adapter there
-   is a new file plus edits to those reference points; **haskell,
-   clojure, ocaml, lean** hold all feature code in one monolithic
+   is a new file plus edits to those reference points; **clojure,
+   haskell and lean** hold all feature code in one monolithic
    module an external package cannot safely overlay (a whole-file
    overlay would fork the base scaffold's copy and resync-clobber —
-   the exact defect class CLAUDE.md warns about). Adapters for those
-   four are deferred until either the modules become model-driven or
+   the exact defect class CLAUDE.md warns about). haskell and lean
+   now ship in sdkgen's language pack, and ocaml, which held its
+   features the same way, trims now. None of those five, nor ocaml,
+   has an adapter: each waits until its module becomes
+   model-driven, its target can say which features it takes, or
    station graduates into the bundled scaffold where the module has
    one owner — consistent with their tier-B/C placement and Phase 3
-   (§17).
+   (§17). W7.3 holds them.
 2. **A per-language dependency on the station library.** The
    generated SDK depends on the station library only; sekreto is the
    station library's own dependency, declared there
    (`@voxgig/sekreto`, `@voxgig/sekreto-js`, `voxgig-sekreto`,
    `github.com/voxgig/sekreto/go`, `voxgig_sekreto`, …) and never
    named in a generated manifest — one edge per language, not two,
-   and sdkgen learns nothing about secret stores. For the ~14 targets
-   whose `Package_<lang>` components consume `collectDeps`,
-   the feature model's `deps.<lang>` blocks flow the dependency into
-   generated manifests (peer for ts/js — the `log` feature's pino
-   precedent — prod elsewhere). Targets whose manifests are hardcoded
-   today (haskell, clojure, elixir, ocaml, lean, scala) need their
-   Package components taught to consume `collectDeps` first — a
-   listed prerequisite, not a footnote. Registry-less targets (c,
-   cpp, zig) get the library **vendored** through the sdkgen-station
-   `tm` overlay, accepting the consequences: the vendored source
-   falls under add-overwrite/doctor semantics and its release cadence
-   couples to `package add`. (Their tier-C solo-only scope keeps that
-   vendored surface small.)
-3. **Three additive `configDefinition()` fields** (§4:
-   `main.version`, `main.target`, `main.slug`) — **shipped**. They are
-   gated on a target passing its own name, which seventeen of the
-   twenty `Config_*` components now do; clojure, ocaml and zig still
-   call `configDefinition(model)`, and those are the targets §9.1/§17
-   defers anyway, so the accurate status is done for every target
-   station targets first. **Two base-template changes**, one shipped
-   and one pending: the generated `makeOptions`' station featureorder
-   special case mirroring test's (inserting station after test in the
-   *merged* order, so map-form activation gets the §3.3 placement
-   without the ordered-array form) is **in the tree, unconditional**;
-   the constructor's featureorder loop learning to skip a name with no
-   registered feature class when an `extend`-supplied instance carries
-   it — the `adopt()` prerequisite (§3.1) — is still required. **And
-   one tranche from the declarative design**
-   ([`station-declarative-config.md`](./station-declarative-config.md)
-   §11 items 6–7): every feature model declares its `transport` role
-   (`'base' | 'wrap' | 'none'`; `test` is the only base) and
-   `configDefinition` carries it beside each feature's `config`. The
-   role is **retained for the native phase and removed once features
-   are bindings** and position carries it
-   ([`station-and-plugin.md`](./station-and-plugin.md) §2.10);
-   station's own feature model already declares `transport: 'wrap'`
-   and the `instance` option
-   (`sdkgen-station/.sdk/model/feature/station.aontu`).
+   and sdkgen learns nothing about secret stores. The feature model's
+   `deps.<lang>` blocks flow the dependency into generated manifests
+   (peer for ts/js — the `log` feature's pino precedent — prod
+   elsewhere): twelve targets' `Package_<lang>` components read them
+   through `collectDeps`, and ts and js read them inline. Targets
+   whose manifests still ignore them (clojure, ocaml and scala, and
+   haskell and lean in the language pack; `sdkgen-10`) need their
+   Package components taught first — a listed prerequisite, not a
+   footnote. Targets the station library reaches through no registry
+   — c and cpp, which have none, and lua and perl, whose registries
+   station does not publish to — get the library **vendored**
+   through the sdkgen-station `tm` overlay, accepting the
+   consequences: the vendored source falls under add-overwrite/doctor
+   semantics and its release cadence couples to `package add`.
+   `make vendor-check` holds each payload to its canonical port, and
+   zig joins them when it has an adapter.
+3. **What the generated base code does for station.** Each is in
+   sdkgen's tree:
+   - `configDefinition()` carries three additive fields (§4:
+     `main.version`, `main.target`, `main.slug`). They are gated on a
+     target passing its own name, which every `Config_*` component
+     does (`sdkgen-4`).
+   - The generated `makeOptions` inserts station after test in the
+     *merged* featureorder, mirroring test's special case, so
+     map-form activation gets the §3.3 placement without the
+     ordered-array form.
+   - The constructor gives an `extend`-supplied instance the slot the
+     featureorder gives its name, so an active name with no generated
+     class is legal — the `adopt()` prerequisite (§3.1). Fifteen
+     targets do (`sdkgen-6`). clojure appends its `extend` features
+     after the ordered ones, and c, cpp, ocaml and rust have no
+     `extend` seam.
+   - Every feature model declares its `transport` role
+     (`'base' | 'wrap' | 'none'`; `test` is the only base) and
+     `configDefinition` carries it beside each feature's `config`
+     (`sdkgen-1`), the tranche from
+     [`station-declarative-config.md`](./station-declarative-config.md)
+     §11 items 6–7. The role is **retained for the native phase and
+     removed once features are bindings** and position carries it
+     ([`station-and-plugin.md`](./station-and-plugin.md) §2.10);
+     station's own feature model declares `transport: 'wrap'`.
+   - A feature's options are typed by its option spec, `optspec`,
+     which is closed unless the model says `strict: false`, so a
+     misspelled option is refused (`sdkgen-2`, `sdkgen-5`).
+
+   What station still needs here is a generated SDK that registers
+   itself with station at module load, in every target that can
+   express it ([`station-declarative-config.md`](./station-declarative-config.md)
+   §6.2). sdkgen generates that for ts and js only (`sdkgen-7`,
+   W3.10).
 4. **README, agent-guide, and repo docs.** A `ReadmeStation` section
    (composed by `Readme.ts`, gated on the feature) documenting the
    binding forms, secret names, and the proxy quickstart (pointing at
    sekreto's own docs for stores rather than restating them); a
    station paragraph
-   in generated `AGENTS.md` via `AgentGuide`/`AgentGuideFeature`; and
+   in generated `AGENTS.md` via `AgentGuideTop`; and
    in sdkgen's own docs map: `docs/how-to/use-station.md` (the
    §11 install flow is a textbook how-to), the station feature's
    options in the model reference, and an error-code catalog page
    under `docs/reference/` that ReadmeStation links — one canonical
-   catalog, seeded with the existing SDK codes.
+   catalog, seeded with the existing SDK codes. All of it is in
+   sdkgen (`sdkgen-3`), and the how-to leads with the declarative
+   form.
 5. **Distribution: external package first.** The feature ships as
    `@voxgig/sdkgen-station` — an sdkgen package (manifest +
    `.sdk/model/feature/station.aontu` + per-target `tm/` overlays),
    installed with `voxgig-sdkgen package add @voxgig/sdkgen-station`.
    This exercises the package system's feature-overlay path with a
-   real external package (it has none today) and keeps station's
-   release cadence off sdkgen's. Because the bundled test suites
-   cannot exercise a feature that isn't installed, **pre-graduation
-   generator-side testing runs from the package side**: sdkgen-
-   station's CI installs sdkgen, runs `package add` + `add-feature
-   station` + generate into a fixture consumer across all shipped
-   targets (the `generate.test.ts` memfs pattern), plus `package
-   check`. The bundled suites take over at graduation.
+   real external package, as sdkgen's language and infrastructure
+   packs now exercise its target path, and keeps station's release
+   cadence off sdkgen's. The package is not on npm yet: its release
+   route waits on a maintainer (W3.11), so the how-to's first step,
+   an `npm install`, fails until it is published. Because the bundled
+   test suites cannot exercise a feature that isn't installed,
+   **pre-graduation generator-side testing runs from the package
+   side**. `make fixtures` generates SDKs with the feature from this
+   checkout's sdkgen-station, and `make fixtures-test` runs the
+   ports' integration suites against them (W4.3); their CI lane is a
+   patch for the maintainer to apply.
+   `typescript/test/feature-model.test.ts` holds the model to the
+   keys a Station's connect hands the feature, and
+   `voxgig-sdkgen package check` runs by hand. The bundled suites
+   take over at graduation.
 6. **A sequencing rule, stated once:** *an adapter never ships for a
    target before that target's station library exists* — otherwise
    the generated manifest depends on a package that doesn't resolve
