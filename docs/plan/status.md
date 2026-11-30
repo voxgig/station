@@ -1,8 +1,8 @@
 # Status: where the next session starts
 
-Snapshot, **2026-11-30**. `main` is at `224f8d2`, and **CI is green on
-every lane.** It was red on every pull request from 2026-11-16,
-when voxgig/struct's `main` dropped the `$ONE` checker station's shape
+Snapshot, **2026-11-30**. `main`'s last code change is `224f8d2`, and
+**CI is green on every lane.** It was red on every pull request from
+2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
 again (D-2026-11-17-1). **W4.10's checkpoint exists** since 2026-11-25,
@@ -143,11 +143,11 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W0.8**, the design's account of sdkgen.
+1. **W8.1**, the design note for taking voxgig/plugin, which every
+   later step of W8 waits on.
+2. **W3.2**, now that the route is ruled.
 
-Two more begin with a document and wait on nothing else: **W8.1**, the design note for taking voxgig/plugin,
-which every later step of W8 waits on; and **W3.2**, now that the
-route is ruled.
+Both begin with a document and wait on nothing else.
 
 
 ## Blocked on a human
@@ -304,9 +304,6 @@ Each is source or prose the plan schedules:
 
 - `python/pyproject.toml` and `structhome.py` say struct is not
   published. W3.3.
-- `station.md` §9 and `station-declarative-config.md` §11 describe
-  sdkgen as it stood in August. W0.8; `upstream.md` has the current
-  state.
 
 [#24]: https://github.com/voxgig/station/issues/24
 [#27]: https://github.com/voxgig/station/issues/27

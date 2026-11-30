@@ -2122,54 +2122,51 @@ enforced.
 
 ## 11. sdkgen and sdkgen-station
 
-Small, because the plugin contract does not move.
+Small, because the plugin contract does not move. What this design
+asks of the generator side, and where each stands; the
+[`upstream.md`](../plan/upstream.md) rows named here carry the current
+state.
 
 1. **`feature.station.config.options` gains `instance: ''`** — how the
    instance name reaches the adapter (§7.5). One key in
-   `model/feature/station.aontu`.
+   `model/feature/station.aontu`. Done.
 2. **The adapter self-registers its `{construct, config}` pair at module init** (§6.2) in
    every target where that is expressible — the one genuinely new
    per-target code in the sdkgen-station overlay, and it is a handful of
-   lines each.
+   lines each. sdkgen generates it for ts and js only (`sdkgen-7`,
+   W3.10), so this is what station still needs from sdkgen here.
 3. **`ReadmeStation` gains the declarative quickstart** — the
    `station.json` block and `station.sdk()` beside the existing
-   `connect()` form, plus the instance-derived env var name.
+   `connect()` form, plus the instance-derived env var name. Done
+   (`sdkgen-3`).
 4. **The generated `AGENTS.md` station paragraph** says that
    integrations are declared in `station.json` and that an agent should
-   read that file to learn what the application talks to.
+   read that file to learn what the application talks to. Done
+   (`sdkgen-3`).
 5. **`docs/how-to/use-station.md`** (sdkgen, `station.md` §9.4) leads
-   with the declarative flow.
+   with the declarative flow. Done (`sdkgen-3`).
 6. **Every feature model declares `transport`** — `'base' | 'wrap' |
-   'none'`, defaulting to `'none'` (§8.4). Seventeen one-line additions
-   in the bundled models, plus station's own in sdkgen-station;
-   `test` is the only `base`; `station`/`netsim`/`retry`/`cache`/
-   `ratelimit`/`timeout`/`proxy` are `wrap`, the rest `none`. It cannot be inferred
-   — the obvious signal, `hook: {}`, is wrong for station.
+   'none'`, defaulting to `'none'` (§8.4). It cannot be inferred — the
+   obvious signal, `hook: {}`, is wrong for station. Done (`sdkgen-1`):
+   twenty bundled models carry it, `test` the only `base`, eight
+   `wrap` (`cache`, `cost`, `netsim`, `proxy`, `ratelimit`, `retry`,
+   `secrets` and `timeout`) and the rest `none`, and station's own
+   model declares `wrap`.
 7. **`configDefinition` carries `transport` beside each feature's
    `config`** (`ts/src/utility.ts`, where `featureDefs[f.name] =
-   f.config` already embeds the options). Additive.
-8. **Later, not now: an explicit option schema per feature.** Defaults
-   type scalars but not the inside of lists and maps (§8.5). A
-   `config.schema` block beside `config.options` — struct spec form,
-   which the models already speak — would close it. Deferred because
-   the key-set check is what catches real mistakes and this is 17
-   models' worth of work for the tail; listed so it is a decision
-   rather than an omission.
+   f.config` already embeds the options). Additive. Done (`sdkgen-1`).
+8. **An explicit option schema per feature.** Defaults type scalars but
+   not the inside of lists and maps (§8.5), so this was planned for
+   later. It shipped as `optspec` (`sdkgen-2`), and a feature's spec is
+   closed unless its model says `strict: false`, so a misspelled
+   option is refused (`sdkgen-5`). Station's model types the keys its
+   connect adds.
 
-Two things `station.md` §9.3 lists as pending are **already in the
-tree** and should stop being planned as work: the `makeOptions`
-featureorder special case for station (shipped, unconditional), and
-`configDefinition`'s `main.slug`/`version`/`target`. The second is
-gated on a target passing its own name, which **17 of the 20 `Config_*`
-components now do** — clojure, ocaml and zig still call
-`configDefinition(model)`, and those are the targets `station.md`
-§9.1/§17 defers anyway. So the accurate status is "done for every
-target station targets first", not "done everywhere"; the three
-stragglers are one argument each, whenever their ports come up.
-
-Everything already listed in `station.md` §9 — the three
-`configDefinition` fields, the `makeOptions` featureorder special case,
-the `extend` tolerance — is unchanged and still required.
+What `station.md` §9.3 once listed as pending is in the tree too: the
+`makeOptions` featureorder special case for station, `configDefinition`'s
+`main.slug`/`version`/`target` in every `Config_*` component, and the
+`extend` tolerance `adopt()` needs. `station.md` §9 says what station
+still needs from sdkgen.
 
 
 ## 12. Implementation plan
