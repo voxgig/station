@@ -1,6 +1,6 @@
 # Status: where the next session starts
 
-Snapshot, **2026-11-28**. `main` is at `b26a62a`, and **CI is green on
+Snapshot, **2026-11-30**. `main` is at `224f8d2`, and **CI is green on
 every lane.** It was red on every pull request from 2026-11-16,
 when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
@@ -35,6 +35,14 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **CI, on `main` at `224f8d2`.** Run 46326399747, on the push that
+  merged voxgig/station#115 (W3.14), is green on every lane. Since
+  `b26a62a` the code that changed is typescript's conformance guard
+  (W4.1) and the station feature's model (W3.14).
+- **likeness, on 2026-11-30.** At `bf6b726`, the head of
+  voxgig/likeness#14 but for a link, `make check` passes in every port,
+  with parity and the matrix, and W10's exit holds against likeness's
+  mock (W9.7's row says how).
 - **CI, on `main` at `8639364`.** Run 45922255319, on the push that
   merged voxgig/station#102, is green on every lane. Since `24f859c`
   the code that changed is every port's version declaration and the
@@ -121,45 +129,21 @@ refuses it.
 
 ## In flight
 
-**W10, the extensions completed in local TypeScript**, directed by the
-owner on 2026-11-27 with two points ruled (D-2026-11-27-1): a record
-log that a `station-view` command serves, and one id per call from
-sdkgen, in every target. Its seven items are in `plan.md`, and all
-seven are done. Both extensions test on npm's station. station-mcp
-keeps §7's gates and labels, and answers six of its tools in process,
-over stdio and over streamable HTTP. station-view keeps a record log
-that its `station-view` command serves, and joins a call's records on
-the id sdkgen 4.50.0 puts on each (`sdkgen-17`). Each extension's CI is
-on its `main` as a patch for the owner. W10's exit waits on W9.7,
-likeness as the live test.
+Nothing in station itself. **W9 and W10 are complete**: W9.7, likeness
+as the live test, merged on 2026-11-30, and W10's exit holds (see
+"Recently settled"). The three SDKs W9.7 regenerated wait for the
+maintainer in their own repositories (`sdk-1`, below).
 
-**W4.10 is done**: 0.4.0 released it on 2026-11-27 (see "Recently
-settled"). The sections some struct runners still skip are sdkgen's
-next pull request (`sdkgen-22`), on sdkgen's side.
-
-W9, observing traffic locally, directed by the owner on 2026-11-16
-(D-2026-11-16-1): a user drives station-mcp, its tools call a generated
-SDK, the SDK calls a generated local mock, and station-view shows the
-calls on a local page. W9.1 to W9.6 are done and merged, W9.1 and
-W9.6 as voxgig/station#95, and W9's exit holds on `main`: `make
-traffic` and then `make traffic-test` pass, with nothing published.
-W9.7, likeness as the live test, is under way on likeness's branch
-(D-2026-11-27-2). Every likeness port passes but TypeScript's seven
-Obsidian tests. The owner ruled on 2026-11-28 (D-2026-11-28-1) that they
-wait for `sdkgen-14`, a `tls` option in every SDK target, and that
-likeness's three SDKs are regenerated on the sdkgen that carries it,
-within W9.7, and station 0.5.0 is released for it.
+**W4.10 is done**: 0.4.0 released it on 2026-11-27. The sections some
+struct runners still skip are sdkgen's next pull request (`sdkgen-22`),
+on sdkgen's side.
 
 
 ## Pick this up first
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **`sdkgen-14`**, a `tls` option in every sdkgen target, then an
-   sdkgen release.
-2. **W9.7**: likeness's three SDKs regenerated on that release, then
-   likeness's pull request, on likeness's branch.
-3. **W0.8**, the design's account of sdkgen.
+1. **W0.8**, the design's account of sdkgen.
 
 Two more begin with a document and wait on nothing else: **W8.1**, the design note for taking voxgig/plugin,
 which every later step of W8 waits on; and **W3.2**, now that the
@@ -178,6 +162,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
 | CI for voxgig/sdkgen-validpack | It has no workflow, and a session cannot push one. Until one is applied from a patch, each change there rests on runs recorded in its pull request. | W9.2 to W9.6 |
 | Rule on seneca-station again (DEC-7) | It was parked until 0.3.0, which is released | C.3 |
+| Merge the three SDKs W9.7 regenerated | [joplin-sdk#5], [notion-sdk#9] and [obsidian-sdk#5]. Their go-cli and go-mcp lanes need the SDK's Go module tagged at `go/v0.0.1`, or a job that builds through `make`, and php needs station on Packagist. A session can neither push a tag nor change a workflow. | W3.13, `sdk-1` |
 
 
 **The eleven branches to delete.** Each is merged, so nothing is lost:
@@ -199,6 +184,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W9.7 is done, so W9 and W10 are complete** (2026-11-30,
+  [voxgig/likeness#14], `15545b2`). likeness pins Joplin, Notion and
+  Obsidian regenerated on sdkgen 4.54.0, its TypeScript port pins
+  Obsidian through the SDK's own `tls` option (`sdkgen-14`, released in
+  4.53.0), and every port passes with nothing waiting upstream but
+  Linear and C. Against its mock, a `station-view` page served from the
+  record log after the commands exited puts each call's `http` and `op`
+  events and its SDK's `debug` entry under one id.
+- **The station feature declares what a Station's connect hands it**
+  (W3.14, 2026-11-30, voxgig/station#115, `224f8d2`), which every SDK
+  generated on sdkgen 4.52.0 or later needs.
 - **0.5.0 is released on all three routes** (D-2026-11-28-1,
   2026-11-28, from `b26a62a`, run 46170171928): both npm packages as
   `latest`, with provenance, and the three tags. It carries the
@@ -323,3 +319,7 @@ Each is source or prose the plan schedules:
 [#54]: https://github.com/voxgig/station/issues/54
 [#55]: https://github.com/voxgig/station/issues/55
 [#61]: https://github.com/voxgig/station/issues/61
+[voxgig/likeness#14]: https://github.com/voxgig/likeness/pull/14
+[joplin-sdk#5]: https://github.com/voxgig-sdk/joplin-sdk/pull/5
+[notion-sdk#9]: https://github.com/voxgig-sdk/notion-sdk/pull/9
+[obsidian-sdk#5]: https://github.com/voxgig-sdk/obsidian-sdk/pull/5
