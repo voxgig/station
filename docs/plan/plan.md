@@ -215,6 +215,9 @@ every language, and can ship in 0.3.x:
 - Found during W2.9, with no issue yet: java reads a `station.json`
   that is not JSON as though it were, and perl and swift read the
   file's bytes differently from the other ports (W2.14, W2.15).
+- Found during W8.1, with no issue yet: a `station.json` key that is
+  not a canonical ref is half applied, its `base` reaching the SDK and
+  its `secret` not, in typescript and javascript (W2.16).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

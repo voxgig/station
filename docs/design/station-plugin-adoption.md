@@ -189,7 +189,7 @@ key written `stripe$`. One does not:
 - **An `sdk` key that is not a valid ref**, such as `"bad key"`. Station
   accepted it, and no SDK could ever connect under it. Plugin refuses
   it, and its own error, `plugin_bad_name`, escapes station unmapped.
-  W8.2 maps it (§6).
+  W2.16 refuses it first (§6).
 
 The `stripe$` case behaves the same because it is wrong in both, and
 W8.1 found it. The key survives as written, so
@@ -198,7 +198,9 @@ registers under the canonical `stripe`, where no block is found. So the
 block's `base` and `options` reach the SDK while its `secret` does not:
 measured on `main`, a block naming `custom.apikey` bound with the
 default `stripe.apikey`. `station.sdk('stripe')`, and `connect()` with
-either spelling, do not find the block at all. W8.2 settles that too.
+either spelling, do not find the block at all. The javascript port
+does the same, so this is not typescript's alone, and W2.16 settles it
+in every port (§6).
 
 ### 4.2 For the other ports
 
@@ -271,24 +273,27 @@ Each port's step re-runs its own corpus. Only typescript runs C4.
 
 ## 6. What W8.2 settles
 
-The spike is the starting point, and five things finish it:
+**First, W2.16, in every port.** Each key must be what its map is
+keyed by: an `sdk` key a canonical ref, and an `api` key a name. Any
+other is refused, with `station_instance_api`, naming the key: `"bad
+key"` because it is no ref, and `stripe$` with the canonical spelling
+to write instead. Canonicalising silently would let `stripe`
+and `stripe$` in one map collide, so refusal is the safer of the two.
+It ends the half-applied key of §4.1, which javascript shares with
+typescript, so it is a defect in released code rather than part of the
+adoption. It goes canonical first with a case in the station corpus,
+like every W2 item. Once it lands, plugin is never handed a key it
+would refuse.
+
+The spike is then the starting point, and three things finish W8.2:
 
 1. **No plugin error escapes.** Every call into plugin maps its codes
-   to station's, so a caller never meets `plugin_bad_name` from
-   `resolveProfile`.
-2. **An `sdk` key that is not a valid ref is refused**, with
-   `station_instance_api`, naming the key. A case in the station corpus
-   pins it.
-3. **A key that is not canonical is refused too**, naming its canonical
-   spelling. `stripe$` becomes an error that says to write `stripe`.
-   Today such a key is half applied (§4.1). Canonicalising silently
-   would let `stripe` and `stripe$` in one map collide, so refusal is
-   the safer of the two. A corpus case pins it.
-4. **A guard on the block shape.** A test asserts that every map-valued
+   to station's, with a test at each call site.
+2. **A guard on the block shape.** A test asserts that every map-valued
    key a block may hold, read from `spec/config-shape.json`, has a
    `$MERGE` directive. A new map key without one would merge deeply,
    which is the widening §2.5 exists to prevent.
-5. **CI pins plugin.** The C4 checkout floats today on purpose, because
+3. **CI pins plugin.** The C4 checkout floats today on purpose, because
    C4 tested station's own code. Once the library decides the
    behaviour, the checkout should be the tag of the release the
    canonical installs. That is a workflow change, so it goes to `main`
@@ -309,8 +314,8 @@ The ruling named two findings that would reopen it.
 - **A port where the library cannot replace the native code without
   changing behaviour the corpus pins.** None in the canonical: both
   corpora pass unchanged. The one change found is in behaviour no
-  corpus pins (§4.1), and W8.2 pins its replacement. Each later port
-  meets this question again in its own step.
+  corpus pins (§4.1), and W2.16 pins it in every port before W8.2. Each
+  later port meets this question again in its own step.
 - **A measured cost far from §2.1's estimate.** It is far from it, on
   the side that supports the ruling: 33 lines fewer in the canonical,
   against 800 more estimated, and no new dependency in the eleven

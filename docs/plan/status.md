@@ -143,13 +143,16 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.2**, the canonical takes `@voxgig/plugin`. W8.1's note,
+1. **W2.16**, a `station.json` key that is not a canonical ref,
+   refused in every port. W8.1 found it half applied in typescript and
+   javascript, and W8.2 waits on it.
+2. **W8.2**, the canonical takes `@voxgig/plugin`. W8.1's note,
    [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
-   measured the change on typescript and lists the five things that
-   finish it (its §6).
-2. **W3.2**, now that the route is ruled. It begins with a document.
+   measured the change on typescript and lists what finishes it (its
+   §6).
+3. **W3.2**, now that the route is ruled. It begins with a document.
 
-Neither waits on anything else.
+W2.16 and W3.2 wait on nothing else.
 
 
 ## Blocked on a human
@@ -191,7 +194,8 @@ git push origin --delete chore/comment-policy \
   ref grammar, order resolver and option ladder take the place of
   station's with no test changed, 83 lines out and 50 in. Eleven ports
   already build with plugin through sekreto. It also found a key
-  written `stripe$` half applied on `main`, which W8.2 refuses.
+  written `stripe$` half applied on `main`, in typescript and
+  javascript, which W2.16 refuses in every port.
 - **W9.7 is done, so W9 and W10 are complete** (2026-11-30,
   [voxgig/likeness#14], `15545b2`). likeness pins Joplin, Notion and
   Obsidian regenerated on sdkgen 4.54.0, its TypeScript port pins
