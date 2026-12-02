@@ -1,0 +1,195 @@
+# Attaching to the proxy: the library's half
+
+**Status:** W5.5, typescript first. javascript follows in W5.6, then go
+and python in W5.8. The wire is [`station.md`](./station.md) §8, and
+the daemon that serves it is [`proxy/`](../../proxy/README.md). This
+note records what the design leaves to each library: the timeouts, the
+session bookkeeping, how errors and responses map, and three gaps the
+wire does not close yet.
+
+## 1. Which proxy, and whether to wait for it
+
+`proxy` takes the values §2.1 names:
+
+| value | discovery | when it is not attached |
+|---|---|---|
+| `off` | none | solo, and no warning |
+| `auto`, the default | `VOXGIG_STATION_URL`, else `http://127.0.0.1:8299` | solo, with one `station` warning naming the cause |
+| a URL | that URL | as `auto` |
+| `require` | as `auto` | every operation fails `station_no_proxy` |
+
+The token is `~/.voxgig/station/token`. A missing token file means no
+proxy has ever run for this user, so the library goes solo at once,
+without probing, and the warning names `not found`. That keeps an
+unproxied machine exactly as fast as it was, with its warning at
+construction, as before.
+
+With a token, the probe runs in the background (§2.1: `open()` never
+blocks). It is one `GET /v1/health?nonce=<32 random bytes, hex>`,
+bounded at 1 second. The answer must carry
+`Station-Proof: hex(HMAC-SHA256(token, nonce))`, compared in constant
+time. Every failure reads as absence, and the warning names it:
+
+| cause | meaning |
+|---|---|
+| `not found` | no token file, or nothing answered at the address |
+| `auth failed` | the proxy refused the token |
+| `proof-of-token failed` | no proof, or the wrong one: something holds the port that does not hold the token |
+| `protocol <n> not accepted` | the proxy speaks another wire version |
+
+While the probe is in flight, `auto` sends each operation directly, as
+solo does, unless the operation needs the proxy. Two kinds do:
+- every operation under `require`;
+- every operation of a `resolve: proxy` instance.
+
+Those wait for the probe, and for their instance's registration, at
+most 3 seconds in all, then fail `station_no_proxy` with the cause.
+A probe that has already failed fails them at once.
+
+## 2. Sessions
+
+The proxy keys a session by instance, so the library registers each
+bound instance once it is attached:
+
+```
+POST /v1/register
+{ "descriptor": <the instance's descriptor>,
+  "process": { "pid": <pid>, "lang": "typescript" },
+  "instance": "<ref>" }
+→ { "session": "<id>", "binding": { "state", "capture", "resolve",
+    "ttlSeconds", "hosts"?, "secret"?, "grant"?, "grantTtlSeconds"? } }
+```
+
+An instance bound before the probe finishes registers when it does. A
+session lives while traffic or events touch it, 5 minutes by default.
+The library sends a heartbeat, an events batch, for each session every
+third of its `ttlSeconds`, and at least once a minute.
+
+A grant renews only by re-registering (§3.4). The library re-registers
+before an R2 operation once two thirds of `grantTtlSeconds` have
+passed, and once more when the proxy answers `station_grant_expired`.
+Re-registering ends the old session with `DELETE /v1/session`.
+
+`close()` flushes the events still queued and ends every session, at
+most 1 second in all. It returns a promise for that work. The solo
+part of close still happens at once, so a caller that does not await
+it sees what it saw before.
+
+## 3. Events
+
+Every event the ring takes is also queued for the proxy, and a batch
+goes within 250 milliseconds as NDJSON to `POST /v1/events`. An event
+naming an instance goes under that instance's session, and a
+station-wide one under any live session. With no session yet, events
+wait in a queue of 1,000 that drops the oldest and counts the drops
+in `status()`. A failed batch is dropped and counted too: events never
+fail or delay an operation (§14).
+
+## 4. The envelope
+
+An operation sends through the proxy when four things hold:
+- the SDK is live, since mock and test transports never leave the
+  process;
+- the proxy is attached;
+- the instance is registered;
+- nothing in §6 keeps it direct.
+
+```
+POST /v1/forward
+Station-Session: <id>         Station-Plugin: <ref>
+Station-Corr: <corr>          Station-Grant: <grant>      (R2 only)
+Station-Redact: <names>       (R1 only)
+{ "url", "method", "headers", "body" }
+```
+
+**R1, `resolve: library`.** The library resolves the secret and places
+it in the envelope's headers, as it does before sending directly.
+`Station-Redact` names each header the value went into, so the proxy
+can scrub the exchange it captures (§15).
+
+**R2, `resolve: proxy`.** The library never runs the chain for the
+instance. The placeholder rides in the envelope, `Station-Grant`
+carries the grant, and the proxy swaps the credential in on the
+outbound hop. Without an attached proxy the operation fails
+`station_no_proxy` and never falls back to the chain (§14). It fails
+the same way when the proxy issued no grant, because the instance is
+pending approval or the proxy's own config does not resolve it.
+
+The answer's `Station-Status` becomes the response status, and each
+`Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
+the proxy's body, streamed. The SDK sees a response that looks as
+though it had come straight from the API. A status that carries no
+body, such as 204 or 304, gets an empty one.
+
+The library keeps its own policy checks in front of the envelope.
+`mode`, `hosts` and the redirect rule refuse before anything is sent,
+so a proxy without the profile cannot widen what the library allows.
+
+## 5. Errors from the proxy
+
+The library's catalog is closed (§14), so every code the proxy answers
+with maps onto it:
+
+| the proxy answers | the library does |
+|---|---|
+| a catalog code: `station_host_allow`, `station_blocked`, `station_body_limit`, `station_secret_*`, `station_protocol` | raises it as a `StationError` with the proxy's message |
+| `station_grant_expired` | re-registers and sends once more, then raises it |
+| `station_no_session` | re-registers and sends once more |
+| `station_upstream` | raises the transport error a direct send would have: the API did not answer |
+| `station_forward_invalid`, `station_register_invalid` | raises `station_protocol`: the proxy refused a request this library built |
+| `station_token_allow`, `station_origin_allow`, `station_no_route`, or no answer | detaches, as §6 says |
+
+## 6. Losing the proxy
+
+A proxy that stops answering detaches the library, with one warning.
+The operation in hand then continues according to its instance.
+- **R1 and keyless instances** send it directly, but only when it never
+  reached the proxy, such as a refused connection. An operation the
+  proxy may have sent upstream is not sent twice, so it fails as a
+  direct send would.
+- **R2 instances, and every instance under `require`,** fail
+  `station_no_proxy`.
+
+The library probes again, with backoff from 1 second up to 30, when
+the next operation comes. Reattaching registers every instance anew
+(§3.4).
+
+## 7. Gaps the wire does not close yet
+
+Each is recorded, and each fails safe rather than leaking.
+
+1. **A credential in the URL.** sdkgen's auth model puts the key in a
+   query parameter for some APIs (§5.3). Under R1, `Station-Redact` can
+   name only headers, and the proxy captures the URL, so the value
+   would reach the capture store. Under R2, the proxy swaps the
+   placeholder in headers only. So an R1 operation whose credential
+   lands in the URL goes directly, with a warning, and fails
+   `station_no_proxy` under `require`. An R2 instance whose placeholder
+   is in the URL fails `station_no_proxy`, naming the gap. Closing it
+   needs a wire addition, and the proxy changes that go with it.
+2. **A binary request body.** Protocol 1's envelope carries the body
+   as a JSON string. A body that is not text goes directly, with a
+   warning, and fails `station_no_proxy` under `require` or R2.
+3. **The unix socket.** §8.1 makes it optional. typescript probes TCP
+   only.
+
+## 8. What the tests hold
+
+- **A fake proxy.** typescript's `attach` suite starts an in-process
+  proxy that speaks protocol 1 and records what it receives. The suite
+  pins:
+  - the handshake and every degrade cause;
+  - `require`'s wait;
+  - registration, the heartbeat and the event batches;
+  - the envelope for R1 and R2, with `Station-Redact` and
+    `Station-Grant`;
+  - the response mapping;
+  - the error mapping;
+  - losing and reattaching the proxy;
+  - `close()`.
+- **The real daemon.** A second suite runs against the daemon in
+  `proxy/` when it is built. It forwards to a local API and reads the
+  captured exchange back from `/v1/traffic`. It skips, naming the
+  reason, when the binary is absent.
+- **The corpus.** The `envelope`, `degrade` and `redact` sections that
+  W5.4 adds pin the same behaviour for every port that attaches.

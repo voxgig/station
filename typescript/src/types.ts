@@ -104,14 +104,14 @@ export type Binding = {
   base?: string
   placeholder?: string
   secretname?: string
-  rung: 'none' | 'R1'
+  rung: 'none' | 'R1' | 'R2'
 }
 
 export type PluginEntry = {
   name: string
   api: string
   descriptor: Descriptor
-  rung: 'none' | 'R1'
+  rung: 'none' | 'R1' | 'R2'
   client: any
   warnings: string[]
   secretname?: string
@@ -146,6 +146,6 @@ export type ResolvedInstance = {
   api: string
   active: boolean
   live: boolean
-  rung: 'none' | 'R1'
+  rung: 'none' | 'R1' | 'R2'
   block: SdkBlock
 }

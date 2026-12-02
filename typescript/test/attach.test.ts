@@ -1,0 +1,464 @@
+
+import Crypto from 'node:crypto'
+import Fs from 'node:fs'
+import Http from 'node:http'
+import Os from 'node:os'
+import Path from 'node:path'
+import { after, afterEach, before, describe, test } from 'node:test'
+import { deepStrictEqual, equal, ok } from 'node:assert'
+
+import { Station } from '../src/Station'
+import { featureBinding } from '../src/adapter'
+
+// station-attach.md §8: a fake proxy that speaks the wire and records
+// what it is sent, so each test can read the wire back.
+
+const TOKEN = 'token-' + Crypto.randomBytes(8).toString('hex')
+const VALUE = 'sk_live_attach_1'
+
+type Seen = { method: string, path: string, headers: Record<string, any>, body: string }
+type Answer = { status: number, headers?: [string, string][], body?: string }
+type FakeOpts = {
+  proof?: 'good' | 'none' | 'wrong'
+  binding?: any
+  forward?: (env: any, headers: Record<string, any>, n: number) => Answer
+}
+type Fake = { url: string, seen: Seen[], stop: () => Promise<void> }
+
+function fakeProxy(opts: FakeOpts = {}): Promise<Fake> {
+  const seen: Seen[] = []
+  let sessions = 0
+  let forwards = 0
+  const server = Http.createServer((req, res) => {
+    const parts: Buffer[] = []
+    req.on('data', (c) => parts.push(c))
+    req.on('end', () => {
+      const body = Buffer.concat(parts).toString('utf8')
+      const url = new URL(req.url || '/', 'http://x')
+      seen.push({ method: req.method || '', path: url.pathname, headers: req.headers, body })
+      const json = (status: number, v: any, extra: [string, string][] = []) => {
+        res.writeHead(status, [['Content-Type', 'application/json'], ...extra].flat() as any)
+        res.end(JSON.stringify(v))
+      }
+
+      if ('/v1/health' === url.pathname) {
+        const nonce = url.searchParams.get('nonce') || ''
+        const mode = opts.proof ?? 'good'
+        const extra: [string, string][] = 'none' === mode ? [] : [['Station-Proof',
+          Crypto.createHmac('sha256', 'good' === mode ? TOKEN : 'not-the-token')
+            .update(nonce).digest('hex')]]
+        return json(200, { ok: true, protocol: 1 }, extra)
+      }
+      if ('Bearer ' + TOKEN !== req.headers.authorization || '1' !== req.headers['station-protocol']) {
+        return json(401, { error: { code: 'station_token_allow', message: 'no' } })
+      }
+      if ('/v1/register' === url.pathname) {
+        sessions++
+        return json(200, {
+          session: 's' + sessions,
+          binding: opts.binding ?? { state: 'approved', resolve: 'library', ttlSeconds: 300 },
+        })
+      }
+      if ('/v1/events' === url.pathname) {
+        return json(200, { accepted: body.split('\n').filter((l) => '' !== l).length })
+      }
+      if ('/v1/session' === url.pathname) {
+        return json(200, { ok: true, removed: true })
+      }
+      if ('/v1/forward' === url.pathname) {
+        forwards++
+        const env = JSON.parse(body)
+        const a = null != opts.forward ? opts.forward(env, req.headers, forwards) : {
+          status: 200,
+          headers: [['Station-Status', '201'], ['Station-Up-Content-Type', 'application/json'],
+            ['Station-Up-X-Rep', 'a'], ['Station-Up-X-Rep', 'b']] as [string, string][],
+          body: JSON.stringify({ echo: env.url }),
+        }
+        res.writeHead(a.status, (a.headers ?? []).flat() as any)
+        return res.end(a.body ?? '')
+      }
+      json(404, { error: { code: 'station_no_route', message: url.pathname } })
+    })
+  })
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as any).port
+      resolve({
+        url: 'http://127.0.0.1:' + port,
+        seen,
+        stop: () => new Promise((done) => {
+          server.closeAllConnections()
+          server.close(() => done())
+        }),
+      })
+    })
+  })
+}
+
+function liveClient(slug: string, inner: any) {
+  const client: any = { _features: [{ name: 'station' }], _mode: 'live' }
+  const ctx: any = {
+    client,
+    utility: { fetcher: inner },
+    options: { feature: {} },
+    config: {
+      main: { slug, name: slug, version: '1.0.0' },
+      options: { auth: { prefix: 'Bearer ' }, server: {} },
+      entity: {},
+    },
+  }
+  return { client, ctx }
+}
+
+function bound(st: Station, slug: string, inner?: any) {
+  const direct: any[] = []
+  const { client, ctx } = liveClient(slug, inner ?? (async (_f: any, url: string, def: any) => {
+    direct.push({ url, def })
+    return new Response('direct', { status: 200 })
+  }))
+  featureBinding(ctx, { station: st })
+  const send = (url: string, def: any = {}) => ctx.utility.fetcher(
+    { client, station$: { corr: 'c1' } }, url,
+    { method: 'GET', ...def, headers: { authorization: 'Bearer ' + ctx.options.apikey, ...(def.headers || {}) } })
+  return { ctx, send, direct }
+}
+
+async function until(check: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) { throw new Error('condition not met in ' + ms + 'ms') }
+    await new Promise((r) => setTimeout(r, 10))
+  }
+}
+
+function warns(st: Station): string[] {
+  return st.events().filter((e) => 'station' === e.kind).map((e: any) => e.meta?.warn)
+}
+
+let home = ''
+const saved = { home: process.env.HOME, url: process.env.VOXGIG_STATION_URL }
+
+function withToken(token: string | null): void {
+  home = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'station-attach-'))
+  if (null != token) {
+    Fs.mkdirSync(Path.join(home, '.voxgig', 'station'), { recursive: true, mode: 0o700 })
+    Fs.writeFileSync(Path.join(home, '.voxgig', 'station', 'token'), token + '\n', { mode: 0o600 })
+  }
+  process.env.HOME = home
+}
+
+describe('attach', () => {
+  before(() => { process.env.ACME_APIKEY = VALUE })
+  after(() => {
+    delete process.env.ACME_APIKEY
+    process.env.HOME = saved.home
+    if (null == saved.url) { delete process.env.VOXGIG_STATION_URL } else { process.env.VOXGIG_STATION_URL = saved.url }
+  })
+  afterEach(() => {
+    if ('' !== home) { Fs.rmSync(home, { recursive: true, force: true }); home = '' }
+  })
+
+  test('a proxy that proves the token carries the operation as an envelope', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, direct } = bound(st, 'acme')
+      const res = await send('http://api.test/notes?q=1')
+
+      equal(res.status, 201)
+      equal(res.headers.get('x-rep'), 'a, b')
+      equal(res.headers.get('content-type'), 'application/json')
+      deepStrictEqual(await res.json(), { echo: 'http://api.test/notes?q=1' })
+      equal(direct.length, 0, 'nothing went direct')
+
+      const reg = fake.seen.find((s) => '/v1/register' === s.path)!
+      const body = JSON.parse(reg.body)
+      equal(body.instance, 'acme')
+      equal(body.process.lang, 'typescript')
+      equal(body.descriptor.slug, 'acme')
+
+      const fwd = fake.seen.find((s) => '/v1/forward' === s.path)!
+      equal(fwd.headers['station-session'], 's1')
+      equal(fwd.headers['station-plugin'], 'acme')
+      equal(fwd.headers['station-corr'], 'c1')
+      equal(fwd.headers['station-redact'], 'authorization')
+      equal(fwd.headers['station-grant'], undefined)
+      const env = JSON.parse(fwd.body)
+      deepStrictEqual(env, {
+        url: 'http://api.test/notes?q=1', method: 'GET',
+        headers: { authorization: 'Bearer ' + VALUE }, body: '',
+      })
+
+      const http = st.events().find((e) => 'http' === e.kind) as any
+      equal(http.http.status, 201)
+      ok(!JSON.stringify(st.events()).includes(VALUE), 'no event carries the value')
+
+      await st.close()
+      const ended = fake.seen.filter((s) => '/v1/session' === s.path)
+      deepStrictEqual(ended.map((s) => [s.method, s.headers['station-session']]), [['DELETE', 's1']])
+      const lines = fake.seen.filter((s) => '/v1/events' === s.path)
+        .flatMap((s) => s.body.split('\n').filter((l) => '' !== l).map((l) => JSON.parse(l)))
+      ok(lines.some((e) => 'http' === e.kind && 'acme' === e.plugin), 'the events reached the proxy')
+      ok(!fake.seen.some((s) => s.body.includes(VALUE) && '/v1/forward' !== s.path),
+        'only the envelope carries the value, and Station-Redact names it')
+    }
+    finally { await fake.stop() }
+  })
+
+  test('without a token file the library is solo at once, warning at construction', async () => {
+    withToken(null)
+    const st = new Station({ config: null })
+    deepStrictEqual(warns(st), ['proxy absent (not found); running solo'])
+    equal(st.status().mode, 'solo')
+    equal(st.status().proxy.state, 'solo')
+    await st.close()
+  })
+
+  for (const [proof, cause] of [['wrong', 'proof-of-token failed'], ['none', 'proof-of-token failed']] as const) {
+    test('a proxy that cannot prove the token reads as absence (' + proof + ' proof)', async () => {
+      withToken(TOKEN)
+      const fake = await fakeProxy({ proof })
+      try {
+        const st = new Station({ config: null, proxy: fake.url })
+        await until(() => 'solo' === st.status().proxy.state)
+        deepStrictEqual(warns(st), ['proxy absent (' + cause + '); running solo'])
+        const { send, direct } = bound(st, 'acme')
+        const res = await send('http://api.test/x')
+        equal(await res.text(), 'direct')
+        equal(direct.length, 1)
+        equal(direct[0].def.headers.authorization, 'Bearer ' + VALUE)
+        ok(!fake.seen.some((s) => '/v1/health' !== s.path), 'nothing but the probe reached it')
+        await st.close()
+      }
+      finally { await fake.stop() }
+    })
+  }
+
+  test('require fails each operation with station_no_proxy, naming the cause', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    const url = fake.url
+    await fake.stop()
+    process.env.VOXGIG_STATION_URL = url
+    const st = new Station({ config: null, proxy: 'require' })
+    const { send, direct } = bound(st, 'acme')
+    const out = await send('http://api.test/x')
+    equal(out.code, 'station_no_proxy')
+    ok(out.message.includes('(not found)'), out.message)
+    equal(direct.length, 0, 'no request leaves the process unproxied')
+    await st.close()
+    delete process.env.VOXGIG_STATION_URL
+  })
+
+  test('require waits for the probe, then sends through the proxy', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    try {
+      process.env.VOXGIG_STATION_URL = fake.url
+      const st = new Station({ config: null, proxy: 'require' })
+      const { send, direct } = bound(st, 'acme')
+      const res = await send('http://api.test/x')
+      equal(res.status, 201)
+      equal(direct.length, 0)
+      await st.close()
+    }
+    finally {
+      delete process.env.VOXGIG_STATION_URL
+      await fake.stop()
+    }
+  })
+
+  test('R2 never resolves in process: the placeholder rides with the grant', async () => {
+    withToken(TOKEN)
+    delete process.env.ACME_APIKEY
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g1', grantTtlSeconds: 900 },
+    })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const { send } = bound(st, 'acme')
+      const res = await send('http://api.test/x')
+      equal(res.status, 201)
+      const fwd = fake.seen.find((s) => '/v1/forward' === s.path)!
+      equal(fwd.headers['station-grant'], 'g1')
+      equal(fwd.headers['station-redact'], undefined)
+      equal(JSON.parse(fwd.body).headers.authorization, 'Bearer [station:acme]')
+      equal(st.plugins()[0].rung, 'R2')
+      const [row] = await st.secrets()
+      ok(row.placement.startsWith('proxy (R2)'), row.placement)
+      equal(row.resolution, 'resolved by the proxy')
+      await st.close()
+    }
+    finally {
+      process.env.ACME_APIKEY = VALUE
+      await fake.stop()
+    }
+  })
+
+  test('R2 without a proxy fails closed, and never falls back to the chain', async () => {
+    withToken(null)
+    const st = new Station({
+      config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+    })
+    const { send, direct } = bound(st, 'acme')
+    const out = await send('http://api.test/x')
+    equal(out.code, 'station_no_proxy')
+    ok(out.message.includes('resolve: proxy'), out.message)
+    equal(direct.length, 0)
+    await st.close()
+  })
+
+  test('R2 pending approval at the proxy fails closed, naming the approval', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ binding: { state: 'pending', resolve: 'library', ttlSeconds: 300 } })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const { send } = bound(st, 'acme')
+      const out = await send('http://api.test/x')
+      equal(out.code, 'station_no_proxy')
+      ok(out.message.includes('voxgig-station approve acme'), out.message)
+      ok(!fake.seen.some((s) => '/v1/forward' === s.path))
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('the proxy\'s refusals map onto the catalog', async () => {
+    withToken(TOKEN)
+    const answers: Record<string, Answer> = {
+      host: { status: 403, body: JSON.stringify({ error: { code: 'station_host_allow', message: 'egress denied' } }) },
+      invalid: { status: 400, body: JSON.stringify({ error: { code: 'station_forward_invalid', message: 'bad envelope' } }) },
+      upstream: { status: 502, body: JSON.stringify({ error: { code: 'station_upstream', message: 'upstream request failed: refused' } }) },
+    }
+    let next = 'host'
+    const fake = await fakeProxy({ forward: () => answers[next] })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send } = bound(st, 'acme')
+
+      const host = await send('http://api.test/x')
+      equal(host.code, 'station_host_allow')
+      equal(host.message, 'station_host_allow: egress denied')
+
+      next = 'invalid'
+      const invalid = await send('http://api.test/x')
+      equal(invalid.code, 'station_protocol')
+
+      next = 'upstream'
+      let thrown: any = null
+      try { await send('http://api.test/x') } catch (e) { thrown = e }
+      ok(thrown instanceof Error && !(thrown as any).code, String(thrown))
+      ok(thrown.message.includes('upstream request failed'))
+      equal(st.status().mode, 'attached', 'a refusal is not a lost proxy')
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('an expired grant re-registers once, and the operation goes through', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g', grantTtlSeconds: 900 },
+      forward: (_env, _h, n) => 1 === n
+        ? { status: 403, body: JSON.stringify({ error: { code: 'station_grant_expired', message: 'expired' } }) }
+        : { status: 200, headers: [['Station-Status', '200']], body: 'ok' },
+    })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const { send } = bound(st, 'acme')
+      const res = await send('http://api.test/x')
+      equal(await res.text(), 'ok')
+      const fwd = fake.seen.filter((s) => '/v1/forward' === s.path)
+      deepStrictEqual(fwd.map((s) => s.headers['station-session']), ['s1', 's2'])
+      ok(fake.seen.some((s) => 'DELETE' === s.method && 's1' === s.headers['station-session']),
+        'the old session is ended')
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a lost proxy degrades R1 to direct when the envelope never arrived', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    const st = new Station({ config: null, proxy: fake.url })
+    await until(() => 'attached' === st.status().mode)
+    const { send, direct } = bound(st, 'acme')
+    await until(() => 0 < st.status().proxy.sessions.length)
+    await fake.stop()
+
+    const res = await send('http://api.test/x')
+    equal(await res.text(), 'direct')
+    equal(direct.length, 1)
+    equal(st.status().mode, 'solo')
+    ok(warns(st).some((w) => /^proxy absent \(lost: ECONNREFUSED\)/.test(w)), warns(st).join(' | '))
+    await st.close()
+  })
+
+  test('a credential in the URL goes directly, with one warning (gap 1)', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, ctx, direct } = bound(st, 'acme')
+      const url = 'http://api.test/x?key=' + encodeURIComponent(ctx.options.apikey)
+      await send(url)
+      await send(url)
+      equal(direct.length, 2)
+      ok(!fake.seen.some((s) => '/v1/forward' === s.path), 'the proxy never saw it')
+      equal(warns(st).filter((w) => w?.includes('goes in the URL')).length, 1)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('an R2 placeholder in the URL fails closed, naming the gap', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g1', grantTtlSeconds: 900 },
+    })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const { send, ctx, direct } = bound(st, 'acme')
+      const out = await send('http://api.test/x?key=' + encodeURIComponent(ctx.options.apikey))
+      equal(out.code, 'station_no_proxy')
+      ok(out.message.includes('goes in the URL'), out.message)
+      equal(direct.length, 0)
+      ok(!fake.seen.some((s) => '/v1/forward' === s.path))
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a status with no body gets an empty one', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      forward: () => ({ status: 200, headers: [['Station-Status', '204']], body: '' }),
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send } = bound(st, 'acme')
+      const res = await send('http://api.test/x', { method: 'DELETE' })
+      equal(res.status, 204)
+      equal(res.body, null)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+})
