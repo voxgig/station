@@ -32,6 +32,7 @@ namespace Voxgig\Station;
 require_once __DIR__ . '/Error.php';
 require_once __DIR__ . '/Descriptor.php';
 require_once __DIR__ . '/Kind.php';
+require_once __DIR__ . '/Ref.php';
 require_once __DIR__ . '/Sekreto.php';
 require_once __DIR__ . '/Structhome.php';
 
@@ -315,6 +316,10 @@ function validate_config(mixed $normalized): mixed
         throw new StationError('station_config_invalid',
             implode('; ', array_merge($errs, $invalid)) . renamehint($normalized));
     }
+    $keys = check_keys($normalized);
+    if (0 < count($keys)) {
+        throw new StationError('station_instance_api', implode('; ', $keys));
+    }
     if (0 < count($reserved)) {
         throw new StationError('station_feature_reserved', implode('; ', $reserved));
     }
@@ -323,6 +328,61 @@ function validate_config(mixed $normalized): mixed
     }
 
     return plain($normalized);
+}
+
+/**
+ * Each key is what its map is keyed by: an `sdk` key a canonical ref, an
+ * `api` key a name (design 3.1). A key that is neither could never be
+ * reached by the ref an SDK binds under. Sorted, so every port reports
+ * the same faults in the same order.
+ */
+function check_keys(mixed $cfg): array
+{
+    $faults = [];
+    $profiles = is_map($cfg) ? mval($cfg, 'profiles') : null;
+    $pnames = array_map('strval', array_keys(map_entries(is_map($profiles) ? $profiles : [])));
+    sort($pnames, SORT_STRING);
+    foreach ($pnames as $pname) {
+        $prof = mval($profiles, $pname);
+        if (!is_map($prof)) {
+            continue;
+        }
+        $where = 'profile "' . $pname . '" ';
+
+        $api = mval($prof, 'api');
+        if (is_map($api)) {
+            $keys = array_map('strval', array_keys(map_entries($api)));
+            sort($keys, SORT_STRING);
+            foreach ($keys as $key) {
+                if (!check_instance_name($key)) {
+                    $faults[] = $where . 'api "' . $key . '": an api block is keyed '
+                        . 'by a name, and ' . NAME_RULE . ' (§3.1)';
+                }
+            }
+        }
+
+        $sdk = mval($prof, 'sdk');
+        if (is_map($sdk)) {
+            $keys = array_map('strval', array_keys(map_entries($sdk)));
+            sort($keys, SORT_STRING);
+            foreach ($keys as $key) {
+                $cut = strpos($key, '$');
+                $name = false === $cut ? $key : substr($key, 0, $cut);
+                $tag = false === $cut ? '' : substr($key, $cut + 1);
+                if (!check_instance_name($name)) {
+                    $faults[] = $where . 'sdk "' . $key . '": invalid instance name "'
+                        . $name . '": ' . NAME_RULE . ' (§6.1)';
+                } elseif (false !== $cut && '' === $tag) {
+                    $faults[] = $where . 'sdk "' . $key . '": an empty tag is written '
+                        . 'without its `$`, so the key is "' . $name . '" (§6.1)';
+                } elseif (!check_instance_tag($tag)) {
+                    $faults[] = $where . 'sdk "' . $key . '": invalid instance tag "'
+                        . $tag . '": ' . TAG_RULE . ' (§6.1)';
+                }
+            }
+        }
+    }
+    return $faults;
 }
 
 /**

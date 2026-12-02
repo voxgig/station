@@ -330,6 +330,10 @@ public final class Shape {
       throw new StationError("station_config_invalid",
           String.join("; ", all) + renamehint(normalized));
     }
+    List<String> keys = checkKeys(normalized);
+    if (!keys.isEmpty()) {
+      throw new StationError("station_instance_api", String.join("; ", keys));
+    }
     if (!scan.reserved.isEmpty()) {
       throw new StationError("station_feature_reserved",
           String.join("; ", scan.reserved));
@@ -439,6 +443,58 @@ public final class Shape {
    * ({method, role}), and `config#twenty-sdk-fleet` passes only because
    * the scan does not reach there.
    */
+  /**
+   * Each key is what its map is keyed by: an `sdk` key a canonical ref, an
+   * `api` key a name (§3.1). A key that is neither could never be reached
+   * by the ref an SDK binds under. Sorted, so every port reports the same
+   * faults in the same order.
+   */
+  @SuppressWarnings("unchecked")
+  private static List<String> checkKeys(Object cfg) {
+    List<String> faults = new ArrayList<>();
+    Object profiles = getprop(cfg, "profiles");
+    if (!ismap(profiles)) {
+      return faults;
+    }
+    for (String pname : new TreeSet<>(((Map<String, Object>) profiles).keySet())) {
+      Object prof = ((Map<String, Object>) profiles).get(pname);
+      if (!ismap(prof)) {
+        continue;
+      }
+      String where = "profile \"" + pname + "\" ";
+
+      Object api = getprop(prof, "api");
+      if (ismap(api)) {
+        for (String key : new TreeSet<>(((Map<String, Object>) api).keySet())) {
+          if (!Station.checkInstanceName(key)) {
+            faults.add(where + "api \"" + key + "\": an api block is keyed by a "
+                + "name, and " + Station.NAME_RULE + " (§3.1)");
+          }
+        }
+      }
+
+      Object sdk = getprop(prof, "sdk");
+      if (ismap(sdk)) {
+        for (String key : new TreeSet<>(((Map<String, Object>) sdk).keySet())) {
+          int cut = key.indexOf('$');
+          String name = -1 == cut ? key : key.substring(0, cut);
+          String tag = -1 == cut ? "" : key.substring(cut + 1);
+          if (!Station.checkInstanceName(name)) {
+            faults.add(where + "sdk \"" + key + "\": invalid instance name \""
+                + name + "\": " + Station.NAME_RULE + " (§6.1)");
+          } else if (-1 != cut && tag.isEmpty()) {
+            faults.add(where + "sdk \"" + key + "\": an empty tag is written "
+                + "without its `$`, so the key is \"" + name + "\" (§6.1)");
+          } else if (!Station.checkInstanceTag(tag)) {
+            faults.add(where + "sdk \"" + key + "\": invalid instance tag \""
+                + tag + "\": " + Station.TAG_RULE + " (§6.1)");
+          }
+        }
+      }
+    }
+    return faults;
+  }
+
   private static Scan scanConfig(Object cfg) {
     Scan scan = new Scan();
 

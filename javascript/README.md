@@ -23,9 +23,10 @@ that way round; the other way, `adapter` would see a half-built module.
 
 | | |
 |---|---|
-| `src/Station.js` | the core: open/connect/adopt/options, sdk/create/check/warm, registry, transport middleware, the ref grammar |
+| `src/Station.js` | the core: open/connect/adopt/options, sdk/create/check/warm, registry, transport middleware, ref canonicalization |
+| `src/ref.js` | the ref grammar, and the wording of its two rules |
 | `src/adapter.js` | `featureBinding` (the one binding entry) + the carried adapter |
-| `src/shape.js` | `normalizeConfig`/`validateConfig`: the §4 grammar, the §4.4 workarounds, the §5.2 credential scans |
+| `src/shape.js` | `normalizeConfig`/`validateConfig`: the §4 grammar, the §4.4 workarounds, the §5.2 credential scans, and each `api` and `sdk` key held to what its map is keyed by |
 | `src/feature.js` | the §8 three-level merge, order resolver, and descriptor-derived checker |
 | `src/factory.js` | the process-global factory table (`provide`, §6.2) |
 | `src/loader.js` | `loadSync`/`loadAsync`: CommonJS require + guarded dynamic import (§6.3) |

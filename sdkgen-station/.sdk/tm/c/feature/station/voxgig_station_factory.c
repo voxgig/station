@@ -133,8 +133,7 @@ char* vxstn_check_ref(const char* ref, vxstn_error** err) {
     vxstn_sb_put(&msg, name);
     vxstn_sb_put(&msg, "\" in ref \"");
     vxstn_sb_put(&msg, ref);
-    vxstn_sb_put(&msg, "\": a name starts with a letter or `@` and uses "
-                       "`[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+    vxstn_sb_put(&msg, "\": " VXSTN_NAME_RULE " (§6.1)");
     vxstn_seterr(err, "station_instance_api", msg.buf);
     free(msg.buf);
     free(name);
@@ -146,7 +145,7 @@ char* vxstn_check_ref(const char* ref, vxstn_error** err) {
     vxstn_sb_put(&msg, tag);
     vxstn_sb_put(&msg, "\" in ref \"");
     vxstn_sb_put(&msg, ref);
-    vxstn_sb_put(&msg, "\": a tag uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)");
+    vxstn_sb_put(&msg, "\": " VXSTN_TAG_RULE " (§6.1)");
     vxstn_seterr(err, "station_instance_api", msg.buf);
     free(msg.buf);
     free(name);
@@ -231,8 +230,7 @@ char* vxstn_instance_ref(const char* api, const vxstn_val* fopts, vxstn_error** 
     vxstn_sb_init(&msg);
     vxstn_sb_put(&msg, "invalid instance name \"");
     vxstn_sb_put(&msg, api);
-    vxstn_sb_put(&msg, "\": a name starts with a letter or `@` and uses "
-                       "`[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+    vxstn_sb_put(&msg, "\": " VXSTN_NAME_RULE " (§6.1)");
     vxstn_seterr(err, "station_instance_api", msg.buf);
     free(msg.buf);
     return NULL;

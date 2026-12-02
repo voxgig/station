@@ -217,6 +217,9 @@ func ValidateConfig(normalized any) (any, error) {
 		return nil, fail("station_config_invalid",
 			strings.Join(append(errs, invalid...), "; ")+renamehint(normalized))
 	}
+	if keys := checkkeys(normalized); 0 < len(keys) {
+		return nil, fail("station_instance_api", strings.Join(keys, "; "))
+	}
 	if 0 < len(reserved) {
 		return nil, fail("station_feature_reserved", strings.Join(reserved, "; "))
 	}
@@ -224,6 +227,44 @@ func ValidateConfig(normalized any) (any, error) {
 		return nil, fail("station_config_secret", strings.Join(secrets, "; "))
 	}
 	return normalized, nil
+}
+
+// checkkeys holds each key to what its map is keyed by: an `sdk` key a
+// canonical ref, an `api` key a name (§3.1). A key that is neither could
+// never be reached by the ref an SDK binds under. Sorted, so every port
+// reports the same faults in the same order.
+func checkkeys(cfg any) []string {
+	faults := []string{}
+	profiles := asMap(asMap(cfg)["profiles"])
+	for _, pname := range sortedKeys(profiles) {
+		prof := asMap(profiles[pname])
+		if nil == prof {
+			continue
+		}
+		where := "profile \"" + pname + "\" "
+
+		for _, key := range sortedKeys(asMap(prof["api"])) {
+			if !CheckInstanceName(key) {
+				faults = append(faults, where+"api \""+key+"\": an api block is "+
+					"keyed by a name, and "+nameRule+" (§3.1)")
+			}
+		}
+
+		for _, key := range sortedKeys(asMap(prof["sdk"])) {
+			name, tag, tagged := cutref(key)
+			if !CheckInstanceName(name) {
+				faults = append(faults, where+"sdk \""+key+"\": invalid instance "+
+					"name \""+name+"\": "+nameRule+" (§6.1)")
+			} else if tagged && "" == tag {
+				faults = append(faults, where+"sdk \""+key+"\": an empty tag is "+
+					"written without its `$`, so the key is \""+name+"\" (§6.1)")
+			} else if !CheckInstanceTag(tag) {
+				faults = append(faults, where+"sdk \""+key+"\": invalid instance "+
+					"tag \""+tag+"\": "+tagRule+" (§6.1)")
+			}
+		}
+	}
+	return faults
 }
 
 func renamehint(cfg any) string {

@@ -43,6 +43,7 @@ use JSON::PP ();
 
 use Voxgig::Station::Descriptor ();
 use Voxgig::Station::Error ();
+use Voxgig::Station::Ref qw(NAME_RULE TAG_RULE check_instance_name check_instance_tag);
 use Voxgig::Station::Struct qw(mapkeys ordered_map struct_clone struct_parse);
 
 use Exporter 'import';
@@ -273,6 +274,11 @@ sub validate_config {
         Voxgig::Station::Error::fail( 'station_config_invalid',
             join( '; ', @errs, @$invalid ) . _renamehint($normalized) );
     }
+    my $keys = _check_keys($normalized);
+    if (@$keys) {
+        Voxgig::Station::Error::fail( 'station_instance_api',
+            join( '; ', @$keys ) );
+    }
     if (@$reserved) {
         Voxgig::Station::Error::fail( 'station_feature_reserved',
             join( '; ', @$reserved ) );
@@ -301,6 +307,56 @@ sub _structify {
         return $out;
     }
     return $val;
+}
+
+# Each key is what its map is keyed by: an `sdk` key a canonical ref, an
+# `api` key a name (3.1). A key that is neither could never be reached by
+# the ref an SDK binds under. Sorted, so every port reports the same
+# faults in the same order.
+sub _check_keys {
+    my ($cfg) = @_;
+    my @faults;
+    my $profiles =
+      _ismap($cfg) && _ismap( $cfg->{profiles} ) ? $cfg->{profiles} : {};
+    for my $pname ( sort { $a cmp $b } mapkeys($profiles) ) {
+        my $prof = $profiles->{$pname};
+        next unless _ismap($prof);
+        my $where = 'profile "' . $pname . '" ';
+
+        if ( _ismap( $prof->{api} ) ) {
+            for my $key ( sort { $a cmp $b } mapkeys( $prof->{api} ) ) {
+                next if check_instance_name($key);
+                push @faults,
+                  $where . 'api "' . $key
+                  . '": an api block is keyed by a name, and '
+                  . NAME_RULE . ' (§3.1)';
+            }
+        }
+
+        next unless _ismap( $prof->{sdk} );
+        for my $key ( sort { $a cmp $b } mapkeys( $prof->{sdk} ) ) {
+            my $cut  = index( $key, '$' );
+            my $name = -1 == $cut ? $key : substr( $key, 0, $cut );
+            my $tag  = -1 == $cut ? ''   : substr( $key, $cut + 1 );
+            if ( !check_instance_name($name) ) {
+                push @faults,
+                  $where . 'sdk "' . $key . '": invalid instance name "'
+                  . $name . '": ' . NAME_RULE . ' (§6.1)';
+            }
+            elsif ( -1 != $cut && '' eq $tag ) {
+                push @faults,
+                  $where . 'sdk "' . $key
+                  . '": an empty tag is written without its `$`, so the key is "'
+                  . $name . '" (§6.1)';
+            }
+            elsif ( !check_instance_tag($tag) ) {
+                push @faults,
+                  $where . 'sdk "' . $key . '": invalid instance tag "'
+                  . $tag . '": ' . TAG_RULE . ' (§6.1)';
+            }
+        }
+    }
+    return \@faults;
 }
 
 # `plugin` is REMOVED, not aliased (3.4) - a deprecated alias would be a

@@ -647,3 +647,37 @@ Consequences:
 
 Revisit when: a target cannot honour `tls` without switching
 verification off.
+
+## D-2026-12-01-1 — A `station.json` key that is not what its map is keyed by is refused in every port with a ref grammar, before W8.2
+
+**Status: ruled by the owner by question on 2026-12-01. Gates: W2.16,
+and W8.2 after it.**
+
+W8.1 found a key written `stripe$` half applied in released typescript
+and javascript: `station.sdk('stripe$')` built from the block's `base`,
+while the instance registered as `stripe` and lost the block's `secret`
+(`station-plugin-adoption.md` §4.1). A key that is no valid ref at all,
+such as `"bad key"`, was accepted and could never be connected.
+
+Ruled: **every port, then W8.2.** W2.16 refuses an `sdk` key that is
+not a canonical ref, and an `api` key that is not a name, with
+`station_instance_api` at open. It goes canonical first with cases in
+the station corpus's `config` section, then javascript, python, go,
+ruby, php, perl, java, rust, c, cpp, csharp and swift in one change.
+csharp and swift run no `config` section, so each pins it in its own
+suite. dart, elixir and lua have no ref grammar of their own, and take
+the check when they take plugin (W8.4), so none writes a grammar only
+to delete it.
+
+Not chosen: typescript alone, then W8.2, which would leave javascript
+and go released with the defect until W8.3; going straight to W8.2,
+with W2.16 left open for the other ports.
+
+Consequences:
+- A document path refuses `stripe$` where the code path canonicalises
+  it: `connect()` with `instance: 'stripe$'` still binds `stripe`
+  (`instanceref#trailing-tag-canonicalized`). In a map, `stripe` and
+  `stripe$` could both appear and collide, which a refusal avoids.
+- W8.2 never hands plugin a key plugin would refuse.
+
+Revisit if: a project needs a key spelling the grammar refuses.

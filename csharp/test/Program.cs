@@ -587,6 +587,55 @@ internal static class Program
             }
         });
 
+        TestCase("open: a key no SDK could bind under is refused, not half applied", () =>
+        {
+            string Refusal(Dictionary<string, object> profiles)
+            {
+                try
+                {
+                    new Station(Map("config", Map("station", 1L, "profiles", profiles)));
+                }
+                catch (StationError err)
+                {
+                    Check("station_instance_api" == err.Code, "code: " + err.Code);
+                    return err.Message;
+                }
+                Check(false, "refused");
+                return null;
+            }
+
+            const string nameRule = "a name starts with a letter or `@` and uses "
+                + "`[a-zA-Z0-9.~_-/]`, max 1024";
+
+            string empty = Refusal(Map("default",
+                Map("sdk", Map("stripe$", Map("secret", "custom.apikey")))));
+            Check("station_instance_api: profile \"default\" sdk \"stripe$\": an empty tag "
+                + "is written without its `$`, so the key is \"stripe\" (§6.1)" == empty, empty);
+
+            string badname = Refusal(Map("default", Map("sdk", Map("bad key", Map()))));
+            Check("station_instance_api: profile \"default\" sdk \"bad key\": invalid instance "
+                + "name \"bad key\": " + nameRule + " (§6.1)" == badname, badname);
+
+            string badtag = Refusal(Map("default", Map("sdk", Map("stripe$a/b", Map()))));
+            Check("station_instance_api: profile \"default\" sdk \"stripe$a/b\": invalid instance "
+                + "tag \"a/b\": a tag uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)" == badtag, badtag);
+
+            string apikey = Refusal(Map("default", Map("api", Map("stripe$live", Map()))));
+            Check("station_instance_api: profile \"default\" api \"stripe$live\": an api block "
+                + "is keyed by a name, and " + nameRule + " (§3.1)" == apikey, apikey);
+
+            string together = Refusal(Map(
+                "prod", Map("sdk", Map("bad key", Map())),
+                "default", Map("sdk", Map("x$", Map()), "api", Map("a$b", Map()))));
+            Check(together.StartsWith("station_instance_api: profile \"default\" api \"a$b\"")
+                && together.Contains("; profile \"default\" sdk \"x$\"")
+                && together.EndsWith("profile \"prod\" sdk \"bad key\": invalid instance name "
+                    + "\"bad key\": " + nameRule + " (§6.1)"), together);
+
+            new Station(Map("config", Map("station", 1L, "profiles",
+                Map("default", Map("sdk", Map("stripe$live", Map())))))).Close();
+        });
+
         TestCase("binding: registers, plants placeholder, hoists a resident key", () =>
         {
             Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "real-key-1"), null);

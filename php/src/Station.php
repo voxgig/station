@@ -31,6 +31,7 @@ namespace Voxgig\Station;
 
 require_once __DIR__ . '/Error.php';
 require_once __DIR__ . '/Kind.php';
+require_once __DIR__ . '/Ref.php';
 require_once __DIR__ . '/Descriptor.php';
 require_once __DIR__ . '/Events.php';
 require_once __DIR__ . '/Shape.php';
@@ -44,45 +45,6 @@ require_once __DIR__ . '/Adapter.php';
 const VERSION = '0.5.0';
 
 /**
- * The ref grammar is the JOINT identity model's (station-and-plugin.md
- * 2, plugin design 4): a name is a package-ish specifier
- * (`^[a-zA-Z@][a-zA-Z0-9.~_\-/]*$`), a tag is not (`^[a-zA-Z0-9.~_-]+$`
- * or empty - it MAY start with a digit because auto-tagging assigns
- * integer tags, and admits neither `@` nor `/`); both cap at 1024; the
- * split is on the FIRST `$`, so `a$b$c` is a good name with a bad tag.
- */
-const REF_NAME_RE = '/^[a-zA-Z@][a-zA-Z0-9.~_\-\/]*$/';
-const REF_TAG_RE = '/^[a-zA-Z0-9.~_-]+$/';
-const REF_MAX = 1024;
-
-function check_instance_name(mixed $name): bool
-{
-    if (!is_string($name)) {
-        return false;
-    }
-    if (0 === strlen($name) || REF_MAX < strlen($name)) {
-        return false;
-    }
-    return 1 === preg_match(REF_NAME_RE, $name);
-}
-
-function check_instance_tag(mixed $tag): bool
-{
-    if (!is_string($tag)) {
-        return false;
-    }
-    // The empty tag is an ordinary tag: the single-instance case writes
-    // no tag and never learns tags exist.
-    if (0 === strlen($tag)) {
-        return true;
-    }
-    if (REF_MAX < strlen($tag)) {
-        return false;
-    }
-    return 1 === preg_match(REF_TAG_RE, $tag);
-}
-
-/**
  * Validate a ref against the joint grammar and return its CANONICAL
  * spelling: a trailing `$` (empty tag) is never kept, so `stripe$` and
  * `stripe` are ONE registry key rather than two.
@@ -94,14 +56,13 @@ function checkref(string $ref): string
     $tag = false === $cut ? '' : substr($ref, $cut + 1);
     if (!check_instance_name($name)) {
         throw new StationError('station_instance_api',
-            'invalid instance name "' . $name . '" in ref "' . $ref . '": a ' .
-            'name starts with a letter or `@` and uses ' .
-            '`[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)');
+            'invalid instance name "' . $name . '" in ref "' . $ref . '": ' .
+            NAME_RULE . ' (§6.1)');
     }
     if (!check_instance_tag($tag)) {
         throw new StationError('station_instance_api',
-            'invalid instance tag "' . $tag . '" in ref "' . $ref . '": a tag ' .
-            'uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)');
+            'invalid instance tag "' . $tag . '" in ref "' . $ref . '": ' .
+            TAG_RULE . ' (§6.1)');
     }
     return '' === $tag ? $name : $ref;
 }
@@ -152,8 +113,7 @@ function instance_ref(string $api, mixed $fopts): string
     if (null === $as) {
         if (!check_instance_name($api)) {
             throw new StationError('station_instance_api',
-                'invalid instance name "' . $api . '": a name starts with a ' .
-                'letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)');
+                'invalid instance name "' . $api . '": ' . NAME_RULE . ' (§6.1)');
         }
         return $api;
     }

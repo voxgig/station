@@ -276,6 +276,64 @@ namespace Voxgig.Station
 
         // Sorted union of the keys of every map argument (plain ordinal
         // order, the same order JS Array.sort gives the canonical port).
+        /// <summary>
+        /// Each key is what its map is keyed by: an `sdk` key a canonical
+        /// ref, an `api` key a name (design 3.1). A key that is neither could
+        /// never be reached by the ref an SDK binds under. Every profile is
+        /// checked, sorted, so every port reports the same faults in the same
+        /// order.
+        /// </summary>
+        public static void CheckKeys(object config)
+        {
+            var faults = new List<string>();
+            Dictionary<string, object> profiles =
+                Descriptor.AsMap(Descriptor.GetProp(config, "profiles"));
+            foreach (string pname in MergedKeys(profiles))
+            {
+                if (!(profiles[pname] is IDictionary<string, object>))
+                {
+                    continue;
+                }
+                Dictionary<string, object> prof = Descriptor.AsMap(profiles[pname]);
+                string where = "profile \"" + pname + "\" ";
+
+                foreach (string key in MergedKeys(Descriptor.AsMap(prof.GetValueOrDefault("api"))))
+                {
+                    if (!Station.CheckInstanceName(key))
+                    {
+                        faults.Add(where + "api \"" + key + "\": an api block is keyed by a name, and "
+                            + Station.NameRule + " (§3.1)");
+                    }
+                }
+
+                foreach (string key in MergedKeys(Descriptor.AsMap(prof.GetValueOrDefault("sdk"))))
+                {
+                    int cut = key.IndexOf('$');
+                    string name = -1 == cut ? key : key.Substring(0, cut);
+                    string tag = -1 == cut ? "" : key.Substring(cut + 1);
+                    if (!Station.CheckInstanceName(name))
+                    {
+                        faults.Add(where + "sdk \"" + key + "\": invalid instance name \"" + name
+                            + "\": " + Station.NameRule + " (§6.1)");
+                    }
+                    else if (-1 != cut && 0 == tag.Length)
+                    {
+                        faults.Add(where + "sdk \"" + key + "\": an empty tag is written without its `$`, "
+                            + "so the key is \"" + name + "\" (§6.1)");
+                    }
+                    else if (!Station.CheckInstanceTag(tag))
+                    {
+                        faults.Add(where + "sdk \"" + key + "\": invalid instance tag \"" + tag
+                            + "\": " + Station.TagRule + " (§6.1)");
+                    }
+                }
+            }
+            if (0 < faults.Count)
+            {
+                throw new StationError("station_instance_api", string.Join("; ", faults));
+            }
+        }
+
         private static List<string> MergedKeys(params Dictionary<string, object>[] maps)
         {
             var keys = new SortedSet<string>(StringComparer.Ordinal);

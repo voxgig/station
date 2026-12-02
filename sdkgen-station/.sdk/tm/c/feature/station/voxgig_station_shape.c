@@ -948,6 +948,102 @@ static char* joinlist(const vxstn_val* a, const vxstn_val* b) {
   return sb.buf;
 }
 
+static int cmpkey(const void* a, const void* b) {
+  return strcmp(*(const char* const*)a, *(const char* const*)b);
+}
+
+/* A map's keys, sorted, borrowed from the map. Owned array. */
+static const char** sortedkeys(const vxstn_val* map) {
+  const char** keys = malloc((map->mlen + 1) * sizeof(char*));
+  size_t i;
+  for (i = 0; i < map->mlen; i++) {
+    keys[i] = map->keys[i];
+  }
+  qsort(keys, map->mlen, sizeof(char*), cmpkey);
+  return keys;
+}
+
+/* Each key is what its map is keyed by: an `sdk` key a canonical ref, an
+ * `api` key a name (design 3.1). A key that is neither could never be
+ * reached by the ref an SDK binds under. Sorted, so every port reports
+ * the same faults in the same order. */
+static void checkkeys(const vxstn_val* cfg, vxstn_val* faults) {
+  const vxstn_val* profiles = vxstn_getk(cfg, "profiles");
+  const char** pnames;
+  size_t p, k;
+
+  if (!vxstn_is_map(profiles)) {
+    return;
+  }
+  pnames = sortedkeys(profiles);
+  for (p = 0; p < profiles->mlen; p++) {
+    const vxstn_val* prof = vxstn_getk(profiles, pnames[p]);
+    const vxstn_val* api;
+    const vxstn_val* sdk;
+
+    if (!vxstn_is_map(prof)) {
+      continue;
+    }
+
+    api = vxstn_getk(prof, "api");
+    if (vxstn_is_map(api)) {
+      const char** keys = sortedkeys(api);
+      for (k = 0; k < api->mlen; k++) {
+        vxstn_sb sb;
+        if (vxstn_check_instance_name(keys[k])) {
+          continue;
+        }
+        vxstn_sb_init(&sb);
+        vxstn_sb_put(&sb, "profile \"");
+        vxstn_sb_put(&sb, pnames[p]);
+        vxstn_sb_put(&sb, "\" api \"");
+        vxstn_sb_put(&sb, keys[k]);
+        vxstn_sb_put(&sb, "\": an api block is keyed by a name, and " VXSTN_NAME_RULE " (§3.1)");
+        push_str(faults, sb.buf);
+      }
+      free(keys);
+    }
+
+    sdk = vxstn_getk(prof, "sdk");
+    if (vxstn_is_map(sdk)) {
+      const char** keys = sortedkeys(sdk);
+      for (k = 0; k < sdk->mlen; k++) {
+        const char* key = keys[k];
+        const char* cut = strchr(key, '$');
+        const char* tag = NULL == cut ? "" : cut + 1;
+        char* name = vxstn_refapi(key);
+        vxstn_sb sb;
+        vxstn_sb_init(&sb);
+        vxstn_sb_put(&sb, "profile \"");
+        vxstn_sb_put(&sb, pnames[p]);
+        vxstn_sb_put(&sb, "\" sdk \"");
+        vxstn_sb_put(&sb, key);
+        if (!vxstn_check_instance_name(name)) {
+          vxstn_sb_put(&sb, "\": invalid instance name \"");
+          vxstn_sb_put(&sb, name);
+          vxstn_sb_put(&sb, "\": " VXSTN_NAME_RULE " (§6.1)");
+          push_str(faults, sb.buf);
+        } else if (NULL != cut && '\0' == tag[0]) {
+          vxstn_sb_put(&sb, "\": an empty tag is written without its `$`, so the key is \"");
+          vxstn_sb_put(&sb, name);
+          vxstn_sb_put(&sb, "\" (§6.1)");
+          push_str(faults, sb.buf);
+        } else if (!vxstn_check_instance_tag(tag)) {
+          vxstn_sb_put(&sb, "\": invalid instance tag \"");
+          vxstn_sb_put(&sb, tag);
+          vxstn_sb_put(&sb, "\": " VXSTN_TAG_RULE " (§6.1)");
+          push_str(faults, sb.buf);
+        } else {
+          free(sb.buf);
+        }
+        free(name);
+      }
+      free(keys);
+    }
+  }
+  free(pnames);
+}
+
 /* Normalize, then validate (design 4.2). Raises station_config_invalid
  * with EVERY struct error at once - an eighteen-instance config that
  * touches three of them must not die because the eighteenth has a
@@ -968,6 +1064,7 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
   vxstn_val* secrets = vxstn_list();
   vxstn_val* reserved = vxstn_list();
   vxstn_val* invalid = vxstn_list();
+  vxstn_val* keyfaults = vxstn_list();
   vxstn_val* out = NULL;
 
   if (NULL != err) {
@@ -976,6 +1073,7 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
 
   runshape(normalized, errs);
   scanconfig(normalized, secrets, reserved, invalid);
+  checkkeys(normalized, keyfaults);
 
   if (0 < errs->len || 0 < invalid->len) {
     char* joined = joinlist(errs, invalid);
@@ -988,6 +1086,10 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
     free(sb.buf);
     free(joined);
     free(hint);
+  } else if (0 < keyfaults->len) {
+    char* joined = joinlist(keyfaults, NULL);
+    vxstn_seterr(err, "station_instance_api", joined);
+    free(joined);
   } else if (0 < reserved->len) {
     char* joined = joinlist(reserved, NULL);
     vxstn_seterr(err, "station_feature_reserved", joined);
@@ -1003,6 +1105,7 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
   vxstn_val_free(errs);
   vxstn_val_free(secrets);
   vxstn_val_free(reserved);
+  vxstn_val_free(keyfaults);
   vxstn_val_free(invalid);
   return out;
 }

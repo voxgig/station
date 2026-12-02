@@ -250,6 +250,11 @@ public class Station {
       Pattern.compile("^[a-zA-Z0-9.~_-]+$");
   private static final int REF_MAX = 1024;
 
+  static final String NAME_RULE = "a name starts with a letter or `@` and uses "
+      + "`[a-zA-Z0-9.~_-/]`, max 1024";
+
+  static final String TAG_RULE = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024";
+
   public static boolean checkInstanceName(Object name) {
     if (!(name instanceof String)) {
       return false;
@@ -309,14 +314,13 @@ public class Station {
     String tag = -1 == cut ? "" : ref.substring(cut + 1);
     if (!checkInstanceName(name)) {
       throw new StationError("station_instance_api",
-          "invalid instance name \"" + name + "\" in ref \"" + ref + "\": a name "
-              + "starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, "
-              + "max 1024 (§6.1)");
+          "invalid instance name \"" + name + "\" in ref \"" + ref + "\": "
+              + NAME_RULE + " (§6.1)");
     }
     if (!checkInstanceTag(tag)) {
       throw new StationError("station_instance_api",
-          "invalid instance tag \"" + tag + "\" in ref \"" + ref + "\": a tag "
-              + "uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)");
+          "invalid instance tag \"" + tag + "\" in ref \"" + ref + "\": "
+              + TAG_RULE + " (§6.1)");
     }
     return tag.isEmpty() ? name : ref;
   }
@@ -360,8 +364,7 @@ public class Station {
     if (null == as) {
       if (!checkInstanceName(api)) {
         throw new StationError("station_instance_api",
-            "invalid instance name \"" + api + "\": a name starts with a letter "
-                + "or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+            "invalid instance name \"" + api + "\": " + NAME_RULE + " (§6.1)");
       }
       return api;
     }

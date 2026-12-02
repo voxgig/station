@@ -154,6 +154,7 @@ use Voxgig::Station::Feature qw(
   resolveorder
 );
 use Voxgig::Station::Loader qw(load_sync);
+use Voxgig::Station::Ref qw(NAME_RULE TAG_RULE check_instance_name check_instance_tag);
 use Voxgig::Station::Profile qw(
   block_of config_scope instance_options load_config refapi resolve_profile
   select_profile
@@ -169,40 +170,6 @@ our @EXPORT_OK = qw(check_instance_name check_instance_tag instance_ref named_re
 my $AMBIENT;
 my $AMBIENT_OPTS;
 
-# --- the instance ref grammar (design station.md 6.1) ---
-#
-# The ref grammar is the JOINT identity model's (station-and-plugin.md 2,
-# plugin design 4): a name is a package-ish specifier, a tag is not - it
-# MAY start with a digit, because auto-tagging assigns integer tags, and
-# admits neither `@` nor `/`; both cap at 1024; the split is on the FIRST
-# `$`, so `a$b$c` is a good name with a bad tag.
-#
-# `\z` rather than `$`, deliberately: perl's `$` also matches before a
-# final newline, so `"stripe\n"` would pass a rule every other port
-# rejects - and a registry key with a newline in it is a key nothing else
-# can name.
-my $REF_NAME_RE = qr{^[a-zA-Z@][a-zA-Z0-9.~_\-/]*\z};
-my $REF_TAG_RE  = qr{^[a-zA-Z0-9.~_-]+\z};
-my $REF_MAX     = 1024;
-
-sub check_instance_name {
-    my ($name) = @_;
-    return 0 unless defined $name && !ref $name;
-    return 0 if 0 == length($name) || $REF_MAX < length($name);
-    return $name =~ $REF_NAME_RE ? 1 : 0;
-}
-
-sub check_instance_tag {
-    my ($tag) = @_;
-    return 0 unless defined $tag && !ref $tag;
-
-    # The empty tag is an ordinary tag: the single-instance case writes
-    # no tag and never learns tags exist.
-    return 1 if 0 == length($tag);
-    return 0 if $REF_MAX < length($tag);
-    return $tag =~ $REF_TAG_RE ? 1 : 0;
-}
-
 # Validate a ref against the joint grammar and return its CANONICAL
 # spelling: a trailing `$` (empty tag) is never kept, so `stripe$` and
 # `stripe` are ONE registry key rather than two.
@@ -215,13 +182,12 @@ sub _checkref {
     if ( !check_instance_name($name) ) {
         Voxgig::Station::Error::fail( 'station_instance_api',
             'invalid instance name "' . $name . '" in ref "' . $ref
-              . '": a name starts with a letter or `@` and uses '
-              . '`[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)' );
+              . '": ' . NAME_RULE . ' (§6.1)' );
     }
     if ( !check_instance_tag($tag) ) {
         Voxgig::Station::Error::fail( 'station_instance_api',
             'invalid instance tag "' . $tag . '" in ref "' . $ref
-              . '": a tag uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)' );
+              . '": ' . TAG_RULE . ' (§6.1)' );
     }
     return '' eq $tag ? $name : $ref;
 }
@@ -267,8 +233,7 @@ sub instance_ref {
     if ( !defined $as ) {
         if ( !check_instance_name($api) ) {
             Voxgig::Station::Error::fail( 'station_instance_api',
-                'invalid instance name "' . $api . '": a name starts with a '
-                  . 'letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)' );
+                'invalid instance name "' . $api . '": ' . NAME_RULE . ' (§6.1)' );
         }
         return $api;
     }

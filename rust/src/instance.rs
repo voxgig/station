@@ -7,6 +7,11 @@ use crate::profile::refapi;
 
 const REF_MAX: usize = 1024;
 
+pub const NAME_RULE: &str =
+    "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024";
+
+pub const TAG_RULE: &str = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024";
+
 pub fn check_instance_name(name: &str) -> bool {
     if name.is_empty() || REF_MAX < name.chars().count() {
         return false;
@@ -28,9 +33,8 @@ fn namechar(head: char) -> bool {
         || '/' == head
 }
 
-/// Whether a ref's tag half is well formed. THE EMPTY TAG IS AN ORDINARY
-/// TAG: the single-instance case writes no tag and never learns tags
-/// exist.
+/// THE EMPTY TAG IS AN ORDINARY TAG: the single-instance case writes no
+/// tag and never learns tags exist.
 pub fn check_instance_tag(tag: &str) -> bool {
     if tag.is_empty() {
         return true;
@@ -42,7 +46,7 @@ pub fn check_instance_tag(tag: &str) -> bool {
         .all(|head| head.is_ascii_alphanumeric() || '.' == head || '~' == head || '_' == head || '-' == head)
 }
 
-fn cutref(reference: &str) -> (&str, &str, bool) {
+pub(crate) fn cutref(reference: &str) -> (&str, &str, bool) {
     match reference.find('$') {
         Some(at) => (&reference[..at], &reference[at + 1..], true),
         None => (reference, "", false),
@@ -58,9 +62,8 @@ pub fn check_ref(reference: &str) -> Result<String, StationError> {
         return Err(StationError::new(
             "station_instance_api",
             format!(
-                "invalid instance name \"{}\" in ref \"{}\": a name starts with \
-                 a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)",
-                name, reference
+                "invalid instance name \"{}\" in ref \"{}\": {} (§6.1)",
+                name, reference, NAME_RULE
             ),
         ));
     }
@@ -68,9 +71,8 @@ pub fn check_ref(reference: &str) -> Result<String, StationError> {
         return Err(StationError::new(
             "station_instance_api",
             format!(
-                "invalid instance tag \"{}\" in ref \"{}\": a tag uses \
-                 `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)",
-                tag, reference
+                "invalid instance tag \"{}\" in ref \"{}\": {} (§6.1)",
+                tag, reference, TAG_RULE
             ),
         ));
     }
@@ -114,11 +116,7 @@ pub fn instance_ref(api: &str, fopts: &Json) -> Result<String, StationError> {
         if !check_instance_name(api) {
             return Err(StationError::new(
                 "station_instance_api",
-                format!(
-                    "invalid instance name \"{}\": a name starts with a letter \
-                     or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)",
-                    api
-                ),
+                format!("invalid instance name \"{}\": {} (§6.1)", api, NAME_RULE),
             ));
         }
         return Ok(api.to_string());

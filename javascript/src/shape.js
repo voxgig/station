@@ -27,6 +27,7 @@ const { CONFIG_SHAPE } = require('./config-shape')
 
 const { StationError } = require('./error')
 const { envtoken } = require('./descriptor')
+const { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } = require('./ref')
 
 // ---------------------------------------------------------------------
 // The defaults table - ONE table, two callers
@@ -197,6 +198,10 @@ function validateConfig(normalized) {
     throw new StationError('station_config_invalid',
       errs.concat(invalid).join('; ') + renamehint(normalized))
   }
+  const keys = checkkeys(normalized)
+  if (0 < keys.length) {
+    throw new StationError('station_instance_api', keys.join('; '))
+  }
   if (0 < reserved.length) {
     throw new StationError('station_feature_reserved', reserved.join('; '))
   }
@@ -204,6 +209,50 @@ function validateConfig(normalized) {
     throw new StationError('station_config_secret', secrets.join('; '))
   }
   return normalized
+}
+
+// Each key is what its map is keyed by: an `sdk` key a canonical ref,
+// an `api` key a name (§3.1). A key that is neither could never be
+// reached by the ref an SDK binds under. Sorted, so every port reports
+// the same faults in the same order.
+function checkkeys(cfg) {
+  const faults = []
+  const profiles = ismap(cfg) && ismap(cfg.profiles) ? cfg.profiles : {}
+  for (const pname of Object.keys(profiles).sort()) {
+    const prof = profiles[pname]
+    if (!ismap(prof)) { continue }
+    const where = 'profile "' + pname + '" '
+
+    if (ismap(prof.api)) {
+      for (const key of Object.keys(prof.api).sort()) {
+        if (!checkInstanceName(key)) {
+          faults.push(where + 'api "' + key + '": an api block is keyed by ' +
+            'a name, and ' + NAME_RULE + ' (§3.1)')
+        }
+      }
+    }
+
+    if (ismap(prof.sdk)) {
+      for (const key of Object.keys(prof.sdk).sort()) {
+        const cut = key.indexOf('$')
+        const name = -1 === cut ? key : key.substring(0, cut)
+        const tag = -1 === cut ? '' : key.substring(cut + 1)
+        if (!checkInstanceName(name)) {
+          faults.push(where + 'sdk "' + key + '": invalid instance name "' +
+            name + '": ' + NAME_RULE + ' (§6.1)')
+        }
+        else if (-1 !== cut && '' === tag) {
+          faults.push(where + 'sdk "' + key + '": an empty tag is written ' +
+            'without its `$`, so the key is "' + name + '" (§6.1)')
+        }
+        else if (!checkInstanceTag(tag)) {
+          faults.push(where + 'sdk "' + key + '": invalid instance tag "' +
+            tag + '": ' + TAG_RULE + ' (§6.1)')
+        }
+      }
+    }
+  }
+  return faults
 }
 
 // `plugin` is REMOVED, not aliased (§3.4) - a deprecated alias would

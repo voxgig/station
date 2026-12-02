@@ -130,6 +130,21 @@ describe('declarative-front-door', () => {
     st.close()
   })
 
+  test('a key no SDK could bind under is refused at open, not half applied', () => {
+    const stripe = fakeSDK('stripe')
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+
+    throws(() => station({ 'stripe$': { secret: 'custom.apikey' } }),
+      /station_instance_api: profile "default" sdk "stripe\$": .* the key is "stripe"/)
+    throws(() => station({ 'bad key': {} }),
+      /station_instance_api: profile "default" sdk "bad key": invalid instance name/)
+
+    const st = station({ stripe: { secret: 'custom.apikey' } })
+    st.sdk('stripe')
+    equal('custom.apikey', st.plugins()[0].secretname)
+    st.close()
+  })
+
   test('check() turns deferred errors into one visible failure', () => {
     const stripe = fakeSDK('stripe')
     provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })

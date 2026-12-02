@@ -53,9 +53,10 @@ two, and there will be no third.
 
 | | |
 |---|---|
-| `voxgig_station/station.py` | `Station` — open/connect/adopt/options, `sdk`/`create`/`check`/`warm`, the registry, the transport middleware, the ref grammar |
+| `voxgig_station/station.py` | `Station` — open/connect/adopt/options, `sdk`/`create`/`check`/`warm`, the registry, the transport middleware, ref canonicalization |
+| `voxgig_station/ref.py` | the ref grammar, and the wording of its two rules |
 | `voxgig_station/adapter.py` | `feature_binding` (both entry paths) + the carried adapter for `connect`/`adopt` |
-| `voxgig_station/shape.py` | `normalize_config`/`validate_config`: the §4 grammar, the §4.4 workarounds, the §5.2 credential scans |
+| `voxgig_station/shape.py` | `normalize_config`/`validate_config`: the §4 grammar, the §4.4 workarounds, the §5.2 credential scans, and each `api` and `sdk` key held to what its map is keyed by |
 | `voxgig_station/feature.py` | the §8 three-level merge, the order resolver, the descriptor-derived checker |
 | `voxgig_station/factory.py` | the process-global factory table (`provide`, §6.2) |
 | `voxgig_station/loader.py` | `load_sync`: `importlib` by module name, behind `check_package` (§6.3) |

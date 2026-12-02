@@ -106,10 +106,11 @@ Vendoring.
 
 | | |
 |---|---|
-| `lib/Voxgig/Station.pm` | the core: ambient instance, ref grammar, instance-keyed registry, broker, transport middleware, the declarative front door |
+| `lib/Voxgig/Station.pm` | the core: ambient instance, ref canonicalization, instance-keyed registry, broker, transport middleware, the declarative front door |
+| `lib/Voxgig/Station/Ref.pm` | the ref grammar, and the wording of its two rules |
 | `lib/Voxgig/Station/Adapter.pm` | `feature_binding` (both entry paths) + the carried adapter |
 | `lib/Voxgig/Station/Descriptor.pm` | normalizer + canonical serializer + `envtoken`/`secretname_default` |
-| `lib/Voxgig/Station/Shape.pm` | `normalize_config`, `validate_config`, the defaults tables |
+| `lib/Voxgig/Station/Shape.pm` | `normalize_config`, `validate_config`, the defaults tables, and each `api` and `sdk` key held to what its map is keyed by |
 | `lib/Voxgig/Station/Feature.pm` | the feature merge, the order resolver, the descriptor-derived checker |
 | `lib/Voxgig/Station/Factory.pm` | the process-global factory table and `provide` |
 | `lib/Voxgig/Station/Loader.pm` | `package` checking and the require-by-name loader |
