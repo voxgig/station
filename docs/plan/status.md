@@ -143,15 +143,18 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.3**, javascript and go take plugin, after W8.2 took the
+1. **W5.4**, the wire's corpus sections, now that typescript attaches
+   (W5.5): `envelope`, `degrade` and the attached half of `redact`, so
+   that W5.6 and W5.8 follow a contract (D-2026-12-02-2).
+2. **W8.3**, javascript and go take plugin, after W8.2 took the
    canonical's ref grammar and feature order onto it. go takes the
    ladder too; javascript's waits with typescript's on `plugin-8`
    (W8.7). The note,
    [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
    says what each must check first (§4.3).
-2. **W3.2**, now that the route is ruled. It begins with a document.
+3. **W3.2**, now that the route is ruled. It begins with a document.
 
-Neither waits on anything else.
+None waits on anything else.
 
 
 ## Blocked on a human
@@ -189,6 +192,13 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.5: typescript attaches to the proxy** (2026-12-02,
+  D-2026-12-02-2). Discovery, the proof-of-token handshake, a session
+  per instance, event batches and the `/v1/forward` envelope, with
+  `resolve: proxy` as rung R2, which never falls back to the chain.
+  [`station-attach.md`](../design/station-attach.md) records the
+  library's decisions, and three gaps the wire does not close (W5.10).
+  Tested against a fake proxy and against the real daemon.
 - **W8.2: the canonical takes its ref grammar and feature order from
   voxgig/plugin** (2026-12-02, D-2026-12-02-1), with C4 as before. Its
   option ladder stays station's until plugin keeps a class instance in

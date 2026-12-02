@@ -1133,6 +1133,9 @@ of the proxy.
 
 ## 8. The wire protocol and the proxy
 
+What each library decides within this section, from timeouts to error
+mapping, is in [`station-attach.md`](./station-attach.md).
+
 **Protocol v1: HTTP/1.1 + JSON**, versioned in the path (`/v1/…`) and
 a `Station-Protocol: 1` header; NDJSON for event batches. Tier A
 languages implement it with their platform stack; tier B with one

@@ -720,3 +720,28 @@ Consequences:
 - javascript's ladder waits on the same fix in plugin-js (W8.3).
 
 Revisit when: plugin releases the fix.
+
+## D-2026-12-02-2 — W5.5, typescript's attach, goes ahead of the testkit and the wire's corpus sections
+
+**Status: ruled by the owner by question on 2026-12-02. Gates: W5.5,
+W5.3 and W5.4.**
+
+With W8.2 merged and its option ladder waiting on plugin, the owner was
+asked what to take next: W5.5, W8.3 or W3.2. voxgig/station#70 had put
+the testkit (W5.3) and the wire's corpus sections (W5.4) before W5.5, so
+that the first client would be written against a contract rather than
+against the daemon.
+
+Ruled: **W5.5, attach in typescript,** to stay on local typescript. Not
+chosen: W8.3, javascript and go taking plugin; W3.2, the feature model's
+dependency.
+
+Consequences:
+- Until W5.4 lands, the contract for attaching is
+  [`station-attach.md`](./station-attach.md) and typescript's attach
+  suite, which runs against a fake proxy and against the real daemon in
+  `proxy/`.
+- W5.4's `envelope`, `degrade` and `redact` sections then pin
+  typescript's behaviour for every port, and W5.6 and W5.8 follow them.
+
+Revisit if: W5.4's sections disagree with what W5.5 does.
