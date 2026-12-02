@@ -5,7 +5,6 @@ import { deepStrictEqual, equal, notEqual, ok, throws } from 'node:assert'
 import { Station } from '../src/Station'
 import { camelify, checkPackage, factoryFromModule } from '../src/loader'
 import { provide, provided, resetFactories } from '../src/factory'
-import { resolveProfile } from '../src/profile'
 
 // What a generated SDK reads from sdkgen's list form: the entries by name.
 function byname(feature: any): any {
@@ -146,11 +145,29 @@ describe('declarative-front-door', () => {
     st.close()
   })
 
-  test('a profile resolved without validation still refuses such a key with station\'s error', () => {
-    throws(() => resolveProfile({ station: 1, profiles: { default: { sdk: { 'bad key': {} } } } } as any,
-      'default'), /^StationError: station_instance_api: profile "default" sdk "bad key"/)
-    throws(() => resolveProfile({ station: 1, profiles: { default: { api: { 'a b': {} } } } } as any,
-      'default'), /^StationError: station_instance_api: profile "default" api "a b"/)
+  test('a code-supplied block hands the SDK its values as given, not copies', () => {
+    const stripe = fakeSDK('stripe')
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+
+    class Agent { hello(): string { return 'hi' } }
+    const agent = new Agent()
+    const when = new Date(0)
+    const st = new Station({
+      config: {
+        station: 1, profiles: {
+          default: { api: { stripe: { options: { agent: new Agent() } } } },
+          live: { sdk: { stripe: { options: { agent, when, nested: { agent } } } } },
+        },
+      },
+      profile: 'live',
+    })
+
+    const sdk = st.sdk('stripe')
+    ok(agent === sdk.options.agent)
+    ok(when === sdk.options.when)
+    ok(agent === sdk.options.nested.agent)
+    equal('hi', sdk.options.agent.hello())
+    st.close()
   })
 
   test('check() turns deferred errors into one visible failure', () => {

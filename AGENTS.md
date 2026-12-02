@@ -31,10 +31,11 @@ The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
 canonical first, as workstream W8 of `docs/plan/plan.md`. typescript
 takes it directly, `^0.2.0`, to host extensions (W8.6, D-2026-11-14-1,
 `docs/design/station-extensions.md`), and since W8.2 for its ref
-grammar, feature order and option ladder. The other ports follow
-W8.1's design note, `docs/design/station-plugin-adoption.md`, in the
-port order its §5 gives. In any other port, a direct plugin
-dependency is out of place until its turn comes. Where plugin appears
+grammar and feature order; its option ladder follows in W8.7. The
+other ports follow W8.1's design note,
+`docs/design/station-plugin-adoption.md`, in the port order its §5
+gives. In any other port, a direct plugin dependency is out of place
+until its turn comes. Where plugin appears
 there, it came through sekreto: `go/go.mod` lists it as indirect, and the
 c port builds sekreto's core on plugin's C host.
 

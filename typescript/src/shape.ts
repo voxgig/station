@@ -137,7 +137,7 @@ export function validateConfig(normalized: any): any {
  * an `api` key a name (§3.1). A key that is neither could never be
  * reached by the ref an SDK binds under. Sorted, so every port reports
  * the same faults in the same order. */
-export function checkkeys(cfg: any): string[] {
+function checkkeys(cfg: any): string[] {
   const faults: string[] = []
   const profiles = ismap(cfg) && ismap(cfg.profiles) ? cfg.profiles : {}
   for (const pname of Object.keys(profiles).sort()) {

@@ -6,7 +6,6 @@ import Fs from 'node:fs'
 import Path from 'node:path'
 
 import { CONFIG_SHAPE } from '../src/config-shape'
-import { BLOCK_SHAPE } from '../src/profile'
 import { BLOCK_DEFAULTS, MERGE_SENSITIVE, PROFILE_DEFAULTS } from '../src/shape'
 
 const SPEC = Path.resolve(
@@ -70,21 +69,5 @@ describe('config-shape', () => {
       '.profiles.`$CHILD`.feature.`$CHILD`',
       '.profiles.`$CHILD`.sdk.`$CHILD`.feature.`$CHILD`',
     ])
-  })
-
-  test('every map-valued block key replaces, and only those', () => {
-    const block = CONFIG_SHAPE.profiles['`$CHILD`'].sdk['`$CHILD`']
-    const mapish = (v: any): boolean =>
-      '`$MAP`' === v ||
-      (null != v && 'object' === typeof v && !Array.isArray(v)) ||
-      (Array.isArray(v) && '`$NOF`' === v[0] && v.slice(2).some(mapish))
-    const maps = Object.keys(block).filter((k) => mapish(block[k])).sort()
-    deepStrictEqual(Object.keys(BLOCK_SHAPE).sort(), maps,
-      'plugin merges a map deeply unless the shape says otherwise, so a ' +
-      'map-valued block key missing from BLOCK_SHAPE would widen an ' +
-      'overlay silently (§2.5 of station-and-plugin.md)')
-    for (const k of maps) {
-      deepStrictEqual((BLOCK_SHAPE as any)[k], { $MERGE: 'replace' }, k)
-    }
   })
 })

@@ -77,7 +77,7 @@ for nothing else.
 | `src/loader.ts` | `loadSync`/`loadAsync`: CommonJS require + guarded dynamic import (§6.3) |
 | `src/descriptor.ts` | descriptor v1 normalizer + canonical serializer |
 | `src/secrets.ts` | the sekreto-backed broker + the placeholder |
-| `src/profile.ts` | profile selection, `refapi`, the §3.3 merge through plugin's `resolveoptions`, `station.json` lookup and config scope |
+| `src/profile.ts` | profile selection, `refapi`, the §3.3 merge, `station.json` lookup and config scope |
 | `src/events.ts` | the bounded event ring + tap |
 | `src/extension.ts` | the voxgig/plugin host extensions run in, the Station its first instance |
 | `src/error.ts` | the error-code catalog |
