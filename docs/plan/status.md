@@ -143,10 +143,10 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.2**, the canonical takes `@voxgig/plugin`. W8.1's note,
+1. **W8.3**, javascript and go take plugin, after W8.2 took the
+   canonical onto it. The note,
    [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
-   measured the change on typescript and lists what finishes it (its
-   §6). W2.16, which it waited on, is done.
+   says what each must check first (§4.3).
 2. **W3.2**, now that the route is ruled. It begins with a document.
 
 Neither waits on anything else.
@@ -158,7 +158,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Two are pending, both on `main`: `proxy-ci-lane.patch` and `fixtures-ci-lane.patch`. They apply in either order, re-checked against `main` on 2026-11-13. | W5.1 and W4.3 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Three are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch` and `plugin-ci-pin.patch`. They apply in either order, re-checked against `main` on 2026-11-13. | W5.1, W4.3 and W8.2 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -186,6 +186,10 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.2: the canonical runs on voxgig/plugin** (2026-12-02). typescript's
+  ref grammar, feature order and option ladder are plugin 0.2.0's, with
+  no test changed and C4 as before. `plugin-ci-pin.patch` pins C4's
+  plugin checkout to that release, for the owner to apply.
 - **W2.16: a `station.json` key no SDK could bind under is refused**
   (2026-12-01, D-2026-12-01-1), in typescript and twelve other ports.
   An `sdk` key must be a canonical ref and an `api` key a name, so a

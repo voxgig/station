@@ -3,11 +3,12 @@ import Fs from 'node:fs'
 import Os from 'node:os'
 import Path from 'node:path'
 
+import { resolveoptions } from '@voxgig/plugin'
 import { validname } from '@voxgig/sekreto'
 
 import { secretnameDefault } from './descriptor'
 import { StationError } from './error'
-import { BLOCK_DEFAULTS } from './shape'
+import { BLOCK_DEFAULTS, checkkeys } from './shape'
 import { StationConfig, SdkBlock } from './types'
 
 export function selectProfile(optProfile?: string): string {
@@ -31,12 +32,20 @@ export type ResolvedProfile = {
   sdk: Record<string, SdkBlock>
 }
 
-function shallow(...sources: any[]): any {
+// §3.3: a block merges shallow, one key at a time, and plugin merges
+// maps deeply unless the shape says otherwise. So every map-valued block
+// key replaces, and test/shape.test.ts holds this list to the grammar.
+export const BLOCK_SHAPE = {
+  options: { $MERGE: 'replace' },
+  policy: { $MERGE: 'replace' },
+  agent: { $MERGE: 'replace' },
+  feature: { $MERGE: 'replace' },
+}
+
+function blocks(map: any): any {
+  if (null == map || 'object' !== typeof map || Array.isArray(map)) { return undefined }
   const out: any = {}
-  for (const src of sources) {
-    if (null == src || 'object' !== typeof src || Array.isArray(src)) { continue }
-    for (const k of Object.keys(src)) { out[k] = src[k] }
-  }
+  for (const k of Object.keys(map)) { out[k] = { options: map[k] } }
   return out
 }
 
@@ -51,27 +60,41 @@ export function resolveProfile(
   const providers = overlay.secrets?.providers ?? base.secrets?.providers ??
     [{ kind: 'env' }]
 
+  const faults = checkkeys(config)
+  if (0 < faults.length) {
+    throw new StationError('station_instance_api', faults.join('; '))
+  }
+
+  const pname = 'default' === profileName ? '' : profileName
+  const ladder = (ref: string, instances: boolean): SdkBlock => resolveoptions({
+    ref,
+    shape: BLOCK_SHAPE,
+    profile: pname,
+    doc: {
+      default: blocks(base.api),
+      instance: instances ? blocks(base.sdk) : undefined,
+      profile: {
+        [pname]: {
+          default: blocks(overlay.api),
+          instance: instances ? blocks(overlay.sdk) : undefined,
+        },
+      },
+    },
+  })
+
   const api: Record<string, SdkBlock> = {}
   for (const slug of sortedkeys(base.api, overlay.api)) {
-    api[slug] = shallow(base.api?.[slug], overlay.api?.[slug])
+    api[slug] = ladder(slug, false)
   }
 
   // An api block declares no instance, so the ref set comes from the
   // two `sdk` maps alone.
   const sdk: Record<string, SdkBlock> = {}
   for (const ref of sortedkeys(base.sdk, overlay.sdk)) {
-    const a = refapi(ref)
-    const merged = shallow(
-      base.api?.[a],
-      base.sdk?.[ref],
-      overlay.api?.[a],
-      overlay.sdk?.[ref],
-    )
-
+    const merged: any = ladder(ref, true)
     for (const k of Object.keys(BLOCK_DEFAULTS)) {
       if (undefined === merged[k]) { merged[k] = BLOCK_DEFAULTS[k]() }
     }
-
     sdk[ref] = merged
   }
 

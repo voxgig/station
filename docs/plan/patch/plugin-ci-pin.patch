@@ -1,0 +1,48 @@
+From 53dde4c0ba2d620051049a7b5578f6a122e4fe1b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 00:23:19 +0000
+Subject: [PATCH] CI: pin plugin to the release the typescript port installs
+
+W8.2 puts the typescript port on @voxgig/plugin 0.2.0, so the C4 suite
+now runs plugin's corpus against the library through station. The
+checkout it reads the corpus from floated on plugin's main, which only
+made sense while C4 tested station's own code. Pin it to
+typescript/v0.2.0, the release npm resolves, and move the pin with the
+dependency. Between that tag and plugin's current main every source
+change is a comment, so no lane changes behaviour.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..984aeaa 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -6,9 +6,10 @@
+ #
+ # Sibling checkouts: omni and sekreto are PINNED (build infrastructure
+ # - a green run means the same thing tomorrow; bump the ref when
+-# adopting a sibling change). plugin is deliberately UNPINNED: the C4
+-# suite runs plugin's corpus against station's own implementation, and
+-# drift going red here is that contract working, not a flake.
++# adopting a sibling change). plugin is PINNED too, to the release the
++# typescript port installs: since W8.2 that port runs on the library, so
++# C4 reads the corpus of the release station actually runs. Move the pin
++# with the dependency, never apart from it.
+ #
+ # Every port step is `continue-on-error` with an id, and the final
+ # `result` step fails the job naming each red port. Without that the
+@@ -112,6 +113,7 @@ jobs:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+         with:
+           repository: voxgig/plugin
++          ref: 721de3a1bb5ac879b5c118dd9fc55c474a8730c4 # typescript/v0.2.0
+           path: plugin
+       # struct is the validation dependency Stage 5's tranches take
+       # (declarative §9): each port consumes its own language's port
+-- 
+2.43.0
+

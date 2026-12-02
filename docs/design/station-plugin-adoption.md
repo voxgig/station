@@ -1,7 +1,8 @@
 # Taking voxgig/plugin: what each port replaces
 
 **Status:** W8.1, written 2026-11-30, measured on the canonical at
-`51c2eb3` against `@voxgig/plugin` 0.2.0. The owner ruled on 2026-11-11
+`51c2eb3` against `@voxgig/plugin` 0.2.0. W8.2 took the canonical onto
+the library on 2026-12-02. The owner ruled on 2026-11-11
 that station's ports replace their native implementation of what plugin
 defines with plugin's port of their language (D-2026-11-11-4). This
 note says what that replaces, what stays station's, what it costs, and

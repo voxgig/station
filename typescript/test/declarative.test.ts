@@ -5,6 +5,7 @@ import { deepStrictEqual, equal, notEqual, ok, throws } from 'node:assert'
 import { Station } from '../src/Station'
 import { camelify, checkPackage, factoryFromModule } from '../src/loader'
 import { provide, provided, resetFactories } from '../src/factory'
+import { resolveProfile } from '../src/profile'
 
 // What a generated SDK reads from sdkgen's list form: the entries by name.
 function byname(feature: any): any {
@@ -143,6 +144,13 @@ describe('declarative-front-door', () => {
     st.sdk('stripe')
     equal('custom.apikey', st.plugins()[0].secretname)
     st.close()
+  })
+
+  test('a profile resolved without validation still refuses such a key with station\'s error', () => {
+    throws(() => resolveProfile({ station: 1, profiles: { default: { sdk: { 'bad key': {} } } } } as any,
+      'default'), /^StationError: station_instance_api: profile "default" sdk "bad key"/)
+    throws(() => resolveProfile({ station: 1, profiles: { default: { api: { 'a b': {} } } } } as any,
+      'default'), /^StationError: station_instance_api: profile "default" api "a b"/)
   })
 
   test('check() turns deferred errors into one visible failure', () => {
