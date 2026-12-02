@@ -143,6 +143,7 @@ public final class Station {
       config = (try Profile.loadConfig(o.text("folder"))) ?? .null
     }
 
+    try Profile.checkKeys(config)
     profile = try Profile.resolveProfile(
       config, Profile.selectProfile(o.text("profile")))
     broker = SecretBroker(profile.get("providers"))
@@ -175,6 +176,11 @@ public final class Station {
   // --- instance refs (design 6.1) ---
 
   private static let refMax = 1024
+
+  static let nameRule =
+    "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024"
+
+  static let tagRule = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024"
 
   private static func refScalar(_ scalar: Unicode.Scalar, _ marks: String) -> Bool {
     let code = scalar.value
@@ -218,14 +224,12 @@ public final class Station {
     if !checkInstanceName(name) {
       throw StationError(
         "station_instance_api",
-        "invalid instance name \"" + name + "\" in ref \"" + ref + "\": a name "
-          + "starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)")
+        "invalid instance name \"\(name)\" in ref \"\(ref)\": \(nameRule) (§6.1)")
     }
     if !checkInstanceTag(tag) {
       throw StationError(
         "station_instance_api",
-        "invalid instance tag \"" + tag + "\" in ref \"" + ref + "\": a tag "
-          + "uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)")
+        "invalid instance tag \"\(tag)\" in ref \"\(ref)\": \(tagRule) (§6.1)")
     }
     return tag.isEmpty ? name : ref
   }
@@ -254,8 +258,7 @@ public final class Station {
       if !checkInstanceName(api) {
         throw StationError(
           "station_instance_api",
-          "invalid instance name \"" + api + "\": a name starts with a letter "
-            + "or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)")
+          "invalid instance name \"\(api)\": \(nameRule) (§6.1)")
       }
       return api
     }

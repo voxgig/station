@@ -42,6 +42,9 @@ module VoxgigStation
   REF_NAME_RE = %r{\A[a-zA-Z@][a-zA-Z0-9.~_\-/]*\z}.freeze
   REF_TAG_RE = /\A[a-zA-Z0-9.~_-]+\z/.freeze
   REF_MAX = 1024
+  NAME_RULE = 'a name starts with a letter or `@` and uses ' \
+    '`[a-zA-Z0-9.~_-/]`, max 1024'
+  TAG_RULE = 'a tag uses `[a-zA-Z0-9.~_-]`, max 1024'
 
   module_function
 
@@ -72,14 +75,13 @@ module VoxgigStation
 
     unless check_instance_name(name)
       raise StationError.new('station_instance_api',
-        'invalid instance name "' + name.to_s + '" in ref "' + ref + '": a ' \
-        'name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, ' \
-        'max 1024 (§6.1)')
+        'invalid instance name "' + name.to_s + '" in ref "' + ref + '": ' +
+        NAME_RULE + ' (§6.1)')
     end
     unless check_instance_tag(tag)
       raise StationError.new('station_instance_api',
-        'invalid instance tag "' + tag.to_s + '" in ref "' + ref + '": a ' \
-        'tag uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)')
+        'invalid instance tag "' + tag.to_s + '" in ref "' + ref + '": ' +
+        TAG_RULE + ' (§6.1)')
     end
 
     '' == tag ? name : ref
@@ -120,8 +122,7 @@ module VoxgigStation
     if as.nil? || '' == as
       unless check_instance_name(api)
         raise StationError.new('station_instance_api',
-          'invalid instance name "' + api.to_s + '": a name starts with a ' \
-          'letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)')
+          'invalid instance name "' + api.to_s + '": ' + NAME_RULE + ' (§6.1)')
       end
       return api
     end

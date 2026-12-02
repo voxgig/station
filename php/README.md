@@ -75,7 +75,8 @@ shipping a mirror.
 | `src/Descriptor.php` | descriptor normalizer + canonical serializer, envtoken/secretname rules |
 | `src/Secrets.php` | the secret broker over sekreto: placeholder, miss-vs-error, exact-value scrub |
 | `src/Profile.php` | station.json lookup, config scope, profile selection + wholesale-providers resolution |
-| `src/Shape.php` | `normalize_config` / `validate_config`: the defaults tables, the struct run, the 4.4 and 5.2 scans |
+| `src/Shape.php` | `normalize_config` / `validate_config`: the defaults tables, the struct run, the 4.4 and 5.2 scans, and each `api` and `sdk` key held to what its map is keyed by |
+| `src/Ref.php` | the ref grammar, and the wording of its two rules |
 | `src/Feature.php` | the 8.3 merge, the 8.4 constraint-and-band order + station pin, the 8.5 descriptor-derived checker |
 | `src/Factory.php` | the process-global factory table: `provide`, `factory_for`, `provided` |
 | `src/Loader.php` | `check_package`, `factory_from_module`, `load_sync` - the 6.3 loader |

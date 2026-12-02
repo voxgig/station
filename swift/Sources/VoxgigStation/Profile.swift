@@ -225,6 +225,50 @@ public enum Profile {
     return keys.sorted(by: Descriptor.utf8Less)
   }
 
+  /// Each key is what its map is keyed by: an `sdk` key a canonical ref,
+  /// an `api` key a name (design 3.1). A key that is neither could never
+  /// be reached by the ref an SDK binds under. Every profile is checked,
+  /// sorted, so every port reports the same faults in the same order.
+  static func checkKeys(_ config: Json) throws {
+    var faults: [String] = []
+    let profiles = config.get("profiles")
+    for pname in mergedKeys(profiles) {
+      let prof = profiles.get(pname)
+      if !prof.isMap {
+        continue
+      }
+      let place = "profile \"\(pname)\" "
+
+      for key in mergedKeys(prof.get("api")) where !Station.checkInstanceName(key) {
+        faults.append(
+          "\(place)api \"\(key)\": an api block is keyed by a name, and \(Station.nameRule) (§3.1)")
+      }
+
+      for key in mergedKeys(prof.get("sdk")) {
+        var name = key
+        var tag = ""
+        let cut = key.firstIndex(of: "$")
+        if let cut = cut {
+          name = String(key[..<cut])
+          tag = String(key[key.index(after: cut)...])
+        }
+        if !Station.checkInstanceName(name) {
+          faults.append(
+            "\(place)sdk \"\(key)\": invalid instance name \"\(name)\": \(Station.nameRule) (§6.1)")
+        } else if nil != cut && tag.isEmpty {
+          faults.append(
+            "\(place)sdk \"\(key)\": an empty tag is written without its `$`, so the key is \"\(name)\" (§6.1)")
+        } else if !Station.checkInstanceTag(tag) {
+          faults.append(
+            "\(place)sdk \"\(key)\": invalid instance tag \"\(tag)\": \(Station.tagRule) (§6.1)")
+        }
+      }
+    }
+    if !faults.isEmpty {
+      throw StationError("station_instance_api", faults.joined(separator: "; "))
+    }
+  }
+
   /// Merge the base profile ('default') with the selected overlay.
   ///
   /// Design 3.3's total order for the two block levels, lowest

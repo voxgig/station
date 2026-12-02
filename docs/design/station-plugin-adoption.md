@@ -273,7 +273,7 @@ Each port's step re-runs its own corpus. Only typescript runs C4.
 
 ## 6. What W8.2 settles
 
-**First, W2.16, in every port.** Each key must be what its map is
+**First, W2.16, in every port with a ref grammar.** Each key must be what its map is
 keyed by: an `sdk` key a canonical ref, and an `api` key a name. Any
 other is refused, with `station_instance_api`, naming the key: `"bad
 key"` because it is no ref, and `stripe$` with the canonical spelling

@@ -12,6 +12,11 @@ var (
 
 const refMax = 1024
 
+const nameRule = "a name starts with a letter or `@` and uses " +
+	"`[a-zA-Z0-9.~_-/]`, max 1024"
+
+const tagRule = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024"
+
 // CheckInstanceName reports whether a ref's name half is well formed.
 func CheckInstanceName(name string) bool {
 	if 0 == len(name) || refMax < len(name) {
@@ -40,14 +45,13 @@ func CheckRef(ref string) (string, error) {
 	name, tag, tagged := cutref(ref)
 	if !CheckInstanceName(name) {
 		return "", fail("station_instance_api",
-			"invalid instance name \""+name+"\" in ref \""+ref+"\": a name "+
-				"starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, "+
-				"max 1024 (§6.1)")
+			"invalid instance name \""+name+"\" in ref \""+ref+"\": "+
+				nameRule+" (§6.1)")
 	}
 	if !CheckInstanceTag(tag) {
 		return "", fail("station_instance_api",
-			"invalid instance tag \""+tag+"\" in ref \""+ref+"\": a tag uses "+
-				"`[a-zA-Z0-9.~_-]`, max 1024 (§6.1)")
+			"invalid instance tag \""+tag+"\" in ref \""+ref+"\": "+
+				tagRule+" (§6.1)")
 	}
 	if !tagged || "" == tag {
 		return name, nil
@@ -88,8 +92,7 @@ func InstanceRef(api string, fopts map[string]any) (string, error) {
 	if "" == as {
 		if !CheckInstanceName(api) {
 			return "", fail("station_instance_api",
-				"invalid instance name \""+api+"\": a name starts with a letter "+
-					"or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)")
+				"invalid instance name \""+api+"\": "+nameRule+" (§6.1)")
 		}
 		return api, nil
 	}

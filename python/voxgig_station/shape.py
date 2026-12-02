@@ -27,6 +27,7 @@ from voxgig_sekreto import validname
 
 from .descriptor import envtoken
 from .error import StationError
+from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
 from .structhome import structmod
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -241,11 +242,55 @@ def validate_config(normalized):
         raise StationError(
             'station_config_invalid',
             '; '.join(errs + invalid) + _renamehint(normalized))
+    keys = _checkkeys(normalized)
+    if 0 < len(keys):
+        raise StationError('station_instance_api', '; '.join(keys))
     if 0 < len(reserved):
         raise StationError('station_feature_reserved', '; '.join(reserved))
     if 0 < len(secrets):
         raise StationError('station_config_secret', '; '.join(secrets))
     return normalized
+
+
+def _checkkeys(cfg):
+    """Each key is what its map is keyed by: an `sdk` key a canonical ref,
+    an `api` key a name (design 3.1). A key that is neither could never
+    be reached by the ref an SDK binds under. Sorted, so every port
+    reports the same faults in the same order."""
+    faults = []
+    profiles = cfg.get('profiles') if _ismap(cfg) else None
+    if not _ismap(profiles):
+        return faults
+    for pname in sorted(profiles.keys()):
+        prof = profiles[pname]
+        if not _ismap(prof):
+            continue
+        where = 'profile "' + pname + '" '
+
+        if _ismap(prof.get('api')):
+            for key in sorted(prof['api'].keys()):
+                if not check_instance_name(key):
+                    faults.append(where + 'api "' + key + '": an api block is '
+                                  'keyed by a name, and ' + NAME_RULE
+                                  + ' (§3.1)')
+
+        if _ismap(prof.get('sdk')):
+            for key in sorted(prof['sdk'].keys()):
+                cut = key.find('$')
+                name = key if -1 == cut else key[:cut]
+                tag = '' if -1 == cut else key[cut + 1:]
+                if not check_instance_name(name):
+                    faults.append(where + 'sdk "' + key + '": invalid instance '
+                                  'name "' + name + '": ' + NAME_RULE
+                                  + ' (§6.1)')
+                elif -1 != cut and '' == tag:
+                    faults.append(where + 'sdk "' + key + '": an empty tag is '
+                                  'written without its `$`, so the key is "'
+                                  + name + '" (§6.1)')
+                elif not check_instance_tag(tag):
+                    faults.append(where + 'sdk "' + key + '": invalid instance '
+                                  'tag "' + tag + '": ' + TAG_RULE + ' (§6.1)')
+    return faults
 
 
 def _renamehint(cfg):

@@ -2173,6 +2173,78 @@ inline std::string renamehint(const Jval& cfg) {
 
 }  // namespace detail
 
+// The joint ref grammar's rules, as every refusal words them (6.1).
+inline constexpr const char* NAME_RULE =
+    "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024";
+inline constexpr const char* TAG_RULE = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024";
+
+inline bool check_instance_name(const std::string& name);
+inline bool check_instance_tag(const std::string& tag);
+
+namespace detail {
+
+inline std::vector<std::string> sortedkeys(const Jval& map) {
+  std::vector<std::string> keys;
+  for (const auto& kv : map.mval) {
+    keys.push_back(kv.first);
+  }
+  std::sort(keys.begin(), keys.end());
+  return keys;
+}
+
+// Each key is what its map is keyed by: an `sdk` key a canonical ref, an
+// `api` key a name (design 3.1). A key that is neither could never be
+// reached by the ref an SDK binds under. Sorted, so every port reports
+// the same faults in the same order.
+inline std::vector<std::string> checkkeys(const Jval& cfg) {
+  std::vector<std::string> faults;
+  Jval profiles = cfg.get("profiles");
+  if (!profiles.ismap()) {
+    return faults;
+  }
+  for (const std::string& pname : sortedkeys(profiles)) {
+    Jval prof = profiles.get(pname);
+    if (!prof.ismap()) {
+      continue;
+    }
+    const std::string where = "profile \"" + pname + "\" ";
+
+    Jval api = prof.get("api");
+    if (api.ismap()) {
+      for (const std::string& key : sortedkeys(api)) {
+        if (!check_instance_name(key)) {
+          faults.push_back(where + "api \"" + key +
+                           "\": an api block is keyed by a name, and " + NAME_RULE +
+                           " (§3.1)");
+        }
+      }
+    }
+
+    Jval sdk = prof.get("sdk");
+    if (sdk.ismap()) {
+      for (const std::string& key : sortedkeys(sdk)) {
+        std::string::size_type cut = key.find('$');
+        std::string name = std::string::npos == cut ? key : key.substr(0, cut);
+        std::string tag = std::string::npos == cut ? "" : key.substr(cut + 1);
+        if (!check_instance_name(name)) {
+          faults.push_back(where + "sdk \"" + key + "\": invalid instance name \"" +
+                           name + "\": " + NAME_RULE + " (§6.1)");
+        } else if (std::string::npos != cut && tag.empty()) {
+          faults.push_back(where + "sdk \"" + key +
+                           "\": an empty tag is written without its `$`, so the key is \"" +
+                           name + "\" (§6.1)");
+        } else if (!check_instance_tag(tag)) {
+          faults.push_back(where + "sdk \"" + key + "\": invalid instance tag \"" + tag +
+                           "\": " + TAG_RULE + " (§6.1)");
+        }
+      }
+    }
+  }
+  return faults;
+}
+
+}  // namespace detail
+
 // Normalize, then validate (design 4.2). Raises station_config_invalid
 // with EVERY error at once - an eighteen-instance config that touches
 // three of them must not die because the eighteenth has a typo'd
@@ -2203,6 +2275,10 @@ inline Jval validate_config(const Jval& normalized) {
     all.insert(all.end(), invalid.begin(), invalid.end());
     throw StationError("station_config_invalid",
                        join_strings(all, "; ") + detail::renamehint(normalized));
+  }
+  std::vector<std::string> keys = detail::checkkeys(normalized);
+  if (!keys.empty()) {
+    throw StationError("station_instance_api", join_strings(keys, "; "));
   }
   if (!reserved.empty()) {
     throw StationError("station_feature_reserved", join_strings(reserved, "; "));
@@ -3224,13 +3300,12 @@ inline std::string check_ref(const std::string& ref) {
   if (!check_instance_name(name)) {
     throw StationError("station_instance_api",
                        "invalid instance name \"" + name + "\" in ref \"" + ref +
-                           "\": a name starts with a letter or `@` and uses "
-                           "`[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+                           "\": " + NAME_RULE + " (§6.1)");
   }
   if (!check_instance_tag(tag)) {
     throw StationError("station_instance_api",
                        "invalid instance tag \"" + tag + "\" in ref \"" + ref +
-                           "\": a tag uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)");
+                           "\": " + TAG_RULE + " (§6.1)");
   }
   return tag.empty() ? name : ref;
 }
@@ -3273,9 +3348,8 @@ inline std::string instance_ref(const std::string& api, const Jval& fopts) {
       return api;
     }
     throw StationError("station_instance_api",
-                       "invalid instance name \"" + api +
-                           "\": a name starts with a letter or `@` and uses "
-                           "`[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+                       "invalid instance name \"" + api + "\": " + NAME_RULE +
+                           " (§6.1)");
   }
 
   if (std::string::npos == as.sval.find('$')) {

@@ -21,6 +21,7 @@ from .descriptor import (
     secretname_default,
 )
 from .error import StationError
+from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
 from .events import EventBuffer
 from .factory import factory_for, provide
 from .feature import (
@@ -140,37 +141,6 @@ def _url_host(u):
     return host
 
 
-# The ref grammar is the JOINT identity model's (station-and-plugin.md 2,
-# plugin design 4): a name is a package-ish specifier
-# (`^[a-zA-Z@][a-zA-Z0-9.~_\-/]*$`), a tag is not (`^[a-zA-Z0-9.~_-]+$`
-# or empty - it MAY start with a digit because auto-tagging assigns
-# integer tags, and admits neither `@` nor `/`); both cap at 1024; the
-# split is on the FIRST `$`, so `a$b$c` is a good name with a bad tag.
-_REF_NAME_RE = re.compile(r'[a-zA-Z@][a-zA-Z0-9.~_\-/]*\Z')
-_REF_TAG_RE = re.compile(r'[a-zA-Z0-9.~_-]+\Z')
-_REF_MAX = 1024
-
-
-def check_instance_name(name):
-    if not isinstance(name, str):
-        return False
-    if 0 == len(name) or _REF_MAX < len(name):
-        return False
-    return _REF_NAME_RE.match(name) is not None
-
-
-def check_instance_tag(tag):
-    if not isinstance(tag, str):
-        return False
-    # The empty tag is an ordinary tag: the single-instance case writes
-    # no tag and never learns tags exist.
-    if 0 == len(tag):
-        return True
-    if _REF_MAX < len(tag):
-        return False
-    return _REF_TAG_RE.match(tag) is not None
-
-
 def _checkref(ref):
     """Validate a ref against the joint grammar and return its CANONICAL
     spelling: a trailing `$` (empty tag) is never kept, so `stripe$` and
@@ -181,14 +151,13 @@ def _checkref(ref):
     if not check_instance_name(name):
         raise StationError(
             'station_instance_api',
-            'invalid instance name "' + name + '" in ref "' + ref + '": a '
-            'name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, '
-            'max 1024 (§6.1)')
+            'invalid instance name "' + name + '" in ref "' + ref + '": '
+            + NAME_RULE + ' (§6.1)')
     if not check_instance_tag(tag):
         raise StationError(
             'station_instance_api',
-            'invalid instance tag "' + tag + '" in ref "' + ref + '": a tag '
-            'uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)')
+            'invalid instance tag "' + tag + '" in ref "' + ref + '": '
+            + TAG_RULE + ' (§6.1)')
     return name if '' == tag else ref
 
 
@@ -227,8 +196,8 @@ def instance_ref(api, fopts):
         if not check_instance_name(api):
             raise StationError(
                 'station_instance_api',
-                'invalid instance name "' + str(api) + '": a name starts with '
-                'a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)')
+                'invalid instance name "' + str(api) + '": ' + NAME_RULE
+                + ' (§6.1)')
         return api
 
     # A full ref is validated against the api; a `$`-LESS STRING IS

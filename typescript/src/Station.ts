@@ -17,6 +17,7 @@ import {
 } from './feature'
 import { normalizeConfig, validateConfig } from './shape'
 import { SecretBroker, placeholderFor, substitute } from './secrets'
+import { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } from './ref'
 import {
   Binding, PluginEntry, PolicyStatus, ResolvedInstance, SdkBlock, SecretStatus, StationEvent,
   StationOptions,
@@ -26,6 +27,8 @@ import {
 // in-process with no other component running. The proxy (D2) is a
 // deferred amplifier - `require` therefore fails on the operation path
 // (design §2.1/§14), and `auto` degrades to solo with one warning event.
+
+export { checkInstanceName, checkInstanceTag }
 
 export function instanceRef(api: string, fopts?: any): string {
   const explicit = firstNonEmpty(fopts?.instance)
@@ -37,8 +40,7 @@ export function instanceRef(api: string, fopts?: any): string {
   if (null == as) {
     if (!checkInstanceName(api)) {
       throw new StationError('station_instance_api',
-        'invalid instance name "' + api + '": a name starts with a letter ' +
-        'or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)')
+        'invalid instance name "' + api + '": ' + NAME_RULE + ' (§6.1)')
     }
     return api
   }
@@ -56,23 +58,6 @@ export function namedRef(fopts?: any): string | undefined {
   return null != as && -1 !== as.indexOf('$') ? checkref(as) : undefined
 }
 
-const REF_NAME_RE = /^[a-zA-Z@][a-zA-Z0-9.~_\-\/]*$/
-const REF_TAG_RE = /^[a-zA-Z0-9.~_-]+$/
-const REF_MAX = 1024
-
-export function checkInstanceName(name: string): boolean {
-  if ('string' !== typeof name) { return false }
-  if (0 === name.length || REF_MAX < name.length) { return false }
-  return REF_NAME_RE.test(name)
-}
-
-export function checkInstanceTag(tag: string): boolean {
-  if ('string' !== typeof tag) { return false }
-  if (0 === tag.length) { return true }
-  if (REF_MAX < tag.length) { return false }
-  return REF_TAG_RE.test(tag)
-}
-
 /** Validate a ref against the joint grammar and return its CANONICAL
  * spelling: a trailing `$` (empty tag) is never kept, so `stripe$` and
  * `stripe` are one registry key rather than two. */
@@ -82,13 +67,13 @@ function checkref(ref: string): string {
   const tag = -1 === cut ? '' : ref.substring(cut + 1)
   if (!checkInstanceName(name)) {
     throw new StationError('station_instance_api',
-      'invalid instance name "' + name + '" in ref "' + ref + '": a name ' +
-      'starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)')
+      'invalid instance name "' + name + '" in ref "' + ref + '": ' +
+      NAME_RULE + ' (§6.1)')
   }
   if (!checkInstanceTag(tag)) {
     throw new StationError('station_instance_api',
-      'invalid instance tag "' + tag + '" in ref "' + ref + '": a tag ' +
-      'uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)')
+      'invalid instance tag "' + tag + '" in ref "' + ref + '": ' +
+      TAG_RULE + ' (§6.1)')
   }
   return '' === tag ? name : ref
 }

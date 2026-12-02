@@ -143,16 +143,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W2.16**, a `station.json` key that is not a canonical ref,
-   refused in every port. W8.1 found it half applied in typescript and
-   javascript, and W8.2 waits on it.
-2. **W8.2**, the canonical takes `@voxgig/plugin`. W8.1's note,
+1. **W8.2**, the canonical takes `@voxgig/plugin`. W8.1's note,
    [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
    measured the change on typescript and lists what finishes it (its
-   §6).
-3. **W3.2**, now that the route is ruled. It begins with a document.
+   §6). W2.16, which it waited on, is done.
+2. **W3.2**, now that the route is ruled. It begins with a document.
 
-W2.16 and W3.2 wait on nothing else.
+Neither waits on anything else.
 
 
 ## Blocked on a human
@@ -189,6 +186,10 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.16: a `station.json` key no SDK could bind under is refused**
+  (2026-12-01, D-2026-12-01-1), in typescript and twelve other ports.
+  An `sdk` key must be a canonical ref and an `api` key a name, so a
+  key written `stripe$` is no longer half applied.
 - **W8.1, the design note for taking voxgig/plugin** (2026-11-30,
   `station-plugin-adoption.md`). Measured on the canonical: plugin's
   ref grammar, order resolver and option ladder take the place of

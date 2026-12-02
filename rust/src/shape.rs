@@ -7,6 +7,7 @@ use voxgig_struct::{clone as structclone, validate, InjectDef, Value};
 
 use crate::descriptor::{canonical_serialize, envtoken};
 use crate::error::StationError;
+use crate::instance::{check_instance_name, check_instance_tag, cutref, NAME_RULE, TAG_RULE};
 use crate::jsonx::{jget, jmap};
 
 
@@ -245,6 +246,10 @@ pub fn validate_config(normalized: &Json) -> Result<Json, StationError> {
             all.join("; ") + &renamehint(normalized),
         ));
     }
+    let keys = check_keys(normalized);
+    if !keys.is_empty() {
+        return Err(StationError::new("station_instance_api", keys.join("; ")));
+    }
     if !scanned.reserved.is_empty() {
         return Err(StationError::new(
             "station_feature_reserved",
@@ -287,6 +292,51 @@ struct Scanned {
 }
 
 /// data. Everything else is closed by construction and needs no scan -
+/// Each key is what its map is keyed by: an `sdk` key a canonical ref,
+/// an `api` key a name (§3.1). A key that is neither could never be
+/// reached by the ref an SDK binds under. The maps are ordered, so every
+/// port reports the same faults in the same order.
+fn check_keys(cfg: &Json) -> Vec<String> {
+    let mut faults = Vec::new();
+    let empty = BTreeMap::new();
+    for (pname, prof) in jmap(cfg, "profiles").unwrap_or(&empty).iter() {
+        if !matches!(prof, Json::Map(_)) {
+            continue;
+        }
+        let place = format!("profile \"{}\" ", pname);
+
+        for key in jmap(prof, "api").unwrap_or(&empty).keys() {
+            if !check_instance_name(key) {
+                faults.push(format!(
+                    "{}api \"{}\": an api block is keyed by a name, and {} (§3.1)",
+                    place, key, NAME_RULE
+                ));
+            }
+        }
+
+        for key in jmap(prof, "sdk").unwrap_or(&empty).keys() {
+            let (name, tag, tagged) = cutref(key);
+            if !check_instance_name(name) {
+                faults.push(format!(
+                    "{}sdk \"{}\": invalid instance name \"{}\": {} (§6.1)",
+                    place, key, name, NAME_RULE
+                ));
+            } else if tagged && tag.is_empty() {
+                faults.push(format!(
+                    "{}sdk \"{}\": an empty tag is written without its `$`, so the key is \"{}\" (§6.1)",
+                    place, key, name
+                ));
+            } else if !check_instance_tag(tag) {
+                faults.push(format!(
+                    "{}sdk \"{}\": invalid instance tag \"{}\": {} (§6.1)",
+                    place, key, tag, TAG_RULE
+                ));
+            }
+        }
+    }
+    faults
+}
+
 fn scan_config(cfg: &Json) -> Scanned {
     let mut out = Scanned::default();
 

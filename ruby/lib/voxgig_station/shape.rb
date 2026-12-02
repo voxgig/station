@@ -236,6 +236,8 @@ module VoxgigStation
       raise StationError.new('station_config_invalid',
         (errs + invalid).join('; ') + rename_hint(normalized))
     end
+    keys = check_keys(normalized)
+    raise StationError.new('station_instance_api', keys.join('; ')) unless keys.empty?
     if !reserved.empty?
       raise StationError.new('station_feature_reserved', reserved.join('; '))
     end
@@ -244,6 +246,51 @@ module VoxgigStation
     end
 
     normalized
+  end
+
+  # Each key is what its map is keyed by: an `sdk` key a canonical ref,
+  # an `api` key a name (§3.1). A key that is neither could never be
+  # reached by the ref an SDK binds under. Sorted, so every port reports
+  # the same faults in the same order.
+  def check_keys(cfg)
+    faults = []
+    profiles = cfg.is_a?(Hash) ? cfg['profiles'] : nil
+    return faults unless profiles.is_a?(Hash)
+
+    profiles.keys.sort.each do |pname|
+      prof = profiles[pname]
+      next unless prof.is_a?(Hash)
+
+      where = 'profile "' + pname + '" '
+
+      if prof['api'].is_a?(Hash)
+        prof['api'].keys.sort.each do |key|
+          next if check_instance_name(key)
+
+          faults << where + 'api "' + key + '": an api block is keyed by ' \
+            'a name, and ' + NAME_RULE + ' (§3.1)'
+        end
+      end
+
+      next unless prof['sdk'].is_a?(Hash)
+
+      prof['sdk'].keys.sort.each do |key|
+        cut = key.index('$')
+        name = cut.nil? ? key : key[0...cut]
+        tag = cut.nil? ? '' : key[(cut + 1)..]
+        if !check_instance_name(name)
+          faults << where + 'sdk "' + key + '": invalid instance name "' +
+            name + '": ' + NAME_RULE + ' (§6.1)'
+        elsif !cut.nil? && tag.empty?
+          faults << where + 'sdk "' + key + '": an empty tag is written ' \
+            'without its `$`, so the key is "' + name + '" (§6.1)'
+        elsif !check_instance_tag(tag)
+          faults << where + 'sdk "' + key + '": invalid instance tag "' +
+            tag + '": ' + TAG_RULE + ' (§6.1)'
+        end
+      end
+    end
+    faults
   end
 
   # `plugin` is REMOVED, not aliased (design station.md 3.4) - a

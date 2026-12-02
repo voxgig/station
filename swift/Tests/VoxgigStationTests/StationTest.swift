@@ -396,6 +396,63 @@ final class StationTest: XCTestCase {
     }
   }
 
+  func testOpenRefusesAKeyNoSdkCouldBindUnder() throws {
+    func refusal(_ profiles: [String: SJson]) -> String {
+      do {
+        _ = try Station(.map(["config": .map(["station": .num(1), "profiles": .map(profiles)])]))
+        XCTFail("refused")
+      } catch let err as StationError {
+        XCTAssertEqual("station_instance_api", err.code, "code")
+        return err.message
+      } catch {
+        XCTFail("a StationError: \(error)")
+      }
+      return ""
+    }
+
+    let nameRule = "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024"
+
+    XCTAssertEqual(
+      "station_instance_api: profile \"default\" sdk \"stripe$\": an empty tag is written "
+        + "without its `$`, so the key is \"stripe\" (§6.1)",
+      refusal(["default": .map(["sdk": .map(["stripe$": .map(["secret": .str("custom.apikey")])])])]))
+
+    XCTAssertEqual(
+      "station_instance_api: profile \"default\" sdk \"bad key\": invalid instance name "
+        + "\"bad key\": \(nameRule) (§6.1)",
+      refusal(["default": .map(["sdk": .map(["bad key": .map([:])])])]))
+
+    XCTAssertEqual(
+      "station_instance_api: profile \"default\" sdk \"stripe$a/b\": invalid instance tag "
+        + "\"a/b\": a tag uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)",
+      refusal(["default": .map(["sdk": .map(["stripe$a/b": .map([:])])])]))
+
+    XCTAssertEqual(
+      "station_instance_api: profile \"default\" api \"stripe$live\": an api block is keyed "
+        + "by a name, and \(nameRule) (§3.1)",
+      refusal(["default": .map(["api": .map(["stripe$live": .map([:])])])]))
+
+    let together = refusal([
+      "prod": .map(["sdk": .map(["bad key": .map([:])])]),
+      "default": .map(["sdk": .map(["x$": .map([:])]), "api": .map(["a$b": .map([:])])]),
+    ])
+    XCTAssertTrue(
+      together.hasPrefix("station_instance_api: profile \"default\" api \"a$b\""), together)
+    XCTAssertTrue(together.contains("; profile \"default\" sdk \"x$\""), together)
+    XCTAssertTrue(
+      together.hasSuffix("profile \"prod\" sdk \"bad key\": invalid instance name "
+        + "\"bad key\": \(nameRule) (§6.1)"), together)
+
+    let ok = try Station(
+      .map([
+        "config": .map([
+          "station": .num(1),
+          "profiles": .map(["default": .map(["sdk": .map(["stripe$live": .map([:])])])]),
+        ])
+      ]))
+    ok.close()
+  }
+
   func testBindingRegistersPlantsPlaceholderHoistsResident() throws {
     setenv("TEST_PLUG_APIKEY", "real-key-1", 1)
     let st = try memStation()

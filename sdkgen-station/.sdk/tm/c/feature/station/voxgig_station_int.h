@@ -69,4 +69,9 @@ bool vxstn_store_get(vxstn_store* s, const char* name, const char** out,
 void vxstn_store_refresh(vxstn_store* s);
 void vxstn_store_free(vxstn_store* s);
 
+/* The joint ref grammar's rules, as every refusal words them (6.1). */
+#define VXSTN_NAME_RULE \
+  "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024"
+#define VXSTN_TAG_RULE "a tag uses `[a-zA-Z0-9.~_-]`, max 1024"
+
 #endif /* VOXGIG_STATION_INT_H */

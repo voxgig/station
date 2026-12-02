@@ -154,6 +154,11 @@ namespace Voxgig.Station
                 ? this.opts["config"]
                 : Profile.LoadConfig(Text(this.opts.GetValueOrDefault("folder")));
 
+            if (null != config)
+            {
+                Profile.CheckKeys(config);
+            }
+
             profile = Profile.ResolveProfile(config,
                 Profile.SelectProfile(Text(this.opts.GetValueOrDefault("profile"))));
             broker = new SecretBroker(profile["providers"]);
@@ -183,6 +188,11 @@ namespace Voxgig.Station
             new Regex(@"^[a-zA-Z0-9.~_\-]+\z", RegexOptions.CultureInvariant);
         private const int RefMax = 1024;
 
+        internal const string NameRule =
+            "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024";
+
+        internal const string TagRule = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024";
+
         public static bool CheckInstanceName(object name)
         {
             return name is string text && 0 < text.Length && RefMax >= text.Length
@@ -211,14 +221,14 @@ namespace Voxgig.Station
             if (!CheckInstanceName(name))
             {
                 throw new StationError("station_instance_api",
-                    "invalid instance name \"" + name + "\" in ref \"" + ref_ + "\": a name "
-                    + "starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+                    "invalid instance name \"" + name + "\" in ref \"" + ref_ + "\": "
+                    + NameRule + " (§6.1)");
             }
             if (!CheckInstanceTag(tag))
             {
                 throw new StationError("station_instance_api",
-                    "invalid instance tag \"" + tag + "\" in ref \"" + ref_ + "\": a tag "
-                    + "uses `[a-zA-Z0-9.~_-]`, max 1024 (§6.1)");
+                    "invalid instance tag \"" + tag + "\" in ref \"" + ref_ + "\": "
+                    + TagRule + " (§6.1)");
             }
             return 0 == tag.Length ? name : ref_;
         }
@@ -256,8 +266,7 @@ namespace Voxgig.Station
                 if (!CheckInstanceName(api))
                 {
                     throw new StationError("station_instance_api",
-                        "invalid instance name \"" + api + "\": a name starts with a letter "
-                        + "or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (§6.1)");
+                        "invalid instance name \"" + api + "\": " + NameRule + " (§6.1)");
                 }
                 return api;
             }

@@ -1536,6 +1536,164 @@
       "err": "station_config_invalid: station.json is not valid JSON",
       "id": "config#text-a-bare-word-is-not-json",
       "in": "{ not json"
+     },
+     {
+      "doc": true,
+      "err": "station_instance_api",
+      "id": "config#sdk-key-not-a-ref",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "bad key": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_instance_api: profile \"default\" sdk \"bad key\": invalid instance name \"bad key\": a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (\u00a76.1)",
+      "id": "config#sdk-key-not-a-ref-message-in-full",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "bad key": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_instance_api",
+      "id": "config#sdk-key-empty-tag",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "stripe$": {
+           "secret": "custom.apikey"
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_instance_api: profile \"default\" sdk \"stripe$\": an empty tag is written without its `$`, so the key is \"stripe\" (\u00a76.1)",
+      "id": "config#sdk-key-empty-tag-message-in-full",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "stripe$": {
+           "secret": "custom.apikey"
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_instance_api: profile \"default\" sdk \"stripe$a/b\": invalid instance tag \"a/b\": a tag uses `[a-zA-Z0-9.~_-]`, max 1024 (\u00a76.1)",
+      "id": "config#sdk-key-bad-tag-message-in-full",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "stripe$a/b": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_instance_api",
+      "id": "config#api-key-not-a-name",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "stripe$live": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_instance_api: profile \"default\" api \"stripe$live\": an api block is keyed by a name, and a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (\u00a73.1)",
+      "id": "config#api-key-not-a-name-message-in-full",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "stripe$live": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_instance_api: profile \"prod\" sdk \"stripe$\"",
+      "id": "config#sdk-key-in-an-overlay-profile",
+      "in": {
+       "profiles": {
+        "default": {},
+        "prod": {
+         "sdk": {
+          "stripe$": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_instance_api: profile \"default\" api \"a$b\": an api block is keyed by a name, and a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (\u00a73.1); profile \"default\" sdk \"x$\": an empty tag is written without its `$`, so the key is \"x\" (\u00a76.1); profile \"prod\" sdk \"bad key\": invalid instance name \"bad key\": a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024 (\u00a76.1)",
+      "id": "config#key-faults-together-in-sorted-order",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "a$b": {}
+         },
+         "sdk": {
+          "x$": {}
+         }
+        },
+        "prod": {
+         "sdk": {
+          "bad key": {}
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "Unexpected keys at field profiles.default.sdk.bad key: bass",
+      "id": "config#a-shape-fault-comes-before-a-key-fault",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "bad key": {
+           "bass": 1
+          }
+         }
+        }
+       },
+       "station": 1
+      }
      }
     ]
    },
