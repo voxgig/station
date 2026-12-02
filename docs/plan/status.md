@@ -143,10 +143,12 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.2**, the canonical takes `@voxgig/plugin`. W8.1's note,
+1. **W8.3**, javascript and go take plugin, after W8.2 took the
+   canonical's ref grammar and feature order onto it. go takes the
+   ladder too; javascript's waits with typescript's on `plugin-8`
+   (W8.7). The note,
    [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
-   measured the change on typescript and lists what finishes it (its
-   §6). W2.16, which it waited on, is done.
+   says what each must check first (§4.3).
 2. **W3.2**, now that the route is ruled. It begins with a document.
 
 Neither waits on anything else.
@@ -158,11 +160,12 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Two are pending, both on `main`: `proxy-ci-lane.patch` and `fixtures-ci-lane.patch`. They apply in either order, re-checked against `main` on 2026-11-13. | W5.1 and W4.3 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Three are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch` and `plugin-ci-pin.patch`. They apply in either order, re-checked against `main` on 2026-11-13. | W5.1, W4.3 and W8.2 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
 | CI for voxgig/sdkgen-validpack | It has no workflow, and a session cannot push one. Until one is applied from a patch, each change there rests on runs recorded in its pull request. | W9.2 to W9.6 |
+| Review [plugin#46], then release plugin | It keeps a class instance in an option as given, in plugin's typescript and javascript ports (`plugin-8`). The release is the owner's, and W8.7 waits on it. | W8.7 |
 | Rule on seneca-station again (DEC-7) | It was parked until 0.3.0, which is released | C.3 |
 | Merge the three SDKs W9.7 regenerated | [joplin-sdk#5], [notion-sdk#9] and [obsidian-sdk#5]. Their go-cli and go-mcp lanes need the SDK's Go module tagged at `go/v0.0.1`, or a job that builds through `make`, and php needs station on Packagist. A session can neither push a tag nor change a workflow. | W3.13, `sdk-1` |
 
@@ -186,6 +189,12 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.2: the canonical takes its ref grammar and feature order from
+  voxgig/plugin** (2026-12-02, D-2026-12-02-1), with C4 as before. Its
+  option ladder stays station's until plugin keeps a class instance in
+  a block as given (W8.7, `plugin-8`). `plugin-ci-pin.patch` pins C4's
+  plugin checkout to the release the canonical installs, for the owner
+  to apply.
 - **W2.16: a `station.json` key no SDK could bind under is refused**
   (2026-12-01, D-2026-12-01-1), in typescript and twelve other ports.
   An `sdk` key must be a canonical ref and an `api` key a name, so a
@@ -318,6 +327,7 @@ Each is source or prose the plan schedules:
 - `python/pyproject.toml` and `structhome.py` say struct is not
   published. W3.3.
 
+[plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24
 [#27]: https://github.com/voxgig/station/issues/27
 [#63]: https://github.com/voxgig/station/issues/63

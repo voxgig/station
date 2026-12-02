@@ -112,6 +112,18 @@ describe('feature-order', () => {
     }), /station_feature_order/)
   })
 
+  test('a name outside the ref grammar orders like any other', () => {
+    deepStrictEqual(order({
+      'two words': { order: { after: 'Cache!' } },
+      'Cache!': {},
+      retry: { order: { before: 'two words' } },
+    }), ['Cache!', 'retry', 'two words'])
+    throws(() => order({
+      'x y': { order: { after: 'z!' } },
+      'z!': { order: { after: 'x y' } },
+    }), /^StationError: station_feature_order: feature ordering constraints form a cycle among \[x y, z!\]$/)
+  })
+
   test('inactive features are not ordered at all', () => {
     deepStrictEqual(order({ retry: { active: false }, cache: {} }), ['cache'])
   })

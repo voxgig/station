@@ -1,4 +1,6 @@
 
+import { resolveorder as pluginorder } from '@voxgig/plugin'
+
 import { StationError } from './error'
 
 // ---------------------------------------------------------------------
@@ -51,68 +53,36 @@ export type Ordered = { name: string, band: number, entry: any }
 
 export function resolveorder(merged: { [name: string]: any }): Ordered[] {
   const names = Object.keys(merged).filter((n) => active(merged[n]))
+  const orderof = (n: string): any =>
+    ismap(merged[n]) && ismap(merged[n].order) ? merged[n].order : {}
+  const band = (n: string): number =>
+    'number' === typeof orderof(n).band ? orderof(n).band : defaultband(n)
+
+  // Plugin orders refs and a feature name need not be one: send positions.
   const pos = new Map<string, number>()
   names.forEach((n, i) => pos.set(n, i))
+  const refs = (v: any): string[] =>
+    (null == v ? [] : (Array.isArray(v) ? v : [v])).map(String)
+      .filter((n) => pos.has(n)).map((n) => 'f' + pos.get(n))
+  const nameof = (ref: string): string => names[Number(ref.substring(1))]
 
-  const band = new Map<string, number>()
-  for (const n of names) {
-    const o = ismap(merged[n]) ? merged[n].order : undefined
-    const b = ismap(o) && 'number' === typeof o.band ? o.band : defaultband(n)
-    band.set(n, b)
+  let order: string[]
+  try {
+    order = pluginorder(names.map((n, i) => ({
+      ref: 'f' + i,
+      pos: i,
+      order: { band: band(n), after: refs(orderof(n).after), before: refs(orderof(n).before) },
+    })))
   }
-
-  const inner = new Map<string, Set<string>>()
-  for (const n of names) { inner.set(n, new Set()) }
-
-  const listof = (v: any): string[] =>
-    null == v ? [] : (Array.isArray(v) ? v : [v]).map(String)
-
-  for (const n of names) {
-    const o = ismap(merged[n]) ? merged[n].order : undefined
-    if (!ismap(o)) { continue }
-    for (const other of listof(o.after)) {
-      if (inner.has(other)) { inner.get(other)!.add(n) }
-    }
-    for (const other of listof(o.before)) {
-      if (inner.has(other)) { inner.get(n)!.add(other) }
-    }
-  }
-
-  const indeg = new Map<string, number>()
-  for (const n of names) { indeg.set(n, 0) }
-  for (const n of names) {
-    for (const m of inner.get(n)!) { indeg.set(m, (indeg.get(m) || 0) + 1) }
-  }
-
-  // Kahn, picking the lowest band first (outermost), then declaration
-  // position — so ties break the same way in every port.
-  const ready: string[] = names.filter((n) => 0 === indeg.get(n))
-  const out: Ordered[] = []
-  const pick = (): string => {
-    ready.sort((a, b) => {
-      const d = band.get(a)! - band.get(b)!
-      return 0 !== d ? d : pos.get(a)! - pos.get(b)!
-    })
-    return ready.shift()!
-  }
-
-  while (0 < ready.length) {
-    const n = pick()
-    out.push({ name: n, band: band.get(n)!, entry: merged[n] })
-    for (const m of inner.get(n)!) {
-      indeg.set(m, indeg.get(m)! - 1)
-      if (0 === indeg.get(m)) { ready.push(m) }
-    }
-  }
-
-  if (out.length !== names.length) {
-    const stuck = names.filter((n) => !out.some((o) => o.name === n)).sort()
+  catch (err: any) {
+    if ('plugin_order_cycle' !== err?.code) { throw err }
+    const stuck = (err.details?.cycle || []).map(nameof).sort()
     throw new StationError('station_feature_order',
       'feature ordering constraints form a cycle among [' +
       stuck.join(', ') + ']')
   }
 
-  return out
+  return order.map(nameof).map((n) => ({ name: n, band: band(n), entry: merged[n] }))
 }
 
 function active(entry: any): boolean {

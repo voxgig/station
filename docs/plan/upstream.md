@@ -44,7 +44,8 @@ station), `DECISION NEEDED`.
 | | | `javascript/package.json` | `@voxgig/struct-js` `^0.2.0`, locked 0.2.0, since 2026-11-20 (W4.10) | npm 0.2.0 |
 | | | `go/go.mod` | `v0.2.0`, since 2026-11-21 (W4.10) | `go/v0.2.0` |
 | | | `rust/Cargo.toml` | a path to `vendor/struct`, a link to the sibling checkout; the lock records 0.1.7 | crates.io 0.1.7 |
-| **voxgig/plugin** | sekreto's dependency; the C4 corpus | `build.yml` checkout | **unpinned**, on purpose | `main` is `8605cdc` |
+| **voxgig/plugin** | library, in typescript; sekreto's dependency; the C4 corpus | `build.yml` checkout | **unpinned** until `plugin-ci-pin.patch` is applied, which pins `721de3a`, the commit of `typescript/v0.2.0` (W8.2) | `main` is `8605cdc`, which differs from that tag only in comments and documents |
+| | | `typescript/package.json` | `^0.2.0`, locked 0.2.0: extensions since W8.6, and the ref grammar and feature order since W8.2; the option ladder waits on `plugin-8` (W8.7) | npm 0.2.0 |
 | | | `go/go.mod`, indirect | a pseudo-version of `91f294b` (2026-09-01) | `go/v0.2.0` |
 | | | typescript lockfile, transitive | 0.1.7 | npm 0.2.0 |
 | **voxgig/omni** | tests only | `build.yml` checkout | `dcbab7a` (voxgig/omni#36, 2026-08-22) | `main` is `ef55ad0`; npm 0.2.0; `go/v0.2.0` |
@@ -57,7 +58,9 @@ W4.4 and W4.5 of the plan register:
 - **struct and plugin float in CI, and both by decision.** `build.yml`
   leaves plugin unpinned so that drift from plugin's corpus goes red,
   which is the C4 contract working, and leaves struct unpinned until
-  Stage 5 is complete. So a change in either reaches every station pull
+  Stage 5 is complete. Since W8.2 the typescript port runs on plugin, so
+  `plugin-ci-pin.patch` pins it to the release that port installs; plugin
+  floats only until that patch is applied. So a change in either reaches every station pull
   request. A lane that goes red on an unrelated change is upstream
   drift until shown otherwise.
 - **The canonical port tests a different struct from every other
@@ -190,6 +193,7 @@ The four obligations between the two repositories are in plugin's
 | plugin-5 | A PyPI release | — | NOT FILED | `sekreto-2`, and through it W3.3. |
 | plugin-6 | A host-declared instance under a reserved name cannot be activated | — | NOT FILED | Found by W8.6: after `hostdeclare('station')`, `activate('station')` fails `plugin_ref_reserved`, because `activate` reloads the instance through `declare`, which checks the reserved list again without the host-owned flag (run, at 0.2.0). Station does not reserve `station` through plugin, and refuses the name in `use()` instead. |
 | plugin-7 | The host keeps its instances in a plain object | — | NOT FILED | Found by review of W8.6: an instance named `constructor` makes `declare` read `Object.prototype.constructor` as an existing instance, and fail with `TypeError: Cannot read properties of undefined (reading 'name')` (run, at 0.2.0). `checkname` accepts seven names `Object.prototype` holds, `constructor` and `toString` among them. Station refuses those seven in `use()` as `plugin_bad_name`. |
+| plugin-8 | `resolveoptions` copies a class instance or a `Date` in an option as a plain map, in its typescript and javascript ports | [plugin#46] | OPEN | Found by W8.2 (D-2026-12-02-1): on plugin's ladder, the SDK received such a value from a code-supplied block without its methods (run, at 0.2.0). Plugin's design §9.4 says merging is struct's `merge`, which keeps it as given, and its python and go ports already do. The pull request, from W8.2, makes both ports keep it, with a unit test in each, for the owner's review; the release is the owner's. W8.7, and javascript's ladder in W8.3, wait on it, released. |
 
 
 ## voxgig/omni
@@ -266,6 +270,7 @@ and are better added there than filed new. They have not been added:
 [sekreto#43]: https://github.com/voxgig/sekreto/issues/43
 [sekreto#44]: https://github.com/voxgig/sekreto/issues/44
 [plugin#45]: https://github.com/voxgig/plugin/issues/45
+[plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#66]: https://github.com/voxgig/station/issues/66
 [#67]: https://github.com/voxgig/station/issues/67
 [#68]: https://github.com/voxgig/station/issues/68

@@ -681,3 +681,42 @@ Consequences:
 - W8.2 never hands plugin a key plugin would refuse.
 
 Revisit if: a project needs a key spelling the grammar refuses.
+
+## D-2026-12-02-1 — W8.2 takes plugin's ref grammar and feature order, and the option ladder waits on plugin keeping a value as given
+
+**Status: ruled by the owner by question on 2026-12-02. Gates: W8.2,
+W8.7, javascript's half of W8.3, and `plugin-8`.**
+
+W8.2's first change put station's option ladder on plugin's
+`resolveoptions`, and every test passed. Preparing its pull request
+found what no test held: plugin copies what it merges, and its
+typescript port copies every object as a plain map. A class instance in
+a code-supplied block reached the SDK as a plain object without its
+methods, and a `Date` stopped being one. On `main` the SDK receives
+the value as given, as struct's `merge` keeps it in an SDK built
+directly. plugin's python and go ports keep such a value already, and
+its javascript port copies it as typescript does. A config read from
+`station.json` holds only JSON, so nothing changes there, and no known
+consumer passes such a value in code.
+
+Two questions, each ruled:
+
+1. **What W8.2 lands.** Ruled: **the ref grammar and the feature
+   order now.** The option ladder stays station's shallow merge until
+   plugin's typescript port keeps a value that is not a plain map or
+   list as given, released; W8.7 then takes it. Not chosen: holding
+   W8.2 for plugin's fix and its release; a guard in station that
+   wraps such values around plugin's merge.
+2. **How the fix reaches plugin.** Ruled: **a pull request from this
+   work** to voxgig/plugin, fixing its typescript and javascript ports
+   with unit tests, for the owner's review. The release is the
+   owner's. Not chosen: an issue alone.
+
+Consequences:
+- A test pins it: a class instance and a `Date` in a code-supplied
+  block reach the SDK as given. It fails under W8.2's first change.
+- The guard on the block shape (`station-plugin-adoption.md` §6, item
+  2) moves to W8.7 with the ladder.
+- javascript's ladder waits on the same fix in plugin-js (W8.3).
+
+Revisit when: plugin releases the fix.

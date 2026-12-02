@@ -145,6 +145,31 @@ describe('declarative-front-door', () => {
     st.close()
   })
 
+  test('a code-supplied block hands the SDK its values as given, not copies', () => {
+    const stripe = fakeSDK('stripe')
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+
+    class Agent { hello(): string { return 'hi' } }
+    const agent = new Agent()
+    const when = new Date(0)
+    const st = new Station({
+      config: {
+        station: 1, profiles: {
+          default: { api: { stripe: { options: { agent: new Agent() } } } },
+          live: { sdk: { stripe: { options: { agent, when, nested: { agent } } } } },
+        },
+      },
+      profile: 'live',
+    })
+
+    const sdk = st.sdk('stripe')
+    ok(agent === sdk.options.agent)
+    ok(when === sdk.options.when)
+    ok(agent === sdk.options.nested.agent)
+    equal('hi', sdk.options.agent.hello())
+    st.close()
+  })
+
   test('check() turns deferred errors into one visible failure', () => {
     const stripe = fakeSDK('stripe')
     provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
