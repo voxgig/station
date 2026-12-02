@@ -27,8 +27,8 @@ construction, as before.
 With a token, the probe runs in the background (§2.1: `open()` never
 blocks). It is one `GET /v1/health?nonce=<32 random bytes, hex>`,
 bounded at 1 second. The answer must carry
-`Station-Proof: hex(HMAC-SHA256(token, nonce))`, compared in constant
-time. Every failure reads as absence, and the warning names it:
+`Station-Proof: hex(HMAC-SHA256(token, nonce))`: 64 hex digits, then
+compared in constant time. Every failure reads as absence, and the warning names it:
 
 | cause | meaning |
 |---|---|
@@ -60,10 +60,14 @@ POST /v1/register
     "ttlSeconds", "hosts"?, "secret"?, "grant"?, "grantTtlSeconds"? } }
 ```
 
-An instance bound before the probe finishes registers when it does. A
+An instance bound before the probe finishes registers when it does.
+`instance` is the declared instance, which the proxy's own config names.
+A `create()` clone runs under its own ref, such as `acme$1`, but
+registers as the instance it was made from, such as `acme$prod`. A
 session lives while traffic or events touch it, 5 minutes by default.
-The library sends a heartbeat, an events batch, for each session every
-third of its `ttlSeconds`, and at least once a minute.
+The library sends a heartbeat, an empty events batch, for each session
+every third of the shortest `ttlSeconds` it holds, and at least once a
+minute.
 
 A grant renews only by re-registering (§3.4). The library re-registers
 before an R2 operation once two thirds of `grantTtlSeconds` have
@@ -113,7 +117,17 @@ carries the grant, and the proxy swaps the credential in on the
 outbound hop. Without an attached proxy the operation fails
 `station_no_proxy` and never falls back to the chain (§14). It fails
 the same way when the proxy issued no grant, because the instance is
-pending approval or the proxy's own config does not resolve it.
+pending approval or the proxy's own config does not resolve it. Grants
+come only with a registration, so the library first registers once
+more: an approval given since then takes effect at that operation.
+`warm()` runs no chain for an R2 instance either; it counts one warm
+when the proxy holds a grant for it.
+
+Fetch infers a `Content-Type` from some bodies, and an envelope
+carries only headers. So the library adds the type fetch would:
+`text/plain;charset=UTF-8` for a string, and
+`application/x-www-form-urlencoded;charset=UTF-8` for `URLSearchParams`.
+It never overrides a type the request already has.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
@@ -150,9 +164,9 @@ The operation in hand then continues according to its instance.
 - **R2 instances, and every instance under `require`,** fail
   `station_no_proxy`.
 
-The library probes again, with backoff from 1 second up to 30, when
-the next operation comes. Reattaching registers every instance anew
-(§3.4).
+Any operation after the loss starts a probe in the background, with
+backoff from 1 second up to 30. The operation itself does not wait for
+the probe. Reattaching registers every instance anew (§3.4).
 
 ## 7. Gaps the wire does not close yet
 

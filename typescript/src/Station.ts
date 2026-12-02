@@ -368,7 +368,7 @@ export class Station {
       name, api, descriptor, rung, client, warnings,
       secretname: descriptor.auth.active ? secretname : undefined,
     })
-    this.link?.bind(name, descriptor)
+    this.link?.bind(name, descriptor, this.declaredRef(name))
 
     for (const w of warnings) {
       this.emit({
@@ -467,6 +467,7 @@ export class Station {
       return this.noProxyR2(name, fctx)
     }
 
+    link?.poke()
     if (live && null != link && link.isAttached()) {
       return this.viaProxy(link, name, entry, inner, fctx, fullurl, senddef)
     }
@@ -605,6 +606,11 @@ export class Station {
         'protocol 1\'s envelope cannot carry (station-attach.md §7)')
     }
 
+    const implicit = implicitType(senddef.body)
+    if (null != implicit && !Object.keys(headers).some((h) => 'content-type' === h.toLowerCase())) {
+      headers = { ...headers, 'content-type': implicit }
+    }
+
     const env: Envelope = {
       url: fullurl,
       method: String(senddef.method || 'GET').toUpperCase(),
@@ -613,6 +619,12 @@ export class Station {
     }
     const corr = fctx.station$?.corr
     const started = Date.now()
+
+    // A grant comes only with a registration, so an approval given since
+    // the last one shows up only on the next.
+    if (r2 && null == session.binding.grant) {
+      session = await link.renew(name) ?? session
+    }
 
     for (let attempt = 0; ; attempt++) {
       if (r2 && link.ageing(session)) { session = await link.renew(name) ?? session }
@@ -1067,6 +1079,15 @@ export class Station {
         missed.push(name)
         continue
       }
+      // R2 runs no chain here: warm means the proxy holds a grant for it.
+      if ('R2' === entry?.rung || 'proxy' === this.blockFor(name)?.resolve) {
+        const link = this.link
+        const s = null != link && null != entry && await link.attached(ATTACH_WAIT)
+          ? await link.session(name)
+          : null
+        ;(null != s?.binding.grant ? warmed : missed).push(name)
+        continue
+      }
       const secretname = entry?.secretname ??
         (this.blockFor(name)?.secret ||
           secretnameDefault(this.declaredRef(name)))
@@ -1291,6 +1312,13 @@ function envelopeBody(body: any): string | null {
       : new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
     try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch (_e) { return null }
   }
+  return null
+}
+
+// Fetch infers these from the body; an envelope carries headers only.
+function implicitType(body: any): string | null {
+  if ('string' === typeof body) { return 'text/plain;charset=UTF-8' }
+  if (body instanceof URLSearchParams) { return 'application/x-www-form-urlencoded;charset=UTF-8' }
   return null
 }
 

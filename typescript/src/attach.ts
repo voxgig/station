@@ -38,6 +38,9 @@ export type ProxyBinding = {
 export type ProxySession = {
   id: string
   ref: string
+  // The declared instance the proxy's own config names; a create() clone
+  // runs under another ref (§6.1).
+  instance: string
   binding: ProxyBinding
   at: number
 }
@@ -99,7 +102,7 @@ export class ProxyLink {
   private nextProbe = 0
   private backoff = BACKOFF_MIN
 
-  private known = new Map<string, any>()
+  private known = new Map<string, { descriptor: any, instance: string }>()
   private sessions = new Map<string, ProxySession>()
   private registering = new Map<string, Promise<ProxySession | null>>()
 
@@ -109,6 +112,7 @@ export class ProxyLink {
   private flushing: Promise<void> | null = null
   private flushTimer: NodeJS.Timeout | null = null
   private beatTimer: NodeJS.Timeout | null = null
+  private beatEvery = 0
 
   constructor(
     private mode: 'auto' | 'require',
@@ -143,9 +147,14 @@ export class ProxyLink {
   }
 
   /** An instance to register once attached; registering starts now if it is. */
-  bind(ref: string, descriptor: any): void {
-    this.known.set(ref, descriptor)
+  bind(ref: string, descriptor: any, instance = ref): void {
+    this.known.set(ref, { descriptor, instance })
     if ('attached' === this.state) { void this.session(ref) }
+  }
+
+  /** A lost proxy is probed again, with backoff, without making anyone wait. */
+  poke(): void {
+    this.maybeReprobe()
   }
 
   async session(ref: string, wait = ATTACH_WAIT): Promise<ProxySession | null> {
@@ -177,7 +186,7 @@ export class ProxyLink {
     extra: { grant?: string, redact?: string[], signal?: AbortSignal }): Promise<ForwardOutcome> {
     const headers: Record<string, string> = {
       'Station-Session': s.id,
-      'Station-Plugin': s.ref,
+      'Station-Plugin': s.instance,
       'Content-Type': 'application/json',
     }
     if (null != corr && '' !== corr) { headers['Station-Corr'] = corr }
@@ -296,7 +305,12 @@ export class ProxyLink {
     this.probing = this.probe()
   }
 
-  private async probe(): Promise<boolean> {
+  // Nothing the far end sends may reject this: nobody awaits it under auto.
+  private probe(): Promise<boolean> {
+    return this.probeOnce().catch((e) => this.failed('not found: ' + describe(e)))
+  }
+
+  private async probeOnce(): Promise<boolean> {
     const nonce = Crypto.randomBytes(32).toString('hex')
     let res: Http.IncomingMessage
     try {
@@ -315,7 +329,7 @@ export class ProxyLink {
     }
     const got = header(res.rawHeaders, 'station-proof') ?? ''
     const want = proof(this.token!, nonce)
-    if (got.length !== want.length ||
+    if (!/^[0-9a-f]{64}$/.test(got) ||
       !Crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) {
       return this.failed('proof-of-token failed')
     }
@@ -340,12 +354,12 @@ export class ProxyLink {
     if ('attached' !== this.state) {
       if (null == this.probing || !(await this.probing)) { return null }
     }
-    const descriptor = this.known.get(ref)
-    if (null == descriptor) { return null }
+    const known = this.known.get(ref)
+    if (null == known) { return null }
     const body = JSON.stringify({
-      descriptor,
+      descriptor: known.descriptor,
       process: { pid: process.pid, lang: 'typescript' },
-      instance: ref,
+      instance: known.instance,
     })
     let res: Http.IncomingMessage
     try {
@@ -364,7 +378,9 @@ export class ProxyLink {
       this.lose('register refused: ' + (err?.code ?? 'status ' + res.statusCode))
       return null
     }
-    const s: ProxySession = { id: parsed.session, ref, binding: parsed.binding || {}, at: Date.now() }
+    const s: ProxySession = {
+      id: parsed.session, ref, instance: known.instance, binding: parsed.binding || {}, at: Date.now(),
+    }
     if ('attached' !== this.state) { return null }
     this.sessions.set(ref, s)
     this.startBeat()
@@ -436,13 +452,19 @@ export class ProxyLink {
     }
   }
 
+  // Every third of the shortest session TTL, so none lapses while idle.
   private startBeat(): void {
-    if (null != this.beatTimer || 'attached' !== this.state) { return }
+    if ('attached' !== this.state) { return }
     let every = 60000
     for (const s of this.sessions.values()) {
       const ttl = s.binding.ttlSeconds
       if (null != ttl && 0 < ttl) { every = Math.min(every, ttl * 1000 / 3) }
     }
+    if (null != this.beatTimer) {
+      if (every >= this.beatEvery) { return }
+      clearInterval(this.beatTimer)
+    }
+    this.beatEvery = every
     this.beatTimer = setInterval(() => {
       void (async () => {
         await this.flush()

@@ -9,6 +9,7 @@ import { deepStrictEqual, equal, ok } from 'node:assert'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
+import { provide, resetFactories } from '../src/factory'
 
 // station-attach.md §8: a fake proxy that speaks the wire and records
 // what it is sent, so each test can read the wire back.
@@ -19,13 +20,13 @@ const VALUE = 'sk_live_attach_1'
 type Seen = { method: string, path: string, headers: Record<string, any>, body: string }
 type Answer = { status: number, headers?: [string, string][], body?: string }
 type FakeOpts = {
-  proof?: 'good' | 'none' | 'wrong'
-  binding?: any
+  proof?: 'good' | 'none' | 'wrong' | 'latin1'
+  binding?: any | ((n: number) => any)
   forward?: (env: any, headers: Record<string, any>, n: number) => Answer
 }
 type Fake = { url: string, seen: Seen[], stop: () => Promise<void> }
 
-function fakeProxy(opts: FakeOpts = {}): Promise<Fake> {
+function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
   const seen: Seen[] = []
   let sessions = 0
   let forwards = 0
@@ -44,9 +45,10 @@ function fakeProxy(opts: FakeOpts = {}): Promise<Fake> {
       if ('/v1/health' === url.pathname) {
         const nonce = url.searchParams.get('nonce') || ''
         const mode = opts.proof ?? 'good'
-        const extra: [string, string][] = 'none' === mode ? [] : [['Station-Proof',
-          Crypto.createHmac('sha256', 'good' === mode ? TOKEN : 'not-the-token')
-            .update(nonce).digest('hex')]]
+        const extra: [string, string][] = 'none' === mode ? []
+          : 'latin1' === mode ? [['Station-Proof', '\u00e9'.repeat(64)]]
+            : [['Station-Proof', Crypto.createHmac('sha256', 'good' === mode ? TOKEN : 'not-the-token')
+              .update(nonce).digest('hex')]]
         return json(200, { ok: true, protocol: 1 }, extra)
       }
       if ('Bearer ' + TOKEN !== req.headers.authorization || '1' !== req.headers['station-protocol']) {
@@ -54,9 +56,10 @@ function fakeProxy(opts: FakeOpts = {}): Promise<Fake> {
       }
       if ('/v1/register' === url.pathname) {
         sessions++
+        const binding = 'function' === typeof opts.binding ? opts.binding(sessions) : opts.binding
         return json(200, {
           session: 's' + sessions,
-          binding: opts.binding ?? { state: 'approved', resolve: 'library', ttlSeconds: 300 },
+          binding: binding ?? { state: 'approved', resolve: 'library', ttlSeconds: 300 },
         })
       }
       if ('/v1/events' === url.pathname) {
@@ -81,7 +84,7 @@ function fakeProxy(opts: FakeOpts = {}): Promise<Fake> {
     })
   })
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(port, '127.0.0.1', () => {
       const port = (server.address() as any).port
       resolve({
         url: 'http://127.0.0.1:' + port,
@@ -457,6 +460,156 @@ describe('attach', () => {
       const res = await send('http://api.test/x', { method: 'DELETE' })
       equal(res.status, 204)
       equal(res.body, null)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('warm() never resolves an R2 secret in process', async () => {
+    withToken(null)
+    const st = new Station({
+      config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' }, 'acme$later': { resolve: 'proxy' } } } } },
+    })
+    bound(st, 'acme')
+    deepStrictEqual(await st.warm(['acme', 'acme$later']), { warmed: [], missed: ['acme', 'acme$later'] },
+      'the env store holds ACME_APIKEY, so a local resolution would have warmed it')
+    await st.close()
+  })
+
+  test('an auto-mode station reattaches once the proxy is back', async () => {
+    withToken(TOKEN)
+    let fake = await fakeProxy()
+    const port = Number(new URL(fake.url).port)
+    const st = new Station({ config: null, proxy: fake.url })
+    await until(() => 'attached' === st.status().mode)
+    const { send, direct } = bound(st, 'acme')
+    await until(() => 0 < st.status().proxy.sessions.length)
+    await fake.stop()
+    await send('http://api.test/x')
+    equal(st.status().mode, 'solo')
+
+    fake = await fakeProxy({}, port)
+    try {
+      await new Promise((r) => setTimeout(r, 1100))
+      await send('http://api.test/x')
+      await until(() => 'attached' === st.status().mode)
+      await until(() => 0 < st.status().proxy.sessions.length)
+      const res = await send('http://api.test/x')
+      equal(res.status, 201)
+      equal(direct.length, 2, 'only the operations before reattaching went direct')
+      ok(fake.seen.some((s) => '/v1/forward' === s.path))
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('heartbeats keep an idle session inside a short TTL', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ binding: { state: 'approved', resolve: 'library', ttlSeconds: 0.3 } })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      bound(st, 'acme')
+      await until(() => 0 < st.status().proxy.sessions.length)
+      await until(() => 2 <= fake.seen.filter((s) =>
+        '/v1/events' === s.path && '' === s.body && 's1' === s.headers['station-session']).length, 2000)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a create() clone registers as the instance the proxy declares', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g1', grantTtlSeconds: 900 },
+    })
+    const config = {
+      main: { slug: 'acme', name: 'acme', version: '1.0.0' },
+      options: { auth: { prefix: 'Bearer ' }, server: {} }, entity: {},
+    }
+    class SDK {
+      options: any
+      _features = [{ name: 'station' }]
+      _mode = 'live'
+      ctx: any
+      constructor(options: any) {
+        this.options = options
+        const feature = options?.feature
+        const fopts = Array.isArray(feature)
+          ? feature.find((f: any) => 'station' === f?.name)
+          : feature?.station
+        this.ctx = { client: this, utility: { fetcher: async () => new Response('direct') }, options: { feature: {} }, config }
+        featureBinding(this.ctx, fopts)
+      }
+      send(url: string): Promise<any> {
+        return this.ctx.utility.fetcher({ client: this }, url,
+          { method: 'GET', headers: { authorization: 'Bearer ' + this.ctx.options.apikey } })
+      }
+    }
+    provide('acme', { construct: (o: any) => new SDK(o), config })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { 'acme$prod': { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const sdk = st.create('acme$prod')
+      const res = await sdk.send('http://api.test/x')
+      equal(res.status, 201)
+      equal(JSON.parse(fake.seen.find((s) => '/v1/register' === s.path)!.body).instance, 'acme$prod')
+      equal(fake.seen.find((s) => '/v1/forward' === s.path)!.headers['station-plugin'], 'acme$prod')
+      deepStrictEqual(st.plugins().map((p) => p.name), ['acme$1'])
+      await st.close()
+    }
+    finally {
+      resetFactories()
+      await fake.stop()
+    }
+  })
+
+  test('a malformed proof reads as absence and never throws', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ proof: 'latin1' })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'solo' === st.status().proxy.state)
+      deepStrictEqual(warns(st), ['proxy absent (proof-of-token failed); running solo'])
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a form body keeps the content type fetch would give it', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send } = bound(st, 'acme')
+      await send('http://api.test/form', { method: 'POST', body: new URLSearchParams({ a: '1' }) })
+      const env = JSON.parse(fake.seen.find((s) => '/v1/forward' === s.path)!.body)
+      equal(env.body, 'a=1')
+      equal(env.headers['content-type'], 'application/x-www-form-urlencoded;charset=UTF-8')
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('an approval given after registering takes effect at the next operation', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: (n: number) => 1 === n
+        ? { state: 'pending', resolve: 'library', ttlSeconds: 300 }
+        : { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g2', grantTtlSeconds: 900 },
+    })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const { send } = bound(st, 'acme')
+      await until(() => 0 < st.status().proxy.sessions.length)
+      const res = await send('http://api.test/x')
+      equal(res.status, 201)
+      equal(fake.seen.find((s) => '/v1/forward' === s.path)!.headers['station-grant'], 'g2')
       await st.close()
     }
     finally { await fake.stop() }
