@@ -1,11 +1,12 @@
 # Attaching to the proxy: the library's half
 
-**Status:** W5.5, typescript first. javascript follows in W5.6, then go
-and python in W5.8. The wire is [`station.md`](./station.md) §8, and
-the daemon that serves it is [`proxy/`](../../proxy/README.md). This
-note records what the design leaves to each library: the timeouts, the
-session bookkeeping, how errors and responses map, and three gaps the
-wire does not close yet.
+**Status:** W5.5, typescript first, and W5.10 closes two of its gaps
+against a proxy that says it carries them. javascript follows in W5.6,
+then go and python in W5.8. The wire is [`station.md`](./station.md)
+§8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
+This note records what the design leaves to each library: the
+timeouts, the session bookkeeping, how errors and responses map, and
+the gaps the wire leaves open.
 
 ## 1. Which proxy, and whether to wait for it
 
@@ -59,8 +60,16 @@ POST /v1/register
   "process": { "pid": <pid>, "lang": "typescript" },
   "instance": "<ref>" }
 → { "session": "<id>", "binding": { "state", "capture", "resolve",
-    "ttlSeconds", "hosts"?, "secret"?, "grant"?, "grantTtlSeconds"? } }
+    "ttlSeconds", "carries"?, "hosts"?, "secret"?, "grant"?,
+    "grantTtlSeconds"? } }
 ```
+
+`carries` lists what a forward may hold beyond a text body and header
+credentials: `url`, a credential in the URL query (§4), and `body`, a
+body of bytes. A binding without it carries neither, as a proxy from
+before W5.10 does. It is in the binding rather than in health because
+a renewal can bring another proxy's answer, so the library reads it
+again at each attempt of an operation.
 
 An instance bound before the probe finishes registers when it does.
 `instance` is the declared instance, which the proxy's own config names.
@@ -105,6 +114,7 @@ POST /v1/forward
 Station-Session: <id>         Station-Plugin: <ref>
 Station-Corr: <corr>          Station-Grant: <grant>      (R2 only)
 Station-Redact: <names>       (R1 only)
+Station-Credential: <value>   (R1, a credential in the URL query)
 { "url", "method", "headers", "body" }
 ```
 
@@ -116,10 +126,23 @@ each once, sorted, and joined by `, `. The proxy reads them in any
 case, so this is not for the proxy: one spelling keeps the ports
 alike.
 
+A credential the API takes in the URL query is not placed there. The
+envelope's URL keeps the placeholder, and `Station-Credential` carries
+the value, written as `substitute` writes a query value: every byte
+outside RFC 3986's unreserved set as upper-case `%XX`. The proxy
+places it in the query as it sends, so the URL it captures never held
+the value, and holds it transiently to scrub an echo, as it holds the
+headers `Station-Redact` names. It refuses `station_forward_invalid`
+when the header is not in that form, appears twice, comes with
+`Station-Grant`, or the URL's query holds no placeholder. Only a proxy
+whose binding carries `url` gets the header.
+
 **R2, `resolve: proxy`.** The library never runs the chain for the
 instance. The placeholder rides in the envelope, `Station-Grant`
 carries the grant, and the proxy swaps the credential in on the
-outbound hop. Without an attached proxy the operation fails
+outbound hop, in headers and, where its binding carries `url`, in the
+URL query. It writes a query value encoded as above, and fills an empty
+`Authorization` with the value only when it placed it nowhere else. Without an attached proxy the operation fails
 `station_no_proxy` and never falls back to the chain (§14). It fails
 the same way when the proxy issued no grant, because the instance is
 pending approval or the proxy's own config does not resolve it. Grants
@@ -128,10 +151,21 @@ more: an approval given since then takes effect at that operation.
 `warm()` runs no chain for an R2 instance either; it counts one warm
 when the proxy holds a grant for it.
 
+**The body.** A string, `URLSearchParams`, and bytes that are UTF-8
+travel as a JSON string, a leading byte order mark kept. Other bytes
+travel as `{ "base64": "<standard, padded>" }` to a proxy whose
+binding carries `body`, and the proxy refuses any other shape, or
+base64 that is not in canonical form, as `station_forward_invalid`. A
+`Blob` is read into bytes before the first attempt. The proxy's
+32 MB limit is the envelope's, so a body carried as base64 holds about
+24 MB. A stream is not carried: reading it would consume what a direct
+send needs.
+
 Fetch infers a `Content-Type` from some bodies, and an envelope
 carries only headers. So the library adds the type fetch would:
-`text/plain;charset=UTF-8` for a string, and
-`application/x-www-form-urlencoded;charset=UTF-8` for `URLSearchParams`.
+`text/plain;charset=UTF-8` for a string,
+`application/x-www-form-urlencoded;charset=UTF-8` for `URLSearchParams`,
+and a `Blob`'s own type where it has one.
 It never overrides a type the request already has.
 
 The answer's `Station-Status` becomes the response status, and each
@@ -178,22 +212,24 @@ Any operation after the loss starts a probe in the background, with
 backoff from 1 second up to 30. The operation itself does not wait for
 the probe. Reattaching registers every instance anew (§3.4).
 
-## 7. Gaps the wire does not close yet
+## 7. Gaps the wire does not close
 
 Each is recorded, and each fails safe rather than leaking.
 
-1. **A credential in the URL.** sdkgen's auth model puts the key in a
-   query parameter for some APIs (§5.3). Under R1, `Station-Redact` can
-   name only headers, and the proxy captures the URL, so the value
-   would reach the capture store. Under R2, the proxy swaps the
-   placeholder in headers only. So an R1 operation whose credential
-   lands in the URL goes directly, with a warning, and fails
-   `station_no_proxy` under `require`. An R2 instance whose placeholder
-   is in the URL fails `station_no_proxy`, naming the gap. Closing it
-   needs a wire addition, and the proxy changes that go with it.
-2. **A binary request body.** Protocol 1's envelope carries the body
-   as a JSON string. A body that is not text goes directly, with a
-   warning, and fails `station_no_proxy` under `require` or R2.
+1. **A credential in the URL, past a proxy that does not carry `url`.**
+   sdkgen's auth model puts the key in a query parameter for some APIs
+   (§5.3), and §4 carries it to a proxy that says so. A proxy from
+   before W5.10 says nothing: under R1, `Station-Redact` names only
+   headers, and that proxy captures the URL as it sends it; under R2,
+   it swaps the placeholder in headers only. So against such a proxy
+   an R1 operation whose credential lands in the URL goes directly,
+   with a warning, and fails `station_no_proxy` under `require`. An R2
+   instance whose placeholder is in the URL fails `station_no_proxy`,
+   naming the gap.
+2. **A body that is neither text nor bytes, or bytes past a proxy that
+   does not carry `body`.** A stream is the one an SDK sends, and §4
+   says why it stays out. It goes directly, with a warning, and fails
+   `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript probes TCP
    only.
 
@@ -205,16 +241,19 @@ Each is recorded, and each fails safe rather than leaking.
   - the handshake and every degrade cause;
   - `require`'s wait;
   - registration, the heartbeat and the event batches;
-  - the envelope for R1 and R2, with `Station-Redact` and
-    `Station-Grant`;
+  - the envelope for R1 and R2, with `Station-Redact`,
+    `Station-Credential` and `Station-Grant`;
+  - a body of bytes, a `Blob`, and a stream;
+  - a renewal whose binding carries less than the one before;
   - the response mapping;
   - the error mapping;
   - losing and reattaching the proxy;
   - `close()`.
 - **The real daemon.** A second suite runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
-  captured exchange back from `/v1/traffic`. It skips, naming the
-  reason, when the binary is absent.
+  captured exchange back from `/v1/traffic`: once with a credential in
+  a header, and once with one in the URL query and a body of bytes. It
+  skips, naming the reason, when the binary is absent.
 - **The corpus.** The `degrade`, `envelope` and `redact` sections pin
   the decisions above as data, so every port that attaches runs the
   same cases (`spec/README.md`). A port that does not attach yet pins

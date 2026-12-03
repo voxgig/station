@@ -331,6 +331,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"capture":    eff.Capture,
 		"resolve":    eff.Resolve,
 		"protocol":   Protocol,
+		"carries":    carries,
 		"ttlSeconds": int(s.sessions.TTL().Seconds()),
 	}
 	if eff.State == StateApproved {

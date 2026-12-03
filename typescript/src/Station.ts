@@ -1,7 +1,7 @@
 
 import { adapterFeature } from './adapter'
 import {
-  ATTACH_WAIT, ProxyLink, Route, after, aside, envelopeOf, placed, route,
+  ATTACH_WAIT, ProxyLink, Route, after, aside, carried, envelopeOf, placed, route,
 } from './attach'
 import { StationError, StationErrorCode } from './error'
 import { EventBuffer } from './events'
@@ -602,25 +602,14 @@ export class Station {
         return e instanceof Error ? e : new Error(String(e))
       }
     }
-    const put = placed(rung, fullurl, { ...(senddef.headers || {}) }, placeholderFor(name), value)
-    if ('gap' in put) {
-      return sideways('the credential of "' + name + '" goes in the URL, where the proxy ' +
-        (r2 ? 'cannot place it' : 'would capture it') + ' (station-attach.md §7)')
-    }
-    const redact = put.redact
-    const secret = 0 < redact.length
-
-    let headers = put.headers
-    const implicit = implicitType(senddef.body)
-    if (null != implicit && !Object.keys(headers).some((h) => 'content-type' === h.toLowerCase())) {
-      headers = { ...headers, 'content-type': implicit }
+    // Fetch reads a Blob when it sends, taking its type; the envelope needs the bytes now.
+    let body = senddef.body
+    let implicit = implicitType(body)
+    if (body instanceof Blob) {
+      implicit = '' === body.type ? null : body.type
+      body = new Uint8Array(await body.arrayBuffer())
     }
 
-    const env = envelopeOf(fullurl, senddef.method, headers, senddef.body)
-    if (null == env) {
-      return sideways('the request body of "' + name + '" is not text, which ' +
-        'protocol 1\'s envelope cannot carry (station-attach.md §7)')
-    }
     const corr = fctx.station$?.corr
     const started = Date.now()
 
@@ -632,6 +621,26 @@ export class Station {
 
     for (let attempt = 0; ; attempt++) {
       if (r2 && link.ageing(session)) { session = await link.renew(name) ?? session }
+
+      // What a forward can carry is the binding's to say, and a renewal may change it.
+      const carries = session.binding.carries
+      const put = placed(rung, fullurl, { ...(senddef.headers || {}) }, placeholderFor(name), value, carries)
+      if ('gap' in put) {
+        return sideways('the credential of "' + name + '" goes in the URL, where the proxy ' +
+          (r2 ? 'cannot place it' : 'would capture it') + ' (station-attach.md §7)')
+      }
+      let headers = put.headers
+      if (null != implicit && !Object.keys(headers).some((h) => 'content-type' === h.toLowerCase())) {
+        headers = { ...headers, 'content-type': implicit }
+      }
+      const env = envelopeOf(fullurl, senddef.method, headers, body, carries)
+      if (null == env) {
+        return sideways('the request body of "' + name + '" is ' +
+          (carried(carries, 'body') ? 'neither text nor bytes' : 'not text') +
+          ', which the proxy cannot carry (station-attach.md §7)')
+      }
+      const secret = 0 < put.redact.length || null != put.credential
+
       if (r2 && null == session.binding.grant) {
         const err = new StationError('station_no_proxy',
           'the proxy holds no grant for "' + name + '": it reports state "' +
@@ -644,7 +653,8 @@ export class Station {
       }
 
       const out = await link.forward(session, corr, env, {
-        grant: r2 ? session.binding.grant : undefined, redact, signal: senddef.signal,
+        grant: r2 ? session.binding.grant : undefined,
+        redact: put.redact, credential: put.credential, signal: senddef.signal,
       })
 
       if ('response' in out) {

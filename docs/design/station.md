@@ -1192,8 +1192,17 @@ Data:
   `Station-Plugin` / `Station-Corr` headers, and `Station-Redact`
   naming which envelope headers carry credentials the library itself
   resolved, so the proxy can scrub them from its own capture of the
-  exchange without ever storing them (§15). The proxy applies
-  policy, injects credentials (R2), sends upstream, and captures.
+  exchange without ever storing them (§15). The body is a JSON
+  string, or `{ "base64": … }` for bytes that are not UTF-8. A
+  credential the library resolved for the URL query rides in
+  `Station-Credential`, percent-encoded as a query value is, while
+  the envelope's URL keeps the placeholder: the proxy places the
+  value as it sends, so the URL it captures never held it. Both are
+  additive within protocol 1, and the registration's binding says
+  whether the proxy takes them (`carries`), so a library never sends
+  either to a proxy that would not understand it. The proxy applies
+  policy, injects credentials (R2, in headers and in the URL query),
+  sends upstream, and captures.
   The response is deliberately *not* a JSON wrapper — a JSON `body`
   field can neither stream nor carry binary without escaping — so
   the upstream status and headers ride back as response metadata —
@@ -1272,10 +1281,13 @@ reserved now precisely so answering it doesn't break wire v1.
 Named defaults, all configurable, all visible in `status`: library
 ring 1k events; proxy capture store 10k entries / 256 MB LRU;
 `capture: full` bodies truncated at 64 KB with a `truncated` marker;
-`/v1/forward` request-body limit 32 MB with a structured error.
+`/v1/forward` request-body limit 32 MB with a structured error (the
+limit is the envelope's, so a body carried as base64 holds about
+24 MB).
 Truncation and redaction make some captures lossy, and a lossy
 capture is not a replayable one: each capture records `replayable`,
-false when the request body was truncated or body-field redaction
+false when the request body was truncated, was bytes, which a capture
+records by size alone, or body-field redaction
 replaced bytes the request needs (redacted *auth headers* are the
 exception — replay restores those through the credential path, §6),
 and `replay` refuses a `replayable: false` capture with
@@ -1795,8 +1807,10 @@ placed correctly.
   cache hits produce no http event; `station_wrap_order` guard),
   `redact` (the R1-attached `Station-Redact` case, where the
   redacting instance is not the resolving one — §15: where the
-  library places the value, and which headers it names),
-  `envelope` (forward serialization, `Station-Redact` included, and
+  library places the value, which headers it names, and when
+  `Station-Credential` carries it),
+  `envelope` (forward serialization, `Station-Redact` and
+  `Station-Credential` included, a body of bytes as base64, and
   how the proxy's answer maps back),
   `event` (StationEvent shapes), `errors` (the §14 catalog: exact
   code strings and trigger conditions),
@@ -1943,14 +1957,17 @@ section.
   secret-bearing headers in `Station-Redact`, and the proxy holds
   those values **transiently, for the duration of that one exchange**
   — redacting them from the captured request and response, then
-  discarding them unwritten and unlogged. No new exposure (the proxy
+  discarding them unwritten and unlogged. A credential bound for the
+  URL query crosses the same way, in `Station-Credential`: the proxy
+  places it as it sends, so the captured URL keeps the placeholder,
+  and holds it transiently to scrub an echo. No new exposure (the proxy
   handled the value anyway), and no unredactable capture. If the
   marker is absent — an older library against a newer proxy — the
   proxy degrades that plugin's capture to `headers` rather than
   storing a body it cannot scrub, and says so in `status`. The
   `redact` corpus section carries the library's half of the case:
   which headers the credential went into, and so which names
-  `Station-Redact` lists. The proxy's half, that a credential echoed
+  `Station-Redact` lists, and whether `Station-Credential` carries it. The proxy's half, that a credential echoed
   in the response body never reaches the capture, is pinned by the
   proxy's own contract tests, since the corpus runs libraries.
 - **"By construction", scoped truthfully:** §5's placement makes the

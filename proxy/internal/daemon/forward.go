@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,54 @@ type forwardEnvelope struct {
 	URL     string         `json:"url"`
 	Method  string         `json:"method"`
 	Headers map[string]any `json:"headers"`
-	Body    string         `json:"body"`
+	Body    envelopeBody   `json:"body"`
+}
+
+// carries names what an envelope may hold beyond protocol 1's text body
+// and header-only credentials; the binding advertises it.
+var carries = []string{"body", "url"}
+
+// envelopeBody is a JSON string, or {"base64": "<bytes>"} for a body
+// that is not text. A proxy that predates the object form refuses it,
+// so base64 text can never go upstream in place of the bytes.
+type envelopeBody struct {
+	bytes  []byte
+	binary bool
+}
+
+var errEnvelopeBody = errors.New(
+	`envelope body must be a string or {"base64": "<standard base64, padded>"}`)
+
+func (b *envelopeBody) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err == nil {
+		b.bytes, b.binary = []byte(text), false
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || len(obj) != 1 {
+		return errEnvelopeBody
+	}
+	var encoded string
+	if raw, ok := obj["base64"]; !ok || json.Unmarshal(raw, &encoded) != nil {
+		return errEnvelopeBody
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || base64.StdEncoding.EncodeToString(decoded) != encoded {
+		return errEnvelopeBody
+	}
+	b.bytes, b.binary = decoded, true
+	return nil
+}
+
+// credentialHeader reads Station-Credential: the R1 value, percent-encoded
+// as the libraries encode a query value (§5.3), in that one spelling.
+func credentialHeader(h string) (string, bool) {
+	value, err := url.PathUnescape(h)
+	if err != nil || encodeQueryValue(value) != h {
+		return "", false
+	}
+	return value, true
 }
 
 // placeholderRe matches the inert credential placeholder the library
@@ -103,25 +151,112 @@ func envelopeHost(h http.Header) string {
 	return ""
 }
 
-// injectCredential swaps the resolved value in for the placeholder,
-// wherever the placeholder appears (§5.3 R2: the proxy swaps in the
-// real credential on the outbound hop). When no placeholder is present
-// and no Authorization header exists, the value is set as the
-// Authorization header verbatim.
-func injectCredential(h http.Header, value string) {
-	replaced := false
+// inject swaps the value in for every placeholder in the header values
+// and in the URL's query (§5.3: the proxy places the credential on the
+// outbound hop), and returns the URL to send and whether it placed any.
+func inject(h http.Header, rawURL string, value string) (string, bool) {
+	placed := false
 	for k, vs := range h {
 		for i, v := range vs {
 			if placeholderRe.MatchString(v) {
-				vs[i] = placeholderRe.ReplaceAllString(v, value)
-				replaced = true
+				vs[i] = placeholderRe.ReplaceAllLiteralString(v, value)
+				placed = true
 			}
 		}
 		h[k] = vs
 	}
-	if !replaced && h.Get("Authorization") == "" {
-		h.Set("Authorization", value)
+	sendURL, inQuery := swapQuery(rawURL, value)
+	return sendURL, placed || inQuery
+}
+
+// swapQuery replaces each placeholder in the URL's query with the value,
+// percent-encoded strictly; the path and fragment are never touched.
+func swapQuery(rawURL string, value string) (string, bool) {
+	q := strings.IndexByte(rawURL, '?')
+	hash := strings.IndexByte(rawURL, '#')
+	if q < 0 || (hash >= 0 && hash < q) {
+		return rawURL, false
 	}
+	end := len(rawURL)
+	if hash >= 0 {
+		end = hash
+	}
+	query := rawURL[q+1 : end]
+	var out strings.Builder
+	swapped := false
+	for i := 0; i < len(query); {
+		if n := placeholderAt(query, i); n > 0 {
+			out.WriteString(encodeQueryValue(value))
+			i += n
+			swapped = true
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	if !swapped {
+		return rawURL, false
+	}
+	return rawURL[:q+1] + out.String() + rawURL[end:], true
+}
+
+// placeholderAt is the length of the placeholder at q[i:], or 0. An SDK
+// may percent-encode each character, in either hex case, as it encodes
+// any query value; the ref inside is §6.1's.
+func placeholderAt(q string, i int) int {
+	const head = "[station:"
+	j := i
+	for k := 0; k < len(head); k++ {
+		if j >= len(q) {
+			return 0
+		}
+		b, n := queryUnit(q, j)
+		if b != head[k] {
+			return 0
+		}
+		j += n
+	}
+	for start := j; j < len(q); {
+		b, n := queryUnit(q, j)
+		if b == ']' && j > start {
+			return j + n - i
+		}
+		if !refByte(b) {
+			return 0
+		}
+		j += n
+	}
+	return 0
+}
+
+// queryUnit reads one character of a query at i: a %XX escape decoded,
+// or the byte itself.
+func queryUnit(q string, i int) (byte, int) {
+	if q[i] == '%' && i+2 < len(q) {
+		if hi, ok := unhex(q[i+1]); ok {
+			if lo, ok := unhex(q[i+2]); ok {
+				return hi<<4 | lo, 3
+			}
+		}
+	}
+	return q[i], 1
+}
+
+func unhex(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
+}
+
+func refByte(b byte) bool {
+	return ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9') ||
+		strings.IndexByte(".~_-/@$", b) >= 0
 }
 
 func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +278,25 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 	corr := r.Header.Get("Station-Corr")
 	redactNames := parseRedactNames(r.Header.Get("Station-Redact"))
+	grantToken := r.Header.Get("Station-Grant")
+
+	// Station-Credential (R1) is read by presence: a library that resolved
+	// an empty value places it, as a direct send would.
+	credential, hasCredential := "", false
+	if vs := r.Header.Values("Station-Credential"); len(vs) > 0 {
+		v, ok := credentialHeader(vs[0])
+		if len(vs) > 1 || !ok {
+			writeError(w, http.StatusBadRequest, CodeForwardInvalid,
+				"Station-Credential must be one value, percent-encoded as a query value is, with upper-case hex")
+			return
+		}
+		if grantToken != "" {
+			writeError(w, http.StatusBadRequest, CodeForwardInvalid,
+				"Station-Credential and Station-Grant together: the library resolves the credential or the proxy does, not both")
+			return
+		}
+		credential, hasCredential = v, true
+	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.cfg.ForwardBodyLimit))
 	if err != nil {
@@ -208,6 +362,9 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var transient []string
+	if hasCredential {
+		transient = append(transient, credential)
+	}
 	for name := range redactNames {
 		for _, v := range upHeaders.Values(name) {
 			if v == "" {
@@ -225,8 +382,9 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	// - eff.Secret comes from proxy-side config/derivation (§8.3),
 	// never from anything the client sent.
 	injected := false
-	if token := r.Header.Get("Station-Grant"); token != "" {
-		grant, reason := s.grants.Validate(token, ref, id)
+	sendURL := env.URL
+	if grantToken != "" {
+		grant, reason := s.grants.Validate(grantToken, ref, id)
 		if grant == nil {
 			writeError(w, http.StatusForbidden, CodeGrantExpired, reason)
 			return
@@ -236,12 +394,27 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, rerr.code, rerr.message)
 			return
 		}
-		injectCredential(upHeaders, value)
+		var placed bool
+		sendURL, placed = inject(upHeaders, env.URL, value)
+		if !placed && upHeaders.Get("Authorization") == "" {
+			upHeaders.Set("Authorization", value)
+		}
 		injected = true
+	} else if hasCredential {
+		// The library placed its headers itself (Station-Redact); what is
+		// left for the proxy is the query, which the capture records with
+		// the placeholder still in it.
+		var placed bool
+		sendURL, placed = inject(upHeaders, env.URL, credential)
+		if !placed {
+			writeError(w, http.StatusBadRequest, CodeForwardInvalid,
+				"Station-Credential given, but the envelope holds no placeholder to place it in")
+			return
+		}
 	}
 
-	ureq, err := http.NewRequestWithContext(r.Context(), method, env.URL,
-		bytes.NewReader([]byte(env.Body)))
+	ureq, err := http.NewRequestWithContext(r.Context(), method, sendURL,
+		bytes.NewReader(env.Body.bytes))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, CodeForwardInvalid, err.Error())
 		return
@@ -265,8 +438,9 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			envHeaders: env.Headers, status: 0,
 			duration: time.Since(start), upstreamErr: err.Error(),
 		})
-		writeError(w, http.StatusBadGateway, CodeUpstream,
-			s.broker.scrub("upstream request failed: "+err.Error()))
+		// The error quotes the URL sent, which may hold a placed credential.
+		msg, _ := scrubText("upstream request failed: "+err.Error(), transient)
+		writeError(w, http.StatusBadGateway, CodeUpstream, s.broker.scrub(msg))
 		return
 	}
 	defer ures.Body.Close()
@@ -384,7 +558,12 @@ func (s *Server) recordCapture(x *exchange) {
 	// because that check asks exactly what this set can cover.
 	values := append(append([]string(nil), x.transient...), s.broker.heldValues()...)
 
-	storedReqBody := x.env.Body
+	// A body of bytes is recorded by its size alone: neither the scrub nor
+	// a JSON string can hold it faithfully.
+	storedReqBody := ""
+	if !x.env.Body.binary {
+		storedReqBody = string(x.env.Body.bytes)
+	}
 	if len(storedReqBody) > s.cfg.CaptureBodyLimit {
 		storedReqBody = storedReqBody[:s.cfg.CaptureBodyLimit]
 	}
@@ -414,7 +593,8 @@ func (s *Server) recordCapture(x *exchange) {
 		entry.ReqMethod = http.MethodGet
 	}
 	entry.ReqURL, _ = scrubText(x.env.URL, values)
-	entry.ReqBodyBytes = int64(len(x.env.Body))
+	entry.ReqBodyBytes = int64(len(x.env.Body.bytes))
+	entry.ReqBinary = x.env.Body.binary
 	entry.Status = x.status
 	entry.DurationMs = x.duration.Milliseconds()
 	if x.resBody != nil {
@@ -430,7 +610,7 @@ func (s *Server) recordCapture(x *exchange) {
 		}
 	}
 	if depth == "full" {
-		entry.ReqTruncated = len(storedReqBody) < len(x.env.Body)
+		entry.ReqTruncated = !x.env.Body.binary && len(storedReqBody) < len(x.env.Body.bytes)
 		scrubbed, changed := scrubText(storedReqBody, values)
 		entry.ReqBody = scrubbed
 
@@ -439,7 +619,9 @@ func (s *Server) recordCapture(x *exchange) {
 		// HEADERS are the exception - replay restores those through the
 		// credential path (§6) - so header redaction above never clears
 		// the flag; only request-BODY damage does.
-		if entry.ReqTruncated {
+		if x.env.Body.binary && len(x.env.Body.bytes) > 0 {
+			replayable, reason = false, "request body is bytes, which the capture records by size alone"
+		} else if entry.ReqTruncated {
 			replayable, reason = false, "request body truncated at capture"
 		} else if changed {
 			replayable, reason = false, "redaction replaced request-body bytes"
@@ -450,7 +632,7 @@ func (s *Server) recordCapture(x *exchange) {
 			entry.ResBody = resBody
 			entry.ResTruncated = x.resBody.truncated()
 		}
-	} else if len(x.env.Body) > 0 {
+	} else if len(x.env.Body.bytes) > 0 {
 		// A body the store never held cannot be re-issued byte-for-byte.
 		replayable, reason = false, "request body not captured at depth "+depth
 	}

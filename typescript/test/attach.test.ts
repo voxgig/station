@@ -448,6 +448,156 @@ describe('attach', () => {
     finally { await fake.stop() }
   })
 
+  const CARRIES = { state: 'approved', resolve: 'library', ttlSeconds: 300, carries: ['body', 'url'] }
+
+  test('a credential in the URL rides as Station-Credential to a proxy that carries url', async () => {
+    withToken(TOKEN)
+    const value = 'sk live/1&é'
+    process.env.ACME_APIKEY = value
+    const fake = await fakeProxy({ binding: CARRIES })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, ctx, direct } = bound(st, 'acme')
+      const url = 'http://api.test/x?key=' + encodeURIComponent(ctx.options.apikey) + '&q=1'
+      const res = await send(url)
+      equal(res.status, 201)
+      equal(direct.length, 0, 'nothing went direct')
+
+      const fwd = fake.seen.find((s) => '/v1/forward' === s.path)!
+      equal(fwd.headers['station-credential'], 'sk%20live%2F1%26%C3%A9')
+      equal(fwd.headers['station-redact'], 'authorization')
+      const env = JSON.parse(fwd.body)
+      equal(env.url, url, 'the envelope keeps the placeholder')
+      equal(env.headers.authorization, 'Bearer ' + value)
+      deepStrictEqual(warns(st).filter((w) => w?.includes('goes in the URL')), [])
+      ok(!JSON.stringify(st.events()).includes('sk%20live'), 'no event carries the value')
+      await st.close()
+    }
+    finally {
+      process.env.ACME_APIKEY = VALUE
+      await fake.stop()
+    }
+  })
+
+  test('an R2 placeholder in the URL goes to a proxy that carries url, for it to place', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ binding: { ...CARRIES, resolve: 'proxy', grant: 'g1', grantTtlSeconds: 900 } })
+    try {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: fake.url,
+      })
+      const { send, ctx, direct } = bound(st, 'acme')
+      const url = 'http://api.test/x?key=' + encodeURIComponent(ctx.options.apikey)
+      const res = await send(url)
+      equal(res.status, 201)
+      equal(direct.length, 0)
+      const fwd = fake.seen.find((s) => '/v1/forward' === s.path)!
+      equal(fwd.headers['station-grant'], 'g1')
+      equal(fwd.headers['station-credential'], undefined, 'the library holds no value to send')
+      equal(JSON.parse(fwd.body).url, url)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('bytes go as base64 to a proxy that carries body, and a Blob as its bytes and type', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ binding: CARRIES })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, direct } = bound(st, 'acme')
+      const sent = async (def: any) => {
+        const before = fake.seen.length
+        equal((await send('http://api.test/up', { method: 'PUT', ...def })).status, 201)
+        return JSON.parse(fake.seen.slice(before).find((s) => '/v1/forward' === s.path)!.body)
+      }
+
+      const bytes = await sent({ body: new Uint8Array([0, 1, 0xfe, 0xff]),
+        headers: { 'content-type': 'application/octet-stream' } })
+      deepStrictEqual(bytes.body, { base64: 'AAH+/w==' })
+      equal(bytes.headers['content-type'], 'application/octet-stream')
+
+      const blob = await sent({ body: new Blob([new Uint8Array([0xff, 0xfe])], { type: 'image/png' }) })
+      deepStrictEqual(blob.body, { base64: '//4=' })
+      equal(blob.headers['content-type'], 'image/png', 'fetch would take the Blob\'s type')
+
+      const text = await sent({ body: new Blob(['{"a":1}']) })
+      equal(text.body, '{"a":1}', 'bytes that are UTF-8 stay text')
+      ok(!Object.keys(text.headers).some((h) => 'content-type' === h.toLowerCase()),
+        'a Blob with no type adds none')
+
+      const typed = await sent({ body: new Blob(['x'], { type: 'text/plain' }),
+        headers: { 'content-type': 'application/json' } })
+      equal(typed.headers['content-type'], 'application/json', 'the request\'s own type wins')
+
+      equal(direct.length, 0)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('bytes go directly, with one warning, past a proxy that does not carry body (gap 2)', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, direct } = bound(st, 'acme')
+      const body = new Uint8Array([0xff, 0xfe])
+      await send('http://api.test/up', { method: 'PUT', body })
+      await send('http://api.test/up', { method: 'PUT', body })
+      equal(direct.length, 2)
+      equal(direct[0].def.body, body, 'the SDK\'s body goes as it was')
+      ok(!fake.seen.some((s) => '/v1/forward' === s.path), 'the proxy never saw it')
+      equal(warns(st).filter((w) => w?.includes('is not text')).length, 1)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a stream is carried by no proxy, and goes directly', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ binding: CARRIES })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, direct } = bound(st, 'acme')
+      const body = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([1])); c.close() } })
+      await send('http://api.test/up', { method: 'PUT', body, duplex: 'half' })
+      equal(direct.length, 1)
+      ok(!fake.seen.some((s) => '/v1/forward' === s.path))
+      equal(warns(st).filter((w) => w?.includes('neither text nor bytes')).length, 1)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('what a forward carries follows the binding a renewal brings', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: (n: number) => 1 === n ? CARRIES : { state: 'approved', resolve: 'library', ttlSeconds: 300 },
+      forward: () => ({ status: 404, body: JSON.stringify({ error: { code: 'station_no_session', message: 'gone' } }) }),
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, ctx, direct } = bound(st, 'acme')
+      await until(() => 0 < st.status().proxy.sessions.length)
+      const res = await send('http://api.test/x?key=' + encodeURIComponent(ctx.options.apikey))
+      equal(await res.text(), 'direct')
+      equal(fake.seen.filter((s) => '/v1/forward' === s.path).length, 1,
+        'the renewed proxy does not carry url, so the second attempt never reaches it')
+      equal(direct.length, 1)
+      equal(direct[0].url, 'http://api.test/x?key=' + VALUE)
+      equal(warns(st).filter((w) => w?.includes('goes in the URL')).length, 1)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
   test('a status with no body gets an empty one', async () => {
     withToken(TOKEN)
     const fake = await fakeProxy({
