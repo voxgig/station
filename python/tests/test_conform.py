@@ -173,10 +173,13 @@ DRIVERS = {
 }
 
 # The sections this port deliberately does NOT run, with the reason - an
-# entry here is a decision, not an omission. EMPTY: this port runs every
-# section the corpus carries. The table stays so that a future deferral
-# is a named decision rather than a quiet hole in the guard below.
-PENDING = {}
+# entry here is a decision, not an omission.
+NO_WIRE = 'no wire client yet: W5.8 attaches go and python first'
+PENDING = {
+    'degrade': NO_WIRE,
+    'envelope': NO_WIRE,
+    'redact': NO_WIRE,
+}
 
 
 runner = makeRunner(specfile())

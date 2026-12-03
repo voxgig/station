@@ -1793,13 +1793,20 @@ placed correctly.
   (placeholder/copy-on-inject: `ctrl.explain` still holds the
   placeholder after an op), `order` (station sees N retry attempts;
   cache hits produce no http event; `station_wrap_order` guard),
-  `redact` (headers and body fields, including a credential echoed
-  in a response body, and the R1-attached `Station-Redact` case where
-  the redacting instance is not the resolving one — §15),
-  `envelope` (forward serialization, `Station-Redact` included),
+  `redact` (the R1-attached `Station-Redact` case, where the
+  redacting instance is not the resolving one — §15: where the
+  library places the value, and which headers it names),
+  `envelope` (forward serialization, `Station-Redact` included, and
+  how the proxy's answer maps back),
   `event` (StationEvent shapes), `errors` (the §14 catalog: exact
   code strings and trigger conditions),
-  `degrade` (solo/attached transitions, non-blocking open).
+  `degrade` (the attached transitions: discovery, the handshake,
+  routing, what each of the proxy's answers leads to, reprobe and
+  backoff). The solo halves of `redact` (headers and body fields in
+  events and errors, including a credential echoed in a response
+  body) and of `degrade` (what a library that is not attached does)
+  go in sections of their own, which every tier runs. Non-blocking
+  open takes a clock, so it stays in the integration suites.
   The `feature` section pins the pure half of
   `station-declarative-config.md` §8 — the three-level merge with its
   depth boundary and the §8.4 order resolution, constraints through
@@ -1809,9 +1816,9 @@ placed correctly.
   survives for the ports that have not crossed the `sdk` grammar yet
   and is deleted when they do — `spec/README.md` carries the
   two-grammar table.
-  Section applicability is **tier-scoped**: wire-dependent sections
-  (`envelope`, the attached half of `degrade`) apply to tiers A/B
-  only. A library declares its tier; an *applicable* section that is
+  Section applicability is **tier-scoped**: the wire's sections
+  (`envelope`, `degrade` and `redact`, which hold the attached
+  halves) apply to tiers A/B only. A library declares its tier; an *applicable* section that is
   empty or missing fails loudly, and out-of-tier sections sit in an
   explicit pinned pending list — the go corpus runner's
   `pendingSections` precedent, adopted so tier-C libraries neither
@@ -1941,8 +1948,11 @@ section.
   marker is absent — an older library against a newer proxy — the
   proxy degrades that plugin's capture to `headers` rather than
   storing a body it cannot scrub, and says so in `status`. The
-  `redact` corpus section carries the case: R1 attached, credential
-  echoed in the response body, capture must not contain it.
+  `redact` corpus section carries the library's half of the case:
+  which headers the credential went into, and so which names
+  `Station-Redact` lists. The proxy's half, that a credential echoed
+  in the response body never reaches the capture, is pinned by the
+  proxy's own contract tests, since the corpus runs libraries.
 - **"By construction", scoped truthfully:** §5's placement makes the
   *injected credential* absent from request headers in captures,
   events, `options()`, `prepare()`, MCP tools, and CLI output

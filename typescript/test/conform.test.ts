@@ -6,6 +6,10 @@ import { before, describe, test } from 'node:test'
 import { envkey } from '@voxgig/sekreto'
 
 import {
+  BACKOFF_MIN, after, answerOf, aside, envelopeOf, forwardHeaders, nextBackoff,
+  opening, placed, probeRequest, reprobes, route, verdict, wireHeaders,
+} from '../src/attach'
+import {
   canonicalSerialize,
   envtoken,
   normalizeDescriptor,
@@ -101,6 +105,48 @@ const DRIVERS: Record<string, (vin: any) => any> = {
   instanceref: (vin) => instanceRef(vin.api, vin.opts),
 
   errors: (code) => isKnownCode(code),
+
+  // The wire's decisions (station-attach.md). One driver, one entry shape per
+  // decision, each named by its key.
+  degrade: (vin) => {
+    const d = denull(vin)
+    if (undefined !== d.open) { return opening(d.open.proxy, d.open.env, d.open.token) }
+    if (undefined !== d.probe) { return probeRequest(d.probe.token, d.probe.nonce) }
+    if (undefined !== d.handshake) {
+      return verdict(d.handshake.token, d.handshake.nonce, d.handshake.health)
+    }
+    if (undefined !== d.route) {
+      return route(d.route.proxy, d.route.link, d.route.rung, d.route.live)
+    }
+    if (undefined !== d.aside) { return aside(d.aside.proxy, d.aside.rung) }
+    if (undefined !== d.after) { return after(d.after.proxy, d.after.rung, d.after.attempt, d.after) }
+    if (undefined !== d.reprobe) { return reprobes(d.reprobe.proxy, d.reprobe.ever) }
+    const waits: number[] = []
+    for (let wait = BACKOFF_MIN; waits.length < d.backoff; wait = nextBackoff(wait)) {
+      waits.push(wait)
+    }
+    return waits
+  },
+
+  // A request as the SDK hands it over, or the proxy's answer as raw header
+  // pairs. A body of bytes is spelled in hex.
+  envelope: (vin) => {
+    const d = denull(vin)
+    if (undefined !== d.answer) {
+      return answerOf(d.answer.headers.flat(), d.answer.body)
+    }
+    const r = d.request
+    const body = null != r.body && 'object' === typeof r.body ? Buffer.from(r.body.hex, 'hex') : r.body
+    const envelope = envelopeOf(r.url, r.method, r.headers, body)
+    if (null == envelope) { return { gap: 'body' } }
+    return {
+      headers: wireHeaders(r.token, '/v1/forward',
+        forwardHeaders(r.session, r.instance, r.corr, r.grant, r.redact)),
+      envelope,
+    }
+  },
+
+  redact: (vin) => placed(vin.rung, vin.url, vin.headers, vin.placeholder, vin.value ?? ''),
 }
 
 // A section this port does not run, named with the reason.

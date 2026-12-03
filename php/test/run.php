@@ -268,14 +268,19 @@ $DRIVERS = [
     'errors' => fn($code) => known_code($code),
 ];
 
+$NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';
+
 /**
  * The sections this port deliberately does NOT run, with the reason - an
- * entry here is a DECISION, not an omission. EMPTY: this port runs every
- * section the corpus carries.
+ * entry here is a DECISION, not an omission.
  *
  * @var array<string, string>
  */
-$PENDING = [];
+$PENDING = [
+    'degrade' => $NO_WIRE,
+    'envelope' => $NO_WIRE,
+    'redact' => $NO_WIRE,
+];
 
 /**
  * Section completeness: the sections RUN plus the explicit PENDING list

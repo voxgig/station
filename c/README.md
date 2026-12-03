@@ -178,15 +178,20 @@ one reads.
 
 ## Conformance, and the completeness guard
 
-`test/conform.c` runs **all ten** of the corpus's sections. The tests
-are registered by iterating a `DRIVERS` table rather than written out by
-hand, so a section named there cannot silently fail to run; a
+`test/conform.c` runs eleven of the corpus's fourteen sections. The
+tests are registered by iterating a `DRIVERS` table rather than written
+out by hand, so a section named there cannot silently fail to run; a
 `sections-covered` test reads `spec/station.json` as raw JSON - not
 through the omni runner, which resolves a named section and would hide
 one it never resolved - and asserts that the sections the corpus carries
-are EXACTLY `DRIVERS`. A section added to the corpus and not picked up
-here fails loudly instead of never running, and a stale driver fails
-rather than rotting.
+are EXACTLY `DRIVERS` plus `PENDING`. A section added to the corpus and
+not picked up here fails loudly instead of never running, and a stale
+driver or pin fails rather than rotting.
+
+`PENDING` holds the wire's three sections, `degrade`, `envelope` and
+`redact`, with their reason: they pin what a library decides when it
+attaches to the proxy, and tier C has no wire client in v1 (design
+§8).
 
 ## Divergences
 

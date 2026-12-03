@@ -236,9 +236,15 @@ public final class StationTest {
       new Driver("errors", ERRORS));
 
   // PENDING is the sections this port deliberately does NOT run, with the
-  // reason - an entry here is a RECORDED DECISION, not an omission. It is
-  // empty: this port runs every section the corpus carries.
-  static final List<String[]> PENDING = List.<String[]>of();
+  // reason - an entry here is a RECORDED DECISION, not an omission.
+  static final String NO_WIRE =
+      "no wire client yet: W5.8 attaches tier A after go and python";
+
+  static final List<String[]> PENDING =
+      List.<String[]>of(
+          new String[] {"degrade", NO_WIRE},
+          new String[] {"envelope", NO_WIRE},
+          new String[] {"redact", NO_WIRE});
 
   // --- harness ---
 

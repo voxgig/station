@@ -31,7 +31,7 @@ orientation; that directory is the authority.
 
 | port | dir | secrets | tested in CI | declarative config |
 |---|---|---|---|---|
-| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (11 sections), plugin conformance | full declarative front door |
+| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (14 sections), plugin conformance | full declarative front door |
 | JavaScript | `javascript/` | sekreto-js | unit, corpus (11) | full declarative front door |
 | Go | `go/` | sekreto go | unit, corpus (11) | full declarative front door |
 | Python | `python/` | sekreto py | unit, corpus (11) | full declarative front door |
@@ -52,10 +52,13 @@ orientation; that directory is the authority.
 The declarative-config column is the status the design's §12 promises
 this table. Eleven ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
-feature management) and run all eleven sections of the conformance
-corpus. C#, Swift, Dart, Elixir and Lua read the `sdk`/`api` instance
-grammar. Dart, Elixir and Lua run eight sections, and C# and Swift
-nine; the front door is their remaining tranche (see `spec/README.md`).
+feature management) and run the eleven sections of the conformance
+corpus that need no wire client. TypeScript, which attaches to the
+proxy, also runs the wire's three; the other ten pin them as pending
+until each has a wire client. C#, Swift, Dart, Elixir and Lua read the
+`sdk`/`api` instance grammar. Dart, Elixir and Lua run eight sections,
+and C# and Swift nine; the front door is their remaining tranche (see
+`spec/README.md`).
 
 CI runs every port's unit and corpus suites. The end-to-end suites run
 against real generated SDKs: `make fixtures` generates them into

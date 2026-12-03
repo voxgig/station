@@ -1697,6 +1697,1227 @@
      }
     ]
    },
+   "degrade": {
+    "set": [
+     {
+      "doc": true,
+      "id": "degrade#open-auto-loopback",
+      "in": {
+       "open": {
+        "proxy": "auto",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "probing",
+       "url": "http://127.0.0.1:8299"
+      }
+     },
+     {
+      "id": "degrade#open-auto-env",
+      "in": {
+       "open": {
+        "env": "http://127.0.0.1:9000",
+        "proxy": "auto",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "probing",
+       "url": "http://127.0.0.1:9000"
+      }
+     },
+     {
+      "id": "degrade#open-empty-env-is-unset",
+      "in": {
+       "open": {
+        "env": "",
+        "proxy": "auto",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "probing",
+       "url": "http://127.0.0.1:8299"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#open-no-token-is-solo-at-once",
+      "in": {
+       "open": {
+        "proxy": "auto",
+        "token": false
+       }
+      },
+      "out": {
+       "cause": "not found",
+       "link": "solo",
+       "url": "http://127.0.0.1:8299"
+      }
+     },
+     {
+      "id": "degrade#open-require-probes",
+      "in": {
+       "open": {
+        "env": "http://127.0.0.1:9000",
+        "proxy": "require",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "probing",
+       "url": "http://127.0.0.1:9000"
+      }
+     },
+     {
+      "id": "degrade#open-require-no-token",
+      "in": {
+       "open": {
+        "proxy": "require",
+        "token": false
+       }
+      },
+      "out": {
+       "cause": "not found",
+       "link": "solo",
+       "url": "http://127.0.0.1:8299"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#open-off",
+      "in": {
+       "open": {
+        "env": "http://127.0.0.1:9000",
+        "proxy": "off",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "off"
+      }
+     },
+     {
+      "id": "degrade#open-explicit-url-beats-env",
+      "in": {
+       "open": {
+        "env": "http://127.0.0.1:9000",
+        "proxy": "http://127.0.0.1:7000",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "probing",
+       "url": "http://127.0.0.1:7000"
+      }
+     },
+     {
+      "id": "degrade#open-https",
+      "in": {
+       "open": {
+        "proxy": "https://station.example:8299",
+        "token": true
+       }
+      },
+      "out": {
+       "link": "probing",
+       "url": "https://station.example:8299"
+      }
+     },
+     {
+      "id": "degrade#open-not-a-url",
+      "in": {
+       "open": {
+        "proxy": "not a url",
+        "token": true
+       }
+      },
+      "out": {
+       "cause": "not found: \"not a url\" is not an http(s) URL",
+       "link": "solo",
+       "url": "not a url"
+      }
+     },
+     {
+      "id": "degrade#open-not-http",
+      "in": {
+       "open": {
+        "proxy": "ftp://127.0.0.1:21",
+        "token": true
+       }
+      },
+      "out": {
+       "cause": "not found: \"ftp://127.0.0.1:21\" is not an http(s) URL",
+       "link": "solo",
+       "url": "ftp://127.0.0.1:21"
+      }
+     },
+     {
+      "id": "degrade#open-env-not-http",
+      "in": {
+       "open": {
+        "env": "ftp://127.0.0.1:21",
+        "proxy": "auto",
+        "token": true
+       }
+      },
+      "out": {
+       "cause": "not found: \"ftp://127.0.0.1:21\" is not an http(s) URL",
+       "link": "solo",
+       "url": "ftp://127.0.0.1:21"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#probe-carries-no-token",
+      "in": {
+       "probe": {
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "headers": {
+        "station-protocol": "1"
+       },
+       "method": "GET",
+       "path": "/v1/health?nonce=0123456789abcdef"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#handshake-proof",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"ok\":true,\"protocol\":\"1\",\"station\":\"voxgig-station\",\"version\":\"0.5.0\"}",
+         "proof": "54cca52dcfe7a3e5d997c6c5e7641d793e4899ecf732afcd991b7a1ce8767ea9",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "link": "attached"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#handshake-no-answer",
+      "in": {
+       "handshake": {
+        "health": null,
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "not found",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-401",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"error\":{\"code\":\"station_token_allow\",\"message\":\"no\"}}",
+         "status": 401
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "auth failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-403",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"error\":{\"code\":\"station_origin_allow\",\"message\":\"unexpected Host \\\"evil.example\\\"\"}}",
+         "status": 403
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "auth failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-401-before-proof",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "",
+         "proof": "54cca52dcfe7a3e5d997c6c5e7641d793e4899ecf732afcd991b7a1ce8767ea9",
+         "status": 401
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "auth failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-protocol",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"error\":{\"code\":\"station_protocol\",\"message\":\"protocol 9 is not accepted\"}}",
+         "status": 400
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "protocol 1 not accepted",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-protocol-before-proof",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"error\":{\"code\":\"station_protocol\",\"message\":\"protocol 9 is not accepted\"}}",
+         "proof": "54cca52dcfe7a3e5d997c6c5e7641d793e4899ecf732afcd991b7a1ce8767ea9",
+         "status": 400
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "protocol 1 not accepted",
+       "link": "solo"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#handshake-no-proof",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"ok\":true,\"protocol\":\"1\",\"station\":\"voxgig-station\",\"version\":\"0.5.0\"}",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "proof-of-token failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-another-token",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"ok\":true,\"protocol\":\"1\",\"station\":\"voxgig-station\",\"version\":\"0.5.0\"}",
+         "proof": "432b49b9f02dd3a28ab682f0bd03c049f681676af0fa44757cc852d1236ea891",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "proof-of-token failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-another-nonce",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"ok\":true,\"protocol\":\"1\",\"station\":\"voxgig-station\",\"version\":\"0.5.0\"}",
+         "proof": "d736354a399f558fd24b3c9dcd3da58be75bd17da4226d8d5f8b3e8fde29fe7f",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "proof-of-token failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-upper-case-hex",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"ok\":true,\"protocol\":\"1\",\"station\":\"voxgig-station\",\"version\":\"0.5.0\"}",
+         "proof": "54CCA52DCFE7A3E5D997C6C5E7641D793E4899ECF732AFCD991B7A1CE8767EA9",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "proof-of-token failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-63-digits",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "{\"ok\":true,\"protocol\":\"1\",\"station\":\"voxgig-station\",\"version\":\"0.5.0\"}",
+         "proof": "54cca52dcfe7a3e5d997c6c5e7641d793e4899ecf732afcd991b7a1ce8767ea",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "cause": "proof-of-token failed",
+       "link": "solo"
+      }
+     },
+     {
+      "id": "degrade#handshake-not-json-body",
+      "in": {
+       "handshake": {
+        "health": {
+         "body": "<html>ok</html>",
+         "proof": "54cca52dcfe7a3e5d997c6c5e7641d793e4899ecf732afcd991b7a1ce8767ea9",
+         "status": 200
+        },
+        "nonce": "0123456789abcdef",
+        "token": "tok-1"
+       }
+      },
+      "out": {
+       "link": "attached"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-attached-forwards",
+      "in": {
+       "route": {
+        "link": "attached",
+        "live": true,
+        "proxy": "auto",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "then": "forward"
+      }
+     },
+     {
+      "id": "degrade#route-attached-r1",
+      "in": {
+       "route": {
+        "link": "attached",
+        "live": true,
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "forward"
+      }
+     },
+     {
+      "id": "degrade#route-attached-r2",
+      "in": {
+       "route": {
+        "link": "attached",
+        "live": true,
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "forward"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-mock-never-leaves",
+      "in": {
+       "route": {
+        "link": "attached",
+        "live": false,
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-auto-probing-goes-direct",
+      "in": {
+       "route": {
+        "link": "probing",
+        "live": true,
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#route-auto-probing-keyless",
+      "in": {
+       "route": {
+        "link": "probing",
+        "live": true,
+        "proxy": "auto",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-r2-waits-for-the-probe",
+      "in": {
+       "route": {
+        "link": "probing",
+        "live": true,
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "wait"
+      }
+     },
+     {
+      "id": "degrade#route-auto-solo-goes-direct",
+      "in": {
+       "route": {
+        "link": "solo",
+        "live": true,
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-r2-solo-fails",
+      "in": {
+       "route": {
+        "link": "solo",
+        "live": true,
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#route-r2-solo-mock",
+      "in": {
+       "route": {
+        "link": "solo",
+        "live": false,
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#route-r2-probing-mock",
+      "in": {
+       "route": {
+        "link": "probing",
+        "live": false,
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-require-waits",
+      "in": {
+       "route": {
+        "link": "probing",
+        "live": true,
+        "proxy": "require",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "wait"
+      }
+     },
+     {
+      "id": "degrade#route-require-waits-in-mock",
+      "in": {
+       "route": {
+        "link": "probing",
+        "live": false,
+        "proxy": "require",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "then": "wait"
+      }
+     },
+     {
+      "id": "degrade#route-require-solo-fails",
+      "in": {
+       "route": {
+        "link": "solo",
+        "live": true,
+        "proxy": "require",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#route-require-solo-fails-in-mock",
+      "in": {
+       "route": {
+        "link": "solo",
+        "live": false,
+        "proxy": "require",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#route-require-attached",
+      "in": {
+       "route": {
+        "link": "attached",
+        "live": true,
+        "proxy": "require",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "forward"
+      }
+     },
+     {
+      "id": "degrade#route-require-attached-mock",
+      "in": {
+       "route": {
+        "link": "attached",
+        "live": false,
+        "proxy": "require",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#route-off",
+      "in": {
+       "route": {
+        "link": "off",
+        "live": true,
+        "proxy": "off",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#route-off-r2-fails",
+      "in": {
+       "route": {
+        "link": "off",
+        "live": true,
+        "proxy": "off",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#route-off-r2-mock",
+      "in": {
+       "route": {
+        "link": "off",
+        "live": false,
+        "proxy": "off",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#aside-r1-warns",
+      "in": {
+       "aside": {
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "direct",
+       "warn": true
+      }
+     },
+     {
+      "id": "degrade#aside-keyless-warns",
+      "in": {
+       "aside": {
+        "proxy": "auto",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "then": "direct",
+       "warn": true
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#aside-r2-fails",
+      "in": {
+       "aside": {
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#aside-require-r1-fails",
+      "in": {
+       "aside": {
+        "proxy": "require",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#aside-require-keyless-fails",
+      "in": {
+       "aside": {
+        "proxy": "require",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-lost-undelivered-goes-direct",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "lost": {
+         "delivered": false
+        },
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-lost-delivered-is-not-sent-twice",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "lost": {
+         "delivered": true
+        },
+        "proxy": "auto",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "transport"
+      }
+     },
+     {
+      "id": "degrade#after-lost-delivered-keyless",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "lost": {
+         "delivered": true
+        },
+        "proxy": "auto",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "transport"
+      }
+     },
+     {
+      "id": "degrade#after-lost-r2",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "lost": {
+         "delivered": false
+        },
+        "proxy": "auto",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "detach": true,
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#after-lost-require",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "lost": {
+         "delivered": false
+        },
+        "proxy": "require",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-no-session-renews",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_no_session",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "renew"
+      }
+     },
+     {
+      "id": "degrade#after-no-session-twice-detaches",
+      "in": {
+       "after": {
+        "attempt": 1,
+        "proxy": "auto",
+        "refused": "station_no_session",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#after-no-session-twice-r2",
+      "in": {
+       "after": {
+        "attempt": 1,
+        "proxy": "auto",
+        "refused": "station_no_session",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "detach": true,
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#after-grant-expired-renews",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_grant_expired",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "renew"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-grant-expired-twice-raises",
+      "in": {
+       "after": {
+        "attempt": 1,
+        "proxy": "auto",
+        "refused": "station_grant_expired",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "raise": "station_grant_expired"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-upstream-is-a-transport-error",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_upstream",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "then": "transport"
+      }
+     },
+     {
+      "id": "degrade#after-upstream-r2",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_upstream",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "then": "transport"
+      }
+     },
+     {
+      "id": "degrade#after-catalog-host-allow",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_host_allow",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_host_allow"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-catalog-blocked",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_blocked",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_blocked"
+      }
+     },
+     {
+      "id": "degrade#after-catalog-body-limit",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_body_limit",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_body_limit"
+      }
+     },
+     {
+      "id": "degrade#after-catalog-secret-no-value",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_secret_no_value",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_secret_no_value"
+      }
+     },
+     {
+      "id": "degrade#after-catalog-secret-error",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_secret_error",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_secret_error"
+      }
+     },
+     {
+      "id": "degrade#after-catalog-protocol",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_protocol",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_protocol"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-forward-invalid",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_forward_invalid",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "raise": "station_protocol"
+      }
+     },
+     {
+      "id": "degrade#after-register-invalid",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_register_invalid",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "raise": "station_protocol"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#after-token-allow-detaches",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_token_allow",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#after-origin-allow-detaches",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_origin_allow",
+        "rung": "none"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#after-no-route-detaches",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_no_route",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "direct"
+      }
+     },
+     {
+      "id": "degrade#after-token-allow-require",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "require",
+        "refused": "station_token_allow",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#after-no-route-r2",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_no_route",
+        "rung": "R2"
+       }
+      },
+      "out": {
+       "detach": true,
+       "raise": "station_no_proxy"
+      }
+     },
+     {
+      "id": "degrade#after-unknown-code-detaches",
+      "in": {
+       "after": {
+        "attempt": 0,
+        "proxy": "auto",
+        "refused": "station_from_a_newer_proxy",
+        "rung": "R1"
+       }
+      },
+      "out": {
+       "detach": true,
+       "then": "direct"
+      }
+     },
+     {
+      "doc": true,
+      "id": "degrade#reprobe-auto-after-a-loss",
+      "in": {
+       "reprobe": {
+        "ever": true,
+        "proxy": "auto"
+       }
+      },
+      "out": true
+     },
+     {
+      "doc": true,
+      "id": "degrade#reprobe-auto-never-attached",
+      "in": {
+       "reprobe": {
+        "ever": false,
+        "proxy": "auto"
+       }
+      },
+      "out": false
+     },
+     {
+      "id": "degrade#reprobe-require-never-attached",
+      "in": {
+       "reprobe": {
+        "ever": false,
+        "proxy": "require"
+       }
+      },
+      "out": true
+     },
+     {
+      "id": "degrade#reprobe-require-after-a-loss",
+      "in": {
+       "reprobe": {
+        "ever": true,
+        "proxy": "require"
+       }
+      },
+      "out": true
+     },
+     {
+      "doc": true,
+      "id": "degrade#backoff-doubles-to-30s",
+      "in": {
+       "backoff": 7
+      },
+      "out": [
+       1000,
+       2000,
+       4000,
+       8000,
+       16000,
+       30000,
+       30000
+      ]
+     }
+    ]
+   },
    "descriptor": {
     "set": [
      {
@@ -2119,6 +3340,817 @@
        "feature": {}
       },
       "out": 1
+     }
+    ]
+   },
+   "envelope": {
+    "set": [
+     {
+      "doc": true,
+      "id": "envelope#request-r1",
+      "in": {
+       "request": {
+        "body": "{\"name\":\"rex\"}",
+        "corr": "corr-1",
+        "headers": {
+         "authorization": "Bearer s3cret",
+         "content-type": "application/json"
+        },
+        "instance": "pets$prod",
+        "method": "POST",
+        "redact": [
+         "authorization"
+        ],
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "{\"name\":\"rex\"}",
+        "headers": {
+         "authorization": "Bearer s3cret",
+         "content-type": "application/json"
+        },
+        "method": "POST",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-corr": "corr-1",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-redact": "authorization",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#request-r2",
+      "in": {
+       "request": {
+        "corr": "corr-2",
+        "grant": "grant-1",
+        "headers": {
+         "authorization": "Bearer [station:pets$prod]"
+        },
+        "instance": "pets$prod",
+        "method": "GET",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets/p1"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {
+         "authorization": "Bearer [station:pets$prod]"
+        },
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets/p1"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-corr": "corr-2",
+        "station-grant": "grant-1",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-keyless",
+      "in": {
+       "request": {
+        "headers": {
+         "accept": "application/json"
+        },
+        "instance": "pets$prod",
+        "method": "GET",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {
+         "accept": "application/json"
+        },
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-empty-corr",
+      "in": {
+       "request": {
+        "corr": "",
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "GET",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#request-redact-one-spelling",
+      "in": {
+       "request": {
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "GET",
+        "redact": [
+         "X-Api-Key",
+         "authorization",
+         "x-api-key"
+        ],
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-redact": "authorization, x-api-key",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-redact-none",
+      "in": {
+       "request": {
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "GET",
+        "redact": [],
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-method-defaults-to-get",
+      "in": {
+       "request": {
+        "headers": {},
+        "instance": "pets$prod",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-method-upper-case",
+      "in": {
+       "request": {
+        "body": "{}",
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "patch",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "{}",
+        "headers": {},
+        "method": "PATCH",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#request-headers",
+      "in": {
+       "request": {
+        "headers": {
+         "Accept-Encoding": "gzip",
+         "X-Mixed-Case": "kept",
+         "accept": "application/json",
+         "x-count": 3,
+         "x-gone": null,
+         "x-many": [
+          "a",
+          "b"
+         ]
+        },
+        "instance": "pets$prod",
+        "method": "GET",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {
+         "X-Mixed-Case": "kept",
+         "accept": "application/json",
+         "x-count": "3",
+         "x-many": [
+          "a",
+          "b"
+         ]
+        },
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-bytes-that-are-text",
+      "in": {
+       "request": {
+        "body": {
+         "hex": "7b226e223a317d"
+        },
+        "headers": {
+         "content-type": "application/json"
+        },
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "{\"n\":1}",
+        "headers": {
+         "content-type": "application/json"
+        },
+        "method": "PUT",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#request-bytes-that-are-not-text",
+      "in": {
+       "request": {
+        "body": {
+         "hex": "fffe"
+        },
+        "headers": {
+         "content-type": "application/octet-stream"
+        },
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "gap": "body"
+      }
+     },
+     {
+      "id": "envelope#request-no-bytes",
+      "in": {
+       "request": {
+        "body": {
+         "hex": ""
+        },
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "PUT",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#answer-upstream-headers",
+      "in": {
+       "answer": {
+        "body": "{\"id\":\"p1\"}",
+        "headers": [
+         [
+          "Station-Status",
+          "201"
+         ],
+         [
+          "Station-Up-Content-Type",
+          "application/json"
+         ],
+         [
+          "Station-Up-Set-Cookie",
+          "a=1"
+         ],
+         [
+          "Station-Up-Set-Cookie",
+          "b=2"
+         ],
+         [
+          "Content-Type",
+          "application/octet-stream"
+         ],
+         [
+          "Station-Corr",
+          "corr-1"
+         ],
+         [
+          "Date",
+          "Thu, 03 Dec 2026 12:00:00 GMT"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": false,
+        "headers": [
+         [
+          "content-type",
+          "application/json"
+         ],
+         [
+          "set-cookie",
+          "a=1"
+         ],
+         [
+          "set-cookie",
+          "b=2"
+         ]
+        ],
+        "status": 201
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-names-any-case",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "station-status",
+          "200"
+         ],
+         [
+          "STATION-UP-X-Trace",
+          "t-1"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": false,
+        "headers": [
+         [
+          "x-trace",
+          "t-1"
+         ]
+        ],
+        "status": 200
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#answer-empty-204",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "204"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": true,
+        "headers": [],
+        "status": 204
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-empty-205",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "205"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": true,
+        "headers": [],
+        "status": 205
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-empty-304",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "304"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": true,
+        "headers": [],
+        "status": 304
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#answer-status-99",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "99"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "upstream status 99 cannot be carried",
+       "refused": "station_upstream"
+      }
+     },
+     {
+      "id": "envelope#answer-status-199",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "199"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "upstream status 199 cannot be carried",
+       "refused": "station_upstream"
+      }
+     },
+     {
+      "id": "envelope#answer-status-599",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "599"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": false,
+        "headers": [],
+        "status": 599
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-status-600",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "600"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "upstream status 600 cannot be carried",
+       "refused": "station_upstream"
+      }
+     },
+     {
+      "id": "envelope#answer-status-not-a-number",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "abc"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "upstream status abc cannot be carried",
+       "refused": "station_upstream"
+      }
+     },
+     {
+      "id": "envelope#answer-status-with-a-tail",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "201abc"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "upstream status 201abc cannot be carried",
+       "refused": "station_upstream"
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#answer-refused",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"}}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "egress denied",
+       "refused": "station_blocked"
+      }
+     },
+     {
+      "id": "envelope#answer-refused-without-a-message",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\"}}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "",
+       "refused": "station_blocked"
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#answer-not-the-proxy",
+      "in": {
+       "answer": {
+        "body": "<html>502 Bad Gateway</html>",
+        "headers": [
+         [
+          "Content-Type",
+          "text/html"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-json-without-error",
+      "in": {
+       "answer": {
+        "body": "{\"ok\":true}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-error-code-not-a-string",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":403,\"message\":\"forbidden\"}}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-error-not-an-object",
+      "in": {
+       "answer": {
+        "body": "{\"error\":\"denied\"}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-no-body",
+      "in": {
+       "answer": {
+        "headers": []
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-upstream-body-that-looks-refused",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"from the API itself\"}}",
+        "headers": [
+         [
+          "Station-Status",
+          "403"
+         ],
+         [
+          "Station-Up-Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "response": {
+        "empty": false,
+        "headers": [
+         [
+          "content-type",
+          "application/json"
+         ]
+        ],
+        "status": 403
+       }
+      }
      }
     ]
    },
@@ -4310,6 +6342,260 @@
       "id": "placeholder#sibling-instance-differs",
       "in": "stripe$live",
       "out": "[station:stripe$live]"
+     }
+    ]
+   },
+   "redact": {
+    "set": [
+     {
+      "doc": true,
+      "id": "redact#r1-names-the-header",
+      "in": {
+       "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer s3cret"
+       },
+       "redact": [
+        "authorization"
+       ]
+      }
+     },
+     {
+      "doc": true,
+      "id": "redact#r1-two-headers-sorted",
+      "in": {
+       "headers": {
+        "X-Api-Key": "[station:pets$prod]",
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "X-Api-Key": "s3cret",
+        "authorization": "Bearer s3cret"
+       },
+       "redact": [
+        "authorization",
+        "x-api-key"
+       ]
+      }
+     },
+     {
+      "id": "redact#r1-one-spelling",
+      "in": {
+       "headers": {
+        "Authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "Authorization": "Bearer s3cret"
+       },
+       "redact": [
+        "authorization"
+       ]
+      }
+     },
+     {
+      "id": "redact#r1-not-placed",
+      "in": {
+       "headers": {
+        "accept": "application/json"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "accept": "application/json"
+       },
+       "redact": []
+      }
+     },
+     {
+      "id": "redact#r1-only-what-it-placed",
+      "in": {
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]",
+        "cookie": "session=abc"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Bearer s3cret",
+        "cookie": "session=abc"
+       },
+       "redact": [
+        "authorization"
+       ]
+      }
+     },
+     {
+      "id": "redact#r1-twice-in-one-header",
+      "in": {
+       "headers": {
+        "x-sig": "[station:pets$prod]:[station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "x-sig": "s3cret:s3cret"
+       },
+       "redact": [
+        "x-sig"
+       ]
+      }
+     },
+     {
+      "doc": true,
+      "id": "redact#r1-query-is-a-gap",
+      "in": {
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]",
+       "value": "s3cret"
+      },
+      "out": {
+       "gap": "url"
+      }
+     },
+     {
+      "id": "redact#r1-encoded-query-is-a-gap",
+      "in": {
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=%5bstation%3apets%24prod%5d",
+       "value": "s3cret"
+      },
+      "out": {
+       "gap": "url"
+      }
+     },
+     {
+      "id": "redact#r1-header-and-query",
+      "in": {
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]",
+       "value": "s3cret"
+      },
+      "out": {
+       "gap": "url"
+      }
+     },
+     {
+      "id": "redact#r1-fragment-is-no-gap",
+      "in": {
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets#[station:pets$prod]",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Bearer s3cret"
+       },
+       "redact": [
+        "authorization"
+       ]
+      }
+     },
+     {
+      "id": "redact#r1-path-is-no-gap",
+      "in": {
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/[station:pets$prod]/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {},
+       "redact": []
+      }
+     },
+     {
+      "doc": true,
+      "id": "redact#r2-keeps-the-placeholder",
+      "in": {
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R2",
+       "url": "https://api.pets.example/v1/pets"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "redact": []
+      }
+     },
+     {
+      "id": "redact#r2-query-is-a-gap",
+      "in": {
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R2",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]"
+      },
+      "out": {
+       "gap": "url"
+      }
+     },
+     {
+      "id": "redact#keyless",
+      "in": {
+       "headers": {
+        "accept": "application/json"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "none",
+       "url": "https://api.pets.example/v1/pets?q=rex"
+      },
+      "out": {
+       "headers": {
+        "accept": "application/json"
+       },
+       "redact": []
+      }
      }
     ]
    },

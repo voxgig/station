@@ -6,15 +6,16 @@
 // (inject, event correlation) live in generated-SDK runs; the corpus
 // carries what a port can prove with no SDK present.
 //
-// EVERY SECTION RUNS. The tests are REGISTERED FROM THE `DRIVERS`
-// TABLE below rather than written out by hand, so a section named there
-// cannot silently fail to run; `sections-covered` closes the other
-// direction by reading spec/station.json AS RAW JSON - not through the
-// runner, which resolves a named section and would hide one it never
-// resolved - and asserting that the sections it carries are exactly
-// DRIVERS. A section added to the corpus and not picked up here fails
-// loudly instead of never running; a section renamed or deleted while
-// this port still lists it fails too.
+// EVERY SECTION RUNS, OR IS PINNED IN `PENDING` WITH A REASON. The
+// tests are REGISTERED FROM THE `DRIVERS` TABLE below rather than written
+// out by hand, so a section named there cannot silently fail to run;
+// `sections-covered` closes the other direction by reading
+// spec/station.json AS RAW JSON - not through the runner, which resolves
+// a named section and would hide one it never resolved - and asserting
+// that the sections it carries are exactly DRIVERS plus PENDING. A
+// section added to the corpus and not picked up here fails loudly
+// instead of never running; a section renamed or deleted while this port
+// still lists it fails too.
 //
 // C++ has no dynamic test registry, so the table is a static array
 // iterated by main() - the same two properties the dynamic ports get
@@ -287,8 +288,9 @@ const omni::Subject FEATURE = [](const std::vector<omni::Json>& args) {
 //
 // DRIVERS is the opt-in surface: a section runs if and only if it has a
 // row here, and the runs below are generated from it. `sections-covered`
-// then asserts it is exactly what the corpus carries, so a section
-// quietly dropped from DRIVERS to make a red test go away fails instead.
+// then asserts that it and PENDING are exactly what the corpus carries,
+// so a section quietly dropped from DRIVERS to make a red test go away
+// fails instead.
 // ---------------------------------------------------------------------
 
 struct DriverRow {
@@ -310,13 +312,28 @@ const DriverRow DRIVERS[] = {
     {"errors", &ERRORS},
 };
 
+// The sections this port deliberately does NOT run, with the reason - a
+// recorded decision, not an omission.
+struct PendingRow {
+  const char* name;
+  const char* reason;
+};
+
+const char* const NO_WIRE = "tier C has no wire client in v1 (station.md 8)";
+
+const PendingRow PENDING[] = {
+    {"degrade", NO_WIRE},
+    {"envelope", NO_WIRE},
+    {"redact", NO_WIRE},
+};
+
 // Section completeness (design station.md 13). Reads spec/station.json
 // AS RAW JSON - not through the runner, which resolves and normalizes a
 // named section and would hide one it never resolved - and asserts that
-// the section names it carries are EXACTLY the DRIVERS rows. Not a
-// subset either way: a section added to the corpus and not picked up
-// here fails loudly instead of never running, and a stale driver fails
-// rather than rotting.
+// the section names it carries are EXACTLY the DRIVERS and PENDING
+// rows. Not a subset either way: a section added to the corpus and not
+// picked up here fails loudly instead of never running, and a stale
+// driver or pin fails rather than rotting.
 void sections_covered(const std::string& path) {
   std::ifstream handle(path);
   std::stringstream buffer;
@@ -328,6 +345,9 @@ void sections_covered(const std::string& path) {
 
   std::vector<std::string> covered;
   for (const auto& row : DRIVERS) {
+    covered.push_back(row.name);
+  }
+  for (const auto& row : PENDING) {
     covered.push_back(row.name);
   }
   std::sort(covered.begin(), covered.end());

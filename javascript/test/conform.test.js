@@ -123,9 +123,13 @@ const DRIVERS = {
 }
 
 // The sections this port deliberately does NOT run, with the reason -
-// an entry here is a decision, not an omission. Currently empty: this
-// port runs every section the corpus carries.
-const PENDING = {}
+// an entry here is a decision, not an omission.
+const NO_WIRE = 'no wire client yet: W5.6 attaches javascript'
+const PENDING = {
+  degrade: NO_WIRE,
+  envelope: NO_WIRE,
+  redact: NO_WIRE,
+}
 
 describe('station-conform', () => {
   let R

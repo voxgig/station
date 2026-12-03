@@ -309,10 +309,16 @@ var DRIVERS = []struct {
 	{"errors", ERRORS},
 }
 
+const noWire = "no wire client yet: W5.8 attaches go and python first"
+
 var PENDING = []struct {
 	name   string
 	reason string
-}{}
+}{
+	{"degrade", noWire},
+	{"envelope", noWire},
+	{"redact", noWire},
+}
 
 func TestSectionsCovered(t *testing.T) {
 	text, err := os.ReadFile(specfile(t, "station.json"))

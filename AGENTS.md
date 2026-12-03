@@ -82,10 +82,12 @@ from `.aon` sources with `@voxgig/model` and gate freshness in CI. **Do not
 "align" station by introducing that toolchain** — the corpus here has no build
 step, and there is nothing to regenerate.
 
-`spec/README.md` carries the honest coverage count: eleven of the sixteen
-ports run all eleven sections, each with a completeness guard, typescript —
-the canonical port — among them; three run eight and two run nine, with no
-guard. Read it before adding a section.
+`spec/README.md` carries the honest coverage count. typescript, the
+canonical port, runs all fourteen sections. Ten more run the eleven that
+need no wire client and pin the wire's three (`degrade`, `envelope`,
+`redact`) as pending until each has one; all eleven carry a completeness
+guard. Three run eight and two run nine, with no guard. Read it before
+adding a section.
 
 ### 3. The one `.aontu` file must stay `.aontu`
 

@@ -7,6 +7,9 @@ import Os from 'node:os'
 import Path from 'node:path'
 import { Readable } from 'node:stream'
 
+import { isKnownCode } from './error'
+import { substitute } from './secrets'
+
 // The library's half of the wire (design §8, docs/design/station-attach.md):
 // discovery, the proof-of-token handshake, one session per instance, event
 // batches, and the /v1/forward envelope.
@@ -52,16 +55,44 @@ export type Envelope = {
   body: string
 }
 
-export type ForwardOutcome =
-  | { kind: 'response', res: Response, status: number, bytes: number }
-  | { kind: 'refused', code: string, message: string }
-  | { kind: 'lost', delivered: boolean, message: string }
+export type Outcome =
+  | { refused: string }
+  | { lost: { delivered: boolean } }
 
-type Answer = {
-  status: number
-  raw: string[]
-  body: Buffer
-}
+export type ForwardOutcome =
+  | { response: Response, status: number, bytes: number }
+  | { refused: string, message: string }
+  | { lost: { delivered: boolean }, message: string }
+
+export type LinkState = 'off' | 'probing' | 'attached' | 'solo'
+
+export type Opening =
+  | { link: 'off' }
+  | { link: 'probing', url: string }
+  | { link: 'solo', url: string, cause: string }
+
+export type Health = { status: number, proof?: string | null, body?: string | null }
+
+export type Verdict = { link: 'attached' } | { link: 'solo', cause: string }
+
+export type Route = { then: 'forward' | 'direct' | 'wait' } | { raise: 'station_no_proxy' }
+
+export type Aside = { then: 'direct', warn: true } | { raise: 'station_no_proxy' }
+
+export type After =
+  | { then: 'renew' | 'transport' }
+  | { raise: string }
+  | { detach: true, then: 'direct' | 'transport' }
+  | { detach: true, raise: 'station_no_proxy' }
+
+export type Answer =
+  | { response: { status: number, headers: [string, string][], empty: boolean } }
+  | { refused: string, message: string }
+  | { lost: { delivered: true } }
+
+export type Placed =
+  | { gap: 'url' }
+  | { headers: Record<string, any>, redact: string[] }
 
 export function tokenPath(): string {
   return Path.join(Os.homedir(), '.voxgig', 'station', 'token')
@@ -71,11 +102,209 @@ export function proof(token: string, nonce: string): string {
   return Crypto.createHmac('sha256', token).update(nonce).digest('hex')
 }
 
+// The decisions below are pure, so the corpus's `degrade`, `envelope` and
+// `redact` sections run them as they are.
+
 /** §8.1: an explicit URL, else VOXGIG_STATION_URL, else loopback. */
-export function discover(proxy: string): string {
+export function discover(proxy: string, env: string | null | undefined): string {
   if ('auto' !== proxy && 'require' !== proxy) { return proxy }
-  const env = process.env.VOXGIG_STATION_URL
   return null != env && '' !== env ? env : DEFAULT_URL
+}
+
+/** station-attach.md §1: where the link starts, before any probe answers. */
+export function opening(proxy: string, env: string | null | undefined, token: boolean): Opening {
+  if ('off' === proxy) { return { link: 'off' } }
+  const url = discover(proxy, env)
+  if (null == httpBase(url)) {
+    return { link: 'solo', url, cause: 'not found: "' + url + '" is not an http(s) URL' }
+  }
+  return token ? { link: 'probing', url } : { link: 'solo', url, cause: 'not found' }
+}
+
+/** station-attach.md §1: the probe carries a nonce for the proof, and no token. */
+export function probeRequest(token: string, nonce: string): {
+  method: 'GET', path: string, headers: Record<string, string>
+} {
+  const path = '/v1/health?nonce=' + nonce
+  return { method: 'GET', path, headers: wireHeaders(token, path, {}) }
+}
+
+/** station-attach.md §1: the link after the probe's answer, or after none. */
+export function verdict(token: string, nonce: string, health: Health | null): Verdict {
+  if (null == health) { return { link: 'solo', cause: 'not found' } }
+  if (401 === health.status || 403 === health.status) {
+    return { link: 'solo', cause: 'auth failed' }
+  }
+  if ('station_protocol' === wireError(health.body)?.code) {
+    return { link: 'solo', cause: 'protocol ' + PROTOCOL + ' not accepted' }
+  }
+  const got = health.proof ?? ''
+  if (!/^[0-9a-f]{64}$/.test(got) ||
+    !Crypto.timingSafeEqual(Buffer.from(got), Buffer.from(proof(token, nonce)))) {
+    return { link: 'solo', cause: 'proof-of-token failed' }
+  }
+  return { link: 'attached' }
+}
+
+/** station-attach.md §1 and §4: how one operation goes, by the link's state. */
+export function route(proxy: string, link: LinkState, rung: string, live: boolean): Route {
+  if ('attached' === link) { return { then: live ? 'forward' : 'direct' } }
+  if ('require' !== proxy && !(live && 'R2' === rung)) { return { then: 'direct' } }
+  return 'probing' === link ? { then: 'wait' } : { raise: 'station_no_proxy' }
+}
+
+/** station-attach.md §7: an operation the envelope cannot carry. */
+export function aside(proxy: string, rung: string): Aside {
+  return strict(proxy, rung) ? { raise: 'station_no_proxy' } : { then: 'direct', warn: true }
+}
+
+/** station-attach.md §5 and §6: what is left to do after a forward that did not answer. */
+export function after(proxy: string, rung: string, attempt: number, outcome: Outcome): After {
+  const strictly = strict(proxy, rung)
+  if ('lost' in outcome) {
+    return strictly
+      ? { detach: true, raise: 'station_no_proxy' }
+      : { detach: true, then: outcome.lost.delivered ? 'transport' : 'direct' }
+  }
+  const code = outcome.refused
+  if (0 === attempt && ('station_no_session' === code || 'station_grant_expired' === code)) {
+    return { then: 'renew' }
+  }
+  if ('station_upstream' === code) { return { then: 'transport' } }
+  if (isKnownCode(code)) { return { raise: code } }
+  if ('station_forward_invalid' === code || 'station_register_invalid' === code) {
+    return { raise: 'station_protocol' }
+  }
+  return strictly ? { detach: true, raise: 'station_no_proxy' } : { detach: true, then: 'direct' }
+}
+
+/** station-attach.md §6: under auto, a link that never attached is not probed again. */
+export function reprobes(proxy: string, ever: boolean): boolean {
+  return ever || 'require' === proxy
+}
+
+/** The reprobe backoff of station-attach.md §6. */
+export function nextBackoff(wait: number): number {
+  return Math.min(wait * 2, BACKOFF_MAX)
+}
+
+/** station-attach.md §4 and §7: an attached operation's headers, and the names Station-Redact carries. */
+export function placed(rung: string, url: string, headers: Record<string, any>,
+  placeholder: string, value: string): Placed {
+  if ('R1' === rung) {
+    const sent = substitute(url, headers, placeholder, value)
+    if (sent.url !== url) { return { gap: 'url' } }
+    return {
+      headers: sent.headers,
+      redact: redactNames(Object.keys(sent.headers).filter((h) => sent.headers[h] !== headers[h])),
+    }
+  }
+  if ('R2' === rung && substitute(url, null, placeholder, '\u0000').url !== url) {
+    return { gap: 'url' }
+  }
+  return { headers: { ...headers }, redact: [] }
+}
+
+/** station-attach.md §4: protocol 1's envelope, or null for a body that is not text. */
+export function envelopeOf(url: string, method: string | null | undefined,
+  headers: Record<string, any>, body: any): Envelope | null {
+  const text = envelopeBody(body)
+  if (null == text) { return null }
+  return {
+    url,
+    method: String(method || 'GET').toUpperCase(),
+    headers: envelopeHeaders(headers),
+    body: text,
+  }
+}
+
+/** station-attach.md §4: the headers one POST /v1/forward adds. */
+export function forwardHeaders(session: string, instance: string, corr: string | null | undefined,
+  grant: string | null | undefined, redact: string[] | null | undefined): Record<string, string> {
+  const headers: Record<string, string> = {
+    'station-session': session,
+    'station-plugin': instance,
+    'content-type': 'application/json',
+  }
+  if (null != corr && '' !== corr) { headers['station-corr'] = corr }
+  if (null != grant) { headers['station-grant'] = grant }
+  const names = redactNames(redact ?? [])
+  if (0 < names.length) { headers['station-redact'] = names.join(', ') }
+  return headers
+}
+
+/** §8.1: every call names the protocol, and every call but the probe carries the token. */
+export function wireHeaders(token: string, path: string,
+  headers: Record<string, string>): Record<string, string> {
+  const all: Record<string, string> = { ...headers, 'station-protocol': PROTOCOL }
+  if (!path.startsWith('/v1/health')) { all.authorization = 'Bearer ' + token }
+  return all
+}
+
+/** station-attach.md §4 and §5: the proxy's answer to a forward, from its raw headers. */
+export function answerOf(raw: string[], body: Buffer | string | null | undefined): Answer {
+  const statusText = header(raw, 'station-status')
+  if (null == statusText) {
+    const err = wireError(body)
+    return null == err ? { lost: { delivered: true } } : { refused: err.code, message: err.message }
+  }
+  const status = /^[0-9]+$/.test(statusText) ? parseInt(statusText, 10) : NaN
+  if (!(200 <= status && status <= 599)) {
+    return { refused: 'station_upstream', message: 'upstream status ' + statusText + ' cannot be carried' }
+  }
+  const headers: [string, string][] = []
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const name = raw[i].toLowerCase()
+    if (name.startsWith('station-up-')) {
+      headers.push([name.substring('station-up-'.length), raw[i + 1]])
+    }
+  }
+  return { response: { status, headers, empty: 204 === status || 205 === status || 304 === status } }
+}
+
+// R2 and `require` never send around the proxy.
+function strict(proxy: string, rung: string): boolean {
+  return 'require' === proxy || 'R2' === rung
+}
+
+function httpBase(url: string): URL | null {
+  try {
+    const base = new URL(url)
+    return 'http:' === base.protocol || 'https:' === base.protocol ? base : null
+  }
+  catch (_e) {
+    return null
+  }
+}
+
+// The proxy reads the names case-insensitively; one spelling and order keeps ports alike.
+function redactNames(names: string[]): string[] {
+  return Array.from(new Set(names.map((n) => n.toLowerCase()))).sort()
+}
+
+// The envelope carries the body as a JSON string (station-attach.md §7).
+function envelopeBody(body: any): string | null {
+  if (null == body) { return '' }
+  if ('string' === typeof body) { return body }
+  if (body instanceof URLSearchParams) { return body.toString() }
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    const bytes = body instanceof ArrayBuffer
+      ? new Uint8Array(body)
+      : new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch (_e) { return null }
+  }
+  return null
+}
+
+// The proxy's client negotiates compression itself and hands back plain bytes.
+function envelopeHeaders(headers: Record<string, any>): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {}
+  for (const k of Object.keys(headers)) {
+    const v = headers[k]
+    if (null == v || 'accept-encoding' === k.toLowerCase()) { continue }
+    out[k] = Array.isArray(v) ? v.map(String) : String(v)
+  }
+  return out
 }
 
 function readToken(): string | null {
@@ -114,24 +343,33 @@ export class ProxyLink {
   private beatTimer: NodeJS.Timeout | null = null
   private beatEvery = 0
 
+  private mode: 'auto' | 'require'
+
   constructor(
-    private mode: 'auto' | 'require',
-    url: string,
+    proxy: string,
     private warn: (cause: string) => void,
   ) {
-    this.url = url
+    this.mode = 'require' === proxy ? 'require' : 'auto'
     this.token = readToken()
-    try { this.base = new URL(url) } catch (_e) { this.base = null }
+    const open = opening(proxy, process.env.VOXGIG_STATION_URL, null != this.token)
+    this.url = 'off' === open.link ? '' : open.url
+    this.base = httpBase(this.url)
 
-    if (null == this.base || ('http:' !== this.base.protocol && 'https:' !== this.base.protocol)) {
-      this.solo('not found: "' + url + '" is not an http(s) URL', false)
+    if ('off' === open.link) {
+      this.state = 'closed'
     }
-    else if (null == this.token) {
-      this.solo('not found', false)
+    else if ('solo' === open.link) {
+      this.solo(open.cause, false)
     }
     else {
       this.probing = this.probe()
     }
+  }
+
+  /** The state `route` reads; a probe that outlived its wait counts as failed once settled. */
+  linkState(settled = false): LinkState {
+    if ('closed' === this.state) { return 'solo' }
+    return settled && 'probing' === this.state ? 'solo' : this.state
   }
 
   isAttached(): boolean {
@@ -184,56 +422,37 @@ export class ProxyLink {
 
   async forward(s: ProxySession, corr: string | undefined, env: Envelope,
     extra: { grant?: string, redact?: string[], signal?: AbortSignal }): Promise<ForwardOutcome> {
-    const headers: Record<string, string> = {
-      'Station-Session': s.id,
-      'Station-Plugin': s.instance,
-      'Content-Type': 'application/json',
-    }
-    if (null != corr && '' !== corr) { headers['Station-Corr'] = corr }
-    if (null != extra.grant) { headers['Station-Grant'] = extra.grant }
-    if (null != extra.redact && 0 < extra.redact.length) {
-      headers['Station-Redact'] = extra.redact.join(', ')
-    }
-
     let res: Http.IncomingMessage
     try {
-      res = await this.request('POST', '/v1/forward', headers, JSON.stringify(env),
-        FORWARD_TIMEOUT, extra.signal)
+      res = await this.request('POST', '/v1/forward',
+        forwardHeaders(s.id, s.instance, corr, extra.grant, extra.redact),
+        JSON.stringify(env), FORWARD_TIMEOUT, extra.signal)
     }
     catch (e: any) {
-      return { kind: 'lost', delivered: !UNDELIVERED.has(e?.code), message: describe(e) }
+      return { lost: { delivered: !UNDELIVERED.has(e?.code) }, message: describe(e) }
     }
 
-    const statusText = header(res.rawHeaders, 'station-status')
-    if (null == statusText) {
-      const body = await collect(res)
-      const err = wireError(body)
-      if (null == err) {
-        return { kind: 'lost', delivered: true, message: 'proxy answered ' + res.statusCode + ' without an upstream status' }
-      }
-      return { kind: 'refused', code: err.code, message: err.message }
+    // Only an answer with no upstream status is read here; any other body streams on.
+    const body = null == header(res.rawHeaders, 'station-status') ? await collect(res) : null
+    const answer = answerOf(res.rawHeaders, body)
+    if ('lost' in answer) {
+      return { ...answer, message: 'proxy answered ' + res.statusCode + ' without an upstream status' }
     }
-
-    const status = parseInt(statusText, 10)
-    const out = new Headers()
-    const raw = res.rawHeaders
-    let bytes = 0
-    for (let i = 0; i + 1 < raw.length; i += 2) {
-      const name = raw[i].toLowerCase()
-      if (!name.startsWith('station-up-')) { continue }
-      const upname = name.substring('station-up-'.length)
-      try { out.append(upname, raw[i + 1]) } catch (_e) { }
-      if ('content-length' === upname) { bytes = parseInt(raw[i + 1], 10) || 0 }
-    }
-
-    if (!(200 <= status && status <= 599)) {
+    if ('refused' in answer) {
       res.resume()
-      return { kind: 'refused', code: 'station_upstream', message: 'upstream status ' + statusText + ' cannot be carried' }
+      return answer
     }
-    const empty = 204 === status || 205 === status || 304 === status
+
+    const { status, headers, empty } = answer.response
+    const out = new Headers()
+    let bytes = 0
+    for (const [name, value] of headers) {
+      try { out.append(name, value) } catch (_e) { }
+      if ('content-length' === name) { bytes = parseInt(value, 10) || 0 }
+    }
     if (empty) { res.resume() }
-    const body: any = empty ? null : Readable.toWeb(res)
-    return { kind: 'response', res: new Response(body, { status, headers: out }), status, bytes }
+    const stream: any = empty ? null : Readable.toWeb(res)
+    return { response: new Response(stream, { status, headers: out }), status, bytes }
   }
 
   /** Lost after attaching (§14): solo now, and probe again with backoff. */
@@ -246,7 +465,7 @@ export class ProxyLink {
 
   queueEvent(ev: any, ref: string | undefined): void {
     if ('closed' === this.state) { return }
-    if ('solo' === this.state && !this.everAttached && 'require' !== this.mode) { return }
+    if ('solo' === this.state && !reprobes(this.mode, this.everAttached)) { return }
     let line: string
     try { line = JSON.stringify(ev) } catch (_e) { return }
     this.queue.push(line)
@@ -292,14 +511,14 @@ export class ProxyLink {
     this.stopTimers()
     if (lost || 'require' === this.mode) {
       this.nextProbe = Date.now() + this.backoff
-      this.backoff = Math.min(this.backoff * 2, BACKOFF_MAX)
+      this.backoff = nextBackoff(this.backoff)
     }
     this.warn(cause)
   }
 
   private maybeReprobe(): void {
     if ('solo' !== this.state || null == this.token || null == this.base) { return }
-    if (!this.everAttached && 'require' !== this.mode) { return }
+    if (!reprobes(this.mode, this.everAttached)) { return }
     if (Date.now() < this.nextProbe) { return }
     this.state = 'probing'
     this.probing = this.probe()
@@ -312,27 +531,22 @@ export class ProxyLink {
 
   private async probeOnce(): Promise<boolean> {
     const nonce = Crypto.randomBytes(32).toString('hex')
+    const ask = probeRequest(this.token!, nonce)
     let res: Http.IncomingMessage
     try {
-      res = await this.request('GET', '/v1/health?nonce=' + nonce, {}, null, PROBE_TIMEOUT)
+      res = await this.request(ask.method, ask.path, ask.headers, null, PROBE_TIMEOUT)
     }
     catch (e: any) {
-      return this.failed(UNDELIVERED.has(e?.code) ? 'not found' : 'not found: ' + describe(e))
+      const none = verdict(this.token!, nonce, null) as { cause: string }
+      return this.failed(UNDELIVERED.has(e?.code) ? none.cause : none.cause + ': ' + describe(e))
     }
     const body = await collect(res)
-    if (401 === res.statusCode || 403 === res.statusCode) {
-      return this.failed('auth failed')
-    }
-    const err = wireError(body)
-    if ('station_protocol' === err?.code) {
-      return this.failed('protocol ' + PROTOCOL + ' not accepted')
-    }
-    const got = header(res.rawHeaders, 'station-proof') ?? ''
-    const want = proof(this.token!, nonce)
-    if (!/^[0-9a-f]{64}$/.test(got) ||
-      !Crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) {
-      return this.failed('proof-of-token failed')
-    }
+    const answer = verdict(this.token!, nonce, {
+      status: res.statusCode ?? 0,
+      proof: header(res.rawHeaders, 'station-proof'),
+      body: body.toString('utf8'),
+    })
+    if ('solo' === answer.link) { return this.failed(answer.cause) }
     if ('closed' === this.state) { return false }
 
     this.state = 'attached'
@@ -363,7 +577,7 @@ export class ProxyLink {
     })
     let res: Http.IncomingMessage
     try {
-      res = await this.request('POST', '/v1/register', { 'Content-Type': 'application/json' },
+      res = await this.request('POST', '/v1/register', { 'content-type': 'application/json' },
         body, CALL_TIMEOUT)
     }
     catch (e: any) {
@@ -374,7 +588,7 @@ export class ProxyLink {
     let parsed: any = null
     try { parsed = JSON.parse(text) } catch (_e) { }
     if (200 !== res.statusCode || 'string' !== typeof parsed?.session) {
-      const err = wireError(Buffer.from(text))
+      const err = wireError(text)
       this.lose('register refused: ' + (err?.code ?? 'status ' + res.statusCode))
       return null
     }
@@ -390,7 +604,7 @@ export class ProxyLink {
 
   private async end(id: string): Promise<void> {
     try {
-      const res = await this.request('DELETE', '/v1/session', { 'Station-Session': id }, null, CLOSE_WAIT)
+      const res = await this.request('DELETE', '/v1/session', { 'station-session': id }, null, CLOSE_WAIT)
       res.resume()
     }
     catch (_e) { }
@@ -437,7 +651,7 @@ export class ProxyLink {
   private async post(id: string, lines: string[]): Promise<void> {
     try {
       const res = await this.request('POST', '/v1/events', {
-        'Station-Session': id, 'Content-Type': 'application/x-ndjson',
+        'station-session': id, 'content-type': 'application/x-ndjson',
       }, 0 === lines.length ? '' : lines.join('\n') + '\n', CALL_TIMEOUT)
       res.resume()
       if (404 === res.statusCode) {
@@ -483,13 +697,9 @@ export class ProxyLink {
     body: string | null, timeout: number, signal?: AbortSignal): Promise<Http.IncomingMessage> {
     const base = this.base!
     const lib = 'https:' === base.protocol ? Https : Http
-    const all: Record<string, string | number> = {
-      ...headers,
-      'Station-Protocol': PROTOCOL,
-    }
-    if (!path.startsWith('/v1/health')) { all.Authorization = 'Bearer ' + this.token }
+    const all: Record<string, string | number> = wireHeaders(this.token!, path, headers)
     const data = null == body ? null : Buffer.from(body, 'utf8')
-    if (null != data) { all['Content-Length'] = data.length }
+    if (null != data) { all['content-length'] = data.length }
     const prefix = base.pathname.replace(/\/+$/, '')
     // The timeout bounds the wait for headers; a streamed body may run on.
     const ac = new AbortController()
@@ -535,9 +745,10 @@ function collect(res: Http.IncomingMessage): Promise<Buffer> {
   })
 }
 
-function wireError(body: Buffer): { code: string, message: string } | null {
+function wireError(body: Buffer | string | null | undefined): { code: string, message: string } | null {
+  if (null == body) { return null }
   try {
-    const parsed = JSON.parse(body.toString('utf8'))
+    const parsed = JSON.parse(body.toString())
     const e = parsed?.error
     if ('string' === typeof e?.code) {
       return { code: e.code, message: 'string' === typeof e.message ? e.message : '' }
