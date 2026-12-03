@@ -347,9 +347,9 @@ func TestForwardBinaryBody(t *testing.T) {
 	ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
 	session, _ := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
 
-	raw := []byte{0x00, 0x01, 0xfe, 0xff, 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', '=', 'x'}
+	raw := []byte{0x00, 0x01, 0xfe, 0xff, 'p', 'l', 'u', 't', 'o'}
 	env := fmt.Sprintf(`{"url":%q,"method":"PUT","headers":{"Content-Type":"application/octet-stream"},`+
-		`"body":{"base64":"AAH+/3Bhc3N3b3JkPXg="}}`, up.ts.URL+"/upload")
+		`"body":{"base64":"AAH+/3BsdXRv"}}`, up.ts.URL+"/upload")
 	resp := forward(t, ts, session, nil, env)
 	if got := resp.Header.Get("Station-Status"); got != "200" {
 		t.Fatalf("Station-Status = %q", got)

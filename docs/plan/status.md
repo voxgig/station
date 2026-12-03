@@ -212,7 +212,8 @@ git push origin --delete chore/comment-policy \
   Under R1 the library hands the value over in `Station-Credential`,
   under R2 the proxy places the grant's value itself, and bytes travel
   as base64. The capture keeps the placeholder, and records bytes by
-  their size alone. A stream body still goes direct.
+  their size alone, though it still looks in them for a credential it
+  could not scrub. A stream body still goes direct.
 - **W5.4: the wire's corpus sections** (2026-12-03, D-2026-12-02-2).
   `degrade`, `envelope` and `redact` pin as data what a library decides
   when it attaches: discovery, the handshake, routing, the envelope,

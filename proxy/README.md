@@ -67,8 +67,9 @@ traffic. The authoritative design is
   and every broker-resolved value —
   exact match, no length floor — are scrubbed before an entry is
   stored. Secret bytes never enter the capture store; a `full`-depth
-  exchange carrying a credential the proxy cannot scrub degrades to
-  `headers` and says so in status.
+  exchange carrying a credential the proxy cannot scrub, in a header or
+  within the capture body bound of its body, text or bytes, degrades
+  to `headers` and says so in status.
 
 ## Run, approve, tap
 

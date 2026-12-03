@@ -558,20 +558,21 @@ func (s *Server) recordCapture(x *exchange) {
 	// because that check asks exactly what this set can cover.
 	values := append(append([]string(nil), x.transient...), s.broker.heldValues()...)
 
-	// A body of bytes is recorded by its size alone: neither the scrub nor
-	// a JSON string can hold it faithfully.
+	sentReqBody := x.env.Body.bytes
+	if len(sentReqBody) > s.cfg.CaptureBodyLimit {
+		sentReqBody = sentReqBody[:s.cfg.CaptureBodyLimit]
+	}
+	// Bytes are stored by size alone, as no scrub or JSON string holds them
+	// faithfully, yet the degrade check reads them: a response may echo them.
 	storedReqBody := ""
 	if !x.env.Body.binary {
-		storedReqBody = string(x.env.Body.bytes)
-	}
-	if len(storedReqBody) > s.cfg.CaptureBodyLimit {
-		storedReqBody = storedReqBody[:s.cfg.CaptureBodyLimit]
+		storedReqBody = string(sentReqBody)
 	}
 
 	degraded := false
 	if depth == "full" &&
 		(hasUnscrubbableCredential(envHdr, x.redactNames, x.injected) ||
-			hasUnscrubbableBodyCredential(storedReqBody, values)) {
+			hasUnscrubbableBodyCredential(string(sentReqBody), values)) {
 		// §15: the library sent no Station-Redact marker for a real
 		// credential, in a header or in the body - degrade this plugin's
 		// capture to headers rather than store bytes the proxy cannot

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -348,6 +349,36 @@ func TestCaptureDegradeBodyCredential(t *testing.T) {
 		}
 		if strings.Contains(srv.captures.DumpForScan(), bodyOnly) {
 			t.Fatal("the body-only credential entered the capture store")
+		}
+	})
+
+	t.Run("a credential in a body of bytes degrades it too", func(t *testing.T) {
+		up.respond = func(w http.ResponseWriter, r *http.Request) {
+			up.mu.Lock()
+			sent := up.reqs[len(up.reqs)-1].Body
+			up.mu.Unlock()
+			fmt.Fprintf(w, "rejected: %s", sent)
+		}
+		// Latin-1 is not UTF-8, so this form post travels as bytes.
+		latin1 := "name=Jos\xe9&password=" + bodyOnly
+		env := fmt.Sprintf(`{"url":%q,"method":"POST","headers":{"Content-Type":%q},"body":{"base64":%q}}`,
+			up.ts.URL+"/signup", "application/x-www-form-urlencoded; charset=iso-8859-1",
+			base64.StdEncoding.EncodeToString([]byte(latin1)))
+		resp := forward(t, ts, session, nil, env)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("forward status = %d", resp.StatusCode)
+		}
+
+		entries := srv.captures.Snapshot()
+		last := entries[len(entries)-1]
+		if !last.ReqBinary {
+			t.Fatal("the body did not travel as bytes")
+		}
+		if last.Depth != "headers" || !last.Degraded {
+			t.Errorf("depth=%q degraded=%v, want headers/true", last.Depth, last.Degraded)
+		}
+		if strings.Contains(srv.captures.DumpForScan(), bodyOnly) {
+			t.Fatal("the credential echoed from a body of bytes entered the capture store")
 		}
 	})
 
