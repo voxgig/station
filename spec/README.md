@@ -87,8 +87,10 @@ decision, each named by its key:
 
 `envelope` is §8's `/v1/forward` (`station-attach.md` §4). For a
 `request`, it is the headers the library sends and the envelope it
-serializes, or `{gap: 'body'}` for a body that is not text; a body of
-bytes is spelled in hex. For an `answer`, given the proxy's response as
+serializes, or `{gap: 'body'}` for a body it cannot carry; a body of
+bytes is spelled in hex. A request's `carries` is what the proxy's
+binding says it carries, and its `credential` the value a URL
+credential sends in `Station-Credential`. For an `answer`, given the proxy's response as
 raw header pairs and a body, it is what the SDK gets back: the upstream
 status and headers, a refusal by its code and the message the caller
 reads, or a lost proxy.
@@ -96,8 +98,10 @@ reads, or a lost proxy.
 `redact` is the library's half of §15's R1-attached case: where the
 value goes in the envelope, and which headers `Station-Redact` names,
 in lower case, each once, sorted. Under R2 nothing is placed and nothing
-is named. A credential the URL would carry is `{gap: 'url'}`, which the
-library keeps away from the proxy (`station-attach.md` §7). The proxy's
+is named. A credential the URL would carry goes as `credential`, for
+`Station-Credential`, to a proxy whose binding `carries` `url`, and is
+otherwise `{gap: 'url'}`, which the library keeps away from the proxy
+(`station-attach.md` §7). The proxy's
 half, scrubbing what those headers carried from the exchange it
 captures, a credential echoed in the response body included, is pinned
 by the proxy's own tests (`proxy/internal/daemon/capture_test.go`),

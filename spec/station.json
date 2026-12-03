@@ -3742,6 +3742,223 @@
      },
      {
       "doc": true,
+      "id": "envelope#request-bytes-carried",
+      "in": {
+       "request": {
+        "body": {
+         "hex": "fffe"
+        },
+        "carries": [
+         "body",
+         "url"
+        ],
+        "headers": {
+         "content-type": "application/octet-stream"
+        },
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": {
+         "base64": "//4="
+        },
+        "headers": {
+         "content-type": "application/octet-stream"
+        },
+        "method": "PUT",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-bytes-need-body-carried",
+      "in": {
+       "request": {
+        "body": {
+         "hex": "fffe"
+        },
+        "carries": [
+         "url"
+        ],
+        "headers": {
+         "content-type": "application/octet-stream"
+        },
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "gap": "body"
+      }
+     },
+     {
+      "id": "envelope#request-text-bytes-stay-text-when-carried",
+      "in": {
+       "request": {
+        "body": {
+         "hex": "7b226e223a317d"
+        },
+        "carries": [
+         "body",
+         "url"
+        ],
+        "headers": {
+         "content-type": "application/json"
+        },
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "{\"n\":1}",
+        "headers": {
+         "content-type": "application/json"
+        },
+        "method": "PUT",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-bytes-keep-a-byte-order-mark",
+      "in": {
+       "request": {
+        "body": {
+         "hex": "efbbbf7b7d"
+        },
+        "headers": {
+         "content-type": "application/json"
+        },
+        "instance": "pets$prod",
+        "method": "PUT",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "\ufeff{}",
+        "headers": {
+         "content-type": "application/json"
+        },
+        "method": "PUT",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "envelope#request-credential",
+      "in": {
+       "request": {
+        "carries": [
+         "body",
+         "url"
+        ],
+        "credential": "a&b=c d/\u00e9",
+        "headers": {
+         "authorization": "Bearer a&b=c d/\u00e9"
+        },
+        "instance": "pets$prod",
+        "method": "GET",
+        "redact": [
+         "authorization"
+        ],
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets?key=%5Bstation%3Apets%24prod%5D"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {
+         "authorization": "Bearer a&b=c d/\u00e9"
+        },
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets?key=%5Bstation%3Apets%24prod%5D"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-credential": "a%26b%3Dc%20d%2F%C3%A9",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-redact": "authorization",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-credential-empty",
+      "in": {
+       "request": {
+        "carries": [
+         "body",
+         "url"
+        ],
+        "credential": "",
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "GET",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets?key=%5Bstation%3Apets%24prod%5D"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets?key=%5Bstation%3Apets%24prod%5D"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-credential": "",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "doc": true,
       "id": "envelope#answer-upstream-headers",
       "in": {
        "answer": {
@@ -6552,6 +6769,128 @@
      },
      {
       "doc": true,
+      "id": "redact#r1-query-carried",
+      "in": {
+       "carries": [
+        "body",
+        "url"
+       ],
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]",
+       "value": "s3cret"
+      },
+      "out": {
+       "credential": "s3cret",
+       "headers": {},
+       "redact": []
+      }
+     },
+     {
+      "id": "redact#r1-encoded-query-carried",
+      "in": {
+       "carries": [
+        "body",
+        "url"
+       ],
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=%5bstation%3apets%24prod%5d",
+       "value": "s3cret"
+      },
+      "out": {
+       "credential": "s3cret",
+       "headers": {},
+       "redact": []
+      }
+     },
+     {
+      "id": "redact#r1-header-and-query-carried",
+      "in": {
+       "carries": [
+        "body",
+        "url"
+       ],
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]",
+       "value": "s3cret"
+      },
+      "out": {
+       "credential": "s3cret",
+       "headers": {
+        "authorization": "Bearer s3cret"
+       },
+       "redact": [
+        "authorization"
+       ]
+      }
+     },
+     {
+      "id": "redact#r1-query-needs-url-carried",
+      "in": {
+       "carries": [
+        "body"
+       ],
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]",
+       "value": "s3cret"
+      },
+      "out": {
+       "gap": "url"
+      }
+     },
+     {
+      "id": "redact#r1-header-carried-is-no-credential",
+      "in": {
+       "carries": [
+        "body",
+        "url"
+       ],
+       "headers": {
+        "authorization": "Bearer [station:pets$prod]"
+       },
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Bearer s3cret"
+       },
+       "redact": [
+        "authorization"
+       ]
+      }
+     },
+     {
+      "id": "redact#r1-path-carried-is-no-credential",
+      "in": {
+       "carries": [
+        "body",
+        "url"
+       ],
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R1",
+       "url": "https://api.pets.example/v1/[station:pets$prod]/pets",
+       "value": "s3cret"
+      },
+      "out": {
+       "headers": {},
+       "redact": []
+      }
+     },
+     {
+      "doc": true,
       "id": "redact#r2-keeps-the-placeholder",
       "in": {
        "headers": {
@@ -6578,6 +6917,24 @@
       },
       "out": {
        "gap": "url"
+      }
+     },
+     {
+      "doc": true,
+      "id": "redact#r2-query-carried",
+      "in": {
+       "carries": [
+        "body",
+        "url"
+       ],
+       "headers": {},
+       "placeholder": "[station:pets$prod]",
+       "rung": "R2",
+       "url": "https://api.pets.example/v1/pets?key=[station:pets$prod]"
+      },
+      "out": {
+       "headers": {},
+       "redact": []
       }
      },
      {

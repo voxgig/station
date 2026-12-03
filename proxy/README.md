@@ -62,12 +62,14 @@ traffic. The authoritative design is
   automatic credentialed follow-up. No MITM, ever — the envelope keeps
   the proxy a first-party recipient, not an interceptor.
 - **Redaction at capture time, never retroactively** (§15): the seeded
-  header redact-list, each exchange's `Station-Redact` values (held
-  transiently, discarded unwritten), and every broker-resolved value —
+  header redact-list, each exchange's `Station-Redact` values and
+  `Station-Credential` value (held transiently, discarded unwritten),
+  and every broker-resolved value —
   exact match, no length floor — are scrubbed before an entry is
   stored. Secret bytes never enter the capture store; a `full`-depth
-  exchange carrying a credential the proxy cannot scrub degrades to
-  `headers` and says so in status.
+  exchange carrying a credential the proxy cannot scrub, in a header or
+  within the capture body bound of its body, text or bytes, degrades
+  to `headers` and says so in status.
 
 ## Run, approve, tap
 
@@ -104,18 +106,19 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | endpoint | does |
 |---|---|
 | `GET /v1/health[?nonce=N]` | probe + proof-of-token; the single unauthenticated endpoint, returns nothing sensitive |
-| `POST /v1/register` | `{descriptor, process, instance?, identity?}` → `{session, binding}`; binding carries state/capture/resolve/ttl and, when approved, hosts (narrowed), the secret *name*, and for `resolve: proxy` the grant |
+| `POST /v1/register` | `{descriptor, process, instance?, identity?}` → `{session, binding}`; binding carries state/capture/resolve/ttl, `carries: ["body", "url"]`, and, when approved, hosts (narrowed), the secret *name*, and for `resolve: proxy` the grant |
 | `DELETE /v1/session` | clean shutdown, idempotent (§3.4); `Station-Session` header |
 | `POST /v1/events` | NDJSON batch into the bounded ring; carries session liveness; never fails an operation (§6) |
 | `GET /v1/tap[?plugin=ref]` | live NDJSON stream, quiet when idle; slow consumers drop, never stall ingest |
-| `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in; raw upstream body out (chunked, binary-safe) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact` |
+| `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each placeholder in the URL query, and in headers |
 | `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll (change or 25s) |
 | `GET /v1/status` | sessions/plugins with live state, ring fill, capture fill, grants, policy coverage, every bound, uptime |
 
 Captures record `replayable`: false when the request body was
-truncated or body redaction replaced bytes the request needs —
+truncated, was bytes (recorded by size alone, `reqBinary`), or body
+redaction replaced bytes the request needs —
 redacted *auth headers* excepted, since replay restores them through
 the credential path (§8.5).
 

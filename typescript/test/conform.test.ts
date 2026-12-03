@@ -137,16 +137,16 @@ const DRIVERS: Record<string, (vin: any) => any> = {
     }
     const r = d.request
     const body = null != r.body && 'object' === typeof r.body ? Buffer.from(r.body.hex, 'hex') : r.body
-    const envelope = envelopeOf(r.url, r.method, r.headers, body)
+    const envelope = envelopeOf(r.url, r.method, r.headers, body, r.carries)
     if (null == envelope) { return { gap: 'body' } }
     return {
       headers: wireHeaders(r.token, '/v1/forward',
-        forwardHeaders(r.session, r.instance, r.corr, r.grant, r.redact)),
+        forwardHeaders(r.session, r.instance, r.corr, r.grant, r.redact, r.credential)),
       envelope,
     }
   },
 
-  redact: (vin) => placed(vin.rung, vin.url, vin.headers, vin.placeholder, vin.value ?? ''),
+  redact: (vin) => placed(vin.rung, vin.url, vin.headers, vin.placeholder, vin.value ?? '', vin.carries),
 }
 
 // A section this port does not run, named with the reason.

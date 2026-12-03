@@ -516,7 +516,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 		}
 		capHeaders[k] = strings.Join(vs, ", ")
 	}
-	env := &forwardEnvelope{URL: target.String(), Method: method, Body: body}
+	env := &forwardEnvelope{URL: target.String(), Method: method, Body: envelopeBody{bytes: []byte(body)}}
 	sess := Session{ID: "agent", Plugin: ref}
 
 	start := time.Now()

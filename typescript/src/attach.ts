@@ -8,7 +8,7 @@ import Path from 'node:path'
 import { Readable } from 'node:stream'
 
 import { isKnownCode } from './error'
-import { substitute } from './secrets'
+import { encodeQueryValue, substitute } from './secrets'
 
 // The library's half of the wire (design §8, docs/design/station-attach.md):
 // discovery, the proof-of-token handshake, one session per instance, event
@@ -36,6 +36,8 @@ export type ProxyBinding = {
   secret?: string
   grant?: string
   grantTtlSeconds?: number
+  // What a forward may carry beyond a text body and header credentials.
+  carries?: string[]
 }
 
 export type ProxySession = {
@@ -52,7 +54,7 @@ export type Envelope = {
   url: string
   method: string
   headers: Record<string, string | string[]>
-  body: string
+  body: string | { base64: string }
 }
 
 export type Outcome =
@@ -92,7 +94,7 @@ export type Answer =
 
 export type Placed =
   | { gap: 'url' }
-  | { headers: Record<string, any>, redact: string[] }
+  | { headers: Record<string, any>, redact: string[], credential?: string }
 
 export function tokenPath(): string {
   return Path.join(Os.homedir(), '.voxgig', 'station', 'token')
@@ -188,39 +190,47 @@ export function nextBackoff(wait: number): number {
   return Math.min(wait * 2, BACKOFF_MAX)
 }
 
-/** station-attach.md §4 and §7: an attached operation's headers, and the names Station-Redact carries. */
+/** station-attach.md §4 and §7: an attached operation's headers, and what Station-Redact and Station-Credential carry. */
 export function placed(rung: string, url: string, headers: Record<string, any>,
-  placeholder: string, value: string): Placed {
+  placeholder: string, value: string, carries?: unknown): Placed {
+  const urls = carried(carries, 'url')
   if ('R1' === rung) {
     const sent = substitute(url, headers, placeholder, value)
-    if (sent.url !== url) { return { gap: 'url' } }
-    return {
-      headers: sent.headers,
-      redact: redactNames(Object.keys(sent.headers).filter((h) => sent.headers[h] !== headers[h])),
-    }
+    const query = sent.url !== url
+    if (query && !urls) { return { gap: 'url' } }
+    const names = redactNames(Object.keys(sent.headers).filter((h) => sent.headers[h] !== headers[h]))
+    return query
+      ? { headers: sent.headers, redact: names, credential: value }
+      : { headers: sent.headers, redact: names }
   }
-  if ('R2' === rung && substitute(url, null, placeholder, '\u0000').url !== url) {
+  if ('R2' === rung && !urls && substitute(url, null, placeholder, '\u0000').url !== url) {
     return { gap: 'url' }
   }
   return { headers: { ...headers }, redact: [] }
 }
 
-/** station-attach.md §4: protocol 1's envelope, or null for a body that is not text. */
+/** station-attach.md §4: protocol 1's envelope, or null for a body it cannot carry. */
 export function envelopeOf(url: string, method: string | null | undefined,
-  headers: Record<string, any>, body: any): Envelope | null {
-  const text = envelopeBody(body)
-  if (null == text) { return null }
+  headers: Record<string, any>, body: any, carries?: unknown): Envelope | null {
+  const sent = envelopeBody(body, carried(carries, 'body'))
+  if (null == sent) { return null }
   return {
     url,
     method: String(method || 'GET').toUpperCase(),
     headers: envelopeHeaders(headers),
-    body: text,
+    body: sent,
   }
+}
+
+/** station-attach.md §2: does the binding say the proxy carries this? */
+export function carried(carries: unknown, what: 'body' | 'url'): boolean {
+  return Array.isArray(carries) && carries.includes(what)
 }
 
 /** station-attach.md §4: the headers one POST /v1/forward adds. */
 export function forwardHeaders(session: string, instance: string, corr: string | null | undefined,
-  grant: string | null | undefined, redact: string[] | null | undefined): Record<string, string> {
+  grant: string | null | undefined, redact: string[] | null | undefined,
+  credential?: string | null): Record<string, string> {
   const headers: Record<string, string> = {
     'station-session': session,
     'station-plugin': instance,
@@ -230,6 +240,7 @@ export function forwardHeaders(session: string, instance: string, corr: string |
   if (null != grant) { headers['station-grant'] = grant }
   const names = redactNames(redact ?? [])
   if (0 < names.length) { headers['station-redact'] = names.join(', ') }
+  if (null != credential) { headers['station-credential'] = encodeQueryValue(credential) }
   return headers
 }
 
@@ -282,8 +293,9 @@ function redactNames(names: string[]): string[] {
   return Array.from(new Set(names.map((n) => n.toLowerCase()))).sort()
 }
 
-// The envelope carries the body as a JSON string (station-attach.md §7).
-function envelopeBody(body: any): string | null {
+// Text travels as a JSON string, and so do bytes that are UTF-8, byte order
+// mark included; other bytes only as base64.
+function envelopeBody(body: any, bytesCarried: boolean): string | { base64: string } | null {
   if (null == body) { return '' }
   if ('string' === typeof body) { return body }
   if (body instanceof URLSearchParams) { return body.toString() }
@@ -291,7 +303,12 @@ function envelopeBody(body: any): string | null {
     const bytes = body instanceof ArrayBuffer
       ? new Uint8Array(body)
       : new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
-    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch (_e) { return null }
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    }
+    catch (_e) {
+      return bytesCarried ? { base64: Buffer.from(bytes).toString('base64') } : null
+    }
   }
   return null
 }
@@ -421,11 +438,12 @@ export class ProxyLink {
   }
 
   async forward(s: ProxySession, corr: string | undefined, env: Envelope,
-    extra: { grant?: string, redact?: string[], signal?: AbortSignal }): Promise<ForwardOutcome> {
+    extra: { grant?: string, redact?: string[], credential?: string, signal?: AbortSignal }):
+    Promise<ForwardOutcome> {
     let res: Http.IncomingMessage
     try {
       res = await this.request('POST', '/v1/forward',
-        forwardHeaders(s.id, s.instance, corr, extra.grant, extra.redact),
+        forwardHeaders(s.id, s.instance, corr, extra.grant, extra.redact, extra.credential),
         JSON.stringify(env), FORWARD_TIMEOUT, extra.signal)
     }
     catch (e: any) {

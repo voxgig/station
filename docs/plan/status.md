@@ -1,8 +1,8 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-03**. `main`'s last code change is `4db76c8`, and
-**CI is green on every lane.** It was red on every pull request from
-2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
+Snapshot, **2026-12-03**. `main`'s last code change is W5.10's, merged
+after `df1d3d1`, and **CI is green on every lane.** It was red on every
+pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
 again (D-2026-11-17-1). **W4.10's checkpoint exists** since 2026-11-25,
@@ -35,6 +35,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **CI, on `main` at `df1d3d1`.** Run 47119176726, on the push that
+  merged voxgig/station#122 (W5.4), is green on every lane. The counts
+  in the table below are from its log, read lane by lane. CI builds no
+  daemon, so the typescript lane skips its test against one: 218 pass
+  and 21 skip there, where a run here with the daemon built passes 219
+  and skips 20.
+- **W5.10, run here on its branch.** typescript passes 226 of 246
+  tests and skips 20, with the daemon built; CI will skip its two
+  tests against the daemon. The proxy's 67 tests pass, and javascript,
+  python, go, java, ruby, php, perl, rust, c and cpp pass with the
+  corpus's 373 entries.
 - **CI, on `main` at `4db76c8`.** Run 46989291052, on the push that
   merged voxgig/station#121 (W5.5), is green on every lane.
 - **CI, on `main` at `224f8d2`.** Run 46326399747, on the push that
@@ -51,16 +62,14 @@ wrong status file is worse than none.**
   fixture scripts' create-sdkgen default.
 - **CI, on `main` at `24f859c`.** Run 44951039784, on the push that
   merged voxgig/station#98, is green on every lane. Since `b83a16d` the
-  only code that changed is go's `go.mod` and `go.sum`, so the counts
-  in the table below, from the run on `b83a16d`, stand.
+  only code that changed is go's `go.mod` and `go.sum`.
 - **CI, on `main` at `b83a16d`.** Run 44646671763, on the push that
   merged voxgig/station#95: green, every lane, against omni `dcbab7a`,
   sekreto `32b83ac`, plugin's `main` at `8605cdc` and struct's `main`
   at `d47ba41`, the commit npm's struct 0.4.0 and struct-js 0.2.0 were
   built from. The typescript lane takes struct from npm, at 0.4.0. The
-  counts in the table below are from that run's log, read lane by
-  lane. The pull request's last run, 44645701546, on `cc167a8`, the
-  same tree, was green too.
+  pull request's last run, 44645701546, on `cc167a8`, the same tree,
+  was green too.
 - **Run here, on `main`.** `make version-check`, `vendor-check`,
   `comments` and `omni-isolation` pass. `make traffic` and then `make
   traffic-test` pass 2 of 2, beside station-view `25d73b7`, station-mcp
@@ -77,7 +86,7 @@ wrong status file is worse than none.**
 
 | port | secrets | corpus sections | guard | declarative front door | suite in CI | released as |
 |---|---|---|---|---|---|---|
-| typescript (canonical) | sekreto | 14 | yes | yes | 239 tests: 219 pass, 20 skipped | npm `@voxgig/station` 0.5.0 |
+| typescript (canonical) | sekreto | 14 | yes | yes | 239 tests: 218 pass, 21 skipped | npm `@voxgig/station` 0.5.0 |
 | javascript | sekreto | 11, 3 pending | yes | yes | 58 pass | npm `@voxgig/station-js` 0.5.0 |
 | go | sekreto | 11, 3 pending | yes | yes | three packages pass | tag `go/v0.5.0` |
 | python | sekreto | 11, 3 pending | yes | yes | 126 pass | — |
@@ -88,16 +97,16 @@ wrong status file is worse than none.**
 | rust | sekreto | 11, 3 pending | yes | yes | 61 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
-| csharp | sekreto | **9** | **no** | **no** | 43 pass | — |
-| swift | env only | **9** | **no** | **no** | 49 pass | — |
+| csharp | sekreto | **9** | **no** | **no** | 44 pass | — |
+| swift | env only | **9** | **no** | **no** | 50 pass | — |
 | dart | env only | **8** | **no** | **no** | 72 pass | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
-from the run on `b83a16d`. Since then the code that changed is go's
-`go.mod` and `go.sum`, every port's version declaration, and in
-typescript, W10's changes and W4.1's guard.
+from the run on `df1d3d1`, before W5.10, which adds seven typescript
+tests: six against a fake proxy and one more against the real daemon,
+which CI skips.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -127,8 +136,8 @@ refuses it.
 | part | state |
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. ts and js SDKs register themselves; no other target does. |
-| `proxy/` | About 7,900 lines with tests. Builds against CI's sekreto pin since W5.1, with 57 tests. No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), held by the corpus's wire sections (W5.4). javascript follows in W5.6, then go and python in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| `proxy/` | About 8,700 lines with tests. Builds against CI's sekreto pin since W5.1, and has 67 tests since W5.10. No CI lane until its patch is applied. |
+| attach | In typescript (W5.5), held by the corpus's wire sections (W5.4). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. javascript follows in W5.6, then go and python in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -197,6 +206,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.10: the wire's gaps W5.5 found** (2026-12-03). A credential in
+  the URL and a binary request body now go through the proxy, by an
+  addition to protocol 1 that the binding advertises as `carries`.
+  Under R1 the library hands the value over in `Station-Credential`,
+  under R2 the proxy places the grant's value itself, and bytes travel
+  as base64. The capture keeps the placeholder, and records bytes by
+  their size alone, though it still looks in them for a credential it
+  could not scrub. A stream body still goes direct.
 - **W5.4: the wire's corpus sections** (2026-12-03, D-2026-12-02-2).
   `degrade`, `envelope` and `redact` pin as data what a library decides
   when it attaches: discovery, the handshake, routing, the envelope,
