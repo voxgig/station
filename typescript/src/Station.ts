@@ -1,7 +1,9 @@
 
 import { adapterFeature } from './adapter'
-import { ATTACH_WAIT, Envelope, ProxyLink, discover } from './attach'
-import { StationError, StationErrorCode, isKnownCode } from './error'
+import {
+  ATTACH_WAIT, ProxyLink, Route, after, aside, envelopeOf, placed, route,
+} from './attach'
+import { StationError, StationErrorCode } from './error'
 import { EventBuffer } from './events'
 import { BOUND_POINT, FEATURE_POINT, makeextensions } from './extension'
 import type { BoundSdk, Definition, ExtensionRow, Extensions, SdkInfo } from './extension'
@@ -107,6 +109,7 @@ export class Station {
   private raw: any = null
   private repoScoped = true
   private requireProxy: boolean
+  private proxyMode: 'off' | 'auto' | 'require'
   private link: ProxyLink | null = null
   /** An auto-assigned tag to the DECLARED instance it stands for
    * (§5.3). Kept beside the registry rather than inside it because the
@@ -172,13 +175,14 @@ export class Station {
 
     const proxy = this.opts.proxy ?? 'auto'
     this.requireProxy = 'require' === proxy
+    this.proxyMode = 'off' === proxy || 'require' === proxy ? proxy : 'auto'
 
     // The probe runs in the background (§2.1); absence degrades to solo
     // with a warning naming the cause (§14), and `require` fails each
     // operation instead.
     if ('off' !== proxy) {
       const require = this.requireProxy
-      this.link = new ProxyLink(require ? 'require' : 'auto', discover(proxy), (cause) => {
+      this.link = new ProxyLink(proxy, (cause) => {
         this.emit({
           t: Date.now(), kind: 'station',
           meta: {
@@ -415,19 +419,18 @@ export class Station {
   async _transport(name: string, inner: any, fctx: any, fullurl: string,
     fetchdef: any): Promise<any> {
 
+    const link = this.link
+    const entry = this.registry.get(name)
+    const rung = entry?.rung ?? 'none'
+    const live = 'live' === fctx.client._mode
+
     // Fail-closed means traffic (§2.1): under `require` every operation
     // waits, bounded, for attachment - the operation path, never the
     // constructor.
-    const link = this.link
-    if (this.requireProxy && !(null != link && await link.attached(ATTACH_WAIT))) {
-      const err = new StationError('station_no_proxy',
-        'proxy: "require" is set and no proxy is attached' + this.causeOf())
-      this.emitErr(name, fctx, err)
-      return err
+    if (this.requireProxy && 'raise' in await this.routed(rung, live)) {
+      return this.noProxyRequire(name, fctx)
     }
 
-    const entry = this.registry.get(name)
-    const live = 'live' === fctx.client._mode
     const profilePlugin = this.blockFor(name)
 
     const mode = profilePlugin?.policy?.mode ?? 'live'
@@ -463,15 +466,32 @@ export class Station {
       senddef = { ...senddef, redirect: 'manual' }
     }
 
-    if (live && 'R2' === entry?.rung && !(null != link && await link.attached(ATTACH_WAIT))) {
-      return this.noProxyR2(name, fctx)
+    const next = await this.routed(rung, live)
+    if ('raise' in next) {
+      return this.requireProxy ? this.noProxyRequire(name, fctx) : this.noProxyR2(name, fctx)
     }
-
-    link?.poke()
-    if (live && null != link && link.isAttached()) {
+    if ('forward' === next.then && null != link) {
       return this.viaProxy(link, name, entry, inner, fctx, fullurl, senddef)
     }
     return this.direct(name, entry, inner, fctx, fullurl, senddef)
+  }
+
+  // A lost proxy is probed again first (station-attach.md §6), and an
+  // operation that must wait for the probe waits once.
+  private async routed(rung: string, live: boolean): Promise<Route> {
+    const link = this.link
+    link?.poke()
+    const first = route(this.proxyMode, null == link ? 'off' : link.linkState(), rung, live)
+    if (null == link || !('then' in first) || 'wait' !== first.then) { return first }
+    await link.attached(ATTACH_WAIT)
+    return route(this.proxyMode, link.linkState(true), rung, live)
+  }
+
+  private noProxyRequire(name: string, fctx: any): any {
+    const err = new StationError('station_no_proxy',
+      'proxy: "require" is set and no proxy is attached' + this.causeOf())
+    this.emitErr(name, fctx, err)
+    return err
   }
 
   // §14: an R2 instance never falls back to the library's own chain.
@@ -556,11 +576,9 @@ export class Station {
     inner: any, fctx: any, fullurl: string, senddef: any): Promise<any> {
     const rung = entry?.rung ?? 'none'
     const r2 = 'R2' === rung
-    const strict = r2 || this.requireProxy
-    const placeholder = placeholderFor(name)
 
-    const aside = (why: string): any => {
-      if (strict) {
+    const sideways = (why: string): any => {
+      if ('raise' in aside(this.proxyMode, rung)) {
         const err = new StationError('station_no_proxy', why)
         this.emitErr(name, fctx, err)
         return err
@@ -571,14 +589,11 @@ export class Station {
 
     let session = await link.session(name)
     if (null == session) {
-      return aside('instance "' + name + '" is not registered with the proxy' + this.causeOf())
+      return sideways('instance "' + name + '" is not registered with the proxy' + this.causeOf())
     }
 
-    let headers: Record<string, any> = { ...(senddef.headers || {}) }
-    let redact: string[] | undefined
-    let placed = false
+    let value = ''
     if ('R1' === rung) {
-      let value: string
       try {
         value = await this.broker.value(name, entry!.secretname!)
       }
@@ -586,36 +601,25 @@ export class Station {
         this.emitErr(name, fctx, e)
         return e instanceof Error ? e : new Error(String(e))
       }
-      const sent = substitute(fullurl, headers, placeholder, value)
-      if (sent.url !== fullurl) {
-        return aside('the credential of "' + name + '" goes in the URL, where the ' +
-          'proxy would capture it (station-attach.md §7)')
-      }
-      redact = Object.keys(sent.headers).filter((h) => sent.headers[h] !== headers[h])
-      headers = sent.headers
-      placed = 0 < redact.length
     }
-    if (r2 && substitute(fullurl, null, placeholder, '\u0000').url !== fullurl) {
-      return aside('the credential of "' + name + '" goes in the URL, where the ' +
-        'proxy cannot place it (station-attach.md §7)')
+    const put = placed(rung, fullurl, { ...(senddef.headers || {}) }, placeholderFor(name), value)
+    if ('gap' in put) {
+      return sideways('the credential of "' + name + '" goes in the URL, where the proxy ' +
+        (r2 ? 'cannot place it' : 'would capture it') + ' (station-attach.md §7)')
     }
+    const redact = put.redact
+    const secret = 0 < redact.length
 
-    const body = envelopeBody(senddef.body)
-    if (null == body) {
-      return aside('the request body of "' + name + '" is not text, which ' +
-        'protocol 1\'s envelope cannot carry (station-attach.md §7)')
-    }
-
+    let headers = put.headers
     const implicit = implicitType(senddef.body)
     if (null != implicit && !Object.keys(headers).some((h) => 'content-type' === h.toLowerCase())) {
       headers = { ...headers, 'content-type': implicit }
     }
 
-    const env: Envelope = {
-      url: fullurl,
-      method: String(senddef.method || 'GET').toUpperCase(),
-      headers: envelopeHeaders(headers),
-      body,
+    const env = envelopeOf(fullurl, senddef.method, headers, senddef.body)
+    if (null == env) {
+      return sideways('the request body of "' + name + '" is not text, which ' +
+        'protocol 1\'s envelope cannot carry (station-attach.md §7)')
     }
     const corr = fctx.station$?.corr
     const started = Date.now()
@@ -643,18 +647,30 @@ export class Station {
         grant: r2 ? session.binding.grant : undefined, redact, signal: senddef.signal,
       })
 
-      if ('response' === out.kind) {
+      if ('response' in out) {
         this.emitHttp(name, corr, fullurl, senddef, out.status, started, out.bytes)
-        return out.res
+        return out.response
       }
 
-      if ('lost' === out.kind) {
-        link.lose('lost: ' + out.message)
-        if (!out.delivered && !strict) {
-          return this.direct(name, entry, inner, fctx, fullurl, senddef)
+      let next = after(this.proxyMode, rung, attempt, out)
+      if ('then' in next && 'renew' === next.then) {
+        const fresh = await link.renew(name)
+        if (null != fresh) {
+          session = fresh
+          continue
         }
+        next = after(this.proxyMode, rung, attempt + 1, out)
+      }
+      if ('detach' in next) {
+        link.lose('lost' in out ? 'lost: ' + out.message : 'refused: ' + out.refused)
+      }
+      if ('then' in next && 'direct' === next.then) {
+        return this.direct(name, entry, inner, fctx, fullurl, senddef)
+      }
+
+      if ('lost' in out) {
         this.emitHttp(name, corr, fullurl, senddef, 0, started, 0)
-        if (strict) {
+        if ('raise' in next) {
           const err = new StationError('station_no_proxy',
             'the proxy was lost during the operation (' + out.message + ')')
           this.emitErr(name, fctx, err)
@@ -662,40 +678,22 @@ export class Station {
         }
         const err = new Error('proxy lost during the operation: ' + out.message)
         this.emitErr(name, fctx, err)
-        throw this.scrubbed(err, placed)
-      }
-
-      if (0 === attempt &&
-        ('station_no_session' === out.code || 'station_grant_expired' === out.code)) {
-        const fresh = await link.renew(name)
-        if (null != fresh) {
-          session = fresh
-          continue
-        }
+        throw this.scrubbed(err, secret)
       }
 
       const message = this.redact(out.message)
-      if ('station_upstream' === out.code) {
+      if (!('raise' in next)) {
         this.emitHttp(name, corr, fullurl, senddef, 0, started, 0)
         const err = new Error(message)
         this.emitErr(name, fctx, err)
         throw err
       }
-      if (isKnownCode(out.code)) {
-        const err = new StationError(out.code as StationErrorCode, message)
-        this.emitErr(name, fctx, err)
-        return err
-      }
-      if ('station_forward_invalid' === out.code || 'station_register_invalid' === out.code) {
-        const err = new StationError('station_protocol',
-          'the proxy refused a request this library built: ' + message)
-        this.emitErr(name, fctx, err)
-        return err
-      }
-      link.lose('refused: ' + out.code)
-      if (!strict) { return this.direct(name, entry, inner, fctx, fullurl, senddef) }
-      const err = new StationError('station_no_proxy',
-        'the proxy refused the operation (' + out.code + ': ' + message + ')')
+      const err = new StationError(next.raise as StationErrorCode,
+        'detach' in next
+          ? 'the proxy refused the operation (' + out.refused + ': ' + message + ')'
+          : next.raise === out.refused
+            ? message
+            : 'the proxy refused a request this library built: ' + message)
       this.emitErr(name, fctx, err)
       return err
     }
@@ -1301,20 +1299,6 @@ export class Station {
   }
 }
 
-// The envelope carries the body as a JSON string (station-attach.md §7).
-function envelopeBody(body: any): string | null {
-  if (null == body) { return '' }
-  if ('string' === typeof body) { return body }
-  if (body instanceof URLSearchParams) { return body.toString() }
-  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
-    const bytes = body instanceof ArrayBuffer
-      ? new Uint8Array(body)
-      : new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
-    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch (_e) { return null }
-  }
-  return null
-}
-
 // Fetch infers these from the body; an envelope carries headers only.
 function implicitType(body: any): string | null {
   if ('string' === typeof body) { return 'text/plain;charset=UTF-8' }
@@ -1322,16 +1306,6 @@ function implicitType(body: any): string | null {
   return null
 }
 
-// The proxy's client negotiates compression itself and hands back plain bytes.
-function envelopeHeaders(headers: Record<string, any>): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
-  for (const k of Object.keys(headers)) {
-    const v = headers[k]
-    if (null == v || 'accept-encoding' === k.toLowerCase()) { continue }
-    out[k] = Array.isArray(v) ? v.map(String) : String(v)
-  }
-  return out
-}
 
 // A getter may throw, and a field that cannot be read is not printed either.
 function readField(obj: any, key: string | symbol): any {

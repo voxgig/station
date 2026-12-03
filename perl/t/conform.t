@@ -253,11 +253,14 @@ my @DRIVERS = (
 );
 
 # The sections this port deliberately does NOT run, with the reason - an
-# entry here is a decision, not an omission. EMPTY: this port runs every
-# section the corpus carries, so the guard below reduces to drivers ==
-# corpus sections. The table stays because it is the only sanctioned way
+# entry here is a decision, not an omission, and the only sanctioned way
 # to not run one.
-my @PENDING = ();
+my $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';
+my @PENDING = (
+    [ degrade  => $NO_WIRE ],
+    [ envelope => $NO_WIRE ],
+    [ redact   => $NO_WIRE ],
+);
 
 plan tests => 1 + scalar(@DRIVERS);
 

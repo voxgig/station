@@ -200,24 +200,28 @@ the self-contained core compiles alone.
 
 ## The completeness guard
 
-`test/conform.cpp` declares one static table - `DRIVERS` (section →
-subject) - and **registers its per-section tests by iterating
-`DRIVERS`**, so a section named there cannot silently fail to execute.
-The `sections-covered` test then reads `spec/station.json` as raw JSON
-(not through the runner, which resolves a named section and would hide
-one it never resolved) and asserts that the sections the corpus carries
-are **exactly** `DRIVERS`. A section added to the corpus and not picked
-up here fails loudly instead of never running; a section renamed or
-deleted while this port still lists it fails too.
+`test/conform.cpp` declares two static tables - `DRIVERS` (section →
+subject) and `PENDING` (section → the reason it does not run) - and
+**registers its per-section tests by iterating `DRIVERS`**, so a
+section named there cannot silently fail to execute. The
+`sections-covered` test then reads `spec/station.json` as raw JSON (not
+through the runner, which resolves a named section and would hide one
+it never resolved) and asserts that the sections the corpus carries are
+**exactly** `DRIVERS` plus `PENDING`. A section added to the corpus and
+not picked up here fails loudly instead of never running; a section
+renamed or deleted while this port still lists it fails too.
 
-Ten sections run: the whole corpus, nothing pinned pending.
+Eleven sections run. The wire's three, `degrade`, `envelope` and
+`redact`, are pinned pending: they pin what a library decides when it
+attaches to the proxy, and tier C has no wire client in v1 (design
+§8).
 
 ## Test
 
 ```sh
 make test            # unit suite + conformance corpus
 ./build/unit         # unit suite only
-./build/conform      # corpus only (10 sections + the guard)
+./build/conform      # corpus only (11 sections + the guard)
 OMNI_HOME=/path/to/omni STRUCT_HOME=/path/to/struct make test
 make sync-shape      # after editing spec/config-shape.json
 make inspect         # which omni and struct checkouts were found

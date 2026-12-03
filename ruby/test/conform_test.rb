@@ -115,9 +115,13 @@ DRIVERS = {
 }.freeze
 
 # The sections this port deliberately does NOT run, with the reason - an
-# entry here is a recorded decision, not an omission. Empty: this port
-# runs every section the corpus carries.
-PENDING = {}.freeze
+# entry here is a recorded decision, not an omission.
+NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python'
+PENDING = {
+  'degrade' => NO_WIRE,
+  'envelope' => NO_WIRE,
+  'redact' => NO_WIRE,
+}.freeze
 
 class TestStationConform < Minitest::Test
   # Section completeness: the sections run plus the explicit PENDING list

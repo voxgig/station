@@ -115,5 +115,8 @@ The suite carries a **completeness guard**: `test_sections_covered`
 asserts that the sections it runs (the `DRIVERS` table, from which the
 per-section tests are registered) plus its explicit `PENDING` list
 exactly cover the sections in the spec file, read as raw JSON. A corpus
-section silently not running is a failure, not a gap. Nothing is
-pending: this port runs every section the corpus carries.
+section silently not running is a failure, not a gap. Eleven of the
+corpus's fourteen sections run. `PENDING` holds the wire's three,
+`degrade`, `envelope` and `redact`, which pin what a library decides
+when it attaches to the proxy, until W5.8 gives this port its wire
+client.

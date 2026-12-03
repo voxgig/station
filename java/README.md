@@ -178,8 +178,10 @@ with a written reason. The `sections-covered` case reads
 would hide a section it never resolved — and asserts that DRIVERS +
 PENDING exactly equals the sections the corpus carries, so a section
 added upstream fails loudly here instead of silently not running, and a
-driver left behind by a rename fails the other way. All eleven sections run;
-`PENDING` is empty.
+driver left behind by a rename fails the other way. Eleven of the corpus's
+fourteen sections run. `PENDING` holds the wire's three, `degrade`,
+`envelope` and `redact`, which pin what a library decides when it attaches
+to the proxy, until W5.8 gives this port its wire client.
 
 ## Where Java differs from the canonical library
 

@@ -245,7 +245,9 @@ that the two tables together cover **exactly** the sections the corpus
 carries. A section added to the corpus and not picked up here fails
 loudly; a stale driver or a stale pending pin fails too.
 
-Ten sections run — `secretname`, `placeholder`, `descriptor`,
-`descriptorwarnings`, `canonical`, `config`, `instance`, `instanceref`,
-`feature`, `errors` — every section the corpus carries, so `PENDING` is
-empty.
+Eleven sections run — `secretname`, `placeholder`, `substitute`,
+`descriptor`, `descriptorwarnings`, `canonical`, `config`, `instance`,
+`instanceref`, `feature`, `errors`. `PENDING` holds the wire's three,
+`degrade`, `envelope` and `redact`, which pin what a library decides
+when it attaches to the proxy, until W5.8 gives this tier B port its
+wire client.

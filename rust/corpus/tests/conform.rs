@@ -85,7 +85,12 @@ fn runpack() -> voxgig_omni::RunPack {
     runner.runner("station", None).expect("spec")
 }
 
-const PENDING: [(&str, &str); 0] = [];
+const NO_WIRE: &str = "no wire client yet: W5.8 attaches tier B after tier A";
+const PENDING: [(&str, &str); 3] = [
+    ("degrade", NO_WIRE),
+    ("envelope", NO_WIRE),
+    ("redact", NO_WIRE),
+];
 
 // One driver per section this port RUNS, keyed by the corpus section
 // name. THE TESTS ARE DERIVED FROM THIS TABLE, never written out by

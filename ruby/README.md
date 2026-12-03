@@ -118,10 +118,11 @@ ever ships a gem, that is the change to make.
 
 ## Conformance
 
-The suite runs all ten of the corpus's sections. Which ones is not a
-matter of what happens to be written out by hand: `test/conform_test.rb`
-declares a `DRIVERS` table (section name -> subject) and a `PENDING`
-table (section name -> the reason it is not run, currently empty),
+The suite runs eleven of the corpus's fourteen sections. Which ones is
+not a matter of what happens to be written out by hand:
+`test/conform_test.rb` declares a `DRIVERS` table (section name ->
+subject) and a `PENDING` table (section name -> the reason it is not
+run),
 REGISTERS the per-section tests from `DRIVERS`, and the
 `sections_covered` guard asserts that `DRIVERS` plus `PENDING` exactly
 equals the sections `spec/station.json` carries - read as raw JSON, not
@@ -130,6 +131,10 @@ A section added to the corpus and not picked up here fails loudly
 instead of silently not running, and a section dropped from `DRIVERS` to
 make a red test go away must be moved to `PENDING` with a written
 reason.
+
+`PENDING` holds the wire's three sections, `degrade`, `envelope` and
+`redact`, which pin what a library decides when it attaches to the proxy,
+until W5.8 gives this port its wire client.
 
 ## Notes
 

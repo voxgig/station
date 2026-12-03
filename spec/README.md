@@ -6,12 +6,16 @@ run by every station port through [voxgig/omni](https://github.com/voxgig/omni)
 
 Sections here are the pure-contract half: `secretname`, `placeholder`,
 `substitute`, `descriptor`, `descriptorwarnings`, `canonical`, `config`,
-`feature`, `instance`, `instanceref`, `errors`.
+`feature`, `instance`, `instanceref`, `errors`. Three more, `degrade`,
+`envelope` and `redact`, are the wire's: what a library decides when it
+attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
-**Coverage is not uniform, and this is the honest count.** Eleven of the
-sixteen ports run all eleven sections: `typescript` and the ten that took
-Stage 5's later tranche (`javascript`, `python`, `go`, `java`, `ruby`,
-`php`, `perl`, `rust`, `c`, `cpp`). All eleven also carry a
+**Coverage is not uniform, and this is the honest count.** `typescript`
+runs all fourteen sections. Ten more run the eleven that need no wire
+client, and pin the wire's three as pending, each with its reason:
+`javascript` until W5.6 gives it a wire client; `python`, `go`, `java`,
+`ruby`, `php`, `perl` and `rust` until W5.8 does; and `c` and `cpp` for
+all of v1, since tier C has no wire client (§8). All eleven carry a
 COMPLETENESS GUARD - a test asserting that the sections it runs, plus any
 it explicitly pins as pending, are exactly the sections this file
 carries, so a section added here cannot silently go untested. In
@@ -25,7 +29,8 @@ run EIGHT sections, and `csharp` and `swift` NINE, with no guard. They
 crossed the `plugin` -> `sdk` rename and took `substitute`, but not the
 later tranche, so `config` and `feature` are not opted in there yet, nor
 `instanceref` outside `csharp` and `swift`, which took it with their
-named instances.
+named instances. Nor do they pin the wire's three, and with no guard
+nothing says so.
 
 `substitute` is §5.3's placement, the pure half of `inject`: the
 placeholder becomes the value in header values and in the URL query,
@@ -65,12 +70,51 @@ pair in an `out` would reach them as two broken halves. A text that is
 not UTF-8 cannot be written here at all, since this file is JSON, so
 each port's own suite pins that refusal, and a byte order mark's.
 
+`degrade` is the library's half of attaching (`station-attach.md` §1,
+§5 and §6), as pure decisions. One driver reads one entry shape per
+decision, each named by its key:
+
+- `open`: how `proxy` and `VOXGIG_STATION_URL` choose the address, and
+  whether to probe at all;
+- `probe`: the health request, which carries no token;
+- `handshake`: the proof-of-token check, and the cause a failure names;
+- `route`: whether an operation goes through the proxy, goes directly,
+  waits for the probe, or fails `station_no_proxy`;
+- `aside`: what an operation the proxy cannot carry does instead;
+- `after`: what each answer from the proxy leads to;
+- `reprobe`: whether a lost proxy is probed again;
+- `backoff`: the waits between probes.
+
+`envelope` is §8's `/v1/forward` (`station-attach.md` §4). For a
+`request`, it is the headers the library sends and the envelope it
+serializes, or `{gap: 'body'}` for a body that is not text; a body of
+bytes is spelled in hex. For an `answer`, given the proxy's response as
+raw header pairs and a body, it is what the SDK gets back: the upstream
+status and headers, a refusal by its code and the message the caller
+reads, or a lost proxy.
+
+`redact` is the library's half of §15's R1-attached case: where the
+value goes in the envelope, and which headers `Station-Redact` names,
+in lower case, each once, sorted. Under R2 nothing is placed and nothing
+is named. A credential the URL would carry is `{gap: 'url'}`, which the
+library keeps away from the proxy (`station-attach.md` §7). The proxy's
+half, scrubbing what those headers carried from the exchange it
+captures, a credential echoed in the response body included, is pinned
+by the proxy's own tests (`proxy/internal/daemon/capture_test.go`),
+since this file runs libraries. The redaction a library does on its
+own, in events and errors, is not here: it goes in a section of its
+own (W4.6), which every tier runs.
+
 The sections that need live SDK machinery - `inject` (copy-on-inject,
 placeholder-safe `ctrl.explain`), `order` (wrap position, retry
-attempts, cache hits), `event` correlation, `degrade` - are exercised by
-each port's integration suite against real generated SDKs
+attempts, cache hits), `event` correlation - are exercised by each
+port's integration suite against real generated SDKs
 (`typescript/test/quickstart.test.ts`, `typescript/test/pets.test.ts`),
-because a JSON corpus cannot construct an SDK. As ports arrive, any
+because a JSON corpus cannot construct an SDK. So is the part of
+attaching that takes a socket or a clock, such as `open()` never
+blocking: `typescript/test/attach.test.ts` runs it against a fake
+proxy, and `typescript/test/attach-daemon.test.ts` against the real
+one. As ports arrive, any
 behavior that CAN be expressed as data moves into this file - the
 corpus is the contract, the integration suites are the proof it holds
 against real generated code.

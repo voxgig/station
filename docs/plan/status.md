@@ -1,6 +1,6 @@
 # Status: where the next session starts
 
-Snapshot, **2026-11-30**. `main`'s last code change is `224f8d2`, and
+Snapshot, **2026-12-03**. `main`'s last code change is `4db76c8`, and
 **CI is green on every lane.** It was red on every pull request from
 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
@@ -35,6 +35,8 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **CI, on `main` at `4db76c8`.** Run 46989291052, on the push that
+  merged voxgig/station#121 (W5.5), is green on every lane.
 - **CI, on `main` at `224f8d2`.** Run 46326399747, on the push that
   merged voxgig/station#115 (W3.14), is green on every lane. Since
   `b26a62a` the code that changed is typescript's conformance guard
@@ -75,17 +77,17 @@ wrong status file is worse than none.**
 
 | port | secrets | corpus sections | guard | declarative front door | suite in CI | released as |
 |---|---|---|---|---|---|---|
-| typescript (canonical) | sekreto | 11 | yes | yes | 201 tests: 181 pass, 20 skipped | npm `@voxgig/station` 0.5.0 |
-| javascript | sekreto | 11 | yes | yes | 58 pass | npm `@voxgig/station-js` 0.5.0 |
-| go | sekreto | 11 | yes | yes | three packages pass | tag `go/v0.5.0` |
-| python | sekreto | 11 | yes | yes | 126 pass | — |
-| ruby | sekreto | 11 | yes | yes | 93 and 12 pass | — |
-| php | sekreto | 11 | yes | yes | 94 pass | — |
-| perl | sekreto | 11 | yes | yes | 89 pass | vendored into SDKs |
-| java (kotlin rides it) | sekreto | 11 | yes | yes | 75 pass | — |
-| rust | sekreto | 11 | yes | yes | 61 and 2 pass | — |
-| c | sekreto | 11 | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
-| cpp | env only | 11 | yes | yes | 40 and 12 pass | vendored into SDKs |
+| typescript (canonical) | sekreto | 14 | yes | yes | 239 tests: 219 pass, 20 skipped | npm `@voxgig/station` 0.5.0 |
+| javascript | sekreto | 11, 3 pending | yes | yes | 58 pass | npm `@voxgig/station-js` 0.5.0 |
+| go | sekreto | 11, 3 pending | yes | yes | three packages pass | tag `go/v0.5.0` |
+| python | sekreto | 11, 3 pending | yes | yes | 126 pass | — |
+| ruby | sekreto | 11, 3 pending | yes | yes | 93 and 12 pass | — |
+| php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
+| perl | sekreto | 11, 3 pending | yes | yes | 89 pass | vendored into SDKs |
+| java (kotlin rides it) | sekreto | 11, 3 pending | yes | yes | 75 pass | — |
+| rust | sekreto | 11, 3 pending | yes | yes | 61 and 2 pass | — |
+| c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
+| cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | **9** | **no** | **no** | 43 pass | — |
 | swift | env only | **9** | **no** | **no** | 49 pass | — |
 | dart | env only | **8** | **no** | **no** | 72 pass | — |
@@ -102,7 +104,10 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `instance`, `instanceref` and `errors`. dart, elixir and lua lack
 `config`, `feature` and `instanceref`. csharp and swift lack `config`
 and `feature`: they took `instanceref` with W1.1. All sixteen read the
-`sdk` grammar.
+`sdk` grammar. The corpus has three more, the wire's: `degrade`,
+`envelope` and `redact` (W5.4). typescript runs them, and the other
+ten ports with a guard pin them as pending until each has a wire
+client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -123,7 +128,7 @@ refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. ts and js SDKs register themselves; no other target does. |
 | `proxy/` | About 7,900 lines with tests. Builds against CI's sekreto pin since W5.1, with 57 tests. No CI lane until its patch is applied. |
-| attach | In no port. `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), held by the corpus's wire sections (W5.4). javascript follows in W5.6, then go and python in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -143,16 +148,16 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W5.4**, the wire's corpus sections, now that typescript attaches
-   (W5.5): `envelope`, `degrade` and the attached half of `redact`, so
-   that W5.6 and W5.8 follow a contract (D-2026-12-02-2).
-2. **W8.3**, javascript and go take plugin, after W8.2 took the
+1. **W8.3**, javascript and go take plugin, after W8.2 took the
    canonical's ref grammar and feature order onto it. go takes the
    ladder too; javascript's waits with typescript's on `plugin-8`
    (W8.7). The note,
    [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
    says what each must check first (§4.3).
-3. **W3.2**, now that the route is ruled. It begins with a document.
+2. **W3.2**, now that the route is ruled. It begins with a document.
+3. **W5.6**, javascript attaches, so that both npm packages attach in
+   the same release. W5.4's sections are its contract: it takes the
+   three off its pending list.
 
 None waits on anything else.
 
@@ -168,7 +173,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
 | CI for voxgig/sdkgen-validpack | It has no workflow, and a session cannot push one. Until one is applied from a patch, each change there rests on runs recorded in its pull request. | W9.2 to W9.6 |
-| Review [plugin#46], then release plugin | It keeps a class instance in an option as given, in plugin's typescript and javascript ports (`plugin-8`). The release is the owner's, and W8.7 waits on it. | W8.7 |
+| Review [plugin#46], apply its workflow patch, then release plugin | It keeps a class instance in an option as given, in each plugin port that copied one (`plugin-8`). It also moves plugin's CI onto Ubuntu 26.04, as the owner chose on 2026-12-03, and its `swift` check stays red until the patch in its `patch/` is applied. The release is the owner's, and W8.7 waits on it. | W8.7 |
 | Rule on seneca-station again (DEC-7) | It was parked until 0.3.0, which is released | C.3 |
 | Merge the three SDKs W9.7 regenerated | [joplin-sdk#5], [notion-sdk#9] and [obsidian-sdk#5]. Their go-cli and go-mcp lanes need the SDK's Go module tagged at `go/v0.0.1`, or a job that builds through `make`, and php needs station on Packagist. A session can neither push a tag nor change a workflow. | W3.13, `sdk-1` |
 
@@ -192,6 +197,12 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.4: the wire's corpus sections** (2026-12-03, D-2026-12-02-2).
+  `degrade`, `envelope` and `redact` pin as data what a library decides
+  when it attaches: discovery, the handshake, routing, the envelope,
+  the proxy's answers, and the headers `Station-Redact` names.
+  typescript runs them; the other ten ports with a guard pin them as
+  pending, with their reason.
 - **W5.5: typescript attaches to the proxy** (2026-12-02,
   D-2026-12-02-2). Discovery, the proof-of-token handshake, a session
   per instance, event batches and the `/v1/forward` envelope, with

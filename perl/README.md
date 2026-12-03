@@ -156,7 +156,7 @@ file every port runs — through the Perl
 (and `SEKRETO_HOME`, `STRUCT_HOME`) if the checkouts are not siblings of
 this repository.
 
-The suite runs every one of the corpus's eleven sections, and WHICH ones is
+The suite runs eleven of the corpus's fourteen sections, and WHICH ones is
 not a matter of what happens to be written out by hand: `t/conform.t`
 declares a `@DRIVERS` table (section name -> subject) and a `@PENDING`
 table (section name -> the reason it is not run), REGISTERS the
@@ -168,8 +168,9 @@ the corpus and not picked up here fails loudly instead of silently not
 running, and a section dropped from `@DRIVERS` to make a red test go away
 must be moved to `@PENDING` with a written reason.
 
-`@PENDING` is currently EMPTY — nothing is pinned — so that guard reduces
-to drivers EXACTLY equals the corpus's sections.
+`@PENDING` holds the wire's three sections, `degrade`, `envelope` and
+`redact`, which pin what a library decides when it attaches to the proxy,
+until W5.8 gives this port its wire client.
 
 ## Perl notes
 

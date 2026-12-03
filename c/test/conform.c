@@ -7,15 +7,16 @@
  * (inject, event correlation) live in the generated-SDK integration
  * flow; the corpus carries what a port can prove with no SDK present.
  *
- * EVERY SECTION RUNS. The tests are REGISTERED FROM THE `DRIVERS`
- * TABLE below rather than written out by hand, so a section named there
- * cannot silently fail to run; `sections-covered` closes the other
- * direction by reading spec/station.json AS RAW JSON - not through the
- * runner, which resolves a named section and would hide one it never
- * resolved - and asserting that the sections it carries are exactly
- * DRIVERS. A section added to the corpus and not picked up here fails
- * loudly instead of never running; a section renamed or deleted while
- * this port still lists it fails too.
+ * EVERY SECTION RUNS, OR IS PINNED IN `PENDING` WITH A REASON. The
+ * tests are REGISTERED FROM THE `DRIVERS` TABLE below rather than written
+ * out by hand, so a section named there cannot silently fail to run;
+ * `sections-covered` closes the other direction by reading
+ * spec/station.json AS RAW JSON - not through the runner, which resolves
+ * a named section and would hide one it never resolved - and asserting
+ * that the sections it carries are exactly DRIVERS plus PENDING. A
+ * section added to the corpus and not picked up here fails loudly
+ * instead of never running; a section renamed or deleted while this port
+ * still lists it fails too.
  *
  * Values cross the omni/station boundary through direct converters
  * (omni_json <-> vxstn_val), with omni_flags_nonull so a spec null
@@ -404,9 +405,9 @@ static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json *
  *
  * DRIVERS is the opt-in surface: a section runs if and only if it has a
  * row here, and the runs below are generated from it. `sections-covered`
- * then asserts it is exactly what the corpus carries, so a section
- * quietly dropped from DRIVERS to make a red test go away fails loudly
- * instead of going unnoticed.
+ * then asserts that it and PENDING are exactly what the corpus carries,
+ * so a section quietly dropped from DRIVERS to make a red test go away
+ * fails loudly instead of going unnoticed.
  *
  * C has no dynamic test registry, so the table is a static array
  * iterated by main() - the same two properties the dynamic ports get
@@ -432,6 +433,23 @@ static const driver_row DRIVERS[] = {
 };
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))
+
+/* The sections this port deliberately does NOT run, with the reason - a
+ * recorded decision, not an omission. */
+typedef struct {
+  const char *name;
+  const char *reason;
+} pending_row;
+
+#define NO_WIRE "tier C has no wire client in v1 (station.md 8)"
+
+static const pending_row PENDING[] = {
+    {"degrade", NO_WIRE},
+    {"envelope", NO_WIRE},
+    {"redact", NO_WIRE},
+};
+
+#define PENDING_COUNT (sizeof(PENDING) / sizeof(PENDING[0]))
 
 /* ---- harness (the omni c fib harness pattern) ---------------------- */
 
@@ -505,10 +523,10 @@ static void rungroup(omni_runpack *pack, const char *name, omni_subject *subject
 /* Section completeness (design 13). Reads spec/station.json AS RAW
    JSON - not through the runner, which resolves and normalizes a named
    section and would hide one it never resolved - and asserts that the
-   section names it carries are EXACTLY the DRIVERS rows. Not a subset
-   either way: a section added to the corpus and not picked up here
-   fails loudly instead of never running, and a stale driver fails
-   rather than rotting. */
+   section names it carries are EXACTLY the DRIVERS and PENDING rows.
+   Not a subset either way: a section added to the corpus and not picked
+   up here fails loudly instead of never running, and a stale driver or
+   pin fails rather than rotting. */
 static int cmp_names(const void *a, const void *b) {
   return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
@@ -521,7 +539,7 @@ static void sections_covered(const char *specpath) {
   const vxstn_val *sections;
   const char **present;
   const char **covered;
-  size_t npresent, ncovered = DRIVER_COUNT;
+  size_t npresent, ncovered = DRIVER_COUNT + PENDING_COUNT;
   size_t i;
   vxstn_sb msg;
   int failed = 0;
@@ -559,6 +577,9 @@ static void sections_covered(const char *specpath) {
   covered = (const char **)malloc(ncovered * sizeof(char *));
   for (i = 0; i < DRIVER_COUNT; i++) {
     covered[i] = DRIVERS[i].name;
+  }
+  for (i = 0; i < PENDING_COUNT; i++) {
+    covered[DRIVER_COUNT + i] = PENDING[i].name;
   }
   qsort(covered, ncovered, sizeof(char *), cmp_names);
 

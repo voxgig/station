@@ -26,9 +26,11 @@ construction, as before.
 
 With a token, the probe runs in the background (§2.1: `open()` never
 blocks). It is one `GET /v1/health?nonce=<32 random bytes, hex>`,
-bounded at 1 second. The answer must carry
-`Station-Proof: hex(HMAC-SHA256(token, nonce))`: 64 hex digits, then
-compared in constant time. Every failure reads as absence, and the warning names it:
+bounded at 1 second, and it carries no token, since the proxy has not
+proved itself yet. The answer must carry
+`Station-Proof: hex(HMAC-SHA256(token, nonce))`: 64 lowercase hex
+digits, then compared in constant time. Every failure reads as absence,
+and the warning names it:
 
 | cause | meaning |
 |---|---|
@@ -109,7 +111,10 @@ Station-Redact: <names>       (R1 only)
 **R1, `resolve: library`.** The library resolves the secret and places
 it in the envelope's headers, as it does before sending directly.
 `Station-Redact` names each header the value went into, so the proxy
-can scrub the exchange it captures (§15).
+can scrub the exchange it captures (§15). The names are in lower case,
+each once, sorted, and joined by `, `. The proxy reads them in any
+case, so this is not for the proxy: one spelling keeps the ports
+alike.
 
 **R2, `resolve: proxy`.** The library never runs the chain for the
 instance. The placeholder rides in the envelope, `Station-Grant`
@@ -133,7 +138,12 @@ The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
 the proxy's body, streamed. The SDK sees a response that looks as
 though it had come straight from the API. A status that carries no
-body, such as 204 or 304, gets an empty one.
+body, such as 204 or 304, gets an empty one. A status that is not
+digits alone, or is outside 200 to 599, cannot be carried, and the
+operation fails as a direct send would when the API's answer is lost.
+An answer with no `Station-Status` is the proxy's own: its error body
+is mapped as §5 says, and an answer with neither is not the proxy
+speaking, so the library detaches as for no answer.
 
 The library keeps its own policy checks in front of the envelope.
 `mode`, `hosts` and the redirect rule refuse before anything is sent,
@@ -205,5 +215,7 @@ Each is recorded, and each fails safe rather than leaking.
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`. It skips, naming the
   reason, when the binary is absent.
-- **The corpus.** The `envelope`, `degrade` and `redact` sections that
-  W5.4 adds pin the same behaviour for every port that attaches.
+- **The corpus.** The `degrade`, `envelope` and `redact` sections pin
+  the decisions above as data, so every port that attaches runs the
+  same cases (`spec/README.md`). A port that does not attach yet pins
+  the three as pending, with its reason.
