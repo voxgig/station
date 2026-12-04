@@ -1,8 +1,8 @@
 # Attaching to the proxy: the library's half
 
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
-against a proxy that says it carries them. javascript follows in W5.6,
-then go and python in W5.8. The wire is [`station.md`](./station.md)
+against a proxy that says it carries them. W5.6 ports it to javascript,
+and go and python follow in W5.8. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -57,7 +57,7 @@ bound instance once it is attached:
 ```
 POST /v1/register
 { "descriptor": <the instance's descriptor>,
-  "process": { "pid": <pid>, "lang": "typescript" },
+  "process": { "pid": <pid>, "lang": "<port>" },
   "instance": "<ref>" }
 → { "session": "<id>", "binding": { "state", "capture", "resolve",
     "ttlSeconds", "carries"?, "hosts"?, "secret"?, "grant"?,
@@ -230,14 +230,14 @@ Each is recorded, and each fails safe rather than leaking.
    does not carry `body`.** A stream is the one an SDK sends, and §4
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
-3. **The unix socket.** §8.1 makes it optional. typescript probes TCP
-   only.
+3. **The unix socket.** §8.1 makes it optional. typescript and
+   javascript probe TCP only.
 
 ## 8. What the tests hold
 
-- **A fake proxy.** typescript's `attach` suite starts an in-process
-  proxy that speaks protocol 1 and records what it receives. The suite
-  pins:
+- **A fake proxy.** typescript's `attach` suite, and javascript's port
+  of it, start an in-process proxy that speaks protocol 1 and records
+  what it receives. The suites pin:
   - the handshake and every degrade cause;
   - `require`'s wait;
   - registration, the heartbeat and the event batches;
@@ -249,7 +249,7 @@ Each is recorded, and each fails safe rather than leaking.
   - the error mapping;
   - losing and reattaching the proxy;
   - `close()`.
-- **The real daemon.** A second suite runs against the daemon in
+- **The real daemon.** A second suite, in both ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It

@@ -1,7 +1,7 @@
-// The station library core, solo mode (design D1): fully functional
-// in-process with no other component running. The proxy (D2) is a
-// deferred amplifier - `require` therefore fails on the operation path
-// (design §2.1/§14), and `auto` degrades to solo with one warning event.
+// The station library core (design D1): fully functional in-process with
+// no other component running. With a proxy (D2) attached, operations go
+// through it as envelopes (attach.js); without one, `auto` degrades to
+// solo with a warning and `require` fails on the operation path (§2.1/§14).
 //
 // A port of typescript/src/Station.ts, which is canonical. This port
 // used to differ in one structural way: canonical had a `ConfigFileIO`
@@ -10,6 +10,9 @@
 // gone from canonical, and both now read the profile module directly -
 // so the difference is closed.
 
+const {
+  ATTACH_WAIT, ProxyLink, after, aside, carried, envelopeOf, placed, route,
+} = require('./attach')
 const { StationError } = require('./error')
 const { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } = require('./ref')
 const { EventBuffer } = require('./events')
@@ -222,14 +225,26 @@ class Station {
 
     const proxy = this.opts.proxy ?? 'auto'
     this.requireProxy = 'require' === proxy
+    this.proxyMode = 'off' === proxy || 'require' === proxy ? proxy : 'auto'
+    this.link = null
+    this.warned = new Set()
 
-    if ('auto' === proxy) {
-      // The probe is deferred with the proxy itself; absence degrades
-      // to solo with a single warning event naming the cause (§14).
-      this.emit({
-        t: Date.now(), kind: 'station',
-        meta: { warn: 'proxy absent (not found); running solo' },
+    // The probe runs in the background (§2.1); absence degrades to solo
+    // with a warning naming the cause (§14), and `require` fails each
+    // operation instead.
+    if ('off' !== proxy) {
+      const required = this.requireProxy
+      this.link = new ProxyLink(proxy, (cause) => {
+        this.emit({
+          t: Date.now(), kind: 'station',
+          meta: {
+            warn: required
+              ? 'proxy not attached (' + cause + '); every operation fails station_no_proxy until it is'
+              : 'proxy absent (' + cause + '); running solo',
+          },
+        })
       })
+      this.buffer.tap((ev) => this.link?.queueEvent(ev, ev.plugin))
     }
   }
 
@@ -418,7 +433,8 @@ class Station {
     const secretname = firstNonEmpty(fopts?.secret, profilePlugin?.secret) ||
       secretnameDefault(this.declaredRef(name))
 
-    const rung = descriptor.auth.active ? 'R1' : 'none'
+    const viaProxy = 'proxy' === profilePlugin?.resolve
+    const rung = descriptor.auth.active ? (viaProxy ? 'R2' : 'R1') : 'none'
     const binding = {
       plugin: name,
       instance: api,
@@ -434,6 +450,7 @@ class Station {
       name, api, descriptor, rung, client, warnings,
       secretname: descriptor.auth.active ? secretname : undefined,
     })
+    this.link?.bind(name, descriptor, this.declaredRef(name))
 
     for (const w of warnings) {
       this.emit({
@@ -488,26 +505,24 @@ class Station {
   // --- the transport middleware (design §3.3, §5.3) ---
 
   async _transport(name, inner, fctx, fullurl, fetchdef) {
-    // Fail-closed means traffic (§2.1): with the proxy deferred,
-    // `require` can never attach, so every operation fails here - the
-    // operation path, never the constructor.
-    if (this.requireProxy) {
-      const err = new StationError('station_no_proxy',
-        'proxy: "require" is set and no proxy is attached')
-      this.emitErr(name, fctx, err)
-      return err
+    const link = this.link
+    const entry = this.registry.get(name)
+    const rung = entry?.rung ?? 'none'
+    const live = 'live' === fctx.client._mode
+
+    // Fail-closed means traffic (§2.1): under `require` every operation
+    // waits, bounded, for attachment - the operation path, never the
+    // constructor.
+    if (this.requireProxy && 'raise' in await this.routed(rung, live)) {
+      return this.noProxyRequire(name, fctx)
     }
 
-    const entry = this.registry.get(name)
-    const placeholder = placeholderFor(name)
-    const live = 'live' === fctx.client._mode
     const profilePlugin = this.blockFor(name)
 
     // Policy mode (design §16): `block` is the kill switch and refuses
-    // live egress with its own code. `record`/`replay`/`mock` are
-    // proxy-era modes the grammar accepts, so a config written for the
-    // proxy still validates, and each fails `station_no_proxy` here as
-    // `require` does. Only LIVE traffic is gated, like the hosts policy.
+    // live egress with its own code. `record`/`replay`/`mock` need a
+    // proxy that serves them, so each fails `station_no_proxy` here.
+    // Only LIVE traffic is gated, like the hosts policy.
     const mode = profilePlugin?.policy?.mode ?? 'live'
     if ('live' !== mode && live) {
       const err = 'block' === mode
@@ -515,8 +530,10 @@ class Station {
           'egress denied: plugin "' + name + '" is policy mode "block", ' +
           'the kill switch (§16)')
         : new StationError('station_no_proxy',
-          'policy mode "' + mode + '" for plugin "' + name + '" needs an ' +
-          'attached proxy, and none is attached')
+          'policy mode "' + mode + '" for plugin "' + name + '" needs ' +
+          (null != link && link.isAttached()
+            ? 'a proxy that serves it, and the attached one does not'
+            : 'an attached proxy, and none is attached'))
       this.emitErr(name, fctx, err)
       return err
     }
@@ -541,11 +558,57 @@ class Station {
     }
 
     let senddef = fetchdef
-    let sendurl = fullurl
-    let placed = false
     if (null != hosts && live) {
       senddef = { ...senddef, redirect: 'manual' }
     }
+
+    const next = await this.routed(rung, live)
+    if ('raise' in next) {
+      return this.requireProxy ? this.noProxyRequire(name, fctx) : this.noProxyR2(name, fctx)
+    }
+    if ('forward' === next.then && null != link) {
+      return this.viaProxy(link, name, entry, inner, fctx, fullurl, senddef)
+    }
+    return this.direct(name, entry, inner, fctx, fullurl, senddef)
+  }
+
+  // A lost proxy is probed again first (station-attach.md §6), and an
+  // operation that must wait for the probe waits once.
+  async routed(rung, live) {
+    const link = this.link
+    link?.poke()
+    const first = route(this.proxyMode, null == link ? 'off' : link.linkState(), rung, live)
+    if (null == link || !('then' in first) || 'wait' !== first.then) { return first }
+    await link.attached(ATTACH_WAIT)
+    return route(this.proxyMode, link.linkState(true), rung, live)
+  }
+
+  noProxyRequire(name, fctx) {
+    const err = new StationError('station_no_proxy',
+      'proxy: "require" is set and no proxy is attached' + this.causeOf())
+    this.emitErr(name, fctx, err)
+    return err
+  }
+
+  // §14: an R2 instance never falls back to the library's own chain.
+  noProxyR2(name, fctx) {
+    const err = new StationError('station_no_proxy',
+      'instance "' + name + '" resolves its secret through the proxy ' +
+      '(resolve: proxy), and no proxy is attached' + this.causeOf())
+    this.emitErr(name, fctx, err)
+    return err
+  }
+
+  causeOf() {
+    return null == this.link || '' === this.link.cause ? '' : ' (' + this.link.cause + ')'
+  }
+
+  async direct(name, entry, inner, fctx, fullurl, senddef) {
+    const live = 'live' === fctx.client._mode
+    if (live && 'R2' === entry?.rung) { return this.noProxyR2(name, fctx) }
+    const placeholder = placeholderFor(name)
+    let sendurl = fullurl
+    let placed = false
 
     // Injection: at the last boundary, below every recording feature,
     // and never into mock transports (§3.3) - in test/mock modes the
@@ -553,20 +616,10 @@ class Station {
     // enter in-memory mock stores. Copy-on-inject: the object graph
     // reachable from ctx/spec/ctrl keeps the placeholder, ever (§5.3).
     if (live && null != entry && 'R1' === entry.rung) {
-      // §7.4: THE EFFECTIVE NAME, resolved once at registration and
-      // stored on the entry. Re-deriving it here got the precedence
-      // right and the FALLBACK wrong: `descriptor.auth.secretname` is
-      // the API-level default, and one descriptor is shared by every
-      // instance of an api - so a tagged instance with no explicit
-      // `secret` read `stripe.apikey` where registration had recorded
-      // `stripe_test.apikey`. Either the request fails despite the
-      // credential being configured, or it succeeds with a sibling's.
-      //
-      // No fallback: this branch is guarded by `'R1' === entry.rung`,
-      // which is set only when `descriptor.auth.active` - the same
-      // condition under which `entry.secretname` is populated.
-      // Substituting a different name when it is absent is the bug
-      // above, written again.
+      // §7.4: the effective name, resolved once at registration and
+      // stored on the entry. `descriptor.auth.secretname` is the
+      // API-level default, shared by every instance of an api, so it
+      // cannot stand in for a tagged instance's own name.
       const secretname = entry.secretname
 
       let value
@@ -613,6 +666,150 @@ class Station {
     this.emitHttp(name, corr, fullurl, senddef, res?.status || 0, started, bytes)
 
     return res
+  }
+
+  // The envelope (design §8.2, station-attach.md §4). A gap the wire cannot
+  // carry goes direct with a warning, or refuses where that would leak.
+  async viaProxy(link, name, entry, inner, fctx, fullurl, senddef) {
+    const rung = entry?.rung ?? 'none'
+    const r2 = 'R2' === rung
+
+    const sideways = (why) => {
+      if ('raise' in aside(this.proxyMode, rung)) {
+        const err = new StationError('station_no_proxy', why)
+        this.emitErr(name, fctx, err)
+        return err
+      }
+      this.warnOnce(name, why + '; it goes directly instead')
+      return this.direct(name, entry, inner, fctx, fullurl, senddef)
+    }
+
+    let session = await link.session(name)
+    if (null == session) {
+      return sideways('instance "' + name + '" is not registered with the proxy' + this.causeOf())
+    }
+
+    let value = ''
+    if ('R1' === rung) {
+      try {
+        value = await this.broker.value(name, entry.secretname)
+      }
+      catch (e) {
+        this.emitErr(name, fctx, e)
+        return e instanceof Error ? e : new Error(String(e))
+      }
+    }
+    // Fetch reads a Blob when it sends, taking its type; the envelope needs the bytes now.
+    let body = senddef.body
+    let implicit = implicitType(body)
+    if (body instanceof Blob) {
+      implicit = '' === body.type ? null : body.type
+      body = new Uint8Array(await body.arrayBuffer())
+    }
+
+    const corr = fctx.station$?.corr
+    const started = Date.now()
+
+    // A grant comes only with a registration, so an approval given since
+    // the last one shows up only on the next.
+    if (r2 && null == session.binding.grant) {
+      session = await link.renew(name) ?? session
+    }
+
+    for (let attempt = 0; ; attempt++) {
+      if (r2 && link.ageing(session)) { session = await link.renew(name) ?? session }
+
+      // What a forward can carry is the binding's to say, and a renewal may change it.
+      const carries = session.binding.carries
+      const put = placed(rung, fullurl, { ...(senddef.headers || {}) }, placeholderFor(name), value, carries)
+      if ('gap' in put) {
+        return sideways('the credential of "' + name + '" goes in the URL, where the proxy ' +
+          (r2 ? 'cannot place it' : 'would capture it') + ' (station-attach.md §7)')
+      }
+      let headers = put.headers
+      if (null != implicit && !Object.keys(headers).some((h) => 'content-type' === h.toLowerCase())) {
+        headers = { ...headers, 'content-type': implicit }
+      }
+      const env = envelopeOf(fullurl, senddef.method, headers, body, carries)
+      if (null == env) {
+        return sideways('the request body of "' + name + '" is ' +
+          (carried(carries, 'body') ? 'neither text nor bytes' : 'not text') +
+          ', which the proxy cannot carry (station-attach.md §7)')
+      }
+      const secret = 0 < put.redact.length || null != put.credential
+
+      if (r2 && null == session.binding.grant) {
+        const err = new StationError('station_no_proxy',
+          'the proxy holds no grant for "' + name + '": it reports state "' +
+          session.binding.state + '" and resolve "' + (session.binding.resolve ?? 'library') +
+          '"' + ('pending' === session.binding.state
+            ? '; approve it with `voxgig-station approve ' + name + '`'
+            : ''))
+        this.emitErr(name, fctx, err)
+        return err
+      }
+
+      const out = await link.forward(session, corr, env, {
+        grant: r2 ? session.binding.grant : undefined,
+        redact: put.redact, credential: put.credential, signal: senddef.signal,
+      })
+
+      if ('response' in out) {
+        this.emitHttp(name, corr, fullurl, senddef, out.status, started, out.bytes)
+        return out.response
+      }
+
+      let next = after(this.proxyMode, rung, attempt, out)
+      if ('then' in next && 'renew' === next.then) {
+        const fresh = await link.renew(name)
+        if (null != fresh) {
+          session = fresh
+          continue
+        }
+        next = after(this.proxyMode, rung, attempt + 1, out)
+      }
+      if ('detach' in next) {
+        link.lose('lost' in out ? 'lost: ' + out.message : 'refused: ' + out.refused)
+      }
+      if ('then' in next && 'direct' === next.then) {
+        return this.direct(name, entry, inner, fctx, fullurl, senddef)
+      }
+
+      if ('lost' in out) {
+        this.emitHttp(name, corr, fullurl, senddef, 0, started, 0)
+        if ('raise' in next) {
+          const err = new StationError('station_no_proxy',
+            'the proxy was lost during the operation (' + out.message + ')')
+          this.emitErr(name, fctx, err)
+          return err
+        }
+        const err = new Error('proxy lost during the operation: ' + out.message)
+        this.emitErr(name, fctx, err)
+        throw this.scrubbed(err, secret)
+      }
+
+      const message = this.redact(out.message)
+      if (!('raise' in next)) {
+        this.emitHttp(name, corr, fullurl, senddef, 0, started, 0)
+        const err = new Error(message)
+        this.emitErr(name, fctx, err)
+        throw err
+      }
+      const err = new StationError(next.raise,
+        'detach' in next
+          ? 'the proxy refused the operation (' + out.refused + ': ' + message + ')'
+          : next.raise === out.refused
+            ? message
+            : 'the proxy refused a request this library built: ' + message)
+      this.emitErr(name, fctx, err)
+      return err
+    }
+  }
+
+  warnOnce(name, warn) {
+    if (this.warned.has(name + '\u0000' + warn)) { return }
+    this.warned.add(name + '\u0000' + warn)
+    this.emit({ t: Date.now(), kind: 'station', plugin: name, api: refapi(name), meta: { warn } })
   }
 
   // A transport error, or any cause behind it, may quote the placed URL.
@@ -1153,6 +1350,15 @@ class Station {
         missed.push(name)
         continue
       }
+      // R2 runs no chain here: warm means the proxy holds a grant for it.
+      if ('R2' === entry?.rung || 'proxy' === this.blockFor(name)?.resolve) {
+        const link = this.link
+        const s = null != link && null != entry && await link.attached(ATTACH_WAIT)
+          ? await link.session(name)
+          : null
+        ;(null != s?.binding.grant ? warmed : missed).push(name)
+        continue
+      }
       const secretname = entry?.secretname ??
         (this.blockFor(name)?.secret ||
           secretnameDefault(this.declaredRef(name)))
@@ -1231,7 +1437,7 @@ class Station {
 
   status() {
     return {
-      mode: 'solo',
+      mode: null != this.link && this.link.isAttached() ? 'attached' : 'solo',
       profile: this.profile.name,
       // §7.1: the registry is keyed by INSTANCE, so a status page that
       // projects only `slug` shows two indistinguishable rows for
@@ -1243,6 +1449,7 @@ class Station {
         name: p.name, api: p.api, slug: p.slug, rung: p.rung,
       })),
       events: this.buffer.status(),
+      ...(null == this.link ? {} : { proxy: this.link.status() }),
     }
   }
 
@@ -1254,12 +1461,12 @@ class Station {
     this.broker.refresh()
   }
 
-  // close(): flush (solo: nothing in flight), then warn on profile
-  // plugin keys that matched no registered plugin - a typo'd key
-  // silently configuring nothing is the worst outcome for a
-  // secrets-and-policy file (design §11).
+  // close(): warn on profile plugin keys that matched no registered
+  // plugin - a typo'd key silently configuring nothing is the worst
+  // outcome for a secrets-and-policy file (design §11). Solo work happens
+  // at once; the promise covers ending the proxy sessions.
   close() {
-    if (this.closed) { return }
+    if (this.closed) { return Promise.resolve() }
     for (const slug of Object.keys(this.profile.sdk)) {
       if (!this.registry.has(slug)) {
         this.emit({
@@ -1275,11 +1482,19 @@ class Station {
     if (Station.ambient === this) {
       Station.reset()
     }
+    return null == this.link ? Promise.resolve() : this.link.close()
   }
 
   emit(ev) {
     this.buffer.emit(ev)
   }
+}
+
+// Fetch infers these from the body; an envelope carries headers only.
+function implicitType(body) {
+  if ('string' === typeof body) { return 'text/plain;charset=UTF-8' }
+  if (body instanceof URLSearchParams) { return 'application/x-www-form-urlencoded;charset=UTF-8' }
+  return null
 }
 
 // A getter may throw, and a field that cannot be read is not printed either.

@@ -1,0 +1,163 @@
+// A port of typescript/test/attach-daemon.test.ts, which is canonical.
+
+const ChildProcess = require('node:child_process')
+const Fs = require('node:fs')
+const Http = require('node:http')
+const Net = require('node:net')
+const Os = require('node:os')
+const Path = require('node:path')
+const { describe, test } = require('node:test')
+const { deepStrictEqual, equal, ok } = require('node:assert')
+
+const { Station } = require('../src/Station')
+const { featureBinding } = require('../src/adapter')
+
+// station-attach.md §8: the library against the real daemon from proxy/,
+// built with `make -C proxy build`. It skips, naming why, when absent.
+
+const BIN = process.env.STATION_PROXY_BIN ||
+  Path.resolve(__dirname, '..', '..', 'proxy', 'voxgig-station')
+const VALUE = 'sk_live_daemon_7'
+const SKIP = { skip: Fs.existsSync(BIN) ? false : 'no daemon at ' + BIN + ' (make -C proxy build)' }
+
+function freePort() {
+  return new Promise((resolve) => {
+    const s = Net.createServer()
+    s.listen(0, '127.0.0.1', () => {
+      const port = s.address().port
+      s.close(() => resolve(port))
+    })
+  })
+}
+
+async function until(check, ms) {
+  const end = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > end) { throw new Error('condition not met in ' + ms + 'ms') }
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+// A daemon whose config declares `sdk`, in front of an API served by `api`.
+async function withDaemon(sdk, api, run) {
+  const home = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'station-daemon-'))
+  const config = Path.join(home, 'station.json')
+  Fs.writeFileSync(config, JSON.stringify({ station: 1, profiles: { default: { sdk } } }))
+
+  const upstream = Http.createServer(api)
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', () => r()))
+
+  const port = await freePort()
+  const url = 'http://127.0.0.1:' + port
+  const daemon = ChildProcess.spawn(BIN, ['run', '--listen', '127.0.0.1:' + port, '--config', config],
+    { env: { ...process.env, HOME: home }, stdio: 'ignore' })
+  const saved = { home: process.env.HOME, key: process.env.ACME_APIKEY }
+  try {
+    const tokenFile = Path.join(home, '.voxgig', 'station', 'token')
+    await until(async () => {
+      if (!Fs.existsSync(tokenFile)) { return false }
+      try { return 200 === (await fetch(url + '/v1/health')).status } catch (_e) { return false }
+    }, 10000)
+    const token = Fs.readFileSync(tokenFile, 'utf8').trim()
+    const wire = (path) => fetch(url + path, {
+      headers: { Authorization: 'Bearer ' + token, 'Station-Protocol': '1' },
+    }).then((r) => r.json())
+
+    process.env.HOME = home
+    process.env.ACME_APIKEY = VALUE
+    await run({ url, api: 'http://127.0.0.1:' + upstream.address().port, wire })
+  }
+  finally {
+    process.env.HOME = saved.home
+    if (null == saved.key) { delete process.env.ACME_APIKEY } else { process.env.ACME_APIKEY = saved.key }
+    daemon.kill()
+    await new Promise((r) => upstream.close(() => r()))
+    Fs.rmSync(home, { recursive: true, force: true })
+  }
+}
+
+function boundTo(st) {
+  const client = { _features: [{ name: 'station' }], _mode: 'live' }
+  const ctx = {
+    client, options: { feature: {} },
+    utility: { fetcher: () => { throw new Error('nothing may go direct') } },
+    config: {
+      main: { slug: 'acme', name: 'acme', version: '1.0.0' },
+      options: { auth: { prefix: 'Bearer ' }, server: {} }, entity: {},
+    },
+  }
+  featureBinding(ctx, { station: st })
+  const send = (url, def = {}) => ctx.utility.fetcher({ client, station$: { corr: 'k9' } }, url,
+    { method: 'GET', ...def, headers: { authorization: 'Bearer ' + ctx.options.apikey, ...(def.headers || {}) } })
+  return { ctx, send }
+}
+
+describe('attach-daemon', () => {
+  test('the real daemon forwards, captures without the credential, and ends the session', SKIP,
+    // The API echoes the credential back: design §15's capture case.
+    () => withDaemon({ acme: { capture: 'full' } }, (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-Rep': ['a', 'b'] })
+      res.end('you sent ' + req.headers.authorization)
+    }, async ({ url, api, wire }) => {
+      const st = new Station({ config: null, proxy: url })
+      await until(() => 'attached' === st.status().mode, 5000)
+      const { send } = boundTo(st)
+      const res = await send(api + '/echo')
+
+      equal(res.status, 200)
+      equal(res.headers.get('x-rep'), 'a, b')
+      equal(await res.text(), 'you sent Bearer ' + VALUE, 'the API got the real value')
+
+      const traffic = await wire('/v1/traffic?plugin=acme')
+      equal(traffic.captures.length, 1)
+      const cap = traffic.captures[0]
+      equal(cap.corr, 'k9')
+      equal(cap.status, 200)
+      equal(cap.depth, 'full', 'Station-Redact let the daemon keep the bodies')
+      ok(!JSON.stringify(cap).includes(VALUE), 'the capture never holds the value: ' + JSON.stringify(cap))
+
+      const status = await wire('/v1/status')
+      ok(JSON.stringify(status).includes('acme'), 'the session is live in the daemon\'s status')
+
+      await st.close()
+      const after = await wire('/v1/status')
+      ok(!JSON.stringify(after.sessions ?? []).includes('acme'), 'close() ended the session')
+    }))
+
+  test('the real daemon places a credential in the query and carries bytes, capturing neither', SKIP,
+    async () => {
+      const got = []
+      await withDaemon({ acme: { capture: 'full' } }, (req, res) => {
+        const parts = []
+        req.on('data', (c) => parts.push(c))
+        req.on('end', () => {
+          got.push(Buffer.concat(parts))
+          res.writeHead(200, { 'Content-Type': 'text/plain' })
+          res.end('you sent ' + req.url)
+        })
+      }, async ({ url, api, wire }) => {
+        const st = new Station({ config: null, proxy: url })
+        await until(() => 'attached' === st.status().mode, 5000)
+        const { ctx, send } = boundTo(st)
+        const target = api + '/up?key=' + encodeURIComponent(ctx.options.apikey)
+        const bytes = new Uint8Array([0, 0xff, 0xfe, 1])
+        const res = await send(target, {
+          method: 'PUT', body: bytes, headers: { 'content-type': 'application/octet-stream' },
+        })
+
+        equal(res.status, 200)
+        equal(await res.text(), 'you sent /up?key=' + VALUE, 'the API got the value in its query')
+        deepStrictEqual([...got[0]], [...bytes], 'and the bytes as the SDK sent them')
+
+        const cap = (await wire('/v1/traffic?plugin=acme')).captures[0]
+        equal(cap.reqUrl, target, 'the capture keeps the placeholder')
+        equal(cap.reqBinary, true)
+        equal(cap.reqBodyBytes, bytes.length)
+        equal(cap.reqBody, undefined, 'bytes are recorded by their size alone')
+        equal(cap.replayable, false)
+        equal(cap.resBody, 'you sent /up?key=[redacted]')
+        ok(!JSON.stringify(cap).includes(VALUE), 'the capture never holds the value: ' + JSON.stringify(cap))
+        await st.close()
+      })
+    })
+})
