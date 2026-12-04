@@ -1,17 +1,16 @@
 <?php
 
 /**
- * Locate and load the voxgig/sekreto PHP port - the ONE dependency the
- * station library takes (design station.md 5, 10). sekreto/php ships as
- * "require_once and nothing else" (no Composer package yet), so station
- * carries the lookup: an already-loaded class wins, then SEKRETO_HOME,
- * then the usual sibling-checkout locations. When sekreto is published
- * as a composer package this file becomes a no-op behind class_exists.
+ * Locate and load voxgig/sekreto's php port: a copy already loadable,
+ * else where the application's Composer installed it, else a checkout by
+ * SEKRETO_HOME, then where a sibling checkout usually sits.
  */
 
 declare(strict_types=1);
 
 namespace Voxgig\Station;
+
+require_once __DIR__ . '/Installed.php';
 
 function sekreto_load(): void
 {
@@ -20,6 +19,7 @@ function sekreto_load(): void
     }
 
     $cands = [
+        installed_home('voxgig/sekreto'),
         getenv('SEKRETO_HOME') ?: null,
         __DIR__ . '/../../../sekreto',
         __DIR__ . '/../../../../sekreto',

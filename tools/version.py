@@ -67,6 +67,8 @@ DECLARATIONS = [
     decl('ruby/lib/voxgig_station/station.rb', r"^(  VERSION = '){V}(')"),
     decl('ruby/voxgig_station.gemspec', r"^(  spec\.version = '){V}(')"),
     decl('php/src/Station.php', r"^(const VERSION = '){V}(';)"),
+    decl('php/README.md', r'^(    "voxgig/station": "){V}(")'),
+    decl('php/README.md', r'("name": "voxgig/station",\n\s+"version": "){V}(")'),
     decl('java/src/com/voxgig/station/Station.java',
          r'^(  public static final String VERSION = "){V}(";)'),
     decl('swift/Sources/VoxgigStation/Station.swift',

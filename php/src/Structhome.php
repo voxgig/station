@@ -1,27 +1,20 @@
 <?php
 
 /**
- * Locate and load the voxgig/struct PHP port, which backs
- * validate_config (design station.md 4).
- *
- * struct is not published as a composer package yet, so this port finds
- * it on disk - by STRUCT_HOME, or by looking where a sibling checkout
- * usually sits. The same convention Sekreto.php uses, and the same one
- * the conformance suite uses for voxgig/omni.
- *
- * Unlike omni this is a RUNTIME dependency: validate_config runs at
- * open(), not just under test. It is the second and last dependency the
- * station library takes (design station.md 9 sanctions it); nothing else
- * is added.
+ * Locate and load voxgig/struct's php port, which validate_config needs
+ * at open(), in the order Sekreto.php finds sekreto.
  */
 
 declare(strict_types=1);
 
 namespace Voxgig\Station;
 
+require_once __DIR__ . '/Installed.php';
+
 function struct_home(string $marker = 'php/src/Struct.php'): string
 {
     $cands = [
+        installed_home('voxgig/struct'),
         getenv('STRUCT_HOME') ?: null,
         __DIR__ . '/../../../struct',
         __DIR__ . '/../../../../struct',

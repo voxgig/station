@@ -1647,6 +1647,53 @@ testcase('the_shape_file_holds_the_invariants_the_normalizer_assumes', function 
     ], $opens);
 });
 
+testcase('the_library_carries_the_spec_file_byte_for_byte', function () {
+    eq(file_get_contents(specfile('config-shape.json')),
+        file_get_contents(__DIR__ . '/../src/config-shape.json'), 'run make sync-shape');
+});
+
+// An installed station has no spec/ above it; each dependency is handed
+// over where this run found it.
+testcase('the_shape_loads_with_no_checkout_beside_the_library', function () {
+    \Voxgig\Station\sekreto_load();
+    \Voxgig\Station\struct_load();
+    $home = fn(string $file) => dirname($file, 3);
+    $env = getenv();
+    $env['SEKRETO_HOME'] = $home((string) (new \ReflectionClass(\Voxgig\Sekreto\Sekreto::class))->getFileName());
+    $env['STRUCT_HOME'] = $home((string) (new \ReflectionClass(\Voxgig\Struct\Struct::class))->getFileName());
+    $env['PLUGIN_HOME'] = $home((string) (new \ReflectionFunction('Voxgig\Plugin\make_host'))->getFileName());
+
+    $tmp = sys_get_temp_dir() . '/station-installed-' . getmypid();
+    @mkdir($tmp . '/src', 0777, true);
+    try {
+        foreach (glob(__DIR__ . '/../src/*') ?: [] as $file) {
+            copy($file, $tmp . '/src/' . basename($file));
+        }
+        $code = 'require "src/Station.php";'
+            . 'try {'
+            . '  new \Voxgig\Station\Station(["config" => ["station" => 1, "profiles" => ['
+            . '    "default" => ["sdk" => ["pad" => ["actve" => true]]]]]]);'
+            . '  echo "accepted\n";'
+            . '} catch (\Voxgig\Station\StationError $e) {'
+            . '  echo implode("\n", preg_grep("~/src/Shape[.]php$~", get_included_files())), "\n";'
+            . '  echo $e->code(), "\n";'
+            . '}';
+        $proc = proc_open([PHP_BINARY, '-r', $code],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, $env);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        eq(0, proc_close($proc), $out . $err);
+        eq([realpath($tmp . '/src/Shape.php'), 'station_config_invalid'],
+            explode("\n", trim($out)), $err);
+    } finally {
+        array_map('unlink', glob($tmp . '/src/*') ?: []);
+        @rmdir($tmp . '/src');
+        @rmdir($tmp);
+    }
+});
+
 testcase('config_scope_reads_the_repo_review_boundary', function () {
     $dir = sys_get_temp_dir() . '/station-scope-' . getmypid();
     @mkdir($dir, 0777, true);

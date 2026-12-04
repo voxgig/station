@@ -24,7 +24,8 @@ take. The second is **voxgig/struct**, which validates `station.json` at
 `open()` rather than only under test (design §4, §9) — it is in
 `typescript/package.json` `dependencies`, in `javascript/package.json` as
 `@voxgig/struct-js`, in the library `go/go.mod`, as a git pin in
-`python/pyproject.toml`, and in `ruby/voxgig_station.gemspec`.
+`python/pyproject.toml`, in `ruby/voxgig_station.gemspec`, and in
+`php/composer.json`.
 `docs/design/station.md` names the pair. Do not "clean up" either one.
 
 The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
@@ -57,7 +58,7 @@ two:
 | `csharp` | `SekretoPath` project reference |
 | `ruby` | `voxgig_sekreto` in `voxgig_station.gemspec`; the application's Gemfile takes it from a checkout by path, as sekreto has no gemspec |
 | `java` | `import com.voxgig.sekreto.*`; `java/Makefile` finds a checkout and builds it |
-| `php` | `require_once` via `src/Sekreto.php` — `SEKRETO_HOME` or a sibling checkout, no Composer package |
+| `php` | `voxgig/sekreto` in `php/composer.json`; the application's `composer.json` declares it as an archive at a commit, as sekreto has no `composer.json`, and `src/Sekreto.php` loads it from there, else from `SEKRETO_HOME` or a sibling checkout |
 | `perl` | `require Voxgig::Sekreto` via `@INC` — sibling checkout, no CPAN distribution |
 | `c` | source vendored at `c/vendor/sekreto`, read out of git at `SEKRETO_C_COMMIT` (`tools/vendor.py`) and stamped with it; sekreto's core is built on voxgig/plugin's C host from a sibling checkout (`PLUGIN_HOME`). The sdkgen-station payload is built env-only |
 
@@ -232,13 +233,14 @@ write-up of this design; sekreto's `AGENTS.md` documents the same shape.
 make test              # every port whose toolchain is present
 make omni-isolation    # omni is declared by no shipped library, + the guard's own mutation test
 make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto copy, + c/vendor/sekreto at its pinned commit)
-make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python and ruby ports
+make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby and php ports
 make pack-diff         # what a release would add to or remove from the package
 make version-check     # every port declares VERSION, + the gate's own mutation test
 make version-set V=X.Y.Z  # move every port to a new version in one diff
 make release-plan      # per port: is VERSION released, and what would a release do
 make python-install-check  # install python/ from the committed tree into a fresh venv; use it with no checkout
 make ruby-install-check    # install ruby/ from the committed tree with Bundler, as a gem and from git; use it with no checkout
+make php-install-check     # install php/ from the committed tree with Composer, from an archive and as php/ alone; use it with no checkout
 make fixtures          # generate the SDKs the integration suites need, into test/sdk
 make fixtures-test     # run those suites against them; a missing SDK fails, not skips
 make e2e-test          # the §11 quickstarts and the §12 transcript, typescript against those SDKs and the daemon
@@ -250,7 +252,9 @@ make traffic-test      # drive tools/traffic.js over MCP and read the calls back
 javascript ports installed and built: the SDKs it generates are built
 against them, never against the published station. It needs composer
 too, which installs the php SDK into an application, with this
-checkout's php port as its station. `make fixtures-test` runs the
+checkout's php port as its station, and the sekreto, plugin and struct
+checkouts (`SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`, or
+siblings), which the application declares beside it. `make fixtures-test` runs the
 suites of seven ports, so it needs node, ruby, php, perl, python and
 go. `make python-install-check` needs GitHub, from which pip fetches
 the pinned sekreto and struct, and PyPI, for setuptools; it installs
@@ -258,7 +262,10 @@ the committed tree, so commit first. `make ruby-install-check` needs
 GitHub too, from which Bundler fetches the pinned struct, and the
 sekreto and plugin checkouts (`SEKRETO_HOME` and `PLUGIN_HOME`, or
 siblings), whose `ruby/` it takes by path; it installs the committed
-tree as well. `make traffic` needs
+tree as well. `make php-install-check` needs GitHub, from which
+Composer fetches sekreto, plugin and struct at the commits
+`php/README.md` names, but no sibling checkout; it installs the
+committed tree too. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,
 `STATION_VIEW_HOME` and `STATION_MCP_HOME`, or siblings). It links both

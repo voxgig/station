@@ -245,20 +245,11 @@ const RUN_BOUND = 24;
 /** The `budget` keys, for the 4.4 unexpected-key check below. */
 const BUDGET_KEYS = ['concurrency', 'rps'];
 
-/** `spec/config-shape.json`, found by walking up from src - this port
- * runs from the repo like the javascript one, so it reads the artifact
- * every port reads rather than shipping a mirror. */
+/** `spec/config-shape.json`, carried beside this file, since an installed
+ * station has no `spec/` above it. `make sync-shape` writes the copy. */
 function config_shapefile(): string
 {
-    $dir = __DIR__;
-    for ($i = 0; $i < 8; $i++) {
-        $cand = $dir . '/spec/config-shape.json';
-        if (file_exists($cand)) {
-            return $cand;
-        }
-        $dir = dirname($dir);
-    }
-    throw new \RuntimeException('station: spec/config-shape.json not found');
+    return __DIR__ . '/config-shape.json';
 }
 
 /**

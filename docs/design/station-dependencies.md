@@ -86,11 +86,13 @@ What step 1 means when the SDK runs:
   change, in §4.2.
 
 An application that binds the SDK installs station itself. In python
-pip installs it from this repository at a commit, since W3.3, and in
-ruby Bundler does, since W3.4, with sekreto and plugin from checkouts.
-Outside typescript, javascript, go, python and ruby it is still a
-checkout of this repository, until W3.5 and W3.8 give each port a
-manifest. The generated README says so (§4.3).
+pip installs it from this repository at a commit, since W3.3, in ruby
+Bundler does, since W3.4, with sekreto and plugin from checkouts, and
+in php Composer does, since W3.5, from an archive of this repository,
+with sekreto, plugin and struct from archives of theirs. Outside
+typescript, javascript, go, python, ruby and php it is still a checkout
+of this repository; for elixir, the last of the four, until W3.8 gives
+it a manifest. The generated README says so (§4.3).
 
 
 ## 3. ts and js become optional peers
