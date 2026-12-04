@@ -14,7 +14,8 @@
 # precedent), and no Voxgig::Station distribution exists on CPAN to name
 # in PREREQ_PM. Its canonical source is the voxgig/station repo's perl/
 # port; the copy here is refreshed by the sdkgen-station package, so
-# never edit it in a generated project (add is overwrite).
+# never edit it in a generated project (add is overwrite). A station the
+# application loaded first is kept: one station per process.
 
 use strict;
 use warnings;
@@ -25,7 +26,8 @@ use Cwd ();
 my $__dir;
 BEGIN { $__dir = File::Basename::dirname(Cwd::abs_path(__FILE__)) }
 require(Cwd::abs_path("$__dir/base_feature.pm"));
-require(Cwd::abs_path("$__dir/station/lib/Voxgig/Station.pm"));
+require(Cwd::abs_path("$__dir/station/lib/Voxgig/Station.pm"))
+  unless $INC{'Voxgig/Station.pm'};
 
 package ProjectNameStationFeature;
 

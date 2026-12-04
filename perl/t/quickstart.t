@@ -10,8 +10,8 @@
 #
 # The generated SDK loads its VENDORED station library
 # (feature/station/lib) by absolute path, so this file deliberately does
-# NOT `use Voxgig::Station` from the checkout: the copy the SDK ships is
-# the copy under test, and a second load would clobber package state.
+# NOT `use Voxgig::Station` from the checkout: an SDK keeps a station
+# loaded before it, and the copy the SDK ships is the copy under test.
 #
 # Without a generated perl SDK checkout (STATION_TEST_PERL_SDK, or the
 # default locations below) it skips rather than fails.

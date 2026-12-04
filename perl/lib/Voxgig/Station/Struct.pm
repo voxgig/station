@@ -26,6 +26,7 @@ package Voxgig::Station::Struct;
 use strict;
 use warnings;
 
+use Cwd ();
 use File::Basename ();
 use File::Spec ();
 use JSON::PP ();
@@ -63,19 +64,29 @@ sub struct_home {
     die 'station: voxgig/struct not found - set STRUCT_HOME';
 }
 
-# Voxgig::Struct itself: already loadable first (a vendored side-by-side
-# copy, an installed module, or a caller-supplied -I - the same order the
-# sekreto bootstrap uses), then the checkout. Resolved on FIRST USE.
+# Voxgig::Struct itself: already loaded (a generated SDK requires its own
+# copy by path, which %INC does not hold under the name), then loadable
+# (a vendored side-by-side copy, an installed module, or a caller-supplied
+# -I - the same order the sekreto bootstrap uses), then the checkout.
+# Resolved on FIRST USE.
 my $LOADED = 0;
 
 sub structmod {
     return 'Voxgig::Struct' if $LOADED;
 
-    if ( !eval { require Voxgig::Struct; 1 } ) {
+    if ( !Voxgig::Struct->can('validate')
+        && !eval { require Voxgig::Struct; 1 } )
+    {
         my $path = File::Spec->catdir( struct_home(), 'perl', 'lib' );
         unshift @INC, $path unless grep { $_ eq $path } @INC;
         require Voxgig::Struct;
     }
+
+    # Loaded by name, it answers to its real path too: a generated SDK
+    # requires that path, and would compile the same file again.
+    my $found = $INC{'Voxgig/Struct.pm'};
+    my $real  = defined $found && !ref $found ? eval { Cwd::abs_path($found) } : undef;
+    $INC{$real} //= $found if defined $real;
 
     $LOADED = 1;
     return 'Voxgig::Struct';
