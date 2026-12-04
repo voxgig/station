@@ -36,6 +36,17 @@ func BlockDefaults() map[string]func() any {
 	}
 }
 
+// BlockShape is plugin's option shape for a whole block. A map-valued key
+// replaces rather than merging deeply, as station's shallow merge does.
+func BlockShape() map[string]any {
+	return map[string]any{
+		"options": map[string]any{"$MERGE": "replace"},
+		"policy":  map[string]any{"$MERGE": "replace"},
+		"agent":   map[string]any{"$MERGE": "replace"},
+		"feature": map[string]any{"$MERGE": "replace"},
+	}
+}
+
 // MergeSensitive names the one block key carrying the timing rule.
 // Named rather than inferred, so a reader does not have to work out
 // which of the two it is, and so a port can assert it.

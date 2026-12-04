@@ -1,0 +1,40 @@
+From e1f90ea6db6dc74ebcdb3cbc5f3f9c5e5b878934 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 12:47:35 +0000
+Subject: [PATCH] ci: link the javascript lane's plugin-js to the plugin
+ checkout
+
+From W8.3, station's javascript port takes @voxgig/plugin-js for its
+ref grammar and feature order. The javascript lane installs nothing in
+the port: it links each Voxgig dependency to the checkout beside it.
+Without this line the port cannot load plugin-js, and every test fails
+with `Cannot find module '@voxgig/plugin-js'`.
+
+The link points at the plugin checkout the `ports` job already has.
+plugin-js declares no dependencies, so nothing is installed there. The
+link is unused until the port takes plugin-js, so the patch can be
+applied before that change lands.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..c3842fc 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -198,6 +198,9 @@ jobs:
+           # @voxgig/struct-js is a published dependency, linked here to the
+           # checkout beside it, as sekreto is.
+           ln -sfn ../../../../struct/javascript node_modules/@voxgig/struct-js
++          # So is @voxgig/plugin-js, to the plugin checkout this job has. It
++          # declares no dependencies of its own, so nothing is installed there.
++          ln -sfn ../../../../plugin/javascript node_modules/@voxgig/plugin-js
+           # sekreto's own install, the way the typescript lane above does
+           # it: sekreto's core is built on voxgig/plugin now (sekreto
+           # 43eb579) and declares @voxgig/plugin-js. Node resolves that
+-- 
+2.43.0
+

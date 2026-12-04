@@ -39,10 +39,10 @@ STRUCT := $(shell \
     fi; \
   done)
 
-# voxgig/plugin is sekreto's dependency, not station's, and it still has to
-# be in the workspace. sekreto moved its provider kinds onto voxgig/plugin
-# (sekreto 43eb579, "Provider plugins on voxgig/plugin"), so sekreto/go now
-# imports github.com/voxgig/plugin/go/plugin. A workspace that `use`s
+# voxgig/plugin is in the workspace because both station and sekreto
+# import it: station for the ref grammar, the feature order and the option
+# ladder (W8.3), and sekreto for its provider kinds (sekreto 43eb579,
+# "Provider plugins on voxgig/plugin"). A workspace that `use`s
 # sekreto but not plugin cannot build sekreto, and Go reports that as a
 # failure to FETCH sekreto itself:
 #
@@ -68,7 +68,7 @@ go.work:
 	@test -n "$(OMNI)" || { echo "station: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
 	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
 	@test -n "$(STRUCT)" || { echo "station: voxgig/struct not found - set STRUCT_HOME" >&2; exit 1; }
-	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }
+	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME" >&2; exit 1; }
 	@rm -f go.work go.work.sum
 	go work init . ./testutil $(OMNI)/go $(SEKRETO)/go $(STRUCT)/go $(PLUGIN)/go
 
@@ -84,7 +84,7 @@ build: go.work
 go.noomni.work:
 	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
 	@test -n "$(STRUCT)" || { echo "station: voxgig/struct not found - set STRUCT_HOME" >&2; exit 1; }
-	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }
+	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME" >&2; exit 1; }
 	@printf 'go 1.23\n\nuse (\n\t.\n\t%s/go\n\t%s/go\n\t%s/go\n)\n' '$(SEKRETO)' '$(STRUCT)' '$(PLUGIN)' > go.noomni.work
 
 build-clean: go.noomni.work
@@ -114,3 +114,4 @@ inspect:
 	@echo "omni:    $(OMNI)"
 	@echo "sekreto: $(SEKRETO)"
 	@echo "struct:  $(STRUCT)"
+	@echo "plugin:  $(PLUGIN)"

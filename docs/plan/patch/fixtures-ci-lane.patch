@@ -1,4 +1,4 @@
-From 3024694b1bb01a370060826a8f88cd39146984ca Mon Sep 17 00:00:00 2001
+From 34525dc70e65d1a3e6e1df60199b01041df9ca50 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 12 Nov 2026 17:45:18 +0000
 Subject: [PATCH] ci: run the integration suites against generated SDKs
@@ -22,14 +22,14 @@ does not conflict with the patch that adds the `proxy` job.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
 ---
- .github/workflows/build.yml | 60 +++++++++++++++++++++++++++++++++++++
- 1 file changed, 60 insertions(+)
+ .github/workflows/build.yml | 61 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..76f3b46 100644
+index b240a16..79851a7 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -346,3 +346,63 @@ jobs:
+@@ -346,3 +346,64 @@ jobs:
              exit 1
            fi
            echo "all $(printf '%s\n' "$OUTCOMES" | awk 'NF' | wc -l) ports green"
@@ -86,6 +86,7 @@ index b240a16..76f3b46 100644
 +          mkdir -p node_modules/@voxgig
 +          ln -sfn ../../../../sekreto/javascript node_modules/@voxgig/sekreto-js
 +          ln -sfn ../../../../struct/javascript node_modules/@voxgig/struct-js
++          ln -sfn ../../../../plugin/javascript node_modules/@voxgig/plugin-js
 +          (cd ../../sekreto/javascript && npm install --no-audit --no-fund)
 +      - name: generate the SDKs
 +        run: make -C station fixtures

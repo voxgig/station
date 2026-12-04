@@ -1,16 +1,10 @@
 package station
 
 import (
-	"regexp"
 	"strings"
-)
 
-var (
-	refNameRe = regexp.MustCompile(`^[a-zA-Z@][a-zA-Z0-9.~_\-/]*$`)
-	refTagRe  = regexp.MustCompile(`^[a-zA-Z0-9.~_-]+$`)
+	plugin "github.com/voxgig/plugin/go/plugin"
 )
-
-const refMax = 1024
 
 const nameRule = "a name starts with a letter or `@` and uses " +
 	"`[a-zA-Z0-9.~_-/]`, max 1024"
@@ -19,23 +13,12 @@ const tagRule = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024"
 
 // CheckInstanceName reports whether a ref's name half is well formed.
 func CheckInstanceName(name string) bool {
-	if 0 == len(name) || refMax < len(name) {
-		return false
-	}
-	return refNameRe.MatchString(name)
+	return plugin.CheckName(name)
 }
 
-// CheckInstanceTag reports whether a ref's tag half is well formed. The
-// EMPTY TAG IS AN ORDINARY TAG: the single-instance case writes no tag
-// and never learns tags exist.
+// CheckInstanceTag reports whether a tag, the empty one included, is well formed.
 func CheckInstanceTag(tag string) bool {
-	if 0 == len(tag) {
-		return true
-	}
-	if refMax < len(tag) {
-		return false
-	}
-	return refTagRe.MatchString(tag)
+	return plugin.CheckTag(tag)
 }
 
 // CheckRef validates a ref against the joint grammar and returns its

@@ -31,13 +31,16 @@ The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
 canonical first, as workstream W8 of `docs/plan/plan.md`. typescript
 takes it directly, `^0.2.0`, to host extensions (W8.6, D-2026-11-14-1,
 `docs/design/station-extensions.md`), and since W8.2 for its ref
-grammar and feature order; its option ladder follows in W8.7. The
-other ports follow W8.1's design note,
-`docs/design/station-plugin-adoption.md`, in the port order its §5
-gives. In any other port, a direct plugin dependency is out of place
-until its turn comes. Where plugin appears
-there, it came through sekreto: `go/go.mod` lists it as indirect, and the
-c port builds sekreto's core on plugin's C host.
+grammar and feature order; its option ladder follows in W8.7. Since
+W8.3, go takes `v0.2.0` in the library `go.mod` for the grammar, the
+order and the option ladder. javascript takes `@voxgig/plugin-js` for
+the first two once CI's javascript lane links it
+(`docs/plan/patch/javascript-plugin-link.patch`). The other ports
+follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
+the port order its §5 gives. In any other port, a direct plugin
+dependency is out of place until its turn comes. Where plugin appears
+anywhere else, it came through sekreto: `proxy/go.mod` lists it as
+indirect, and the c port builds sekreto's core on plugin's C host.
 
 ELEVEN of the sixteen ports take sekreto in shipped code, by seven different
 mechanisms — so a sekreto compatibility sweep has eleven places to look, not

@@ -3,9 +3,11 @@
 **Status:** W8.1, written 2026-11-30, measured on the canonical at
 `51c2eb3` against `@voxgig/plugin` 0.2.0. W8.2 took the canonical's
 ref grammar and feature order onto the library on 2026-12-02; its
-option ladder waits on plugin (§3.3, W8.7). The owner ruled on 2026-11-11
-that station's ports replace their native implementation of what plugin
-defines with plugin's port of their language (D-2026-11-11-4). This
+option ladder waits on plugin (§3.3, W8.7). W8.3 put go on all three on
+2026-12-04; javascript's two wait on its CI lane linking plugin-js. The
+owner ruled on 2026-11-11 that station's ports replace their native
+implementation of what plugin defines with plugin's port of their
+language (D-2026-11-11-4). This
 note says what that replaces, what stays station's, what it costs, and
 the order the ports go in. W8.2 onwards does it. The live state is in
 [`docs/plan/`](../plan/README.md).

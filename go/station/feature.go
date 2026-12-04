@@ -5,7 +5,10 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+
+	plugin "github.com/voxgig/plugin/go/plugin"
 )
 
 // ---------------------------------------------------------------------
@@ -179,98 +182,55 @@ func ResolveOrder(merged map[string]any, declared []string) (
 	band := map[string]float64{}
 	for i, n := range names {
 		pos[n] = i
-		b := float64(DefaultBand(n))
-		if order, is := asMap(merged[n])["order"].(map[string]any); is {
-			if num, isnum := tonum(order["band"]); isnum {
-				b = num
-			}
-		}
-		band[n] = b
-	}
-
-	// Edges from OUTER to INNER. `after: X` means "further in than X".
-	inner := map[string][]string{}
-	known := map[string]bool{}
-	for _, n := range names {
-		inner[n] = []string{}
-		known[n] = true
-	}
-
-	addedge := func(outer string, in string) {
-		for _, one := range inner[outer] {
-			if one == in {
-				return
-			}
-		}
-		inner[outer] = append(inner[outer], in)
-	}
-
-	for _, n := range names {
-		order, is := asMap(merged[n])["order"].(map[string]any)
-		if !is {
-			continue
-		}
-		// Vacuous when absent: an unknown name is not an error here.
-		for _, other := range listof(order["after"]) {
-			if known[other] {
-				addedge(other, n)
-			}
-		}
-		for _, other := range listof(order["before"]) {
-			if known[other] {
-				addedge(n, other)
-			}
+		band[n] = float64(DefaultBand(n))
+		if num, isnum := tonum(orderOf(merged[n])["band"]); isnum {
+			band[n] = num
 		}
 	}
 
-	// A missing key reads 0, so only the increments need writing.
-	indeg := map[string]int{}
-	for _, n := range names {
-		for _, m := range inner[n] {
-			indeg[m]++
+	// Plugin orders refs and a feature name need not be one: send positions.
+	refs := func(val any) []string {
+		out := []string{}
+		for _, other := range listof(val) {
+			if at, known := pos[other]; known {
+				out = append(out, "f"+strconv.Itoa(at))
+			}
+		}
+		return out
+	}
+	nameof := func(ref string) string {
+		at, _ := strconv.Atoi(ref[1:])
+		return names[at]
+	}
+
+	// Plugin's band is an integer, so each band goes as its rank.
+	ranks := bandRanks(band)
+
+	bindings := make([]plugin.Binding, len(names))
+	for i, n := range names {
+		order := orderOf(merged[n])
+		rank := ranks[band[n]]
+		bindings[i] = plugin.Binding{
+			Ref: "f" + strconv.Itoa(i),
+			Pos: i,
+			Order: &plugin.OrderBlock{
+				Band:   &rank,
+				After:  plugin.NewOrderRef(refs(order["after"])),
+				Before: plugin.NewOrderRef(refs(order["before"])),
+			},
 		}
 	}
 
-	// Kahn, picking the lowest band first (outermost), then declaration
-	// position - so ties break the same way in every port.
-	ready := []string{}
-	for _, n := range names {
-		if 0 == indeg[n] {
-			ready = append(ready, n)
+	order, err := plugin.ResolveOrder(bindings, nil)
+	if nil != err {
+		perr, is := err.(*plugin.PluginError)
+		if !is || "plugin_order_cycle" != perr.Code {
+			return nil, err
 		}
-	}
-
-	out := []OrderedFeature{}
-	for 0 < len(ready) {
-		sort.SliceStable(ready, func(i, j int) bool {
-			a, b := ready[i], ready[j]
-			if band[a] != band[b] {
-				return band[a] < band[b]
-			}
-			return pos[a] < pos[b]
-		})
-		n := ready[0]
-		ready = ready[1:]
-
-		out = append(out, OrderedFeature{Name: n, Band: band[n], Entry: merged[n]})
-		for _, m := range inner[n] {
-			indeg[m]--
-			if 0 == indeg[m] {
-				ready = append(ready, m)
-			}
-		}
-	}
-
-	if len(out) != len(names) {
-		emitted := map[string]bool{}
-		for _, one := range out {
-			emitted[one.Name] = true
-		}
-		stuck := []string{}
-		for _, n := range names {
-			if !emitted[n] {
-				stuck = append(stuck, n)
-			}
+		cycle, _ := perr.Details["cycle"].([]string)
+		stuck := make([]string, 0, len(cycle))
+		for _, ref := range cycle {
+			stuck = append(stuck, nameof(ref))
 		}
 		sort.Strings(stuck)
 		return nil, fail("station_feature_order",
@@ -278,7 +238,32 @@ func ResolveOrder(merged map[string]any, declared []string) (
 				strings.Join(stuck, ", ")+"]")
 	}
 
+	out := make([]OrderedFeature, 0, len(order))
+	for _, ref := range order {
+		n := nameof(ref)
+		out = append(out, OrderedFeature{Name: n, Band: band[n], Entry: merged[n]})
+	}
 	return out, nil
+}
+
+func orderOf(entry any) map[string]any {
+	order, _ := asMap(entry)["order"].(map[string]any)
+	return order
+}
+
+func bandRanks(band map[string]float64) map[float64]int {
+	values := make([]float64, 0, len(band))
+	for _, b := range band {
+		values = append(values, b)
+	}
+	sort.Float64s(values)
+	ranks := map[float64]int{}
+	for _, b := range values {
+		if _, seen := ranks[b]; !seen {
+			ranks[b] = len(ranks)
+		}
+	}
+	return ranks
 }
 
 func CheckPin(ordered []OrderedFeature) error {

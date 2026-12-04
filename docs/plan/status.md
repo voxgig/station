@@ -1,7 +1,7 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W5.7's
-second follow-up, merged after `1ac9a93`, and **CI is green on every
+Snapshot, **2026-12-04**. `main`'s last code change is W8.3's go
+half, which puts go on voxgig/plugin, and **CI is green on every
 lane.**
 It was red on every pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
@@ -176,17 +176,11 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.3**, javascript and go take plugin, after W8.2 took the
-   canonical's ref grammar and feature order onto it. go takes the
-   ladder too; javascript's waits with typescript's on `plugin-8`
-   (W8.7). The note,
-   [`station-plugin-adoption.md`](../design/station-plugin-adoption.md),
-   says what each must check first (§4.3).
-2. **W3.2**, now that the route is ruled. It begins with a document.
-3. **W5.6**, javascript attaches, so that both npm packages attach in
+1. **W3.2**, now that the route is ruled. It begins with a document.
+2. **W5.6**, javascript attaches, so that both npm packages attach in
    the same release. W5.4's sections are its contract: it takes the
    three off its pending list.
-4. **W4.11**, the descriptor read from the config sdkgen writes, which
+3. **W4.11**, the descriptor read from the config sdkgen writes, which
    W5.7 found: corpus first, then each port with the section.
 
 None waits on anything else.
@@ -198,7 +192,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Four are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch` and `e2e-ci-lane.patch`. They apply in any order: all 24 orders were checked against `main` at `caf98bf` on 2026-12-04. | W5.1, W4.3, W8.2 and W5.7 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Five are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch` and `javascript-plugin-link.patch`. They apply in any order: all 120 orders were checked against `main` at `390c533` on 2026-12-04. javascript's half of W8.3 waits on the last. | W5.1, W4.3, W8.2, W5.7 and W8.3 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -227,6 +221,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.3: go takes voxgig/plugin** (2026-12-04). go's ref grammar,
+  feature order and option ladder are plugin's `v0.2.0`, so go is the
+  first port after the canonical on the library, and the first on its
+  ladder. javascript's half is written, and waits on
+  `javascript-plugin-link.patch`: CI's javascript lane installs nothing
+  in the port, so the lane has to link plugin-js as it links sekreto-js
+  and struct-js. The release table now gives 0.5.0 as released, and
+  attach as 0.6.0 (D-2026-12-04-1).
 - **W5.7: typescript end to end** (2026-12-04). `make e2e-test` runs
   §11's quickstarts and §12's agent transcript against SDKs that
   `make fixtures` generates, the daemon built from `proxy/`, its CLI
