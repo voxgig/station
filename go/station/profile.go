@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	plugin "github.com/voxgig/plugin/go/plugin"
 	"github.com/voxgig/sekreto/go/sekreto"
 )
 
@@ -220,11 +221,40 @@ func InstanceOptions(block map[string]any, opts map[string]any) map[string]any {
 	return out
 }
 
-func shallow(sources ...map[string]any) map[string]any {
+// ladder resolves one block on plugin's option ladder: api blocks are
+// definition defaults, sdk blocks instances, and the selected profile the
+// overlay.
+func ladder(ref string, doc map[string]any) (map[string]any, error) {
+	block, err := plugin.ResolveOptions(plugin.ResolveInput{
+		Ref: ref, Shape: BlockShape(), Doc: doc, Profile: overlayName,
+	})
+	if nil != err {
+		return nil, fail("station_instance_api", err.Error())
+	}
+	return block, nil
+}
+
+// Plugin reads no overlay under an empty name, which a profile may have.
+const overlayName = "overlay"
+
+func ladderdoc(baseApi, baseSdk, overApi, overSdk map[string]any) map[string]any {
+	return map[string]any{
+		"default":  blocks(baseApi),
+		"instance": blocks(baseSdk),
+		"profile": map[string]any{overlayName: map[string]any{
+			"default":  blocks(overApi),
+			"instance": blocks(overSdk),
+		}},
+	}
+}
+
+// blocks hands plugin each block as its options. A value that is no map
+// is no block, and contributes nothing.
+func blocks(src map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, src := range sources {
-		for k, v := range src {
-			out[k] = v
+	for key, val := range src {
+		if block, is := val.(map[string]any); is {
+			out[key] = map[string]any{"options": block}
 		}
 	}
 	return out
@@ -246,6 +276,12 @@ func mergedKeys(maps ...map[string]any) []string {
 }
 
 func ResolveProfile(config map[string]any, profileName string) (*ResolvedProfile, error) {
+	// Plugin canonicalises every key it reads: a key it would refuse is
+	// refused here, in station's terms.
+	if keys := checkkeys(config); 0 < len(keys) {
+		return nil, fail("station_instance_api", strings.Join(keys, "; "))
+	}
+
 	profiles := asMap(config["profiles"])
 	base := asMap(profiles["default"])
 	overlay := map[string]any{}
@@ -267,17 +303,22 @@ func ResolveProfile(config map[string]any, profileName string) (*ResolvedProfile
 	overSdk := asMap(overlay["sdk"])
 
 	api := map[string]map[string]any{}
+	apidoc := ladderdoc(baseApi, nil, overApi, nil)
 	for _, slug := range mergedKeys(baseApi, overApi) {
-		api[slug] = shallow(asMap(baseApi[slug]), asMap(overApi[slug]))
+		block, err := ladder(slug, apidoc)
+		if nil != err {
+			return nil, err
+		}
+		api[slug] = block
 	}
 
 	sdk := map[string]map[string]any{}
+	sdkdoc := ladderdoc(baseApi, baseSdk, overApi, overSdk)
 	for _, ref := range mergedKeys(baseSdk, overSdk) {
-		a := RefApi(ref)
-		merged := shallow(
-			asMap(baseApi[a]), asMap(baseSdk[ref]),
-			asMap(overApi[a]), asMap(overSdk[ref]),
-		)
+		merged, err := ladder(ref, sdkdoc)
+		if nil != err {
+			return nil, err
+		}
 
 		// Defaults are applied ONCE, to the fully merged instance. Had
 		// the overlay block carried a synthesized `active` into the
