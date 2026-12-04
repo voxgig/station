@@ -39,15 +39,36 @@ function sekreto_load(): void
     );
 }
 
-/** @return array<int, array<string, mixed>> */
+/**
+ * Every plugin kind the loaded copy of sekreto carries, from that copy:
+ * each plugin file requires its own copy's src/ by relative path.
+ *
+ * @return array<int, array<string, mixed>>
+ */
 function sekreto_plugins(): array
 {
     sekreto_load();
-    if (!function_exists('Voxgig\\Sekreto\\Plugins\\allplugins')) {
-        // From the checkout the loaded core came from: each plugin file
-        // requires that checkout's src/ by relative path.
-        $core = (new \ReflectionClass(\Voxgig\Sekreto\Sekreto::class))->getFileName();
-        require_once dirname((string) $core, 2) . '/plugins/plugins.php';
+    if (function_exists('Voxgig\\Sekreto\\Plugins\\allplugins')) {
+        return \Voxgig\Sekreto\Plugins\allplugins();
     }
-    return \Voxgig\Sekreto\Plugins\allplugins();
+    $core = (new \ReflectionClass(\Voxgig\Sekreto\Sekreto::class))->getFileName();
+    $dir = dirname((string) $core, 2) . '/plugins';
+    if (is_file($dir . '/plugins.php')) {
+        require_once $dir . '/plugins.php';
+        return \Voxgig\Sekreto\Plugins\allplugins();
+    }
+
+    // The copy a generated SDK carries has no plugins.php, and only the
+    // plugin files of the groups its model turned on.
+    foreach (glob($dir . '/*.php') ?: [] as $file) {
+        require_once $file;
+    }
+    $plugins = [];
+    foreach (\Voxgig\Sekreto\PLUGIN_KINDS as $kind) {
+        $define = 'Voxgig\\Sekreto\\Plugins\\' . $kind;
+        if (function_exists($define)) {
+            $plugins[] = $define();
+        }
+    }
+    return $plugins;
 }
