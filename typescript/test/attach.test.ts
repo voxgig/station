@@ -5,7 +5,7 @@ import Http from 'node:http'
 import Os from 'node:os'
 import Path from 'node:path'
 import { after, afterEach, before, describe, test } from 'node:test'
-import { deepStrictEqual, equal, ok } from 'node:assert'
+import { deepStrictEqual, equal, ok, rejects } from 'node:assert'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
@@ -23,11 +23,16 @@ type FakeOpts = {
   proof?: 'good' | 'none' | 'wrong' | 'latin1'
   binding?: any | ((n: number) => any)
   forward?: (env: any, headers: Record<string, any>, n: number) => Answer
+  // Paths answered with headers and a body that never ends.
+  stall?: string[]
+  // Forwards, counted from 1, never answered at all.
+  hold?: number[]
 }
-type Fake = { url: string, seen: Seen[], stop: () => Promise<void> }
+type Fake = { url: string, seen: Seen[], cut: string[], stop: () => Promise<void> }
 
 function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
   const seen: Seen[] = []
+  const cut: string[] = []
   let sessions = 0
   let forwards = 0
   const server = Http.createServer((req, res) => {
@@ -39,6 +44,10 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
       seen.push({ method: req.method || '', path: url.pathname, headers: req.headers, body })
       const json = (status: number, v: any, extra: [string, string][] = []) => {
         res.writeHead(status, [['Content-Type', 'application/json'], ...extra].flat() as any)
+        if (true === opts.stall?.includes(url.pathname)) {
+          res.on('close', () => cut.push(url.pathname))
+          return res.write(JSON.stringify(v).slice(0, 4))
+        }
         res.end(JSON.stringify(v))
       }
 
@@ -70,6 +79,7 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
       }
       if ('/v1/forward' === url.pathname) {
         forwards++
+        if (true === opts.hold?.includes(forwards)) { return }
         const env = JSON.parse(body)
         const a = null != opts.forward ? opts.forward(env, req.headers, forwards) : {
           status: 200,
@@ -89,6 +99,7 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
       resolve({
         url: 'http://127.0.0.1:' + port,
         seen,
+        cut,
         stop: () => new Promise((done) => {
           server.closeAllConnections()
           server.close(() => done())
@@ -653,6 +664,55 @@ describe('attach', () => {
     finally { await fake.stop() }
   })
 
+  test('a failed reprobe waits out the next backoff before probing again', async () => {
+    withToken(TOKEN)
+    let fake = await fakeProxy()
+    const port = Number(new URL(fake.url).port)
+    const st = new Station({ config: null, proxy: fake.url })
+    await until(() => 'attached' === st.status().mode)
+    const { send } = bound(st, 'acme')
+    await until(() => 0 < st.status().proxy.sessions.length)
+    await fake.stop()
+    await send('http://api.test/x')
+    equal(st.status().mode, 'solo')
+
+    fake = await fakeProxy({ proof: 'wrong' }, port)
+    const probes = () => fake.seen.filter((s) => '/v1/health' === s.path).length
+    try {
+      await new Promise((r) => setTimeout(r, 1100))
+      await send('http://api.test/x')
+      await until(() => 1 === probes() && 'solo' === st.status().proxy.state)
+      for (let i = 0; i < 5; i++) { await send('http://api.test/x') }
+      await new Promise((r) => setTimeout(r, 100))
+      equal(probes(), 1, 'the next probe waits for the doubled backoff')
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('require reads the token file again before each reprobe', async () => {
+    withToken(null)
+    const fake = await fakeProxy()
+    try {
+      process.env.VOXGIG_STATION_URL = fake.url
+      const st = new Station({ config: null, proxy: 'require' })
+      const { send, direct } = bound(st, 'acme')
+      equal((await send('http://api.test/x')).code, 'station_no_proxy')
+
+      Fs.mkdirSync(Path.join(home, '.voxgig', 'station'), { recursive: true, mode: 0o700 })
+      Fs.writeFileSync(Path.join(home, '.voxgig', 'station', 'token'), TOKEN + '\n', { mode: 0o600 })
+      await new Promise((r) => setTimeout(r, 1100))
+      const res = await send('http://api.test/x')
+      equal(res.status, 201)
+      equal(direct.length, 0)
+      await st.close()
+    }
+    finally {
+      delete process.env.VOXGIG_STATION_URL
+      await fake.stop()
+    }
+  })
+
   test('heartbeats keep an idle session inside a short TTL', async () => {
     withToken(TOKEN)
     const fake = await fakeProxy({ binding: { state: 'approved', resolve: 'library', ttlSeconds: 0.3 } })
@@ -722,6 +782,80 @@ describe('attach', () => {
       const st = new Station({ config: null, proxy: fake.url })
       await until(() => 'solo' === st.status().proxy.state)
       deepStrictEqual(warns(st), ['proxy absent (proof-of-token failed); running solo'])
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a probe whose answer stalls after its headers fails at its deadline', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ stall: ['/v1/health'] })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'solo' === st.status().proxy.state, 3000)
+      deepStrictEqual(warns(st), ['proxy absent (not found: timed out); running solo'])
+      await until(() => fake.cut.includes('/v1/health'))
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a registration whose answer stalls detaches at its deadline', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ stall: ['/v1/register'] })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      bound(st, 'acme')
+      await until(() => 'solo' === st.status().proxy.state, 7000)
+      ok(warns(st).includes('proxy absent (lost: timed out); running solo'), warns(st).join(' | '))
+      await until(() => fake.cut.includes('/v1/register'))
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('an IPv6 literal reaches Node without its brackets', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    const real = Http.request
+    const hosts: string[] = []
+    ;(Http as any).request = (opts: any, cb: any) => {
+      hosts.push(opts.hostname)
+      return real({ ...opts, hostname: '::1' === opts.hostname ? '127.0.0.1' : opts.hostname }, cb)
+    }
+    try {
+      const st = new Station({ config: null, proxy: 'http://[::1]:' + new URL(fake.url).port })
+      await until(() => 'attached' === st.status().mode)
+      ok(0 < hosts.length && hosts.every((h) => '::1' === h), hosts.join(' '))
+      await st.close()
+    }
+    finally {
+      (Http as any).request = real
+      await fake.stop()
+    }
+  })
+
+  test('a caller\'s cancellation rejects the operation and leaves the link attached', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ hold: [1] })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, direct } = bound(st, 'acme')
+      await until(() => 0 < st.status().proxy.sessions.length)
+      const ac = new AbortController()
+      const reason = new Error('the caller stopped')
+      const pending = send('http://api.test/x', { signal: ac.signal })
+      await until(() => fake.seen.some((s) => '/v1/forward' === s.path))
+      ac.abort(reason)
+      await rejects(pending, (e) => e === reason)
+      equal(st.status().mode, 'attached')
+      equal(st.status().proxy.sessions.length, 1)
+      const res = await send('http://api.test/x')
+      equal(res.status, 201)
+      equal(direct.length, 0, 'nothing went around the proxy')
+      ok(!warns(st).some((w) => w.startsWith('proxy absent')), warns(st).join(' | '))
       await st.close()
     }
     finally { await fake.stop() }

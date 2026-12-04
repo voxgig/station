@@ -324,6 +324,10 @@ attach.
 10. The wire's gaps W5.5 found: a credential in the URL and a binary
     request body go through the proxy.
 11. The small gaps W5.7 found, none of which leaks a secret.
+12. The five defects W5.6's review found in attach, in typescript and
+    javascript alike: a stalled answer, an IPv6 address, the backoff
+    after a failed reprobe, a caller's cancellation, and a token file
+    written after construction.
 
 **Exit:** Phase 1's exit, as the design states it.
 
