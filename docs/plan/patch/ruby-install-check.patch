@@ -1,0 +1,40 @@
+From 35b3d12ecc82e38be78e3d5c9b4bd02c3f2dd333 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 21:31:57 +0000
+Subject: [PATCH] build: install the ruby port outside a checkout in the ports
+ job
+
+The step runs `make -C station ruby-install-check`: it installs ruby/
+from the committed tree with Bundler, as the gem `gem build` makes and
+from git by its gemspec, with struct from GitHub at the checkpoint and
+sekreto and plugin from the checkouts beside it, and uses each from a
+directory with no checkout in reach. It fails if station or struct
+loads from anywhere but what Bundler installed. W3.4.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..c231a1c 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -235,2 +235,9 @@ jobs:
+           ruby test/quickstart_test.rb
++      # The ruby port as an application's Bundler installs it: the gem built
++      # from the committed tree, and the tree from git by its gemspec, each
++      # used from a directory with no checkout in reach.
++      - name: ruby installs outside a checkout
++        id: ruby-install
++        continue-on-error: true
++        run: make -C station ruby-install-check
+       - name: php
+@@ -322,2 +329,3 @@ jobs:
+             ruby ${{ steps.ruby.outcome }}
++            ruby-install ${{ steps.ruby-install.outcome }}
+             php ${{ steps.php.outcome }}
+-- 
+2.43.0
+
