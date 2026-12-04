@@ -172,7 +172,7 @@ one, and on a struct from before the change each refuses it.
 
 | part | state |
 |---|---|
-| `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do; W3.10 is to see each do it. |
+| `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. A Perl SDK loads a second copy of station and of struct as it does (W3.15). |
 | `proxy/` | About 9,700 lines with tests. Builds against CI's sekreto pin since W5.1, and has 83 tests since W5.7, which gave each MCP tool its CLI verb. No CI lane until its patch is applied. |
 | attach | In typescript (W5.5) and javascript (W5.6), both held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's suites run against a fake proxy and the real daemon. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. go and python follow in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
@@ -201,8 +201,10 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
-   SDK of each target register, then close #30.
+2. **W3.15**: a generated Perl SDK loads one copy of station and of
+   struct, where today it compiles a second of each.
+3. **W3.16**: the fixtures move to a create-sdkgen whose SDKs register
+   themselves, and each fixture suite builds its SDK by name.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -242,6 +244,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.10: a generated SDK registers itself** (2026-12-04). Checked by
+  hand against this checkout's ports, on a project sdkgen 4.60.0
+  generated. ts, js, go, py, rb and perl SDKs register when they load,
+  and `sdk()` builds each by name; ts, js, py, rb and perl do so from
+  the `package` key with no import in application code, and php does
+  through Composer. lua's README says its port has no front door, and
+  every other target's says what to call. #30 is closed with it. Two
+  findings follow: W3.15, perl's second copy of station and of struct,
+  and W3.16, fixtures new enough to hold all of this in CI.
 - **W5.11: the small gaps W5.7 found** (2026-12-04). `close()` warns,
   in every port, of a declared instance nothing built and of an `api`
   block no instance uses, in place of the old "profile plugin key"

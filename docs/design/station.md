@@ -2089,8 +2089,9 @@ disagree:
   factory table and loader, and feature merge + constraint-and-band
   ordering + the descriptor-derived checker. Stage 4 is **partial**:
   the feature model declares `transport` and `instance`, and sdkgen
-  generates adapter self-registration for ts and js, with the
-  ReadmeStation/AgentGuide copy; no other target self-registers yet.
+  generates adapter self-registration for ts, js, go, py, rb, php and
+  perl, with ReadmeStation/AgentGuide copy that tells every other
+  target what to call instead; no CI lane holds it yet.
   The proxy core (register with proof-of-token, envelope forward, R2
   with the Go sekreto proxy-side, proxy-side policy authority, capture,
   tap, status) and MCP

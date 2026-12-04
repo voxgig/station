@@ -248,6 +248,10 @@ on npm only ([`upstream.md`](upstream.md), registries).
 - Generated SDKs register themselves in every language that can express
   it, or their README stops saying they do ([#30]). This is Stage 4's
   unfinished half, and the generator side belongs to sdkgen.
+- A generated Perl SDK loads one copy of station and of struct, where
+  W3.10 found it compiling a second of each.
+- The fixtures move to a create-sdkgen whose SDKs register themselves,
+  so that each fixture suite holds W3.10's result in CI.
 - `@voxgig/sdkgen-station` gets a release route.
 - The fleet's SDKs are regenerated on the result.
 
