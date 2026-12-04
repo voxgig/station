@@ -183,7 +183,8 @@ func trafficCmd(args []string) error {
 	pluginF := fs.String("plugin", "", "only captures for this instance ref")
 	sinceF := fs.String("since", "", `only captures newer than this, as a duration such as "5m"`)
 	grepF := fs.String("grep", "", "only captures whose redacted exchange contains this text")
-	cursorF := fs.Uint64("cursor", 0, "only captures after this id")
+	beforeF := fs.Uint64("before", 0, "only captures before this id, newest first")
+	cursorF := fs.Uint64("cursor", 0, "read forward: only captures after this id, oldest first")
 	limitF := fs.Uint64("limit", 0, "most captures to show (default 20, at most 100)")
 	jsonF := fs.Bool("json", false, "print the raw JSON")
 	positionals, err := parseArgs(fs, args)
@@ -203,8 +204,15 @@ func trafficCmd(args []string) error {
 			toolArgs[name] = value
 		}
 	}
-	if *cursorF > 0 {
-		toolArgs["cursor"] = *cursorF
+	page := "--before"
+	fs.Visit(func(f *flag.Flag) {
+		if "cursor" == f.Name {
+			toolArgs["cursor"] = *cursorF
+			page = "--cursor"
+		}
+	})
+	if *beforeF > 0 {
+		toolArgs["before"] = *beforeF
 	}
 	if *limitF > 0 {
 		toolArgs["limit"] = *limitF
@@ -220,11 +228,11 @@ func trafficCmd(args []string) error {
 	if *jsonF {
 		return printPayload(payload)
 	}
-	printTraffic(payload)
+	printTraffic(payload, page)
 	return nil
 }
 
-func printTraffic(payload map[string]any) {
+func printTraffic(payload map[string]any, page string) {
 	captures, _ := payload["captures"].([]any)
 	if len(captures) == 0 {
 		fmt.Fprintln(stdout, "(no captures)")
@@ -246,7 +254,7 @@ func printTraffic(payload map[string]any) {
 		fmt.Fprintln(stdout, line)
 	}
 	if more, _ := payload["more"].(bool); more {
-		fmt.Fprintf(stdout, "more: --cursor %v\n", payload["next"])
+		fmt.Fprintf(stdout, "more: %v %v\n", page, payload["next"])
 	}
 }
 

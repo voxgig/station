@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -636,7 +637,11 @@ func TestAgentWriteGateByMethod(t *testing.T) {
 func TestTrafficScanPastFilteredBatches(t *testing.T) {
 	ts, srv := newTestProxyServer(t, nil)
 
-	// Well past one store read, so the match is behind the first batch.
+	srv.captures.Add(&CaptureEntry{
+		Plugin: "voxgig-solardemo", ReqMethod: "GET",
+		ReqURL: "http://127.0.0.1/earliest",
+	})
+	// Well past one store read, so each match is behind the first batch.
 	for i := 0; i < 1200; i++ {
 		srv.captures.Add(&CaptureEntry{
 			Plugin: "voxgig-solardemo", ReqMethod: "GET",
@@ -648,25 +653,32 @@ func TestTrafficScanPastFilteredBatches(t *testing.T) {
 		ReqURL: "http://127.0.0.1/needle",
 	})
 
-	t.Run("the match past the first batch is reachable", func(t *testing.T) {
-		payload, isErr := agentTool(t, ts, "station_traffic", map[string]any{
-			"grep": "needle", "limit": 5,
+	for _, c := range []struct{ name, grep, mode string }{
+		{"reading forward, the match past the first batch is reachable", "needle", "cursor"},
+		{"reading back, the match past the first batch is reachable", "earliest", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args := map[string]any{"grep": c.grep, "limit": 5}
+			if "" != c.mode {
+				args[c.mode] = 0
+			}
+			payload, isErr := agentTool(t, ts, "station_traffic", args)
+			if isErr {
+				t.Fatalf("traffic errored: %v", payload)
+			}
+			captures := payload["captures"].([]any)
+			if len(captures) != 1 {
+				t.Fatalf("captures = %d, want the one match beyond the first batch", len(captures))
+			}
+			if got, _ := captures[0].(map[string]any)["reqUrl"].(string); !strings.Contains(got, c.grep) {
+				t.Errorf("returned capture = %q, want %q", got, c.grep)
+			}
 		})
-		if isErr {
-			t.Fatalf("traffic errored: %v", payload)
-		}
-		captures := payload["captures"].([]any)
-		if len(captures) != 1 {
-			t.Fatalf("captures = %d, want the one match beyond the first batch", len(captures))
-		}
-		if got, _ := captures[0].(map[string]any)["reqUrl"].(string); !strings.Contains(got, "needle") {
-			t.Errorf("returned capture = %q, want the needle", got)
-		}
-	})
+	}
 
-	t.Run("a scan that matches nothing still hands back a cursor", func(t *testing.T) {
+	t.Run("a forward scan that matches nothing still hands back a cursor", func(t *testing.T) {
 		payload, isErr := agentTool(t, ts, "station_traffic", map[string]any{
-			"grep": "no-such-capture-anywhere",
+			"grep": "no-such-capture-anywhere", "cursor": 0,
 		})
 		if isErr {
 			t.Fatalf("traffic errored: %v", payload)
@@ -682,4 +694,54 @@ func TestTrafficScanPastFilteredBatches(t *testing.T) {
 			t.Error("an empty result must still carry a cursor to advance from")
 		}
 	})
+}
+
+// TestTrafficNewestFirst: the latest failure is the first capture
+// station_traffic answers with, `before` pages back from it, and a
+// cursor still reads forward for a caller following new traffic.
+func TestTrafficNewestFirst(t *testing.T) {
+	ts, srv := newTestProxyServer(t, nil)
+	var id []float64
+	for i := 0; i < 5; i++ {
+		id = append(id, float64(srv.captures.Add(&CaptureEntry{
+			Plugin: "voxgig-solardemo", ReqMethod: "GET",
+			ReqURL: fmt.Sprintf("http://127.0.0.1/call/%d", i),
+		})))
+	}
+	srv.captures.Add(&CaptureEntry{Plugin: "other", ReqMethod: "GET", ReqURL: "http://127.0.0.1/other"})
+
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want []float64
+		more bool
+		next any
+	}{
+		{"newest first", map[string]any{"limit": 2}, []float64{id[4], id[3]}, true, id[3]},
+		{"before pages back", map[string]any{"limit": 2, "before": id[3]}, []float64{id[2], id[1]}, true, id[1]},
+		{"to the oldest", map[string]any{"limit": 2, "before": id[1]}, []float64{id[0]}, false, id[0]},
+		{"cursor reads forward", map[string]any{"limit": 2, "cursor": 0}, []float64{id[0], id[1]}, true, id[1]},
+		{"and follows", map[string]any{"limit": 2, "cursor": id[3]}, []float64{id[4]}, false, id[4]},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.args["plugin"] = "voxgig-solardemo"
+			payload, isErr := agentTool(t, ts, "station_traffic", c.args)
+			if isErr {
+				t.Fatalf("traffic errored: %v", payload)
+			}
+			got := []float64{}
+			for _, capture := range payload["captures"].([]any) {
+				got = append(got, capture.(map[string]any)["id"].(float64))
+			}
+			if !reflect.DeepEqual(got, c.want) || payload["more"] != c.more || payload["next"] != c.next {
+				t.Errorf("ids %v more %v next %v, want %v %v %v",
+					got, payload["more"], payload["next"], c.want, c.more, c.next)
+			}
+		})
+	}
+
+	payload, isErr := agentTool(t, ts, "station_traffic", map[string]any{"cursor": id[0], "before": id[4]})
+	if code, _ := toolErrCode(t, payload); !isErr || code != CodeForwardInvalid {
+		t.Errorf("cursor with before = %v, want %s", payload, CodeForwardInvalid)
+	}
 }
