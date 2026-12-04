@@ -1,10 +1,10 @@
 
-import { createRequire } from 'node:module'
 import * as Path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { StationError } from './error'
 import { Factory, factoryFor, provide } from './factory'
+import { importPath, rootRequire } from './resolve'
 
 export const DEFAULT_EXPORT = 'SDK'
 
@@ -72,13 +72,9 @@ export function factoryFromModule(
 
 /** The folder `package` resolves from: the one `open()` searches for
  * station.json, so a package resolves as the application's own
- * `require` would, wherever station itself is installed. */
+ * `require` and `import` would, wherever station itself is installed. */
 export function loaderRoot(folder?: string): string {
   return Path.resolve(folder || process.cwd())
-}
-
-function rootRequire(root: string): NodeRequire {
-  return createRequire(root + Path.sep)
 }
 
 function notImported(api: string, pkg: string, root: string, e: any): StationError {
@@ -128,20 +124,8 @@ export async function loadAsync(
   if (null != factoryFor(api)) { return true }
 
   const from = loaderRoot(root)
-  let target = pkg
-  try {
-    target = pathToFileURL(rootRequire(from).resolve(pkg)).href
-  }
-  catch (e: any) {
-    // An import-only package is invisible to require's resolution, and no
-    // ESM resolver takes a parent, so it is imported by name from here.
-    if ('ERR_PACKAGE_PATH_NOT_EXPORTED' !== e?.code) {
-      throw notImported(api, pkg, from, e)
-    }
-  }
-
   let mod: any
-  try { mod = await nativeImport(target) }
+  try { mod = await nativeImport(pathToFileURL(importPath(from, pkg)).href) }
   catch (e: any) { throw notImported(api, pkg, from, e) }
 
   if (null != factoryFor(api)) { return true }

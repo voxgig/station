@@ -1312,7 +1312,11 @@ has rules:**
   given to `open()`, else the working directory: the folder the search
   for `station.json` starts from, wherever station itself is installed.
   An SDK the application installed resolves, then, as the
-  application's own `require` would resolve it.
+  application's own `require` would resolve it, and under the preload as
+  its own `import` would: there a package's `exports` are read with
+  `import`'s conditions, so a package with separate `import` and
+  `require` entries loads its `require` entry through `sdk()` and its
+  `import` entry through `station.load()`.
 - **`package` and `export` are honoured only from repo-scoped config.**
   `station.json` is found by walking cwd upward to the repo root and
   then falling back to `~/.voxgig/station.json`
