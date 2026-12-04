@@ -1025,6 +1025,12 @@ host; a base that is not one fails every request anyway. A dot segment
 in a parameter is the SDK's to encode. No corpus section can see an
 event, so each port's own suite pins this.
 
+`http.durationMs` runs to the response's headers. `http.bytes` is the
+response body's `Content-Length`, and a body that declares none is
+counted as the SDK reads it, in bytes: its event waits for the body's
+end, or for the operation's next request or end, and counts what was
+read by then.
+
 Producers: the transport middleware (`http` events — wire truth,
 including `direct()`/`graphql()`, one event per attempt); the hook
 bridge (`op` events, correlated via `corr`); and the existing features

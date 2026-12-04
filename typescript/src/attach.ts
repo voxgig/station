@@ -62,7 +62,7 @@ export type Outcome =
   | { lost: { delivered: boolean } }
 
 export type ForwardOutcome =
-  | { response: Response, status: number, bytes: number }
+  | { response: Response, status: number }
   | { refused: string, message: string }
   | { lost: { delivered: boolean }, message: string }
   // The caller's own signal, which says nothing about the proxy.
@@ -104,6 +104,18 @@ export function tokenPath(): string {
 
 export function proof(token: string, nonce: string): string {
   return Crypto.createHmac('sha256', token).update(nonce).digest('hex')
+}
+
+/** The `app` a registration names: the nearest package.json's `name` up
+ * from the application root, within its repository, else the main
+ * script's file name. */
+export function appName(root: string, main = process.argv[1]): string {
+  for (let dir = Path.resolve(root); ; dir = Path.dirname(dir)) {
+    const name = packageName(Path.join(dir, 'package.json'))
+    if (null != name) { return name }
+    if (Fs.existsSync(Path.join(dir, '.git')) || Path.dirname(dir) === dir) { break }
+  }
+  return Path.basename(main ?? '')
 }
 
 // The decisions below are pure, so the corpus's `degrade`, `envelope` and
@@ -326,6 +338,16 @@ function envelopeHeaders(headers: Record<string, any>): Record<string, string | 
   return out
 }
 
+function packageName(file: string): string | null {
+  try {
+    const name = JSON.parse(Fs.readFileSync(file, 'utf8'))?.name
+    return 'string' === typeof name && '' !== name ? name : null
+  }
+  catch (_e) {
+    return null
+  }
+}
+
 function readToken(): string | null {
   try {
     const text = Fs.readFileSync(tokenPath(), 'utf8').trim()
@@ -367,6 +389,7 @@ export class ProxyLink {
   constructor(
     proxy: string,
     private warn: (cause: string) => void,
+    private app = '',
   ) {
     this.mode = 'require' === proxy ? 'require' : 'auto'
     this.token = readToken()
@@ -466,14 +489,12 @@ export class ProxyLink {
 
     const { status, headers, empty } = answer.response
     const out = new Headers()
-    let bytes = 0
     for (const [name, value] of headers) {
       try { out.append(name, value) } catch (_e) { }
-      if ('content-length' === name) { bytes = parseInt(value, 10) || 0 }
     }
     if (empty) { res.resume() }
     const stream: any = empty ? null : Readable.toWeb(res)
-    return { response: new Response(stream, { status, headers: out }), status, bytes }
+    return { response: new Response(stream, { status, headers: out }), status }
   }
 
   /** Lost after attaching (§14): solo now, and probe again with backoff. */
@@ -600,7 +621,7 @@ export class ProxyLink {
     if (null == known) { return null }
     const body = JSON.stringify({
       descriptor: known.descriptor,
-      process: { pid: process.pid, lang: 'typescript' },
+      process: { pid: process.pid, lang: 'typescript', app: this.app },
       instance: known.instance,
     })
     let res: Http.IncomingMessage

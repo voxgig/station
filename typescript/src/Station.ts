@@ -1,7 +1,7 @@
 
 import { adapterFeature } from './adapter'
 import {
-  ATTACH_WAIT, ProxyLink, Route, after, aside, carried, envelopeOf, placed, route,
+  ATTACH_WAIT, ProxyLink, Route, after, appName, aside, carried, envelopeOf, placed, route,
 } from './attach'
 import { StationError, StationErrorCode } from './error'
 import { EventBuffer } from './events'
@@ -193,7 +193,7 @@ export class Station {
               : 'proxy absent (' + cause + '); running solo',
           },
         })
-      })
+      }, appName(this.root))
       this.buffer.tap((ev) => this.link?.queueEvent(ev, ev.plugin))
     }
   }
@@ -421,6 +421,7 @@ export class Station {
   async _transport(name: string, inner: any, fctx: any, fullurl: string,
     fetchdef: any): Promise<any> {
 
+    settle(fctx.station$)
     const link = this.link
     const entry = this.registry.get(name)
     const rung = entry?.rung ?? 'none'
@@ -563,12 +564,32 @@ export class Station {
       return this.scrubbed(res, placed)
     }
 
-    let bytes = 0
-    const cl = res?.headers?.get?.('content-length')
-    if (null != cl) { bytes = parseInt(cl, 10) || 0 }
-    this.emitHttp(name, corr, fullurl, senddef, res?.status || 0, started, bytes)
+    return this.responded(name, fctx, fullurl, senddef, res, res?.status || 0, started)
+  }
 
-    return res
+  // Without a Content-Length the body is counted as the SDK reads it, and
+  // the event waits for its end, or the operation's next request or end.
+  private responded(name: string, fctx: any, fullurl: string, senddef: any,
+    res: any, status: number, started: number): any {
+    const corr = fctx?.station$?.corr
+    const at = Date.now()
+    const declared = res?.headers?.get?.('content-length')
+    const body = null == declared && res instanceof Response ? res.body : null
+    if (null == body) {
+      this.emitHttp(name, corr, fullurl, senddef, status, started, parseInt(declared, 10) || 0, at)
+      return res
+    }
+    let open = true
+    const send = (bytes: number) => {
+      if (open) {
+        open = false
+        this.emitHttp(name, corr, fullurl, senddef, status, started, bytes, at)
+      }
+    }
+    const counted = countedBody(body, send)
+    const st = fctx?.station$
+    if (null != st) { (st.pending = st.pending || []).push(() => send(counted.read())) }
+    return new Response(counted.stream, { status: res.status, statusText: res.statusText, headers: res.headers })
   }
 
 
@@ -660,8 +681,7 @@ export class Station {
       })
 
       if ('response' in out) {
-        this.emitHttp(name, corr, fullurl, senddef, out.status, started, out.bytes)
-        return out.response
+        return this.responded(name, fctx, fullurl, senddef, out.response, out.status, started)
       }
       // Cancelled as a direct send would be, and the link stays as it is.
       if ('aborted' in out) {
@@ -768,7 +788,7 @@ export class Station {
   }
 
   private emitHttp(slug: string, corr: string | undefined, fullurl: string,
-    fetchdef: any, status: number, started: number, bytes: number): void {
+    fetchdef: any, status: number, started: number, bytes: number, at = Date.now()): void {
     let host = '', path = ''
     try {
       const u = new URL(fullurl)
@@ -779,7 +799,7 @@ export class Station {
       t: started, kind: 'http', plugin: slug, api: refapi(slug), corr,
       http: {
         method: fetchdef?.method || 'GET', host, path, status,
-        durationMs: Date.now() - started, bytes,
+        durationMs: at - started, bytes,
       },
     })
   }
@@ -802,6 +822,7 @@ export class Station {
     const st = ctx.station$
     if (null == st || st.closed) { return }
     st.closed = true
+    settle(st)
     this.emit({
       t: Date.now(), kind: 'op', plugin: name, api: refapi(name), corr: st.corr,
       op: {
@@ -1331,6 +1352,42 @@ export class Station {
   private emit(ev: StationEvent): void {
     this.buffer.emit(ev)
   }
+}
+
+// The events of responses an operation has not read to the end.
+function settle(st: any): void {
+  for (const flush of st?.pending?.splice(0) ?? []) { flush() }
+}
+
+// The body as the SDK reads it, counted; `end` hears the count at its end,
+// error or cancellation. Nothing is read ahead of the reader.
+function countedBody(body: ReadableStream<Uint8Array>, end: (bytes: number) => void):
+  { stream: ReadableStream<Uint8Array>, read: () => number } {
+  const reader = body.getReader()
+  let bytes = 0
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(ctl) {
+      try {
+        const next = await reader.read()
+        if (next.done) {
+          end(bytes)
+          ctl.close()
+          return
+        }
+        bytes += next.value.byteLength
+        ctl.enqueue(next.value)
+      }
+      catch (e) {
+        end(bytes)
+        ctl.error(e)
+      }
+    },
+    cancel(reason) {
+      end(bytes)
+      return reader.cancel(reason)
+    },
+  }, { highWaterMark: 0 })
+  return { stream, read: () => bytes }
 }
 
 // Fetch infers these from the body; an envelope carries headers only.
