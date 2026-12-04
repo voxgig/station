@@ -1,4 +1,4 @@
-From 95da4d5663f4491137be6b140be415cffc51076e Mon Sep 17 00:00:00 2001
+From 41d47e4be69bc4b331b058348f86d45f092da4c0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 04:28:16 +0000
 Subject: [PATCH] ci: run typescript end to end through the daemon
@@ -27,14 +27,14 @@ any order.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
 ---
- .github/workflows/build.yml | 61 +++++++++++++++++++++++++++++++++++++
- 1 file changed, 61 insertions(+)
+ .github/workflows/build.yml | 62 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 62 insertions(+)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..8858436 100644
+index b240a16..a311d27 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -73,6 +73,67 @@ jobs:
+@@ -73,6 +73,68 @@ jobs:
        - name: The guard must catch what it claims to
          run: python3 tools/omni_isolation_selftest.py
  
@@ -90,6 +90,7 @@ index b240a16..8858436 100644
 +          mkdir -p node_modules/@voxgig
 +          ln -sfn ../../../../sekreto/javascript node_modules/@voxgig/sekreto-js
 +          ln -sfn ../../../../struct/javascript node_modules/@voxgig/struct-js
++          ln -sfn ../../../../plugin/javascript node_modules/@voxgig/plugin-js
 +          (cd ../../sekreto/javascript && npm install --no-audit --no-fund)
 +      - name: generate the SDKs
 +        run: make -C station fixtures
