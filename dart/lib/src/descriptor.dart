@@ -45,6 +45,35 @@ class Normalized {
 
 dynamic _mget(dynamic m, String k) => m is Map ? m[k] : null;
 
+bool _nonempty(dynamic v) => v is String && '' != v;
+
+// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+String? _paramOf(dynamic part) {
+  if (part is! String) {
+    return null;
+  }
+  if (part.startsWith(':')) {
+    return part.substring(1);
+  }
+  if (part.startsWith('{') && part.endsWith('}')) {
+    return part.substring(1, part.length - 1);
+  }
+  return null;
+}
+
+// A type is a backticked struct sentinel, or a `$ONE` list of them.
+String _kindOf(dynamic type) {
+  if (type is String) {
+    return type.startsWith(r'`$') && type.endsWith('`')
+        ? type.substring(2, type.length - 1)
+        : type;
+  }
+  if (type is List && 2 == type.length && r'`$ONE`' == type[0] && type[1] is List) {
+    return (type[1] as List).map(_kindOf).join('|');
+  }
+  return '';
+}
+
 // Normalize a generated SDK's embedded config into descriptor v1
 // (design station.md 4). The config is the one every SDK carries
 // (Config.main / .feature / .options / .entity); the descriptor is a
@@ -87,6 +116,15 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
         authActive ? (_mget(_mget(options, 'auth'), 'prefix') ?? '').toString() : '',
     'secretname': secretnameDefault(slug),
   };
+  // sdkgen writes these only where they differ from a header named Authorization.
+  if (authActive) {
+    for (final key in ['name', 'in']) {
+      final value = _mget(_mget(options, 'auth'), key);
+      if (_nonempty(value)) {
+        auth[key] = value;
+      }
+    }
+  }
 
   final entities = <String, dynamic>{};
   final entdefs = _mget(config, 'entity') ?? {};
@@ -99,13 +137,14 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
       if (flist is List) {
         for (final f in flist) {
           if (f is Map && null != f['name']) {
-            var kind = f['kind'];
-            if (null == kind || '' == kind) {
-              kind = f['type'];
-            }
-            fields[f['name'].toString()] = <String, dynamic>{
-              'kind': (kind ?? '').toString(),
+            final kind = f['kind'];
+            final field = <String, dynamic>{
+              'kind': _nonempty(kind) ? kind : _kindOf(f['type']),
             };
+            if (true == f['req']) {
+              field['req'] = true;
+            }
+            fields[f['name'].toString()] = field;
           }
         }
       }
@@ -126,8 +165,9 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
               final parts = p['parts'];
               if (parts is List) {
                 for (final s in parts) {
-                  if (s is String && s.startsWith(':')) {
-                    params.add(s.substring(1));
+                  final param = _paramOf(s);
+                  if (null != param) {
+                    params.add(param);
                   }
                 }
               }

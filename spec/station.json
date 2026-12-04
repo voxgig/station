@@ -3238,6 +3238,396 @@
        "target": "ts",
        "version": "1.2.3"
       }
+     },
+     {
+      "doc": true,
+      "id": "descriptor#sdkgen-shape",
+      "in": {
+       "config": {
+        "entity": {
+         "moon": {
+          "fields": [
+           {
+            "format": "float",
+            "name": "diameter",
+            "req": true,
+            "title": "Diameter",
+            "type": "`$NUMBER`"
+           },
+           {
+            "name": "name",
+            "req": true,
+            "title": "Name",
+            "type": "`$STRING`"
+           },
+           {
+            "name": "note",
+            "title": "Note",
+            "type": "`$STRING`"
+           }
+          ],
+          "id": {
+           "field": "id",
+           "name": "id"
+          },
+          "name": "moon",
+          "op": {
+           "load": {
+            "input": "match",
+            "name": "load",
+            "points": [
+             {
+              "args": {
+               "params": [
+                {
+                 "kind": "param",
+                 "name": "planet_id",
+                 "orig": "planet_id",
+                 "reqd": true,
+                 "type": "`$STRING`"
+                },
+                {
+                 "kind": "param",
+                 "name": "id",
+                 "orig": "id",
+                 "reqd": true,
+                 "type": "`$STRING`"
+                }
+               ]
+              },
+              "kind": "http",
+              "method": "GET",
+              "orig": "/api/planet/{planet_id}/moon/{id}",
+              "parts": [
+               "api",
+               "planet",
+               "{planet_id}",
+               "moon",
+               "{id}"
+              ],
+              "rename": {},
+              "response": {
+               "kind": "json",
+               "media": "application/json"
+              },
+              "segments": [
+               {
+                "lit": "api"
+               },
+               {
+                "lit": "planet"
+               },
+               {
+                "var": "planet_id"
+               },
+               {
+                "lit": "moon"
+               },
+               {
+                "var": "id"
+               }
+              ],
+              "select": {
+               "exist": [
+                "planet_id",
+                "id"
+               ]
+              },
+              "transform": {
+               "req": "`reqdata`",
+               "res": "`body`"
+              }
+             }
+            ]
+           }
+          }
+         }
+        },
+        "feature": {},
+        "main": {
+         "name": "Solardemo",
+         "slug": "solardemo",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "base": "http://localhost:8901",
+         "entity": {
+          "moon": {}
+         },
+         "headers": {
+          "content-type": "application/json"
+         }
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "prefix": "Bearer",
+        "secretname": "solardemo.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {
+        "moon": {
+         "fields": {
+          "diameter": {
+           "kind": "NUMBER",
+           "req": true
+          },
+          "name": {
+           "kind": "STRING",
+           "req": true
+          },
+          "note": {
+           "kind": "STRING"
+          }
+         },
+         "ops": {
+          "load": {
+           "points": [
+            {
+             "method": "GET",
+             "params": [
+              "planet_id",
+              "id"
+             ],
+             "path": "/api/planet/{planet_id}/moon/{id}",
+             "select": {
+              "exist": [
+               "planet_id",
+               "id"
+              ]
+             }
+            }
+           ]
+          }
+         }
+        }
+       },
+       "envtoken": "SOLARDEMO",
+       "features": [],
+       "name": "Solardemo",
+       "server": [],
+       "slug": "solardemo",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#field-kinds",
+      "in": {
+       "config": {
+        "entity": {
+         "planet": {
+          "fields": [
+           {
+            "name": "atmosphere",
+            "req": false,
+            "type": [
+             "`$ONE`",
+             [
+              "`$STRING`",
+              "`$NULL`"
+             ]
+            ]
+           },
+           {
+            "kind": "String",
+            "name": "legacy",
+            "type": "`$NUMBER`"
+           },
+           {
+            "name": "mass",
+            "req": "true",
+            "type": "number"
+           },
+           {
+            "name": "moons",
+            "req": true,
+            "type": "`$INTEGER`"
+           },
+           {
+            "name": "orbit",
+            "type": [
+             "`$ONE`",
+             [
+              "`$NUMBER`",
+              [
+               "`$ONE`",
+               [
+                "`$STRING`",
+                "`$NULL`"
+               ]
+              ]
+             ]
+            ]
+           },
+           {
+            "name": "rings",
+            "type": [
+             "`$ANY`"
+            ]
+           },
+           {
+            "name": "tags"
+           }
+          ],
+          "op": {}
+         }
+        },
+        "feature": {},
+        "main": {
+         "name": "Solardemo",
+         "slug": "solardemo",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "base": "http://localhost:8901",
+         "entity": {
+          "planet": {}
+         }
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": false,
+        "prefix": "",
+        "secretname": "solardemo.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {
+        "planet": {
+         "fields": {
+          "atmosphere": {
+           "kind": "STRING|NULL"
+          },
+          "legacy": {
+           "kind": "String"
+          },
+          "mass": {
+           "kind": "number"
+          },
+          "moons": {
+           "kind": "INTEGER",
+           "req": true
+          },
+          "orbit": {
+           "kind": "NUMBER|STRING|NULL"
+          },
+          "rings": {
+           "kind": ""
+          },
+          "tags": {
+           "kind": ""
+          }
+         },
+         "ops": {}
+        }
+       },
+       "envtoken": "SOLARDEMO",
+       "features": [],
+       "name": "Solardemo",
+       "server": [],
+       "slug": "solardemo",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#auth-in-query",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Taskpad",
+         "slug": "taskpad",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "auth": {
+          "in": "query",
+          "name": "api_key",
+          "prefix": ""
+         },
+         "base": "http://localhost:8902",
+         "entity": {}
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "in": "query",
+        "name": "api_key",
+        "prefix": "",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "Taskpad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#auth-renamed-header",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Taskpad",
+         "slug": "taskpad",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "auth": {
+          "name": "x-api-key",
+          "prefix": ""
+         },
+         "base": "http://localhost:8902",
+         "entity": {}
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "name": "x-api-key",
+        "prefix": "",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "Taskpad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
      }
     ]
    },

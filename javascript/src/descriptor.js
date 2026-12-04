@@ -56,6 +56,9 @@ function normalizeDescriptor(config, activeFeatures) {
     prefix: authActive ? String(options.auth.prefix || '') : '',
     secretname: secretnameDefault(slug),
   }
+  // sdkgen writes these only where they differ from a header named Authorization.
+  if (authActive && nonempty(options.auth.name)) { auth.name = options.auth.name }
+  if (authActive && nonempty(options.auth.in)) { auth.in = options.auth.in }
 
   const entities = {}
   const entdefs = config?.entity || {}
@@ -64,7 +67,9 @@ function normalizeDescriptor(config, activeFeatures) {
     const fields = {}
     for (const f of e.fields || []) {
       if (null != f && null != f.name) {
-        fields[f.name] = { kind: String(f.kind || f.type || '') }
+        const field = { kind: nonempty(f.kind) ? f.kind : kindOf(f.type) }
+        if (true === f.req) { field.req = true }
+        fields[f.name] = field
       }
     }
     const ops = {}
@@ -77,8 +82,7 @@ function normalizeDescriptor(config, activeFeatures) {
         const point = {
           method: String(p.method || ''),
           path: String(p.orig || p.path || ''),
-          params: (p.parts || []).filter((s) => 'string' === typeof s &&
-            s.startsWith(':')).map((s) => s.slice(1)),
+          params: (p.parts || []).map(paramOf).filter((s) => null != s),
         }
         if (null != p.select) { point.select = p.select }
         points.push(point)
@@ -135,6 +139,29 @@ function normalizeDescriptor(config, activeFeatures) {
   }
 
   return { descriptor, warnings }
+}
+
+function nonempty(v) {
+  return 'string' === typeof v && '' !== v
+}
+
+// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+function paramOf(part) {
+  if ('string' !== typeof part) { return null }
+  if (part.startsWith(':')) { return part.slice(1) }
+  if (part.startsWith('{') && part.endsWith('}')) { return part.slice(1, -1) }
+  return null
+}
+
+// A type is a backticked struct sentinel, or a `$ONE` list of them.
+function kindOf(type) {
+  if ('string' === typeof type) {
+    return type.startsWith('`$') && type.endsWith('`') ? type.slice(2, -1) : type
+  }
+  if (Array.isArray(type) && 2 === type.length && '`$ONE`' === type[0] && Array.isArray(type[1])) {
+    return type[1].map(kindOf).join('|')
+  }
+  return ''
 }
 
 // Canonical serialization (design §4): UTF-8, object keys sorted

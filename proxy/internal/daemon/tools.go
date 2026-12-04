@@ -160,6 +160,8 @@ type mcpDescriptor struct {
 type mcpAuth struct {
 	Active bool   `json:"active"`
 	Prefix string `json:"prefix"`
+	Name   string `json:"name"`
+	In     string `json:"in"`
 }
 
 type mcpEntity struct {
@@ -202,6 +204,90 @@ func credential(auth *mcpAuth, value string) string {
 		return value
 	}
 	return prefix + " " + value
+}
+
+// credentialPlace is where the SDK sends its credential: a header named
+// Authorization unless the descriptor names another place or name.
+func credentialPlace(auth *mcpAuth) (string, string) {
+	where, name := "header", "Authorization"
+	if auth != nil {
+		if auth.Name != "" {
+			name = auth.Name
+		}
+		if strings.EqualFold(auth.In, "query") || strings.EqualFold(auth.In, "cookie") {
+			where = strings.ToLower(auth.In)
+		}
+	}
+	return where, name
+}
+
+// withCredential copies the headers and URL with the value placed as
+// the SDK places it: raw in a query parameter or a cookie, and with the
+// prefix in a header.
+func withCredential(auth *mcpAuth, headers http.Header, target *url.URL, value string) (http.Header, string) {
+	h := headers.Clone()
+	u := *target
+	switch where, name := credentialPlace(auth); where {
+	case "query":
+		q := u.Query()
+		q.Del(name)
+		raw := q.Encode()
+		if raw != "" {
+			raw += "&"
+		}
+		u.RawQuery = raw + encodeQueryValue(name) + "=" + encodeQueryValue(value)
+	case "cookie":
+		addCookie(h, name, value)
+	default:
+		h.Set(name, credential(auth, value))
+	}
+	return h, u.String()
+}
+
+// fillCredential places the value as withCredential does, unless the
+// request already carries something in that place, and returns the URL
+// to send. Its query bytes are kept as the client wrote them.
+func fillCredential(auth *mcpAuth, h http.Header, rawURL string, value string) string {
+	switch where, name := credentialPlace(auth); where {
+	case "query":
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return rawURL
+		}
+		if q, _ := url.ParseQuery(u.RawQuery); q.Has(name) {
+			return rawURL
+		}
+		end := len(rawURL)
+		if hash := strings.IndexByte(rawURL, '#'); hash >= 0 {
+			end = hash
+		}
+		sep := "?"
+		if q := strings.IndexByte(rawURL[:end], '?'); q >= 0 {
+			sep = "&"
+			if q == end-1 {
+				sep = ""
+			}
+		}
+		return rawURL[:end] + sep + encodeQueryValue(name) + "=" + encodeQueryValue(value) + rawURL[end:]
+	case "cookie":
+		if _, err := (&http.Request{Header: h}).Cookie(name); err == nil {
+			return rawURL
+		}
+		addCookie(h, name, value)
+	default:
+		if h.Get(name) == "" {
+			h.Set(name, credential(auth, value))
+		}
+	}
+	return rawURL
+}
+
+func addCookie(h http.Header, name string, value string) {
+	pair := name + "=" + value
+	if existing := strings.Join(h.Values("Cookie"), "; "); existing != "" {
+		pair = existing + "; " + pair
+	}
+	h.Set("Cookie", pair)
 }
 
 // agentRefs is the union of live registrations and config-covered
@@ -336,11 +422,8 @@ const noCredential = "none: the SDK sends no credential, so there is no secret t
 // switches auth off: the library's rung none, a request with no
 // credential at all. An instance with no live session is not known to.
 func (s *Server) authOff(ref string) bool {
-	var d struct {
-		Auth *mcpAuth `json:"auth"`
-	}
-	descriptor := s.sessions.LatestDescriptor(ref)
-	return descriptor != nil && json.Unmarshal(descriptor, &d) == nil && d.Auth != nil && !d.Auth.Active
+	auth := descriptorAuth(s.sessions.LatestDescriptor(ref))
+	return auth != nil && !auth.Active
 }
 
 // rung is the library's isolation rung for an instance (§5.3), as the
@@ -553,34 +636,33 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	// proxy's own sekreto, the proxy's own mapping, for approved
 	// resolve:proxy instances whose descriptor does not opt out of auth.
 	injected := false
+	sendHeaders, sendURL := headers, target.String()
+	capHeaders, capURL := headers, sendURL
 	if eff.State == StateApproved && eff.Resolve == "proxy" && (desc.Auth == nil || desc.Auth.Active) {
 		value, rerr := s.broker.value(ref, eff.Secret)
 		if rerr != nil {
 			return nil, &toolError{Code: rerr.code, Message: rerr.message}
 		}
-		headers.Set("Authorization", credential(desc.Auth, value))
+		sendHeaders, sendURL = withCredential(desc.Auth, headers, target, value)
+		// Captured like library traffic: the placeholder where the value
+		// went, never the value (§5.3 copy-on-inject).
+		capHeaders, capURL = withCredential(desc.Auth, headers, target, "[station:"+ref+"]")
 		injected = true
 	}
 
-	ureq, err := http.NewRequest(method, target.String(), strings.NewReader(body))
+	ureq, err := http.NewRequest(method, sendURL, strings.NewReader(body))
 	if err != nil {
 		return nil, &toolError{Code: CodeForwardInvalid, Message: err.Error()}
 	}
-	for k, vs := range headers {
+	for k, vs := range sendHeaders {
 		ureq.Header[k] = vs
 	}
 
-	// Capture like library traffic: the recorded headers hold the
-	// placeholder, never the injected value (§5.3 copy-on-inject).
-	capHeaders := map[string]any{}
-	for k, vs := range headers {
-		if injected && strings.EqualFold(k, "Authorization") {
-			capHeaders[k] = "[station:" + ref + "]"
-			continue
-		}
-		capHeaders[k] = strings.Join(vs, ", ")
+	shown := map[string]any{}
+	for k, vs := range capHeaders {
+		shown[k] = strings.Join(vs, ", ")
 	}
-	env := &forwardEnvelope{URL: target.String(), Method: method, Body: envelopeBody{bytes: []byte(body)}}
+	env := &forwardEnvelope{URL: capURL, Method: method, Body: envelopeBody{bytes: []byte(body)}}
 	sess := Session{ID: "agent", Plugin: ref}
 
 	start := time.Now()
@@ -588,7 +670,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	if err != nil {
 		s.recordCapture(&exchange{
 			sess: sess, corr: "agent", eff: eff, injected: injected,
-			env: env, envHeaders: capHeaders, status: 0,
+			env: env, envHeaders: shown, status: 0,
 			duration: time.Since(start), upstreamErr: err.Error(),
 		})
 		return nil, &toolError{Code: CodeUpstream,
@@ -602,7 +684,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 
 	s.recordCapture(&exchange{
 		sess: sess, corr: "agent", eff: eff, injected: injected,
-		env: env, envHeaders: capHeaders, status: ures.StatusCode,
+		env: env, envHeaders: shown, status: ures.StatusCode,
 		resHeaders: ures.Header, resBody: capBody, duration: duration,
 	})
 

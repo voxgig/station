@@ -26,6 +26,7 @@ type upstream struct {
 type recordedReq struct {
 	Method  string
 	Path    string
+	Query   string
 	Headers http.Header
 	Body    string
 }
@@ -37,7 +38,7 @@ func newUpstream(t *testing.T) *upstream {
 		body, _ := io.ReadAll(r.Body)
 		u.mu.Lock()
 		u.reqs = append(u.reqs, recordedReq{
-			Method: r.Method, Path: r.URL.Path,
+			Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
 			Headers: r.Header.Clone(), Body: string(body),
 		})
 		respond := u.respond

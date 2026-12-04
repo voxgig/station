@@ -396,8 +396,8 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 		}
 		var placed bool
 		sendURL, placed = inject(upHeaders, env.URL, value)
-		if !placed && upHeaders.Get("Authorization") == "" {
-			upHeaders.Set("Authorization", value)
+		if !placed {
+			sendURL = fillCredential(descriptorAuth(sess.Descriptor), upHeaders, sendURL, value)
 		}
 		injected = true
 	} else if hasCredential {
@@ -473,6 +473,14 @@ func descriptorBase(descriptor json.RawMessage) string {
 	}
 	_ = json.Unmarshal(descriptor, &probe)
 	return probe.Base
+}
+
+func descriptorAuth(descriptor json.RawMessage) *mcpAuth {
+	var probe struct {
+		Auth *mcpAuth `json:"auth"`
+	}
+	_ = json.Unmarshal(descriptor, &probe)
+	return probe.Auth
 }
 
 type exchange struct {

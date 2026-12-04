@@ -56,7 +56,7 @@ export type Descriptor = {
   target: string
   base: string
   server: { name: string, value: string }[]
-  auth: { active: boolean, prefix: string, secretname: string }
+  auth: { active: boolean, prefix: string, secretname: string, name?: string, in?: string }
   entities: Record<string, DescriptorEntity>
   // §8.5's schema is `options` (keys with typed defaults), `optspec`
   // (keys with a type and no default) and `strict`; `transport` is the
@@ -69,7 +69,7 @@ export type Descriptor = {
 }
 
 export type DescriptorEntity = {
-  fields: Record<string, { kind: string }>
+  fields: Record<string, { kind: string, req?: true }>
   ops: Record<string, { points: DescriptorPoint[] }>
 }
 

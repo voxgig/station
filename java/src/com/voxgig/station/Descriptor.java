@@ -98,6 +98,15 @@ public final class Descriptor {
     auth.put("active", authActive);
     auth.put("prefix", authActive ? textor(getprop(options.get("auth"), "prefix"), "") : "");
     auth.put("secretname", secretnameDefault(slug));
+    // sdkgen writes these only where they differ from a header named Authorization.
+    if (authActive) {
+      for (String key : new String[] {"name", "in"}) {
+        String text = textor(getprop(options.get("auth"), key), null);
+        if (null != text) {
+          auth.put(key, text);
+        }
+      }
+    }
 
     Map<String, Object> entities = new LinkedHashMap<>();
     Map<String, Object> entdefs = asmap(getprop(config, "entity"));
@@ -110,12 +119,12 @@ public final class Descriptor {
         for (Object f : (List<Object>) fdefs) {
           Object fname = getprop(f, "name");
           if (null != f && null != fname) {
-            Object kind = getprop(f, "kind");
-            if (null == kind) {
-              kind = getprop(f, "type");
-            }
+            String kind = textor(getprop(f, "kind"), null);
             Map<String, Object> field = new LinkedHashMap<>();
-            field.put("kind", null == kind ? "" : String.valueOf(kind));
+            field.put("kind", null == kind ? kindOf(getprop(f, "type")) : kind);
+            if (Boolean.TRUE.equals(getprop(f, "req"))) {
+              field.put("req", true);
+            }
             fields.put(String.valueOf(fname), field);
           }
         }
@@ -144,8 +153,9 @@ public final class Descriptor {
             Object parts = getprop(p, "parts");
             if (parts instanceof List) {
               for (Object part : (List<Object>) parts) {
-                if (part instanceof String && ((String) part).startsWith(":")) {
-                  params.add(((String) part).substring(1));
+                String param = paramOf(part);
+                if (null != param) {
+                  params.add(param);
                 }
               }
             }
@@ -342,6 +352,41 @@ public final class Descriptor {
     // bytes are signed.
     return Arrays.compareUnsigned(
         a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+  }
+
+  // A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+  static String paramOf(Object part) {
+    if (!(part instanceof String)) {
+      return null;
+    }
+    String text = (String) part;
+    if (text.startsWith(":")) {
+      return text.substring(1);
+    }
+    if (text.startsWith("{") && text.endsWith("}")) {
+      return text.substring(1, text.length() - 1);
+    }
+    return null;
+  }
+
+  // A type is a backticked struct sentinel, or a `$ONE` list of them.
+  static String kindOf(Object type) {
+    if (type instanceof String) {
+      String text = (String) type;
+      return text.startsWith("`$") && text.endsWith("`")
+          ? text.substring(2, text.length() - 1) : text;
+    }
+    if (type instanceof List) {
+      List<Object> list = (List<Object>) type;
+      if (2 == list.size() && "`$ONE`".equals(list.get(0)) && list.get(1) instanceof List) {
+        List<String> kinds = new ArrayList<>();
+        for (Object member : (List<Object>) list.get(1)) {
+          kinds.add(kindOf(member));
+        }
+        return String.join("|", kinds);
+      }
+    }
+    return "";
   }
 
   // --- small shared helpers (map-shaped data, sekreto style) ---

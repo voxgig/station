@@ -3,6 +3,8 @@ package daemon
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +69,187 @@ func TestCredentialFollowsTheSDKPrefixRule(t *testing.T) {
 		if got := credential(c.auth, "k"); got != c.want {
 			t.Errorf("credential(%+v) = %q, want %q", c.auth, got, c.want)
 		}
+	}
+}
+
+func TestCredentialGoesWhereTheDescriptorSays(t *testing.T) {
+	target, _ := url.Parse("http://h/p?api_key=agent&page=2")
+	cases := []struct {
+		name   string
+		auth   *mcpAuth
+		header string
+		want   string
+		url    string
+	}{
+		{"no auth block", nil, "Authorization", "Bearer k", "http://h/p?api_key=agent&page=2"},
+		{"a renamed header", &mcpAuth{Active: true, Name: "x-api-key"}, "X-Api-Key", "k",
+			"http://h/p?api_key=agent&page=2"},
+		{"a query parameter", &mcpAuth{Active: true, Prefix: "Bearer", In: "query", Name: "api_key"}, "", "",
+			"http://h/p?page=2&api_key=k%20%2B"},
+		{"a cookie", &mcpAuth{Active: true, Prefix: "Bearer", In: "Cookie", Name: "sid"}, "Cookie", "sid=k +",
+			"http://h/p?api_key=agent&page=2"},
+	}
+	for _, c := range cases {
+		value := "k"
+		if c.auth != nil && c.auth.In != "" {
+			value = "k +"
+		}
+		h, sent := withCredential(c.auth, http.Header{"Accept": {"application/json"}}, target, value)
+		if sent != c.url {
+			t.Errorf("%s: url = %q, want %q", c.name, sent, c.url)
+		}
+		for k := range h {
+			if k != "Accept" && k != c.header {
+				t.Errorf("%s: unexpected header %s", c.name, k)
+			}
+		}
+		if c.header != "" && h.Get(c.header) != c.want {
+			t.Errorf("%s: %s = %q, want %q", c.name, c.header, h.Get(c.header), c.want)
+		}
+	}
+	if target.String() != "http://h/p?api_key=agent&page=2" {
+		t.Errorf("the target was changed: %q", target)
+	}
+}
+
+func TestFillCredentialKeepsWhatTheRequestCarries(t *testing.T) {
+	query := &mcpAuth{Active: true, In: "query", Name: "api_key"}
+	for raw, want := range map[string]string{
+		"http://h/p":               "http://h/p?api_key=a%20b%2Bc",
+		"http://h/p?":              "http://h/p?api_key=a%20b%2Bc",
+		"http://h/p?a=%7e#f?x":     "http://h/p?a=%7e&api_key=a%20b%2Bc#f?x",
+		"http://h/p#f":             "http://h/p?api_key=a%20b%2Bc#f",
+		"http://h/p?api_key=mine":  "http://h/p?api_key=mine",
+		"http://h/p?api_key=&page": "http://h/p?api_key=&page",
+	} {
+		if got := fillCredential(query, http.Header{}, raw, "a b+c"); got != want {
+			t.Errorf("fill %q = %q, want %q", raw, got, want)
+		}
+	}
+
+	cookie := &mcpAuth{Active: true, In: "cookie", Name: "sid"}
+	for existing, want := range map[string]string{"": "sid=k", "a=1": "a=1; sid=k", "a=1; sid=z": "a=1; sid=z"} {
+		h := http.Header{}
+		if existing != "" {
+			h.Set("Cookie", existing)
+		}
+		fillCredential(cookie, h, "http://h/p", "k")
+		if got := h.Get("Cookie"); got != want {
+			t.Errorf("cookie %q: got %q, want %q", existing, got, want)
+		}
+	}
+
+	renamed := &mcpAuth{Active: true, Name: "x-api-key"}
+	h := http.Header{}
+	fillCredential(renamed, h, "http://h/p", "k")
+	if h.Get("X-Api-Key") != "k" || h.Get("Authorization") != "" {
+		t.Errorf("renamed header: %v", h)
+	}
+	h = http.Header{"X-Api-Key": {"mine"}}
+	fillCredential(renamed, h, "http://h/p", "k")
+	if h.Get("X-Api-Key") != "mine" {
+		t.Errorf("a header the request carries was replaced: %v", h)
+	}
+	h = http.Header{}
+	fillCredential(&mcpAuth{Active: true, Prefix: "Token"}, h, "http://h/p", "k")
+	if h.Get("Authorization") != "Token k" {
+		t.Errorf("Authorization = %q, want the SDK's prefix", h.Get("Authorization"))
+	}
+}
+
+// station_call sends the credential under the descriptor's name and in
+// its place, and the capture holds the placeholder there instead.
+func TestStationCallPlacesTheCredentialAsTheDescriptorSays(t *testing.T) {
+	cases := []struct {
+		name, auth, query, header, value string
+	}{
+		{"query", `{"active":true,"prefix":"","in":"query","name":"api_key"}`,
+			"page=2&api_key=" + testSecret, "", ""},
+		{"renamed header", `{"active":true,"prefix":"","name":"x-api-key"}`,
+			"page=2", "X-Api-Key", testSecret},
+		{"cookie", `{"active":true,"prefix":"Bearer","in":"cookie","name":"sid"}`,
+			"page=2", "Cookie", "sid=" + testSecret},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			up := newUpstream(t)
+			cfgPath := stationJSONFor(t, `"127.0.0.1"`, "proxy", "full")
+			ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+			if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+				t.Fatalf("approve: %d", resp.StatusCode)
+			}
+			registerDescriptor(t, ts, "voxgig-solardemo", fmt.Sprintf(`{"station":1,"name":"Solardemo",
+			  "slug":"voxgig-solardemo","base":%q,"auth":%s,
+			  "entities":{"planet":{"fields":{},"ops":{"list":{"points":[
+			    {"method":"GET","path":"/planet","select":{}}]}}}}}`, up.ts.URL, c.auth))
+
+			payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+				"plugin": "voxgig-solardemo", "entity": "planet", "op": "list",
+				"query": map[string]any{"page": 2},
+			})
+			if isErr {
+				t.Fatalf("call errored: %v", payload)
+			}
+			req := up.last(t)
+			if req.Query != c.query {
+				t.Errorf("upstream query = %q, want %q", req.Query, c.query)
+			}
+			if c.header != "" && req.Headers.Get(c.header) != c.value {
+				t.Errorf("upstream %s = %q, want %q", c.header, req.Headers.Get(c.header), c.value)
+			}
+			if got := req.Headers.Get("Authorization"); got != "" {
+				t.Errorf("upstream Authorization = %q, want none: the descriptor names another place", got)
+			}
+
+			if strings.Contains(srv.captures.DumpForScan(), testSecret) {
+				t.Fatal("the capture store holds the secret")
+			}
+			last := srv.captures.Snapshot()[len(srv.captures.Snapshot())-1]
+			if c.name == "query" && !strings.Contains(last.ReqURL, "api_key=%5Bstation%3Avoxgig-solardemo%5D") {
+				t.Errorf("captured url = %q, want the placeholder in the credential's place", last.ReqURL)
+			}
+		})
+	}
+}
+
+// R2's fallback, for an envelope that holds no placeholder, places the
+// credential where the descriptor says, as the SDK would.
+func TestForwardR2FallbackFollowsTheDescriptor(t *testing.T) {
+	up := newUpstream(t)
+	cfgPath := stationJSONFor(t, `"127.0.0.1"`, "proxy", "full")
+	ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+	if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve: %d", resp.StatusCode)
+	}
+	desc := fmt.Sprintf(`{"station":1,"name":"Solardemo","slug":"voxgig-solardemo","base":%q,
+	  "auth":{"active":true,"prefix":"","name":"x-api-key"}}`, up.ts.URL)
+	resp := call(t, ts, http.MethodPost, "/v1/register",
+		fmt.Sprintf(`{"descriptor":%s,"process":{"pid":7,"lang":"go","app":"t"},"instance":"voxgig-solardemo"}`, desc),
+		nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("register: %d", resp.StatusCode)
+	}
+	m := decode(t, resp)
+	session, _ := m["session"].(string)
+	binding, _ := m["binding"].(map[string]any)
+	grant, _ := binding["grant"].(string)
+	if grant == "" {
+		t.Fatalf("no grant in %v", m)
+	}
+
+	resp = forward(t, ts, session, map[string]string{"Station-Grant": grant},
+		envelope(t, up.ts.URL+"/planet", "GET", map[string]any{"Accept": "application/json"}, ""))
+	if got := resp.Header.Get("Station-Status"); got != "200" {
+		t.Fatalf("Station-Status = %q", got)
+	}
+	req := up.last(t)
+	if got := req.Headers.Get("X-Api-Key"); got != testSecret {
+		t.Errorf("upstream X-Api-Key = %q, want the raw key", got)
+	}
+	if got := req.Headers.Get("Authorization"); got != "" {
+		t.Errorf("upstream Authorization = %q, want none", got)
+	}
+	if strings.Contains(srv.captures.DumpForScan(), testSecret) {
+		t.Fatal("the capture store holds the secret")
 	}
 }

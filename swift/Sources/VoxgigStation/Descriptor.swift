@@ -82,11 +82,20 @@ public enum Descriptor {
     }
 
     let authActive = !options.get("auth").isNull
-    let auth: Json = .map([
+    var authEntries: [String: Json] = [
       "active": .bool(authActive),
       "prefix": .str(authActive ? (options.get("auth").get("prefix").asStr ?? "") : ""),
       "secretname": .str(secretnameDefault(slug)),
-    ])
+    ]
+    // sdkgen writes these only where they differ from a header named Authorization.
+    if authActive {
+      for key in ["name", "in"] {
+        if let text = options.get("auth").text(key) {
+          authEntries[key] = .str(text)
+        }
+      }
+    }
+    let auth: Json = .map(authEntries)
 
     var entities: [String: Json] = [:]
     if let entdefs = config.get("entity").asMap {
@@ -97,11 +106,11 @@ public enum Descriptor {
         if let fdefs = e.get("fields").asList {
           for f in fdefs {
             guard let fname = f.get("name").asStr else { continue }
-            var kind = f.get("kind")
-            if kind.isNull {
-              kind = f.get("type")
+            var field: [String: Json] = ["kind": .str(f.text("kind") ?? kindOf(f.get("type")))]
+            if true == f.get("req").asBool {
+              field["req"] = .bool(true)
             }
-            fields[fname] = .map(["kind": .str(jsonText(kind) ?? "")])
+            fields[fname] = .map(field)
           }
         }
 
@@ -120,8 +129,8 @@ public enum Descriptor {
                 var params: [Json] = []
                 if let parts = p.get("parts").asList {
                   for part in parts {
-                    if let text = part.asStr, text.hasPrefix(":") {
-                      params.append(.str(String(text.dropFirst())))
+                    if let param = paramOf(part) {
+                      params.append(.str(param))
                     }
                   }
                 }
@@ -305,6 +314,38 @@ public enum Descriptor {
       return numStr(num)
     }
     return nil
+  }
+
+  // A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+  static func paramOf(_ part: Json) -> String? {
+    guard let text = part.asStr else { return nil }
+    let bytes = Array(text.utf8)
+    if UInt8(ascii: ":") == bytes.first {
+      return String(decoding: bytes.dropFirst(), as: UTF8.self)
+    }
+    if 2 <= bytes.count && UInt8(ascii: "{") == bytes.first && UInt8(ascii: "}") == bytes.last {
+      return String(decoding: bytes.dropFirst().dropLast(), as: UTF8.self)
+    }
+    return nil
+  }
+
+  // A type is a backticked struct sentinel, or a `$ONE` list of them.
+  static func kindOf(_ type: Json) -> String {
+    if let text = type.asStr {
+      let bytes = Array(text.utf8)
+      if 3 <= bytes.count && UInt8(ascii: "`") == bytes[0] && UInt8(ascii: "$") == bytes[1]
+        && UInt8(ascii: "`") == bytes[bytes.count - 1]
+      {
+        return String(decoding: bytes[2..<(bytes.count - 1)], as: UTF8.self)
+      }
+      return text
+    }
+    if let list = type.asList, 2 == list.count, "`$ONE`" == list[0].asStr,
+      let members = list[1].asList
+    {
+      return members.map { kindOf($0) }.joined(separator: "|")
+    }
+    return ""
   }
 
   static func sortedKeys(_ entries: [String: Json]) -> [String] {

@@ -822,6 +822,42 @@ inline std::string scalar_str(const Jval& v) {
   return "";
 }
 
+// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+inline bool param_of(const Jval& part, std::string& name) {
+  if (!part.isstr() || part.sval.empty()) return false;
+  const std::string& text = part.sval;
+  if (':' == text[0]) {
+    name = text.substr(1);
+    return true;
+  }
+  if (2 <= text.size() && '{' == text.front() && '}' == text.back()) {
+    name = text.substr(1, text.size() - 2);
+    return true;
+  }
+  return false;
+}
+
+// A type is a backticked struct sentinel, or a `$ONE` list of them.
+inline std::string kind_of(const Jval& type) {
+  if (type.isstr()) {
+    const std::string& text = type.sval;
+    if (3 <= text.size() && 0 == text.compare(0, 2, "`$") && '`' == text.back()) {
+      return text.substr(2, text.size() - 3);
+    }
+    return text;
+  }
+  if (type.islist() && 2 == type.lval.size() && type.lval[0].isstr() &&
+      "`$ONE`" == type.lval[0].sval && type.lval[1].islist()) {
+    std::string kinds;
+    for (std::size_t i = 0; i < type.lval[1].lval.size(); ++i) {
+      if (0 < i) kinds += '|';
+      kinds += kind_of(type.lval[1].lval[i]);
+    }
+    return kinds;
+  }
+  return "";
+}
+
 inline Normalized normalize_descriptor(const Jval& config, const Jval& active_features) {
   Normalized out;
 
@@ -868,6 +904,13 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   auth.set("prefix",
            Jval::str(auth_active ? options.get("auth").get("prefix").str_or("") : ""));
   auth.set("secretname", Jval::str(secretname_default(slug)));
+  // sdkgen writes these only where they differ from a header named Authorization.
+  if (auth_active) {
+    for (const char* key : {"name", "in"}) {
+      std::string text = first_truthy_str(options.get("auth").get(key), Jval::absent());
+      if (!text.empty()) auth.set(key, Jval::str(text));
+    }
+  }
 
   // entities: sorted entity names; fields list -> map; ops sorted with
   // the points array kept (an op can multiplex routes - design 4).
@@ -886,7 +929,11 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
           Jval fname = f.get("name");
           if (f.ismap() && !fname.isnone()) {
             Jval fd = Jval::map();
-            fd.set("kind", Jval::str(first_truthy_str(f.get("kind"), f.get("type"))));
+            Jval kind = f.get("kind");
+            fd.set("kind", Jval::str(kind.isstr() && !kind.sval.empty() ? kind.sval
+                                                                        : kind_of(f.get("type"))));
+            Jval req = f.get("req");
+            if (req.isbool() && req.bval) fd.set("req", Jval::boolean(true));
             fields.set(scalar_str(fname), fd);
           }
         }
@@ -914,9 +961,8 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
               Jval parts = p.get("parts");
               if (parts.islist()) {
                 for (const auto& part : parts.lval) {
-                  if (part.isstr() && !part.sval.empty() && ':' == part.sval[0]) {
-                    params.push(Jval::str(part.sval.substr(1)));
-                  }
+                  std::string param;
+                  if (param_of(part, param)) params.push(Jval::str(param));
                 }
               }
               point.set("params", params);

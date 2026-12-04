@@ -1,8 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W5.12: the
-five defects W5.6's review found in attach, repaired in typescript
-and javascript alike. Before it, W5.6 made the javascript port attach
+Snapshot, **2026-12-04**. `main`'s last code change is W4.11: every
+port reads the descriptor from the config sdkgen writes, and the proxy
+places a credential where the descriptor says. Before it, W5.12
+repaired the five defects W5.6's review found in attach, in typescript
+and javascript alike, and W5.6 made the javascript port attach
 to the proxy, as typescript does, the first part of W3.2 made
 station's ts and elixir adapters build without station installed,
 and its php port register an SDK whose autoload file runs first, and
@@ -193,9 +195,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W4.11**, the descriptor read from the config sdkgen writes, which
-   W5.7 found: corpus first, then each port with the section.
-3. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
+2. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
    SDK of each target register, then close #30.
 
 Only W3.2's last step waits, on sdkgen's part merging.
@@ -236,6 +236,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.11: the descriptor, from the config sdkgen writes** (2026-12-04).
+  Every port with the descriptor section reads a point's `params` from
+  the `{name}` parts sdkgen writes, a field's `kind` from its type's
+  struct sentinel and its `req` from the config, and the credential's
+  `name` and `in` from the auth block. The corpus pins each with an
+  entry in sdkgen's shape. The proxy's `station_call`, and R2's
+  fallback where the envelope holds no placeholder, place the
+  credential where the descriptor says, as the SDK would, and the
+  capture holds the placeholder there.
 - **W5.12: the five defects in attach** (2026-12-04). Review of W5.6
   found five, in both ports: an answer that stalled after its headers
   held its caller past every deadline, an IPv6 literal kept its
