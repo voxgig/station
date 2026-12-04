@@ -1,10 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W3.16: the
-fixtures moved to a create-sdkgen whose SDKs register themselves, and
-each fixture suite builds its SDK by name in a fresh process. Before
-it, W3.15 had a generated Perl SDK and its application share one copy
-of station and of struct, in whichever order they load. Before that came W5.11, the
+Snapshot, **2026-12-04**. `main`'s last code change is W3.17: the
+loader builds an SDK generated without the station feature by name in
+python, ruby, perl and php, from the config each keeps behind
+`shared_config()`. Before it, W3.16 moved the fixtures to a
+create-sdkgen whose SDKs register themselves, and each fixture suite
+builds its SDK by name in a fresh process, and W3.15 had a generated
+Perl SDK and its application share one copy of station and of struct,
+in whichever order they load. Before that came W5.11, the
 small gaps W5.7 found: `close()` warns of a declared instance nothing
 built and of an `api` block no instance uses, `station_call` says why
 no credential went, the traffic tool reads newest first, a registration
@@ -206,10 +209,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.17**: the loader builds an SDK generated without the station
-   feature by name in python, ruby and perl, as typescript does, from
-   the config each keeps behind `shared_config()`.
-3. **W3.18**: fixture suites for go and python, so that W3's exit has
+2. **W3.18**: fixture suites for go and python, so that W3's exit has
    evidence in CI for those two as well.
 
 Only W3.2's last step waits, on sdkgen's part merging.
@@ -250,6 +250,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.17: an SDK without the station feature, by name** (2026-12-04).
+  python, ruby, perl and php read the config a generated SDK keeps
+  behind `shared_config()`: python from the package's `config`
+  submodule, which the loader now imports itself, and the other three
+  from the `<Name>Config` holder beside the `<Name>SDK` class. In ruby
+  and php a `CONFIG` constant in the top-level namespace, which may be
+  the application's own, is now read after the SDK's. The ts, js, rb,
+  perl and php fixture suites build `taskpad-plain-sdk` by name from
+  its `package` key.
 - **W3.16: fixtures whose SDKs register themselves** (2026-12-04).
   The fixtures pin create-sdkgen 0.35.0, which scaffolds sdkgen
   4.60.0. The ts, js, rb and perl suites each build their SDK by name

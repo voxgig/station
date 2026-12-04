@@ -12,6 +12,7 @@ use Cwd ();
 use File::Basename qw(dirname);
 use File::Spec;
 use HTTP::Tiny ();
+use JSON::PP ();
 use Test::More;
 
 my $HERE = dirname( File::Spec->rel2abs(__FILE__) );
@@ -115,6 +116,42 @@ subtest 'the array form of options.feature binds, with retry outside station' =>
 
     $station->close;
     Voxgig::Station->reset;
+};
+
+# An application that names the SDK by its `package` key alone: station
+# loads it, and builds it from its exports since it registers nothing.
+my $BY_NAME_APP = <<'PERL';
+use JSON::PP ();
+use Voxgig::Station;
+my $station = Voxgig::Station->open( { config => { station => 1,
+    profiles => { default => { sdk => {
+        taskpad => { package => 'TaskpadSDK', base => $ARGV[0] } } } } } } );
+my $list = $station->sdk('taskpad')->Todo->list;
+my @http = grep { 'http' eq $_->{kind} } @{ $station->events };
+$station->close;
+print JSON::PP->new->canonical->encode( {
+    provided => Voxgig::Station::Factory::provided(),
+    slug     => Voxgig::Station::Factory::factory_for('taskpad')->{descriptor}{slug},
+    count    => scalar @$list,
+    status   => [ map { $_->{http}{status} } @http ],
+} );
+PERL
+
+# A fresh process, so nothing this one loaded can stand in for the SDK.
+subtest 'sdk() builds an SDK that registers nothing from its package key' => sub {
+    local $ENV{TASKPAD_APIKEY} = $APIKEY;
+    my $lib    = Cwd::abs_path( File::Spec->catdir( $HERE, '..', 'lib' ) );
+    my $sdklib = Cwd::abs_path( File::Spec->catdir( $SDK_DIR, 'lib' ) );
+    open( my $fh, '-|', $^X, '-I', $lib, '-I', $sdklib, '-e', $BY_NAME_APP, $BASE )
+      or die "perl: $!";
+    my $out = do { local $/; <$fh> };
+    close $fh;
+    is( $?, 0, 'the application exits cleanly' );
+    my $got = eval { JSON::PP::decode_json($out) } || {};
+    is_deeply( $got->{provided}, ['taskpad'], 'loading it provided a factory' );
+    is( $got->{slug}, 'taskpad', 'with the descriptor from its config' );
+    ok( 0 < ( $got->{count} // 0 ), 'list() returns entities' );
+    is( ( $got->{status} || [] )->[-1], 200, 'answered' );
 };
 
 done_testing;

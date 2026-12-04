@@ -105,8 +105,13 @@ module VoxgigStation
         'tried [' + tried.join(', ') + ']. Set `export` to the exported name.')
     end
 
-    config = module_config(mod)
+    # Object is every top-level package's namespace, so a CONFIG there is
+    # as often the application's own as the SDK's: it is read last.
+    ambient = Object.equal?(mod)
+    config = ambient ? nil : module_config(mod)
     config = module_config(ctor) if config.nil?
+    config = generated_config(api, ctor) if config.nil?
+    config = module_config(mod) if config.nil? && ambient
     if config.nil?
       raise StationError.new('station_sdk_load',
         'api "' + api.to_s + '": the module exports a constructor but no ' \
@@ -130,6 +135,28 @@ module VoxgigStation
     return nil unless holder.is_a?(Module)
 
     const_lookup(holder, 'CONFIG')
+  end
+
+  # A generated rb SDK keeps its config in a `<Name>Config` module beside
+  # the `<Name>SDK` class, behind `shared_config`.
+  def generated_config(api, ctor)
+    name = ctor.is_a?(Module) ? ctor.name.to_s : ''
+    return nil unless name.end_with?('SDK')
+
+    holder = begin
+      Object.const_get(name.delete_suffix('SDK') + 'Config')
+    rescue NameError
+      nil
+    end
+    return nil unless holder.respond_to?(:shared_config)
+
+    begin
+      holder.shared_config
+    rescue StandardError => e
+      raise StationError.new('station_sdk_load',
+        'api "' + api.to_s + '": the module\'s config could not be read: ' +
+        e.message.to_s)
+    end
   end
 
   # A constant on a namespace, or nil - never a NameError for a spelling

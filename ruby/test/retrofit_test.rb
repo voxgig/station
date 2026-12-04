@@ -7,6 +7,7 @@
 # retrofit it, against a server whose first answer is a 503.
 
 require 'minitest/autorun'
+require 'open3'
 
 require_relative 'helper'
 
@@ -58,6 +59,24 @@ if HAVE_SDK
     end
   end
 end
+
+# An application that names the SDK by its `package` key alone: station
+# requires it, and builds it from its exports since it registers nothing.
+BY_NAME_APP = <<~RUBY
+  require 'json'
+  require 'voxgig_station'
+  station = VoxgigStation::Station.open('config' => {
+    'station' => 1, 'profiles' => { 'default' => { 'sdk' => {
+      'taskpad' => { 'package' => 'Taskpad_sdk', 'base' => ARGV[0] }
+    } } }
+  })
+  list = station.sdk('taskpad').Todo.list
+  http = station.events.select { |e| 'http' == e['kind'] }
+  puts JSON.generate('provided' => VoxgigStation.provided,
+                     'slug' => VoxgigStation.factory_for('taskpad')[:descriptor]['slug'],
+                     'count' => list.length, 'status' => http.map { |e| e['http']['status'] })
+  station.close
+RUBY
 
 class RetrofitRb < Minitest::Test
   def setup
@@ -111,5 +130,24 @@ class RetrofitRb < Minitest::Test
       events.map { |e| [e['kind'], 'http' == e['kind'] ? e['http']['status'] : e['op']['outcome']] }
 
     station.close
+  end
+
+  # A fresh process, so nothing this one loaded can stand in for the SDK.
+  def test_sdk_builds_an_sdk_that_registers_nothing_from_its_package_key
+    libs = [
+      File.join(sibling('plugin', 'ruby/lib/voxgig_plugin.rb'), 'ruby', 'lib'),
+      File.join(sibling('sekreto', 'ruby/lib/voxgig_sekreto.rb'), 'ruby', 'lib'),
+      File.expand_path(File.join(HERE, '..', 'lib')),
+      SDK_DIR
+    ]
+    out, err, status = Open3.capture3({ 'TASKPAD_APIKEY' => APIKEY },
+                                      RbConfig.ruby, *libs.flat_map { |l| ['-I', l] },
+                                      '-e', BY_NAME_APP, CLEAN_BASE)
+    assert status.success?, err
+    got = JSON.parse(out)
+    assert_equal ['taskpad'], got['provided']
+    assert_equal 'taskpad', got['slug']
+    assert got['count'].positive?
+    assert_equal [200], got['status']
   end
 end

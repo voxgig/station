@@ -74,5 +74,6 @@ install gnarly-pets-sdk/js @voxgig/station-js javascript
 install taskpad-plain-sdk/ts @voxgig/station typescript
 install taskpad-plain-sdk/js @voxgig/station-js javascript
 composer_app taskpad-php-app taskpad-sdk/php
+composer_app taskpad-plain-php-app taskpad-plain-sdk/php
 
 echo "fixtures: done; run the suites with STATION_TEST_SDKS=$OUT"

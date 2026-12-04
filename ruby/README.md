@@ -160,7 +160,10 @@ until W5.8 gives this port its wire client.
   whose generated class is top-level) and `export` names a CONSTANT in
   it. `config` is looked for as a method first and then as a `CONFIG`
   constant, on the namespace and then on the constructor class - which
-  in Ruby is itself a namespace.
+  in Ruby is itself a namespace - and then as `shared_config` on the
+  `<Name>Config` module a generated SDK keeps beside its `<Name>SDK`
+  class. `Object` is looked at last, since a top-level `CONFIG` there is
+  as often the application's own as the SDK's.
 - `warm` resolves one credential per DISTINCT SECRET NAME and resolves
   them together, on threads: the broker's resolution cache is keyed by
   secret name, so several instances sharing one api-level `secret` cost

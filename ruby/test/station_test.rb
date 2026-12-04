@@ -238,6 +238,33 @@ module CtorlessPackage
   CONFIG = SOLAR_CONFIG
 end
 
+# The shape sdkgen generates: the config in a `<Name>Config` module beside
+# the `<Name>SDK` class, behind `shared_config`.
+module GenPackage
+  class SolarSDK
+    attr_reader :options
+
+    def initialize(options)
+      @options = options
+    end
+  end
+
+  module SolarConfig
+    def self.shared_config
+      SOLAR_CONFIG
+    end
+  end
+
+  class BrokenSDK < SolarSDK
+  end
+
+  module BrokenConfig
+    def self.shared_config
+      raise 'no config for you'
+    end
+  end
+end
+
 module ConfiglessPackage
   class SDK
     def initialize(options); end
@@ -1163,6 +1190,56 @@ class TestStation < Minitest::Test
     end
     assert_equal 'station_sdk_load', err2.code
     assert_includes err2.message, '`config` singleton'
+  end
+
+  def test_factory_from_module_reads_a_generated_config_module
+    factory = VoxgigStation.factory_from_module('solar', GenPackage)
+    assert_same SOLAR_CONFIG, factory[:config]
+    assert_instance_of GenPackage::SolarSDK, factory[:construct].call({})
+
+    err = assert_raises(VoxgigStation::StationError) do
+      VoxgigStation.factory_from_module('broken', GenPackage)
+    end
+    assert_equal 'station_sdk_load', err.code
+    assert_includes err.message, 'config could not be read: no config for you'
+  end
+
+  def test_the_loader_requires_a_generated_package_that_registers_nothing
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'fake_genpad_sdk.rb'), <<~RB)
+        class GenpadSDK
+          attr_reader :options
+
+          def initialize(options)
+            @options = options
+          end
+        end
+
+        module GenpadConfig
+          def self.shared_config
+            { 'main' => { 'name' => 'Genpad', 'slug' => 'genpad',
+                          'version' => '0.2.0', 'target' => 'rb' } }
+          end
+        end
+      RB
+
+      # This file's top-level CONFIG stands in for an application's own,
+      # which must not be taken for the SDK's.
+      assert Object.const_defined?(:CONFIG, false)
+
+      $LOAD_PATH.unshift(dir)
+      begin
+        st = solar_station(
+          'api' => { 'genpad' => { 'package' => 'fake_genpad_sdk' } },
+          'sdk' => { 'genpad' => {} })
+
+        client = st.sdk('genpad')
+        assert_equal 'GenpadSDK', client.class.name
+        assert_equal '0.2.0', VoxgigStation.factory_for('genpad')[:descriptor]['version']
+      ensure
+        $LOAD_PATH.delete(dir)
+      end
+    end
   end
 
   # The whole loop: a config names a package, station requires it, the

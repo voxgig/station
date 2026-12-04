@@ -1264,7 +1264,10 @@ pair of §6.2 from it. Both halves are there: a generated main module
 exports its constructor **and** the `config` singleton beside it
 (`Main.fragment.ts` exports `ProjectNameSDK`, the fixed alias `SDK`, and
 `config`), and that config is the module-level constant the descriptor
-normalizes from. So the retrofit path is not descriptor-blind.
+normalizes from. So the retrofit path is not descriptor-blind. The other
+targets keep it behind `shared_config()`: python in a `config`
+submodule, ruby, perl and php in a `<Name>Config` holder beside the
+`<Name>SDK` class, and the loader reads it there.
 
 `export` therefore defaults to the fixed **`SDK`** alias rather than to
 a derived class name — it is the same identifier in every generated

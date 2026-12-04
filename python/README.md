@@ -86,7 +86,10 @@ two, and there will be no third.
   is unchanged.
 - **One module system, so one loader.** py imports by name at runtime,
   so `api.<slug>.package` closes the §6.3 loop and `sdk()` stays
-  synchronous. The ts/js CommonJS-vs-ESM split has no counterpart here:
+  synchronous. A generated package keeps its config in a `config`
+  submodule, behind `shared_config()`, and imports it only when a client
+  is built, so the loader imports that submodule itself.
+  The ts/js CommonJS-vs-ESM split has no counterpart here:
   there is no `load_async`, and `Station.load()` is a **synchronous
   preload** that nothing needs before `sdk()` — it exists so an import
   error is one failure at startup rather than one at first use.

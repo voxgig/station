@@ -162,4 +162,52 @@ try {
     putenv('TASKPAD_APIKEY');
 }
 
+// An application that installed the SDK with Composer and names it by its
+// `package` key alone, in a fresh process so nothing this one loaded can
+// stand in for it. The SDK registers nothing, so station builds it from
+// its exports.
+const BY_NAME_APP = <<<'PHP'
+require $argv[1] . '/vendor/autoload.php';
+$station = \Voxgig\Station\Station::open(['config' => ['station' => 1,
+    'profiles' => ['default' => ['sdk' => ['taskpad' => [
+        'package' => 'voxgig-sdk/taskpad-sdk', 'base' => $argv[2]]]]]]]);
+$list = $station->sdk('taskpad')->Todo()->list();
+$http = array_values(array_filter($station->events(), fn($e) => 'http' === $e['kind']));
+$station->close();
+echo json_encode(['provided' => \Voxgig\Station\provided(),
+    'slug' => \Voxgig\Station\factory_for('taskpad')['descriptor']['slug'],
+    'count' => count($list),
+    'status' => array_map(fn($e) => $e['http']['status'], $http)]);
+PHP;
+
+try {
+    $app = $sdk_root . '/taskpad-plain-php-app';
+    if (!file_exists($app . '/vendor/autoload.php')) {
+        throw new \RuntimeException('no Composer application: run `make fixtures`');
+    }
+    $run = proc_open(
+        [PHP_BINARY, '-d', 'display_errors=stderr', '-r', BY_NAME_APP, $app, $base],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        null,
+        array_merge(getenv(), ['TASKPAD_APIKEY' => APIKEY])
+    );
+    $out = stream_get_contents($pipes[1]);
+    $errout = stream_get_contents($pipes[2]);
+    if (0 !== proc_close($run)) {
+        throw new \RuntimeException('the application failed: ' . $errout);
+    }
+    $got = json_decode((string) $out, true);
+    $status = $got['status'] ?? [];
+    if (['taskpad'] !== ($got['provided'] ?? null) || 'taskpad' !== ($got['slug'] ?? null)
+        || 0 === ($got['count'] ?? 0) || 200 !== end($status)) {
+        throw new \RuntimeException('got: ' . $out);
+    }
+    echo "ok   - sdk_builds_an_sdk_that_registers_nothing_from_its_package_key\n";
+} catch (\Throwable $err) {
+    $fail++;
+    echo "FAIL - sdk_builds_an_sdk_that_registers_nothing_from_its_package_key\n" .
+        $err->getMessage() . "\n";
+}
+
 exit(0 < $fail ? 1 : 0);

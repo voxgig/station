@@ -137,6 +137,7 @@ sub factory_from_module {
 
     my $config = _moduleconfig($module);
     $config = _moduleconfig($ctor) unless defined $config;
+    $config = _generatedconfig( $api, $ctor ) unless defined $config;
     if ( !defined $config ) {
         Voxgig::Station::Error::fail( 'station_sdk_load',
             'api "' . ( defined $api ? $api : '' )
@@ -197,6 +198,25 @@ sub _moduleconfig {
         return $hash if keys %$hash;
     }
     return undef;
+}
+
+# A generated perl SDK keeps its config in a `<Name>Config` package
+# beside the `<Name>SDK` class, behind `shared_config`.
+sub _generatedconfig {
+    my ( $api, $ctor ) = @_;
+    ( my $holder = $ctor ) =~ s/SDK\z/Config/ or return undef;
+    my $sub = $holder->can('shared_config') or return undef;
+
+    my $out;
+    my $ok = eval { $out = $sub->(); 1 };
+    if ( !$ok ) {
+        my $msg = "$@";
+        $msg =~ s/\s+\z//;
+        Voxgig::Station::Error::fail( 'station_sdk_load',
+            'api "' . ( defined $api ? $api : '' )
+              . '": the module\'s config could not be read: ' . $msg );
+    }
+    return ref($out) eq 'HASH' ? $out : undef;
 }
 
 # Synchronous load. Returns true when the api has a factory afterwards -
