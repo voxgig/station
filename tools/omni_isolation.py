@@ -328,6 +328,8 @@ PORTS = {
     'javascript': dict(lib=[('javascript/package.json', read_package_json)]),
     'python':     dict(lib=[('python/pyproject.toml', read_pyproject)]),
     'php':        dict(lib=[('php/composer.json', read_composer)]),
+    'ruby':       dict(lib=[('ruby/voxgig_station.gemspec',
+                             lambda p: read_scoped(p, r'Gem::Specification\.new'))]),
     # `dependency_overrides` too: a path override is how omni would be wired
     # in without touching `dependencies`. `dev_dependencies` is exempt - pub
     # never installs a dependency's dev_dependencies, the same reason npm
@@ -356,7 +358,6 @@ PORTS = {
     'java':       dict(lib=[], why='no manifest a consumer resolves'),
     'lua':        dict(lib=[], why='no manifest a consumer resolves'),
     'perl':       dict(lib=[], why='no manifest a consumer resolves'),
-    'ruby':       dict(lib=[], why='no manifest a consumer resolves'),
 }
 
 SOURCES = {

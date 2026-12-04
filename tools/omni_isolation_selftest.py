@@ -66,6 +66,12 @@ MANIFEST = [
      '[project]\ndynamic = ["dependencies"]'),
     ('php', 'php/composer.json', '"require": {',
      '"require": { "voxgig/omni": "^0.1",'),
+    ('ruby', 'ruby/voxgig_station.gemspec', "  spec.add_dependency 'voxgig_struct'\n",
+     "  spec.add_dependency 'voxgig_struct'\n  spec.add_dependency 'voxgig_omni'\n"),
+    # The form `gem spec --ruby` writes.
+    ('ruby', 'ruby/voxgig_station.gemspec', "  spec.add_dependency 'voxgig_struct'\n",
+     "  spec.add_dependency 'voxgig_struct'\n"
+     "  spec.add_runtime_dependency(%q<voxgig_omni>.freeze, [\">= 0\"])\n"),
     ('csharp', 'csharp/src/Station.csproj', '</Project>',
      '<ItemGroup><PackageReference Include="Voxgig.Omni" Version="0.1.0" /></ItemGroup></Project>'),
     # dart has no dependencies section at all, so its reader reads zero

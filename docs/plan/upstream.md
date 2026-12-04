@@ -32,12 +32,13 @@ station), `DECISION NEEDED`.
 
 | dependency | role | where it is pinned | pinned at | upstream now |
 |---|---|---|---|---|
-| **voxgig/sekreto** | library | `build.yml` checkout | `32b83ac` (voxgig/sekreto#34, 2026-09-16) | `main` is `ee83713` |
+| **voxgig/sekreto** | library | `build.yml` checkout | `32b83ac` (voxgig/sekreto#34, 2026-09-16) | `main` is `82e890e` on 2026-12-04 |
 | | | `go/go.mod` | a pseudo-version of `32b83ac` | no `go/v*` tag exists |
 | | | `proxy/go.mod`, since W5.1 | a pseudo-version of `32b83ac` | — |
 | | | `typescript/package.json` | `^0.3.0`, locked 0.3.0 | npm 0.3.0 |
 | | | `javascript/package.json` | `@voxgig/sekreto-js` `^0.2.0`, locked 0.2.0 | npm 0.2.0 |
 | | | `python/pyproject.toml`, since W3.3 | a git pin of `32b83ac` | not on PyPI |
+| | | `ruby/voxgig_station.gemspec`, since W3.4 | no version: an application's Gemfile takes a checkout by path (`sekreto-8`) | not on RubyGems |
 | | | `c/vendor/sekreto`, since W1.6 | `SEKRETO_C_COMMIT`, `32b83ac` | — |
 | **voxgig/struct** | library | `build.yml` checkout | **unpinned**, until Stage 5 is complete, and not pinned for the drift of 2026-11-16 (D-2026-11-17-1) | `main` is `358af9d` on 2026-11-25, which the checkpoint `sdk-20261125-1959-0` names: the validate changes of [struct#192] (a list spec is closed) and [struct#193] (`$REST`), on top of `publish.yml`'s go target (D-2026-11-20-1), the c and cpp fixes of [struct#184] (`struct-9`, `struct-10`), a change to its PHP CI job and the release bump `03b9f2f` (`struct-7`). On 2026-11-16 it dropped `$ONE` (`struct-3`). |
 | | | `typescript/package.json` | `^0.4.0`, locked 0.4.0, since 2026-11-20 (W4.10) | npm 0.4.0 |
@@ -45,12 +46,14 @@ station), `DECISION NEEDED`.
 | | | `go/go.mod` | `v0.2.0`, since 2026-11-21 (W4.10) | `go/v0.2.0` |
 | | | `rust/Cargo.toml` | a path to `vendor/struct`, a link to the sibling checkout; the lock records 0.1.7 | crates.io 0.1.7 |
 | | | `python/pyproject.toml`, since W3.3 | a git pin of `358af9d`, the checkpoint `sdk-20261125-1959-0` | PyPI 0.1.0, which predates `$NOF` (`struct-13`) |
+| | | `ruby/voxgig_station.gemspec`, since W3.4 | no version: an application's Gemfile takes a git pin of `358af9d`, the checkpoint | RubyGems 0.1.1, which predates `$NOF` (`struct-14`) |
 | **voxgig/plugin** | library, in typescript and go; sekreto's dependency; the C4 corpus | `build.yml` checkout | **unpinned** until `plugin-ci-pin.patch` is applied, which pins `721de3a`, the commit of `typescript/v0.2.0` (W8.2) | `main` is `8605cdc`, which differs from that tag only in comments and documents |
 | | | `typescript/package.json` | `^0.2.0`, locked 0.2.0: extensions since W8.6, and the ref grammar and feature order since W8.2; the option ladder waits on `plugin-8` (W8.7) | npm 0.2.0 |
 | | | `go/go.mod`, since W8.3 | `v0.2.0`: the ref grammar, the feature order and the option ladder. sekreto's requirement rises to it | `go/v0.2.0` |
 | | | `proxy/go.mod`, indirect | a pseudo-version of `91f294b` (2026-09-01), through sekreto | `go/v0.2.0` |
 | | | typescript and javascript lockfiles, transitive | 0.1.7, through sekreto. javascript takes 0.2.0 directly once its CI lane links it (W8.3) | npm 0.2.0 |
 | | | `python/pyproject.toml`, transitive since W3.3 | unpinned: sekreto names plugin's default branch by URL (`sekreto-2`), `8605cdc` on 2026-12-04 | not on PyPI |
+| | | `ruby/`, through sekreto since W3.4 | unpinned: an application's Gemfile takes a checkout by path (`plugin-9`) | not on RubyGems |
 | **voxgig/omni** | tests only | `build.yml` checkout | `dcbab7a` (voxgig/omni#36, 2026-08-22) | `main` is `ef55ad0`; npm 0.2.0; `go/v0.2.0` |
 | **voxgig/sdkgen** | generator, for sdkgen-station | `sdkgen-station/package.json` peer | `>=3.6` | npm 4.48.1 on 2026-11-26, vendoring struct at `sdk-20261125-1959-0`, with `$NOF` (`sdkgen-18`), and keeping an entity's data when a response carries none (`sdkgen-23`). 4.48.0, the same day, was the first release with both. `main` is `84fb893`, the 4.48.1 release |
 | **voxgig/create-sdkgen** | scaffolds the fixture SDKs | `tools/fixtures.sh`, `tools/traffic.sh` | `CREATE_SDKGEN` defaults to `0.35.0`, since 2026-12-04 (W3.16) | npm 0.35.0 on 2026-12-04, which takes sdkgen `~4.60.0`, whose go, py, rb, php and perl SDKs register themselves |
@@ -86,8 +89,8 @@ row, and the npm and Go columns, were read on 2026-12-04.
 | **station** | 0.5.0, and `-js` 0.5.0 | v0.5.0 | — | — | — | — | — | — | — | — |
 | **sdkgen-station** | — | | | | | | | | | |
 | **sekreto** | 0.3.1, and `-js` 0.2.1 | — | — | — | — | — | | | | |
-| **struct** | 0.5.1, and `-js` 0.3.1 | v0.3.1 | 0.1.0, read on 2026-12-04 | yes | 0.1.7 | yes | — | — | yes | yes |
-| **plugin** | 0.2.0, and `-js` 0.2.0 | v0.2.0 | — | | — | | | | | |
+| **struct** | 0.5.1, and `-js` 0.3.1 | v0.3.1 | 0.1.0, read on 2026-12-04 | 0.1.1, read on 2026-12-04 | 0.1.7 | yes | — | — | yes | yes |
+| **plugin** | 0.2.0, and `-js` 0.2.0 | v0.2.0 | — | — | — | | | | | |
 | **omni** | 0.2.0 | v0.2.0 | | | | | | | | |
 
 The consequence is what DEC-1 ruled on, and its answer is the staged
@@ -167,6 +170,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 | sekreto-5 | An OS-keychain provider (`station.md` §18) | — | NOT FILED | Nothing. Wanted by the design's first draft. |
 | sekreto-6 | Are the publish-time `aql` vault and the `boru` provider one vault or two? (`station.md` §18) | — | NOT FILED | Nothing. An open design question. |
 | sekreto-7 | Its TypeScript port takes `@voxgig/plugin` `^0.1.3`, and its JavaScript port `@voxgig/plugin-js` `^0.1.6` | — | NOT FILED | Found by W8.6: station's typescript takes `^0.2.0`, so an install holds 0.2.0 and sekreto's 0.1.7 (run). W8.1 found the same of javascript, where sekreto-js 0.2.1 takes `^0.1.6`, which does not admit 0.2.0, and that go's module graph keeps one copy, lifting sekreto's requirement from a pseudo-version of 2026-09-01 to `v0.2.0` once station requires it. Since W8.3 go builds sekreto on `v0.2.0`, with no workspace (run); javascript holds both copies once its half lands, as a run with it showed. Harmless while the copies never exchange a value; one copy once sekreto releases on plugin 0.2. |
+| sekreto-8 | A gemspec for its Ruby port | — | NOT FILED | Found by W3.4 on 2026-12-04: `ruby/` has none at `32b83ac`, which CI checks out, or at `82e890e`, `main` that day. Bundler takes a path that has no gemspec only at an exact version, for which it writes a stand-in rooted at that path, so station's application takes sekreto from a checkout. A git source roots at the repository, where the stand-in's `lib` is not, so a git pin needs a gemspec of sekreto's own. `sekreto-1` is the registry half. |
 
 
 ## voxgig/struct
@@ -186,6 +190,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 | struct-11 | swift's `Value` can hold an opaque native value | [struct#183] | OPEN | Found by W4.10 (`sdkgen-18`) on 2026-11-17: a swift SDK keeps native objects in its struct values, as a `.native` case that struct's swift port lacks, so sdkgen's resynced copy carries it as ten marked patches. Whether the port should have the case is struct's to decide. Filed on 2026-11-19 as a question for the port (D-2026-11-19-1); no fix is offered from here. |
 | struct-12 | go's `validate` admits a Go struct value, such as a `time.Time`, in a `$NOF` alternative | — | NOT FILED | Found by W8.3 on 2026-12-04, at `go/v0.2.0`: `_admits` asks `_keeps` whether validate gave the value back as it was, `_keeps` asks `_deepequal`, and past numbers, maps and lists `_deepequal` equates only functions, booleans, strings, pointers and nil, so a struct value equals nothing, itself included. `$MAP` alone admits the same map (run). So station's go refuses, as `station_config_invalid`, a code-supplied block whose `options` hold a `time.Time`, where typescript hands the SDK its `Date`; a pointer, a function and a nested map pass. It holds on `main` before W8.3 too, since validation runs before the ladder. The same class as `struct-10`. W8.3's by-reference test holds a pointer and a function. |
 | struct-13 | A PyPI release of `voxgig-struct` that carries `$NOF` | — | NOT FILED | Found by W3.3 on 2026-12-04. PyPI holds `voxgig-struct` 0.1.0 only, released 2026-06-18, before `$NOF`, so station's python refuses every valid `station.json` with it (run). `python/pyproject.toml` pins struct by git at the checkpoint until a release carries `$NOF`. struct's `main` declares 0.2.0. |
+| struct-14 | A RubyGems release of `voxgig_struct` that carries `$NOF` | — | NOT FILED | Found by W3.4 on 2026-12-04. RubyGems holds `voxgig_struct` 0.1.1, released 2026-09-03, which has `$ONE` and no `$NOF` (read). The checkpoint `sdk-20261125-1959-0` declares 0.1.1 as well, so one version names two trees, and no bound in station's gemspec tells them apart. An application's Gemfile takes struct by git at the checkpoint until a release carries `$NOF`. |
 
 
 ## voxgig/plugin
@@ -204,6 +209,7 @@ The four obligations between the two repositories are in plugin's
 | plugin-6 | A host-declared instance under a reserved name cannot be activated | — | NOT FILED | Found by W8.6: after `hostdeclare('station')`, `activate('station')` fails `plugin_ref_reserved`, because `activate` reloads the instance through `declare`, which checks the reserved list again without the host-owned flag (run, at 0.2.0). Station does not reserve `station` through plugin, and refuses the name in `use()` instead. |
 | plugin-7 | The host keeps its instances in a plain object | — | NOT FILED | Found by review of W8.6: an instance named `constructor` makes `declare` read `Object.prototype.constructor` as an existing instance, and fail with `TypeError: Cannot read properties of undefined (reading 'name')` (run, at 0.2.0). `checkname` accepts seven names `Object.prototype` holds, `constructor` and `toString` among them. Station refuses those seven in `use()` as `plugin_bad_name`. |
 | plugin-8 | `resolveoptions` copies a class instance or a `Date` in an option as a plain map, in its typescript, javascript, elixir and clojure ports | [plugin#46] | OPEN | Found by W8.2 (D-2026-12-02-1): on plugin's ladder, the SDK received such a value from a code-supplied block without its methods (run, at 0.2.0). Plugin's design §9.4 says merging is struct's `merge`, which keeps it as given, and its python and go ports already do. The pull request, from W8.2, makes every port that copied one keep it, with a test in each: typescript and javascript, and elixir and clojure, which its review found. It also moves plugin's CI onto Ubuntu 26.04, as the owner chose on 2026-12-03: haskell builds under GHC 9.10, and the `swift` check waits on a workflow patch in its `patch/` for the owner to apply. Every other check is green at `8056906`. The review, the patch and the release are the owner's. W8.7, and javascript's ladder in W8.3, wait on it, released. |
+| plugin-9 | A gemspec for its Ruby port | — | NOT FILED | Found by W3.4 on 2026-12-04, at `8605cdc`, `main` that day. As `sekreto-8`: station's application takes plugin from a checkout by path, at an exact version, until plugin has a gemspec. A RubyGems release would follow it, as `plugin-5` for PyPI. |
 
 
 ## voxgig/omni

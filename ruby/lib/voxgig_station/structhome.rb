@@ -1,13 +1,11 @@
 # frozen_string_literal: true
 
-# Locate the sibling voxgig/struct checkout whose Ruby port backs
-# validate_config (design station.md 4).
-#
-# struct is not published as a gem yet, so this port finds it on disk -
-# by $STRUCT_HOME, or by looking where a checkout usually sits. (The same
-# convention test/helper.rb uses for voxgig/omni, and sekreto follows.)
-# Unlike omni this is a RUNTIME dependency: validate_config runs at
-# open(), not only under test.
+# Locate voxgig/struct, whose Ruby port backs validate_config (design
+# station.md 4). An installed station has it as a declared dependency.
+# Run from a checkout, this port finds it on disk - by $STRUCT_HOME, or
+# where a sibling checkout usually sits, as test/helper.rb finds
+# voxgig/omni. Unlike omni this is a RUNTIME dependency: validate_config
+# runs at open(), not only under test.
 #
 # typescript/src/shape.ts is canonical for what it is used for.
 
@@ -33,7 +31,7 @@ module VoxgigStation
       return File.expand_path(cand) if cand && File.exist?(File.join(cand, marker))
     end
 
-    raise 'station: voxgig/struct not found - set STRUCT_HOME'
+    raise 'station: voxgig/struct not found - install voxgig_struct, or set STRUCT_HOME'
   end
 
   # The struct Ruby port itself: an installed gem when there is one, else
