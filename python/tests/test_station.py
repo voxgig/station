@@ -8,6 +8,7 @@
 # SDK lives in the consumer validation flow, not here.
 
 import functools
+import importlib
 import json
 import os
 import shutil
@@ -936,6 +937,15 @@ class TestLoader(unittest.TestCase):
         self.assertIsInstance(factory['construct']({}), Derived)
         self.assertIs(PAD_CONFIG, factory['config'])
 
+    def test_a_config_module_is_read_through_its_shared_config(self):
+        sub = types.ModuleType('pad_sdk.config')
+        sub.shared_config = lambda: PAD_CONFIG
+
+        class Mod:
+            SDK = FakeSDK
+            config = sub
+        self.assertIs(PAD_CONFIG, factory_from_module('pad', Mod)['config'])
+
     def test_no_constructor_names_what_was_tried(self):
         class Mod:
             config = PAD_CONFIG
@@ -989,6 +999,43 @@ provide('pad', {'construct': SDK, 'config': CONFIG})
 """
 
 
+# A package in the shape sdkgen generates: the constructor in the
+# package, the config in a `config` submodule behind shared_config(),
+# imported only when a client is built.
+_GEN_SDK = {
+    '__init__.py': """
+class PadSDK:
+    def __init__(self, options):
+        from pad_gen_sdk.config import shared_config
+        self.config = shared_config()
+        self.options = options
+""",
+    'config.py': """
+_shared = None
+
+
+def shared_config():
+    global _shared
+    if _shared is None:
+        _shared = {'main': {'name': 'Pad', 'slug': 'pad',
+                            'version': '2.0.0', 'target': 'py'},
+                   'feature': {}, 'options': {}, 'entity': {}}
+    return _shared
+""",
+}
+
+_BADCONFIG_SDK = {
+    '__init__.py': """
+class PadSDK:
+    def __init__(self, options):
+        self.options = options
+""",
+    'config.py': """
+import no_such_module_beside_pad_config
+""",
+}
+
+
 class TestLoaderImport(unittest.TestCase):
     """py IS A LOADER LANGUAGE (design 6.3): a module can be imported by
     name at runtime, so `api.<slug>.package` closes the loop."""
@@ -1002,13 +1049,21 @@ class TestLoaderImport(unittest.TestCase):
                           ('pad_self_sdk', _SELF_SDK)):
             with open(os.path.join(self._dir, name + '.py'), 'w') as handle:
                 handle.write(src)
+        for name, files in (('pad_gen_sdk', _GEN_SDK),
+                            ('pad_badconfig_sdk', _BADCONFIG_SDK)):
+            os.mkdir(os.path.join(self._dir, name))
+            for fname, src in files.items():
+                with open(os.path.join(self._dir, name, fname), 'w') as handle:
+                    handle.write(src)
 
     def tearDown(self):
         Station.reset()
         reset_factories()
         if self._dir in sys.path:
             sys.path.remove(self._dir)
-        for name in ('pad_retro_sdk', 'pad_self_sdk'):
+        for name in ('pad_retro_sdk', 'pad_self_sdk', 'pad_gen_sdk',
+                     'pad_gen_sdk.config', 'pad_badconfig_sdk',
+                     'pad_badconfig_sdk.config'):
             sys.modules.pop(name, None)
         shutil.rmtree(self._dir, ignore_errors=True)
 
@@ -1022,6 +1077,26 @@ class TestLoaderImport(unittest.TestCase):
         self.assertEqual('1.0.0', factory_for('pad')['descriptor']['version'])
         # Already registered: a second call is a lookup, not an import.
         self.assertTrue(load_sync('pad', 'pad_retro_sdk'))
+
+    def test_a_generated_package_is_read_through_its_config_submodule(self):
+        self.assertNotIn('pad_gen_sdk.config', sys.modules)
+        self.assertTrue(load_sync('pad', 'pad_gen_sdk'))
+        self.assertEqual('2.0.0', factory_for('pad')['descriptor']['version'])
+
+    def test_a_config_submodule_already_imported_is_not_the_config(self):
+        importlib.import_module('pad_gen_sdk.config')
+        self.assertIsInstance(
+            importlib.import_module('pad_gen_sdk').config, types.ModuleType)
+        self.assertTrue(load_sync('pad', 'pad_gen_sdk'))
+        self.assertEqual('2.0.0', factory_for('pad')['descriptor']['version'])
+
+    def test_a_config_submodule_that_fails_to_import_says_so(self):
+        with self.assertRaises(StationError) as caught:
+            load_sync('pad', 'pad_badconfig_sdk')
+        self.assertEqual('station_sdk_load', caught.exception.code)
+        self.assertIn('config could not be read', str(caught.exception))
+        self.assertIn('no_such_module_beside_pad_config',
+                      str(caught.exception))
 
     def test_an_unimportable_package_says_so(self):
         with self.assertRaises(StationError) as caught:

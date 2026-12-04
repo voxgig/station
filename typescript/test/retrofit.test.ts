@@ -1,9 +1,10 @@
 import { test, describe, before, after } from 'node:test'
 import { equal, deepEqual, ok } from 'node:assert'
 
-import { spawn, ChildProcess } from 'node:child_process'
+import { spawn, execFileSync, ChildProcess } from 'node:child_process'
 import * as Path from 'node:path'
 import * as Fs from 'node:fs'
+import * as Os from 'node:os'
 
 import { Station } from '../src/Station'
 
@@ -17,6 +18,23 @@ const APIKEY = 'taskpad-key-101'
 const PORT = 8941
 
 const HAVE_SDK = Fs.existsSync(SDK_DIR)
+
+// An application that names the SDK by its `package` key alone: station
+// imports it, and builds it from its exports since it registers nothing.
+const APP = `
+const { Station, provided, factoryFor } = require('@voxgig/station')
+const station = Station.open({ config: { station: 1, profiles: { default: { sdk: {
+  taskpad: { package: '@voxgig-sdk/taskpad-sdk', base: process.argv[2] },
+} } } } })
+station.sdk('taskpad').Todo().list().then((list) => {
+  const http = station.events().filter((e) => 'http' === e.kind)
+  console.log(JSON.stringify({
+    provided: provided(), slug: factoryFor('taskpad').descriptor.slug,
+    count: list.length, status: http.map((e) => e.http.status),
+  }))
+  station.close()
+})
+`
 
 let server: ChildProcess
 
@@ -98,6 +116,32 @@ describe('retrofit', { skip: !HAVE_SDK }, () => {
     }
     finally {
       delete process.env.TASKPAD_APIKEY
+    }
+  })
+
+  // A fresh process, so nothing this suite loaded can stand in for the SDK.
+  test('sdk() builds an SDK that registers nothing from its package key', () => {
+    const app = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'station-byname-'))
+    try {
+      const link = (pkg: string, to: string) => {
+        const at = Path.join(app, 'node_modules', pkg)
+        Fs.mkdirSync(Path.dirname(at), { recursive: true })
+        Fs.symlinkSync(to, at, 'dir')
+      }
+      link('@voxgig/station', Path.join(__dirname, '..', '..'))
+      link('@voxgig-sdk/taskpad-sdk', Path.join(SDK_ROOT, 'taskpad-plain-sdk', 'ts'))
+      Fs.writeFileSync(Path.join(app, 'app.js'), APP)
+      const got = JSON.parse(execFileSync(process.execPath,
+        ['app.js', 'http://127.0.0.1:' + PORT], {
+          cwd: app, env: { ...process.env, TASKPAD_APIKEY: APIKEY }, encoding: 'utf8',
+        }))
+      deepEqual(got.provided, ['taskpad'])
+      equal(got.slug, 'taskpad')
+      ok(0 < got.count)
+      equal(got.status[got.status.length - 1], 200)
+    }
+    finally {
+      Fs.rmSync(app, { recursive: true, force: true })
     }
   })
 })

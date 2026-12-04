@@ -1232,6 +1232,8 @@ function solarfactory(): array
 spl_autoload_register(function (string $class): void {
     if (str_starts_with($class, 'Acme\\SolarSdk\\')) {
         require_once __DIR__ . '/pkg/solar_sdk.php';
+    } elseif (str_starts_with($class, 'StationTestGen')) {
+        require_once __DIR__ . '/pkg/genpad_sdk.php';
     }
 });
 
@@ -1311,6 +1313,37 @@ testcase('the_loader_resolves_a_package_through_class_autoloading', function () 
     eq(['solar'], provided());
     eq('[station:solar]', $client->client->options['apikey']);
     eq('solar', $st->plugins()[0]['name']);
+});
+
+testcase('the_loader_builds_a_generated_sdk_from_its_config_class', function () {
+    $st = new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => [
+            'api' => ['station-test-genpad' => ['package' => 'station-test-genpad']],
+            'sdk' => ['station-test-genpad' => []],
+        ]],
+    ]]);
+    ok($st->sdk('station-test-genpad') instanceof \StationTestGenpadSDK,
+        'loaded from the package');
+    eq('0.2.0', factory_for('station-test-genpad')['descriptor']['version']);
+
+    $e = raises(fn() => \Voxgig\Station\load_sync('station-test-genbad',
+        'station-test-genbad'), 'station_sdk_load');
+    ok(str_contains($e->getMessage(), 'config could not be read: no config for you'),
+        $e->getMessage());
+});
+
+// A global constant belongs to the application as often as to the SDK,
+// so the SDK's own config class is read first. In a process of its own,
+// to keep the constant out of this one.
+testcase('a_global_config_constant_is_read_after_the_sdk_own', function () {
+    $code = 'define("CONFIG", ["main" => ["slug" => "app", "version" => "9.9.9"]]);'
+        . 'require ' . var_export(__DIR__ . '/../src/Station.php', true) . ';'
+        . 'require ' . var_export(__DIR__ . '/pkg/genpad_sdk.php', true) . ';'
+        . 'echo \Voxgig\Station\module_exports("station-test-genpad", '
+        . '"station-test-genpad")["config"]["main"]["version"];';
+    $out = shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' 2>&1');
+    eq('0.2.0', trim((string) $out));
 });
 
 testcase('load_preloads_every_declared_active_package', function () {

@@ -22,6 +22,7 @@
 import importlib
 import json
 import re
+import types
 
 from .error import StationError
 from .factory import factory_for, provide
@@ -105,6 +106,8 @@ def factory_from_module(api, mod, export_name=None):
     config = getattr(mod, 'config', None)
     if config is None:
         config = getattr(mod, 'CONFIG', None)
+    if config is None or isinstance(config, types.ModuleType):
+        config = _generated_config(api, mod, config)
     if config is None:
         raise StationError(
             'station_sdk_load',
@@ -113,6 +116,36 @@ def factory_from_module(api, mod, export_name=None):
             'cannot be read before construction (§6.2)')
 
     return {'construct': lambda options: ctor(options), 'config': config}
+
+
+def _generated_config(api, mod, sub):
+    """A generated package keeps its config in a `config` submodule,
+    behind `shared_config()`, and imports that submodule only when a
+    client is built, so it may not be an attribute of the package yet."""
+    if sub is None and hasattr(mod, '__path__'):
+        name = mod.__name__ + '.config'
+        try:
+            sub = importlib.import_module(name)
+        except ModuleNotFoundError as e:
+            if name != e.name:
+                raise _config_error(api, e)
+            return None
+        except Exception as e:
+            raise _config_error(api, e)
+    read = getattr(sub, 'shared_config', None)
+    if not callable(read):
+        return None
+    try:
+        return read()
+    except Exception as e:
+        raise _config_error(api, e)
+
+
+def _config_error(api, e):
+    return StationError(
+        'station_sdk_load',
+        'api "' + api + '": the module\'s config could not be read: ' +
+        str(e))
 
 
 def load_sync(api, pkg, export_name=None):

@@ -183,23 +183,66 @@ function module_exports(mixed $api, string $pkg, mixed $export = null): array
 
     // The `config` singleton beside the constructor, in the spellings a
     // php package can offer one: a namespaced constant, a class
-    // constant, a static property, a static accessor.
-    foreach (['config', 'CONFIG'] as $cname) {
-        if (defined($foundns . $cname)) {
-            $mod['config'] = constant($foundns . $cname);
-            return $mod;
-        }
+    // constant, a static property, a static accessor, or the class a
+    // generated SDK keeps it in. A global constant is as often the
+    // application's own as the SDK's, so it is read last.
+    $config = '' === $foundns ? null : namespace_config($foundns);
+    if (null === $config && null !== $found) {
+        $config = class_config($api, $found);
     }
-    if (null !== $found) {
-        if (defined($found . '::CONFIG')) {
-            $mod['config'] = constant($found . '::CONFIG');
-        } elseif (static_property($found, 'config')) {
-            $mod['config'] = $found::$config;
-        } elseif (method_exists($found, 'config')) {
-            $mod['config'] = $found::config();
-        }
+    if (null === $config && '' === $foundns) {
+        $config = namespace_config('');
+    }
+    if (null !== $config) {
+        $mod['config'] = $config;
     }
     return $mod;
+}
+
+function namespace_config(string $ns): mixed
+{
+    foreach (['config', 'CONFIG'] as $cname) {
+        if (defined($ns . $cname)) {
+            return constant($ns . $cname);
+        }
+    }
+    return null;
+}
+
+function class_config(mixed $api, string $found): mixed
+{
+    if (defined($found . '::CONFIG')) {
+        return constant($found . '::CONFIG');
+    }
+    if (static_property($found, 'config')) {
+        return $found::$config;
+    }
+    if (method_exists($found, 'config')) {
+        return $found::config();
+    }
+    return generated_config($api, $found);
+}
+
+/**
+ * A generated php SDK keeps its config in a `<Name>Config` class beside
+ * the `<Name>SDK` class, behind a static `shared_config()`.
+ */
+function generated_config(mixed $api, string $found): mixed
+{
+    if (!str_ends_with($found, 'SDK')) {
+        return null;
+    }
+    $holder = substr($found, 0, -3) . 'Config';
+    if (!class_exists($holder) || !method_exists($holder, 'shared_config')) {
+        return null;
+    }
+    try {
+        return $holder::shared_config();
+    } catch (\Throwable $e) {
+        throw new StationError('station_sdk_load',
+            'api "' . $api . '": the module\'s config could not be read: ' .
+            $e->getMessage());
+    }
 }
 
 /**

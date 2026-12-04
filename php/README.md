@@ -145,7 +145,12 @@ W5.8 gives this port its wire client.
   package's root NAMESPACE (a composer package name is camelized into
   one, `acme/stripe-sdk` -> `Acme\StripeSdk`), and the loader asks the
   registered autoloaders for `<package>\SDK`, then the derived
-  `<Camel>SDK`, then whatever `export` names. Self-registration (6.2
+  `<Camel>SDK`, then whatever `export` names. The config is a constant
+  in that namespace, then on the class, and then the static
+  `shared_config()` of the `<Name>Config` class a generated SDK keeps
+  beside its `<Name>SDK`. For a class in the global namespace a global
+  constant is read last, since it is as often the application's own.
+  Self-registration (6.2
   path 1) is Composer's `autoload.files`: a generated package whose
   entry file calls `Voxgig\Station\provide()` has registered itself
   before station runs. `check_package`'s rules are enforced either way -

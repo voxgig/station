@@ -121,7 +121,7 @@ Vendoring.
 | `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto` |
 | `t/conform.t` | the shared conformance corpus, via voxgig/omni |
 | `t/station.t` | focused unit tests (binding, injection, policy, events, the declarative surface) |
-| `t/lib/StationTest*.pm` | loader fixtures: a package that self-registers, and one the retrofit path reads |
+| `t/lib/StationTest*.pm` | loader fixtures: a package that self-registers, one the retrofit path reads, and one shaped as sdkgen generates an SDK without the station feature |
 
 ## Vendoring
 
@@ -211,7 +211,9 @@ something rather than the design:
   `export` names a class in it, tried as written, then under the
   package; `config` is looked for as a sub first and then as a `config`
   or `CONFIG` package variable, on the package and then on the
-  constructor class — which in perl is itself a package. The name is
+  constructor class — which in perl is itself a package — and last as
+  `shared_config` in the `<Name>Config` package a generated SDK keeps
+  beside its `<Name>SDK` class. The name is
   turned into a path for `require` (`A::B` -> `A/B.pm`) rather than
   passed through a string eval, so nothing from a config file is ever
   compiled as perl source.

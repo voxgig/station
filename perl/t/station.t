@@ -1577,6 +1577,20 @@ subtest 'provide is idempotent and conflicts loudly' => sub {
     package BareMod::SDK;
     sub new { return bless {}, shift }
 }
+{
+
+    package GenMod::PadSDK;
+    sub new { return bless {}, shift }
+
+    package GenMod::PadConfig;
+    sub shared_config { return { main => { slug => 'pad', version => '2.0.0' } } }
+
+    package GenMod::BrokenSDK;
+    our @ISA = ('GenMod::PadSDK');
+
+    package GenMod::BrokenConfig;
+    sub shared_config { die "no config for you\n" }
+}
 
 subtest 'check_package admits module names and nothing else' => sub {
     is( check_package( 'x', 'Acme::Stripe' ), 'Acme::Stripe', 'a module name' );
@@ -1689,6 +1703,45 @@ subtest 'factory_from_module reads the constructor AND the config' => sub {
     };
     is( $miss->code, 'station_sdk_load', 'no constructor is an error' );
     ok( 0 <= index( "$miss", 'tried [' ), 'the message names what was tried' );
+};
+
+subtest 'factory_from_module reads a generated `<Name>Config` package' => sub {
+    my $factory = factory_from_module( 'pad', 'GenMod' );
+    isa_ok( $factory->{construct}->( {} ), 'GenMod::PadSDK', 'constructed' );
+    is( $factory->{config}{main}{version}, '2.0.0', 'its shared_config read' );
+
+    my $err = do {
+        local $@;
+        eval { factory_from_module( 'broken', 'GenMod' ) };
+        $@;
+    };
+    is( $err->code, 'station_sdk_load', 'a config that fails is an error' );
+    ok( 0 <= index( "$err", 'config could not be read: no config for you' ),
+        'the message carries the failure' );
+};
+
+subtest 'the loader builds a generated SDK that registers nothing' => sub {
+    reset_env();
+    my $st = Voxgig::Station->new(
+        {
+            config => {
+                station  => 1,
+                profiles => {
+                    default => {
+                        api => {
+                            'station-test-genpad' =>
+                              { package => 'StationTestGenpadSDK' }
+                        },
+                        sdk => { 'station-test-genpad' => {} },
+                    }
+                },
+            }
+        }
+    );
+    isa_ok( $st->sdk('station-test-genpad'), 'StationTestGenpadSDK',
+        'constructed through the loader' );
+    is( factory_for('station-test-genpad')->{descriptor}{version},
+        '0.2.0', 'with the descriptor from its shared_config' );
 };
 
 # --- the declarative front door (design station.md 6) ---
