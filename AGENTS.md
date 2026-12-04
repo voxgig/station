@@ -247,7 +247,9 @@ make traffic-test      # drive tools/traffic.js over MCP and read the calls back
 javascript ports installed and built: the SDKs it generates are built
 against them, never against the published station. It needs composer
 too, which installs the php SDK into an application, with this
-checkout's php port as its station. `make traffic` needs
+checkout's php port as its station. `make fixtures-test` runs the
+suites of seven ports, so it needs node, ruby, php, perl, python and
+go. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,
 `STATION_VIEW_HOME` and `STATION_MCP_HOME`, or siblings). It links both

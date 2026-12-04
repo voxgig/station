@@ -162,6 +162,8 @@ fixtures-test:
 	cd ruby && ruby test/quickstart_test.rb && ruby test/retrofit_test.rb
 	cd php && php test/quickstart.php && php test/retrofit.php
 	cd perl && prove -Ilib -It t/quickstart.t t/retrofit.t
+	cd python && PYTHONPATH=.:tests python3 -m unittest -v test_quickstart test_retrofit
+	$(MAKE) -C go fixtures-test
 
 # Phase 1's exit for typescript (station.md §17): the §11 quickstarts and the
 # §12 agent transcript, run against the generated SDKs and the daemon built

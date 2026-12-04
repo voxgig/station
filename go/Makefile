@@ -1,4 +1,4 @@
-.PHONY: build build-clean test clean inspect sync-shape go.work go.noomni.work
+.PHONY: build build-clean test fixtures-test clean inspect sync-shape go.work go.noomni.work
 
 # voxgig/omni, voxgig/sekreto and voxgig/struct are sibling checkouts,
 # not published modules, and they may sit anywhere. Find them, then use a
@@ -96,6 +96,11 @@ build-clean: go.noomni.work
 # spec/station.json is edited.
 test: go.work
 	go test -count=1 ./... ./testutil/...
+
+# The quickstarts against the go SDK `make fixtures` generates, found through
+# STATION_TEST_SDKS. `test` runs them too, and skips them without an SDK.
+fixtures-test: go.work
+	go test -count=1 -run '^TestFixture$$' -v .
 
 # The shape artifact is DATA (design §4.3), and spec/config-shape.json is
 # the copy every port reads. Go publishes a compiled module that cannot

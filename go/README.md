@@ -49,9 +49,13 @@ name (design §6):
 ```go
 station.Provide("taskpad", station.Factory{
 	Construct: func(options map[string]any) any {
-		return taskpad.NewTaskpadSDK(options)
+		client, err := taskpad.NewTaskpadSDK(options)
+		if nil != err {
+			panic(err)
+		}
+		return client
 	},
-	Config: taskpad.Config,
+	Config: taskpad.SharedConfig(),
 })
 
 st, _ := station.New(nil)
@@ -65,8 +69,8 @@ rows, _ := st.Features(&station.FeatureFilter{Feature: "debug"})
 A factory is a CONSTRUCTOR PLUS THE SDK'S STATIC CONFIG (design §6.2):
 station composes the ordered feature array *for* the constructor, so it
 needs the feature schemas before construction, and the generated
-package emits its config as a package-level variable that exists as
-soon as the package is linked. The table is process-global, so a
+package's `SharedConfig()` returns its config as soon as the package
+is linked. The table is process-global, so a
 generated package can fill it from its own `func init()`.
 
 ### `package` is not honoured here (design §6.3, and it is a divergence)
@@ -100,7 +104,7 @@ constructor, station-built options:
 
 ```go
 st := station.Open(nil)
-pad := taskpad.NewTaskpadSDK(st.Options(nil))
+pad, err := taskpad.NewTaskpadSDK(st.Options(nil))
 list, err := pad.Todo(nil).List(nil, nil)
 ```
 
@@ -140,6 +144,7 @@ installed.
 | `testutil/shape_test.go` | the shape mirror's drift guard, and the shape's own invariants |
 | `unit_test.go` | the contracts the JSON corpus cannot express: binding, events, the scrub |
 | `declarative_test.go` | the same, for the factory table and the §6 front door |
+| `fixture_test.go` | the quickstarts against a generated go SDK, each run by `testdata/fixture/` in a process of its own |
 
 ## Testing
 
@@ -158,7 +163,13 @@ LIBRARY depends on them.
 The conformance suite runs [`spec/station.json`](../spec/station.json)
 — the same file every port runs — through the Go omni runner. The
 integration half (injection on a real wire, event correlation against a
-live API) runs from a generated consumer SDK, per design §13.
+live API) runs against a generated SDK, per design §13.
+`fixture_test.go` builds `testdata/fixture/`, a program that imports
+the go SDK `make fixtures` generates, against this checkout's station
+and the checkouts `go.work` names, and runs each case in a process of
+its own against the taskpad test server. It skips without an SDK;
+`make fixtures-test` sets `STATION_REQUIRE_SDKS`, so there a missing
+SDK fails.
 
 **The completeness guard.** `DRIVERS` names every corpus section this
 port runs and the per-section tests are REGISTERED FROM IT, never

@@ -187,8 +187,9 @@ rather than dates, and it held:
 ### 4.2 Track S — station
 
 Stages 1–3b are merged, Stage 4 is partial (sdkgen generates
-self-registration for ts, js, go, py, rb, php and perl, though no CI
-lane holds it yet), and Stage 5 has carried the
+self-registration for ts, js, go, py, rb, php and perl, which a fixture
+suite in each holds, though no CI lane runs them yet), and Stage 5 has
+carried the
 front door to eleven ports, with five still to take it:
 
 | stage | gated on | notes |

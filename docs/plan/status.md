@@ -1,13 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W3.17: the
-loader builds an SDK generated without the station feature by name in
+Snapshot, **2026-12-04**. `main`'s last code change is W3.18: go and
+python have fixture suites, so each of the seven ports whose generated
+SDKs register themselves holds that in one. Before it, W3.17 had the
+loader build an SDK generated without the station feature by name in
 python, ruby, perl and php, from the config each keeps behind
-`shared_config()`. Before it, W3.16 moved the fixtures to a
-create-sdkgen whose SDKs register themselves, and each fixture suite
-builds its SDK by name in a fresh process, and W3.15 had a generated
-Perl SDK and its application share one copy of station and of struct,
-in whichever order they load. Before that came W5.11, the
+`shared_config()`, W3.16 moved the fixtures to a create-sdkgen whose
+SDKs register themselves, and each fixture suite builds its SDK by name
+in a fresh process, and W3.15 had a generated Perl SDK and its
+application share one copy of station and of struct, in whichever
+order they load. Before that came W5.11, the
 small gaps W5.7 found: `close()` warns of a declared instance nothing
 built and of an `api` block no instance uses, `station_call` says why
 no credential went, the traffic tool reads newest first, a registration
@@ -109,8 +111,8 @@ wrong status file is worse than none.**
   `11bea2d` and sdkgen-validpack `c799ab4`, each its repository's
   `main`.
 - **The fixtures, on 2026-12-04.** On create-sdkgen 0.35.0, which
-  takes sdkgen 4.60.0, `make fixtures-test` passes 86 tests, none
-  skipped, and `make traffic-test` 4 of 4, beside station-view
+  takes sdkgen 4.60.0, `make fixtures-test` passes 118 tests in seven
+  ports, none skipped, and `make traffic-test` 4 of 4, beside station-view
   `1fefee0`, station-mcp `cede44e` and sdkgen-validpack `c799ab4`.
 - **`make release-plan`** reports every port released at 0.4.0: each
   tag is on `8639364`, and npm built both packages from it.
@@ -160,10 +162,9 @@ has a wire client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
-`quickstart`, `gnarly-pets` and `generated-feature`, javascript's two,
-and the quickstarts of ruby, php and perl. `make fixtures` generates
-those SDKs since W4.3. With W2.1's retrofit suites, `make
-fixtures-test` runs thirteen suites, 77 tests, none skipped, all
+four, javascript's three, two each in ruby, php, perl and python, and
+go's one. `make fixtures` generates those SDKs since W4.3, and `make
+fixtures-test` runs those sixteen suites, 118 tests, none skipped, all
 passing; CI runs them once the fixture lane's patch is applied.
 The end-to-end suite of W5.7 is the same: `make e2e-test` builds the
 daemon and runs it against the fixtures, and CI skips it until its
@@ -209,8 +210,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.18**: fixture suites for go and python, so that W3's exit has
-   evidence in CI for those two as well.
+2. **W3.3 to W3.9**, in order: each port installable on its own terms,
+   Python first.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -221,7 +222,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Five are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch` and `javascript-plugin-link.patch`. They apply in any order: all 120 orders were checked against `main` at `390c533` on 2026-12-04. javascript's half of W8.3 waits on the last. | W5.1, W4.3, W8.2, W5.7 and W8.3 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Five are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch` and `javascript-plugin-link.patch`. They apply in any order: all 120 orders were checked against `main` at `e7c25e3` on 2026-12-04, with `fixtures-ci-lane.patch` as W3.18 rewrote it. javascript's half of W8.3 waits on the last. | W5.1, W4.3, W8.2, W5.7 and W8.3 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -250,6 +251,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.18: fixture suites for go and python** (2026-12-04). python
+  ports ruby's quickstart and retrofit suites. go's suite builds an
+  application that imports the generated go SDK, against this
+  checkout, and runs each case in a process of its own: the generated
+  constructor on the station's options, a hoisted credential, and
+  `sdk()` building the SDK after its import, with a `package` key
+  answered by one warning. `fixtures-ci-lane.patch` sets up go and
+  python.
 - **W3.17: an SDK without the station feature, by name** (2026-12-04).
   python, ruby, perl and php read the config a generated SDK keeps
   behind `shared_config()`: python from the package's `config`

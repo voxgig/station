@@ -61,11 +61,11 @@ EOF
 
 TASKPAD="$ROOT/test/api/taskpad/taskpad-1.0.0-openapi-3.0.0.yaml"
 
-generate taskpad taskpad-sdk "$TASKPAD" station ts rb php perl
+generate taskpad taskpad-sdk "$TASKPAD" station ts rb php perl py go
 generate gnarly-pets gnarly-pets-sdk "$ROOT/test/api/gnarly-pets/gnarly-pets-1.0.0-openapi-3.0.0.yaml" station ts js
 generate solardemo voxgig-solardemo-sdk "$ROOT/test/api/solardemo/solardemo-1.0.0-openapi-3.0.0.yaml" station ts
 # Without the station feature: what connect() and adopt() retrofit.
-generate taskpad taskpad-plain-sdk "$TASKPAD" retry ts js rb php perl
+generate taskpad taskpad-plain-sdk "$TASKPAD" retry ts js rb php perl py
 
 install taskpad-sdk/ts @voxgig/station typescript
 install gnarly-pets-sdk/ts @voxgig/station typescript
