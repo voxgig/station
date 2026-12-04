@@ -222,6 +222,7 @@ class Station {
     // §7.4: the shared per-api descriptor cache - see describe().
     this.descriptorCache = new Map()
     this.closed = false
+    this.waiting = new Set()
 
     const proxy = this.opts.proxy ?? 'auto'
     this.requireProxy = 'require' === proxy
@@ -665,7 +666,7 @@ class Station {
   }
 
   // Without a Content-Length the body is counted as the SDK reads it, and
-  // the event waits for its end, or the operation's next request or end.
+  // the event waits for its end, the operation's next request or end, or close().
   responded(name, fctx, fullurl, senddef, res, status, started) {
     const corr = fctx?.station$?.corr
     const at = Date.now()
@@ -679,12 +680,15 @@ class Station {
     const send = (bytes) => {
       if (open) {
         open = false
+        this.waiting.delete(flush)
         this.emitHttp(name, corr, fullurl, senddef, status, started, bytes, at)
       }
     }
     const counted = countedBody(body, send)
+    const flush = () => send(counted.read())
+    this.waiting.add(flush)
     const st = fctx?.station$
-    if (null != st) { (st.pending = st.pending || []).push(() => send(counted.read())) }
+    if (null != st) { (st.pending = st.pending || []).push(flush) }
     return new Response(counted.stream, { status: res.status, statusText: res.statusText, headers: res.headers })
   }
 
@@ -1490,6 +1494,7 @@ class Station {
   // Solo work happens at once; the promise covers ending the proxy sessions.
   close() {
     if (this.closed) { return Promise.resolve() }
+    for (const flush of Array.from(this.waiting)) { flush() }
     for (const warn of this.unused()) {
       this.emit({ t: Date.now(), kind: 'station', meta: { warn } })
     }

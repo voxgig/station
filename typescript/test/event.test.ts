@@ -168,6 +168,48 @@ describe('http-event bytes', () => {
     deepStrictEqual(st.events().map((e) => e.kind).slice(-2), ['http', 'op'])
     st.close()
   })
+
+  test('close() reports every body still unread, inside an operation or outside one', async () => {
+    const st = new Station({ config: null })
+    const { ctx, client } = fakeClient('vault')
+    let n = 0
+    ctx.utility.fetcher = async () => {
+      n++
+      return new Response(streamOf(['x'.repeat(n), 'y'.repeat(10 * n)]), { status: 500 + n })
+    }
+    const binding = featureBinding(ctx, { station: st })!
+    const opctx: any = { client, op: { entity: 'note', name: 'load' }, result: { ok: true } }
+    binding.PrePoint(opctx)
+
+    const first = await ctx.utility.fetcher({ client }, 'https://h/x', { method: 'GET' })
+    const second = await ctx.utility.fetcher({ client }, 'https://h/x', { method: 'GET' })
+    await first.body!.getReader().read()
+    deepStrictEqual(sizes(st), [], 'outside an operation, the next request ends nothing')
+    await second.text()
+    await ctx.utility.fetcher(opctx, 'https://h/x', { method: 'GET' })
+    deepStrictEqual(sizes(st), [[502, 22]])
+
+    await st.close()
+    deepStrictEqual(sizes(st), [[502, 22], [501, 1], [503, 0]], 'what was read by then, each once')
+  })
+
+  test('an extension hears what close() reports, before it is taken down', async () => {
+    const st = new Station({ config: null })
+    const heard: number[] = []
+    st.use({
+      name: 'listener',
+      activate(inst: any) {
+        inst.release(st.tap((ev) => { if ('http' === ev.kind) { heard.push(ev.http!.status) } }))
+      },
+    })
+    const { ctx, client } = fakeClient('vault')
+    ctx.utility.fetcher = async () => new Response(streamOf(['x']), { status: 207 })
+    featureBinding(ctx, { station: st })
+
+    await ctx.utility.fetcher({ client }, 'https://h/x', { method: 'GET' })
+    await st.close()
+    deepStrictEqual(heard, [207])
+  })
 })
 
 describe('op-event', () => {
