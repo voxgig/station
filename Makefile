@@ -153,6 +153,14 @@ python-install-check:
 ruby-install-check:
 	python3 tools/ruby-install-check.py
 
+# The php port installed as an application's Composer installs it: the
+# committed tree from an archive, and php/ alone by a path repository, each
+# used with no checkout in reach. It installs the commit HEAD names, so
+# commit first, and it needs the network.
+.PHONY: php-install-check
+php-install-check:
+	python3 tools/php-install-check.py
+
 .PHONY: pack-diff
 pack-diff:
 	@tools/pack_diff.sh $(PORTS)

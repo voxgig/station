@@ -257,6 +257,9 @@ on npm only ([`upstream.md`](upstream.md), registries).
   found each unable to read the SDK's config.
 - go and python gain fixture suites, so that W3's exit has evidence in
   CI for those two as well.
+- A php SDK with the `secrets` feature shares a process with station,
+  where W3.5 found station's broker requiring sekreto's full set of
+  plugins from the copy the SDK carries, which leaves the set out.
 - `@voxgig/sdkgen-station` gets a release route.
 - The fleet's SDKs are regenerated on the result.
 

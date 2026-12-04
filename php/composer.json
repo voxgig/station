@@ -5,7 +5,9 @@
   "license": "MIT",
   "keywords": ["voxgig", "station", "sdk", "secrets", "observability"],
   "require": {
-    "php": ">=8.2"
+    "php": ">=8.2",
+    "voxgig/sekreto": "*",
+    "voxgig/struct": "*"
   },
   "autoload": {
     "files": ["src/Station.php"]

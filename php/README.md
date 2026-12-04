@@ -4,8 +4,122 @@ PHP port of the canonical TypeScript implementation
 (`typescript/src/`). Solo mode only in v1 (the proxy is a deferred
 amplifier - design station.md 2.2, tier table): no wire client.
 
+```sh
+make test
+make install-check   # install from the committed tree with Composer, use it with no checkout
+```
+
+## Install
+
+Not on Packagist yet. Composer takes the port from this repository, at
+a commit, and what it requires from theirs, each declared in the
+application's `composer.json`:
+
+```json
+{
+  "require": {
+    "voxgig/station": "0.5.0"
+  },
+  "repositories": [
+    {
+      "type": "package",
+      "package": {
+        "name": "voxgig/station",
+        "version": "0.5.0",
+        "dist": {
+          "type": "zip",
+          "url": "https://github.com/voxgig/station/archive/<commit>.zip"
+        },
+        "require": {
+          "php": ">=8.2",
+          "voxgig/sekreto": "*",
+          "voxgig/struct": "*"
+        },
+        "autoload": {
+          "files": ["php/src/Station.php"]
+        }
+      }
+    },
+    {
+      "type": "package",
+      "package": {
+        "name": "voxgig/sekreto",
+        "version": "0.0.0",
+        "dist": {
+          "type": "zip",
+          "url": "https://github.com/voxgig/sekreto/archive/32b83acba90a8e4199be96f56d0cdd5f636c5dfb.zip"
+        },
+        "require": {
+          "voxgig/plugin": "*"
+        }
+      }
+    },
+    {
+      "type": "package",
+      "package": {
+        "name": "voxgig/plugin",
+        "version": "0.2.0",
+        "dist": {
+          "type": "zip",
+          "url": "https://github.com/voxgig/plugin/archive/8605cdc5e68a691130ae9b585baf8c0091a66351.zip"
+        }
+      }
+    },
+    {
+      "type": "package",
+      "package": {
+        "name": "voxgig/struct",
+        "version": "0.1.3",
+        "dist": {
+          "type": "zip",
+          "url": "https://github.com/voxgig/struct/archive/358af9d51c90b589a295a70b2165dbe4629eaf8e.zip"
+        }
+      }
+    }
+  ]
+}
+```
+
+Composer reads repositories only from the application's own
+`composer.json`, and reads a package's `composer.json` only at the root
+of its repository, where none of the four keeps one. So the application
+declares each as a package whose files are its repository at a commit:
+sekreto at the one station's CI checks out, plugin and struct at the
+checkpoint the generated SDKs vendor. `php/composer.json` says what
+station requires, [voxgig/sekreto](https://github.com/voxgig/sekreto)
+and [voxgig/struct](https://github.com/voxgig/struct), and sekreto
+requires [voxgig/plugin](https://github.com/voxgig/plugin). PHP 8.2 or
+later.
+
+Station is the only one of the four Composer loads. A generated SDK
+carries its own copy of struct, and of sekreto and plugin when it has
+the `secrets` feature, and loads it by path, while PHP holds one
+definition of a class per process. So the other three declare no
+autoload: station loads each on first use, taking a copy the
+application already has before the one Composer installed, and sekreto
+finds plugin beside it under `vendor/`. An SDK with the `secrets`
+feature cannot share a process with station yet: the copy of sekreto it
+carries, which station then takes, leaves out the full set of plugins
+station's broker loads.
+
+From a checkout, a `path` repository naming `php/` stands in for
+station's archive: `make fixtures` installs the generated SDKs into
+applications that way.
+
+`make install-check` installs the tree the commit `HEAD` names (or
+`REV`) twice: whole, from an archive of the repository, as above, and
+as `php/` alone, by a path repository. Each time it uses the port from
+a directory with no checkout in reach: the config shape loads, a
+misspelled key is refused, and an environment secret resolves and is
+redacted. It fails if any file loads from outside the application's
+`vendor/`, or station, sekreto, plugin or struct from anywhere but its
+own package there. It needs the network, and so is not part of
+`make test`.
+
+## Use
+
 ```php
-require_once 'station/php/src/Station.php';   // or composer: voxgig/station
+require 'vendor/autoload.php';   // or, from a checkout, station/php/src/Station.php
 
 use Voxgig\Station\Station;
 
@@ -53,18 +167,21 @@ TAG, never a free name: `connect(SDK, ['as' => 'test'])` on api
 Two, and no third-party code beyond them.
 
 [voxgig/sekreto](https://github.com/voxgig/sekreto)'s PHP port (design
-station.md 5): station names a secret, sekreto resolves it.
+station.md 5): station names a secret, sekreto resolves it, on
+[voxgig/plugin](https://github.com/voxgig/plugin)'s PHP host.
 [voxgig/struct](https://github.com/voxgig/struct)'s PHP port backs
 `validate_config` (design 4) - a RUNTIME dependency, since validation
 runs at `open()` and not only under test.
 
-Neither ships as a composer package yet, so this port locates them the
-same way: an already-loaded class wins, then `SEKRETO_HOME` /
-`STRUCT_HOME`, then the usual sibling-checkout locations
-(`src/Sekreto.php`, `src/Structhome.php`). `spec/config-shape.json` is
-read from the repo at runtime - this port runs from `src/` like the
-javascript one, so it reads the artifact every port reads rather than
-shipping a mirror.
+Neither ships as a Composer package yet, so this port locates them the
+same way (`src/Sekreto.php`, `src/Structhome.php`): a class already
+loaded or autoloadable wins, then where the application's Composer
+installed it (`src/Installed.php`), then `SEKRETO_HOME` /
+`STRUCT_HOME`, then the usual sibling-checkout locations. sekreto
+locates plugin for itself, by `PLUGIN_HOME` and then beside its own
+checkout. `src/config-shape.json` is `spec/config-shape.json`, byte for
+byte, since an installed station has no `spec/` above it:
+`make sync-shape` writes it, and `test/run.php` fails on drift.
 
 ## Layout
 
@@ -81,7 +198,11 @@ shipping a mirror.
 | `src/Factory.php` | the process-global factory table: `provide`, `factory_for`, `provided` |
 | `src/Loader.php` | `check_package`, `factory_from_module`, `load_sync` - the 6.3 loader |
 | `src/Kind.php` | the one place php's map/list ambiguity is decided |
-| `src/Structhome.php` | locate the sibling voxgig/struct checkout |
+| `src/Sekreto.php` | locate and load voxgig/sekreto |
+| `src/Structhome.php` | locate and load voxgig/struct |
+| `src/Installed.php` | where the application's Composer installed a dependency |
+| `src/config-shape.json` | `spec/config-shape.json`, carried with the library |
+| `composer.json` | what the port requires, and the one file Composer loads |
 | `src/Events.php` | bounded ring buffer + tap |
 | `src/Error.php` | the station.md 14 error-code catalog |
 

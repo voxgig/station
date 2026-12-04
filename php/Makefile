@@ -1,4 +1,4 @@
-.PHONY: build test clean inspect
+.PHONY: build test clean inspect install-check
 
 build:
 
@@ -11,3 +11,6 @@ clean:
 
 inspect:
 	@php --version
+
+install-check:
+	python3 ../tools/php-install-check.py
