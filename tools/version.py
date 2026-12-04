@@ -65,6 +65,7 @@ DECLARATIONS = [
     decl(PAYLOAD + 'cpp/feature/station/voxgig_station.hpp',
          r'^(inline const char\* VERSION = "){V}(";)'),
     decl('ruby/lib/voxgig_station/station.rb', r"^(  VERSION = '){V}(')"),
+    decl('ruby/voxgig_station.gemspec', r"^(  spec\.version = '){V}(')"),
     decl('php/src/Station.php', r"^(const VERSION = '){V}(';)"),
     decl('java/src/com/voxgig/station/Station.java',
          r'^(  public static final String VERSION = "){V}(";)'),

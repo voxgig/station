@@ -5,7 +5,45 @@ v1 (the proxy client is deferred with the proxy itself).
 
 ```sh
 make test
+make install-check   # install from the committed tree with Bundler, use it with no checkout
 ```
+
+## Install
+
+Not on RubyGems yet. Bundler takes the port from this repository, at a
+commit, by its gemspec:
+
+```ruby
+source 'https://rubygems.org'
+
+gem 'voxgig_station', git: 'https://github.com/voxgig/station',
+                      ref: '<commit>', glob: 'ruby/voxgig_station.gemspec'
+gem 'voxgig_struct', git: 'https://github.com/voxgig/struct',
+                     ref: '358af9d51c90b589a295a70b2165dbe4629eaf8e',
+                     glob: 'ruby/voxgig_struct.gemspec'
+gem 'voxgig_sekreto', '0.0.0', path: '/path/to/sekreto/ruby'
+gem 'voxgig_plugin', '0.2.0', path: '/path/to/plugin/ruby'
+```
+
+The gemspec declares its two dependencies,
+[voxgig/sekreto](https://github.com/voxgig/sekreto) and
+[voxgig/struct](https://github.com/voxgig/struct); the Gemfile says
+where each comes from. struct comes by git, at the checkpoint the
+generated SDKs vendor: RubyGems' `voxgig_struct` predates the `$NOF` the
+config shape is written in, so it cannot stand in. sekreto, and
+voxgig/plugin, which sekreto takes, have no gemspec yet, so each comes
+from a checkout by path, sekreto at the commit station's CI checks out.
+Any exact version serves there: Bundler needs one to write a gemspec
+for a path that has none. Ruby 3.1 or later.
+
+`make install-check` installs `ruby/` as the commit `HEAD` names it (or
+`REV`) twice: as the gem `gem build` makes, which holds only the files
+the gemspec lists, and from git with the `glob:` above. Each time it
+uses the port from a directory with no checkout in reach: the config
+shape loads, a misspelled key is refused, and an environment secret
+resolves. It fails if station or struct loads from anywhere but what
+Bundler installed. It needs the network, and so is not part of
+`make test`.
 
 ## Use
 
@@ -77,25 +115,25 @@ batch-resolves credentials.
 
 ## Resolution
 
-Neither `voxgig_station` nor `voxgig_sekreto` is published as a gem yet;
-the require path is the resolution story:
+Run from a checkout rather than installed, the require path is the
+resolution story:
 
 ```sh
-ruby -I /path/to/station/ruby/lib -I /path/to/sekreto/ruby/lib app.rb
+ruby -I /path/to/station/ruby/lib -I /path/to/sekreto/ruby/lib \
+     -I /path/to/plugin/ruby/lib app.rb
 ```
 
 `voxgig_struct` backs `validate_config` and is a RUNTIME dependency - it
-runs at `open()`, not only under test. It is found the way the suites
-find omni: `$STRUCT_HOME`, then a sibling checkout beside the station
-checkout, then two fixed fallbacks (`lib/voxgig_station/structhome.rb`).
-An installed gem wins over the checkout when there is one.
+runs at `open()`, not only under test. Installed, it is the gem the
+Gemfile names. From a checkout it is found the way the suites find omni:
+`$STRUCT_HOME`, then a sibling checkout beside the station checkout,
+then two fixed fallbacks (`lib/voxgig_station/structhome.rb`).
 
-The config grammar itself is DATA: this port reads
-`spec/config-shape.json` from the repo at runtime, like the javascript
-and python ports, because it runs straight from `lib` in the checkout. A
-port that ships a compiled or published artifact which cannot see
-`spec/` needs an embedded mirror plus a drift guard instead; if this port
-ever ships a gem, that is the change to make.
+The config grammar itself is DATA. An installed gem has no `spec/` above
+it, so the port carries `spec/config-shape.json` beside `shape.rb`, as
+`lib/voxgig_station/config-shape.json`, and reads it there. `make
+sync-shape` writes the copy, and `test/station_test.rb` fails when it
+drifts.
 
 ## Layout
 
@@ -105,14 +143,16 @@ ever ships a gem, that is the change to make.
 | `lib/voxgig_station/adapter.rb` | feature_binding + the carried adapter (adopt/connect retrofit) |
 | `lib/voxgig_station/descriptor.rb` | envtoken, secretname default, normalizer, canonical serializer |
 | `lib/voxgig_station/shape.rb` | normalize_config, validate_config, the defaults tables |
+| `lib/voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as data; `make sync-shape` writes it |
 | `lib/voxgig_station/feature.rb` | the feature merge, the order resolver, the descriptor-derived checker |
 | `lib/voxgig_station/factory.rb` | the process-global factory table and `provide` |
 | `lib/voxgig_station/loader.rb` | `package` checking and the require-by-name loader |
-| `lib/voxgig_station/structhome.rb` | sibling voxgig/struct discovery |
+| `lib/voxgig_station/structhome.rb` | voxgig/struct: the installed gem, else a sibling checkout |
 | `lib/voxgig_station/secrets.rb` | placeholder + SecretBroker over voxgig_sekreto |
 | `lib/voxgig_station/profile.rb` | station.json lookup, config scope, profile resolution |
 | `lib/voxgig_station/events.rb` | bounded ring buffer + tap |
 | `lib/voxgig_station/error.rb` | the error-code catalog (design station.md 14) |
+| `voxgig_station.gemspec` | the gem: its files, and the two dependencies it declares |
 | `test/conform_test.rb` | the shared spec/station.json corpus, via voxgig/omni |
 | `test/station_test.rb` | binding/middleware/event and declarative-surface unit tests |
 

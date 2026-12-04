@@ -1,8 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W3.3: the
-python port installs outside a checkout, with the config shape carried
-as package data and sekreto and struct pinned by git. Before it, W3.18
+Snapshot, **2026-12-04**. `main`'s last code change is W3.4: the ruby
+port has a gemspec, so an application's Bundler installs it from git,
+as a gem that carries the config shape as data. Before it, W3.3 had the
+python port install outside a checkout, with the config shape carried
+as package data and sekreto and struct pinned by git. Before that, W3.18
 gave go and python fixture suites, so each of the seven ports whose
 generated SDKs register themselves holds that in one, and W3.17 had the
 loader build an SDK generated without the station feature by name in
@@ -212,8 +214,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.4 to W3.9**, in order: each port installable on its own terms,
-   Ruby next.
+2. **W3.5 to W3.9**, in order: each port installable on its own terms,
+   PHP next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -224,7 +226,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Six are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch` and `python-install-check.patch`. They apply in any order: all 720 orders were checked against `main` at `7cfa06d` on 2026-12-04, with `fixtures-ci-lane.patch` as W3.18 rewrote it. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3 and W3.3 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Seven are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch` and `ruby-install-check.patch`. They apply in any order: all 5,040 orders were checked against `main` at `004dcb3` on 2026-12-04, with `fixtures-ci-lane.patch` as W3.18 rewrote it. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3 and W3.4 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -253,6 +255,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.4: ruby has a gemspec** (2026-12-04). An application's Gemfile
+  takes the port from git by `ruby/voxgig_station.gemspec`, which
+  declares sekreto and struct, and the gem carries
+  `spec/config-shape.json` as data. struct comes by git at the
+  checkpoint, since RubyGems' `voxgig_struct` predates `$NOF`
+  (`struct-14`), and sekreto and plugin from checkouts by path, since
+  neither has a gemspec (`sekreto-8`, `plugin-9`). `make
+  ruby-install-check` installs the committed tree as a gem and from git
+  and uses each with no checkout in reach, and `ruby-install-check.patch`
+  runs it in the `ports` job.
 - **W3.3: python installs outside a checkout** (2026-12-04). The
   package carries `spec/config-shape.json` as data, and
   `pyproject.toml` pins sekreto and struct by git: PyPI's struct is
@@ -514,7 +526,7 @@ git push origin --delete chore/comment-policy \
 
 ## Known to be stale, and left
 
-Nothing, as of W3.3.
+Nothing, as of W3.4.
 
 [plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24

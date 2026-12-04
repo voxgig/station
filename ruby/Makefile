@@ -1,4 +1,4 @@
-.PHONY: build test clean inspect
+.PHONY: build test clean inspect install-check
 
 build:
 
@@ -14,3 +14,6 @@ clean:
 
 inspect:
 	@ruby --version
+
+install-check:
+	python3 ../tools/ruby-install-check.py

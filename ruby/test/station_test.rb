@@ -10,7 +10,9 @@
 # surface. A miniature duck-typed SDK stands in for a generated one,
 # mirroring the generated rb feature-test harness idiom.
 
+require 'fileutils'
 require 'json'
+require 'open3'
 require 'tmpdir'
 
 require 'minitest/autorun'
@@ -958,6 +960,43 @@ class TestStation < Minitest::Test
     assert_equal a, b
     a['profiles'] = 'eaten'
     refute_equal a, VoxgigStation.config_shape
+  end
+
+  # An installed station has no spec/ above it, so it carries the shape
+  # as data. `make sync-shape` writes the copy.
+  def test_the_library_carries_the_spec_file_byte_for_byte
+    carried = File.join(HERE, '..', 'lib', 'voxgig_station', 'config-shape.json')
+    assert_equal File.binread(specfile('config-shape.json')), File.binread(carried),
+                 'run make sync-shape'
+  end
+
+  def test_the_shape_loads_with_no_checkout_beside_the_library
+    Dir.mktmpdir do |tmp|
+      FileUtils.cp_r(File.join(HERE, '..', 'lib'), tmp)
+      libs = [File.join(tmp, 'lib'),
+              File.join(sibling('sekreto', 'ruby/lib/voxgig_sekreto.rb'), 'ruby', 'lib'),
+              File.join(sibling('plugin', 'ruby/lib/voxgig_plugin.rb'), 'ruby', 'lib'),
+              File.join(VoxgigStation.structhome, 'ruby')]
+      env = { 'RUBYLIB' => nil, 'STRUCT_HOME' => nil, 'SEKRETO_HOME' => nil, 'PLUGIN_HOME' => nil }
+      code = <<~'RUBY'
+        require 'voxgig_station'
+        begin
+          VoxgigStation::Station.new('config' => { 'station' => 1, 'profiles' => {
+            'default' => { 'sdk' => { 'pad' => { 'actve' => true } } } } })
+          puts 'accepted'
+        rescue VoxgigStation::StationError => e
+          puts $LOADED_FEATURES.grep(%r{/voxgig_station/shape[.]rb\z}).first
+          puts e.code
+        end
+      RUBY
+      out, err, status = Open3.capture3(env, RbConfig.ruby, *libs.flat_map { |l| ['-I', l] },
+                                        '-e', code, chdir: tmp)
+      assert status.success?, err
+      where, code = out.split("\n")
+      assert_equal File.realpath(File.join(tmp, 'lib', 'voxgig_station', 'shape.rb')),
+                   File.realpath(where)
+      assert_equal 'station_config_invalid', code
+    end
   end
 
   # The timing rule, asserted rather than inferred (4.2): `active` is the

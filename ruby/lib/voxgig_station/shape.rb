@@ -190,19 +190,16 @@ module VoxgigStation
   # ---------------------------------------------------------------------
 
   # `spec/config-shape.json`, design station.md 4.3 verbatim - the
-  # artifact every port reads. This port runs straight from `lib` in the
-  # repo (like test/helper.rb's specfile), so it reads the JSON itself
-  # rather than shipping a mirror the way a published, compiled artifact
-  # must.
+  # artifact every port reads, carried beside this file so that an
+  # installed station finds it with no checkout around it. `make
+  # sync-shape` writes the copy.
   #
   # A fresh deep copy every call, so no validate that rewrites the spec it
   # walks can change the shape the next one reads.
   def config_shape
     shape = SHAPE_MUTEX.synchronize do
       if @config_shape.nil?
-        here = File.dirname(File.expand_path(__FILE__))
-        file = File.expand_path(
-          File.join(here, '..', '..', '..', 'spec', 'config-shape.json'))
+        file = File.join(File.dirname(File.expand_path(__FILE__)), 'config-shape.json')
         @config_shape = JSON.parse(File.read(file))
       end
       @config_shape

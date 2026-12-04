@@ -71,6 +71,12 @@ checkout of `main`, the repository's own gates on the result, and
 [actionlint](https://github.com/rhysd/actionlint) with shellcheck on
 every workflow file it touches.
 
+Check it with the other pending patches too, in every order, since the
+maintainer may apply them in any. Two patches that add lines a line
+apart each break the other's context, so cut a patch that adds a step
+or an outcome beside another pending patch's with one line of context,
+`format-patch -U1`, as both install checks are.
+
 Then commit the patch file, and its row under "Pending" with what was
 run and when, to `main`, as a commit that holds nothing else. The
 scratch branch is never pushed.
