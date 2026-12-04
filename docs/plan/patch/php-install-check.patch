@@ -1,0 +1,42 @@
+From 7f8bfedeac1a0c2b9687880233c10e05b8518728 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 22:48:43 +0000
+Subject: [PATCH] build: install the php port outside a checkout in the ports
+ job
+
+The step runs `make -C station php-install-check`: it installs the
+committed tree with Composer, whole from an archive of the repository
+as php/README.md's application takes it, and as php/ alone by a path
+repository, with sekreto, plugin and struct from GitHub at the commits
+the README names, and uses each from a directory with no checkout in
+reach. It fails if any file loads from outside the application's
+vendor/, or station, sekreto, plugin or struct from anywhere but its
+own package there. W3.5.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..4ca9568 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -239,2 +239,9 @@ jobs:
+         run: cd station/php && php test/run.php
++      # The php port as an application's Composer installs it: the committed
++      # tree from an archive, and php/ alone by a path repository, each used
++      # from a directory with no checkout in reach.
++      - name: php installs outside a checkout
++        id: php-install
++        continue-on-error: true
++        run: make -C station php-install-check
+       - name: perl
+@@ -323,2 +330,3 @@ jobs:
+             php ${{ steps.php.outcome }}
++            php-install ${{ steps.php-install.outcome }}
+             perl ${{ steps.perl.outcome }}
+-- 
+2.43.0
+
