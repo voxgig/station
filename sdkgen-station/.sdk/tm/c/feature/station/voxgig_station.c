@@ -1270,6 +1270,61 @@ static char* legacy_slug(const char* name) {
   return out;
 }
 
+static bool nonempty_str(const vxstn_val* v) {
+  return vxstn_is_str(v) && '\0' != v->str[0];
+}
+
+static char* sdup_n(const char* s, size_t n) {
+  char* d = (char*)malloc(n + 1);
+  memcpy(d, s, n);
+  d[n] = '\0';
+  return d;
+}
+
+/* A path parameter is written `:name`, or `{name}` as sdkgen writes it. */
+static char* param_of(const vxstn_val* part) {
+  size_t n;
+  if (!vxstn_is_str(part)) {
+    return NULL;
+  }
+  n = strlen(part->str);
+  if (':' == part->str[0]) {
+    return vxstn_sdup(part->str + 1);
+  }
+  if (2 <= n && '{' == part->str[0] && '}' == part->str[n - 1]) {
+    return sdup_n(part->str + 1, n - 2);
+  }
+  return NULL;
+}
+
+/* A type is a backticked struct sentinel, or a `$ONE` list of them. */
+static char* kind_of(const vxstn_val* type) {
+  if (vxstn_is_str(type)) {
+    size_t n = strlen(type->str);
+    if (3 <= n && 0 == strncmp(type->str, "`$", 2) && '`' == type->str[n - 1]) {
+      return sdup_n(type->str + 2, n - 3);
+    }
+    return vxstn_sdup(type->str);
+  }
+  if (vxstn_is_list(type) && 2 == type->len && vxstn_is_str(type->items[0]) &&
+      0 == strcmp("`$ONE`", type->items[0]->str) && vxstn_is_list(type->items[1])) {
+    const vxstn_val* members = type->items[1];
+    vxstn_sb sb;
+    size_t mi;
+    vxstn_sb_init(&sb);
+    for (mi = 0; mi < members->len; mi++) {
+      char* member = kind_of(members->items[mi]);
+      if (0 < mi) {
+        vxstn_sb_putc(&sb, '|');
+      }
+      vxstn_sb_put(&sb, member);
+      free(member);
+    }
+    return sb.buf;
+  }
+  return vxstn_sdup("");
+}
+
 vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
                                       const vxstn_val* active_features,
                                       vxstn_val** warnings_out) {
@@ -1351,6 +1406,17 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
     sv->str = sn;
     vxstn_map_set(auth, "secretname", sv);
   }
+  /* sdkgen writes these only where they differ from a header named Authorization. */
+  if (auth_active) {
+    static const char* const placed[] = {"name", "in"};
+    size_t ai;
+    for (ai = 0; ai < 2; ai++) {
+      const vxstn_val* found = vxstn_getk(optauth, placed[ai]);
+      if (nonempty_str(found)) {
+        vxstn_map_set(auth, placed[ai], vxstn_str(found->str));
+      }
+    }
+  }
 
   entities = vxstn_map();
   entdefs = vxstn_getk(config, "entity");
@@ -1374,14 +1440,15 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
         if (NULL != fname) {
           vxstn_val* fd = vxstn_map();
           const vxstn_val* kind = vxstn_getk(f, "kind");
-          if (NULL == kind || (vxstn_is_str(kind) && '\0' == kind->str[0])) {
-            kind = vxstn_getk(f, "type"); /* ts: f.kind || f.type - '' falls through */
-          }
+          const vxstn_val* req = vxstn_getk(f, "req");
           {
-            char* ks = vxstn_val_to_string(kind);
             vxstn_val* kv = val_new(VXSTN_STR);
-            kv->str = ks;
+            kv->str = nonempty_str(kind) ? vxstn_sdup(kind->str)
+                                         : kind_of(vxstn_getk(f, "type"));
             vxstn_map_set(fd, "kind", kv);
+          }
+          if (NULL != req && VXSTN_BOOL == req->kind && req->b) {
+            vxstn_map_set(fd, "req", vxstn_bool(true));
           }
           {
             char* fn = vxstn_val_to_string(fname);
@@ -1416,9 +1483,11 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
           if (vxstn_is_list(parts)) {
             size_t qi;
             for (qi = 0; qi < parts->len; qi++) {
-              const vxstn_val* part = parts->items[qi];
-              if (vxstn_is_str(part) && ':' == part->str[0]) {
-                vxstn_list_push(params, vxstn_str(part->str + 1));
+              char* param = param_of(parts->items[qi]);
+              if (NULL != param) {
+                vxstn_val* pv = val_new(VXSTN_STR);
+                pv->str = param;
+                vxstn_list_push(params, pv);
               }
             }
           }

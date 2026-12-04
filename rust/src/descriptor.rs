@@ -53,6 +53,34 @@ fn sentinel(val: &Json, key: &str, dflt: &str) -> String {
     }
 }
 
+/// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+fn param_of(part: &Json) -> Option<&str> {
+    match part {
+        Json::Str(text) => match text.strip_prefix(':') {
+            Some(name) => Some(name),
+            None => text.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')),
+        },
+        _ => None,
+    }
+}
+
+/// A type is a backticked struct sentinel, or a `$ONE` list of them.
+fn kind_of(typ: &Json) -> String {
+    match typ {
+        Json::Str(text) => match text.strip_prefix("`$").and_then(|rest| rest.strip_suffix('`')) {
+            Some(name) => name.to_string(),
+            None => text.clone(),
+        },
+        Json::List(items) => match items.as_slice() {
+            [Json::Str(one), Json::List(members)] if "`$ONE`" == one.as_str() => {
+                members.iter().map(kind_of).collect::<Vec<_>>().join("|")
+            }
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
 /// Normalize a generated SDK's embedded config into descriptor v1
 /// (design §4). The config is the one every SDK carries (main / feature /
 /// options / entity); the descriptor is a VIEW over it. `active_features`
@@ -95,11 +123,21 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
         Some(found) if auth_active => strdef(found, "prefix"),
         _ => String::new(),
     };
-    let auth = jobj(vec![
+    let mut auth_entries = vec![
         ("active", Json::Bool(auth_active)),
         ("prefix", jtext(auth_prefix)),
         ("secretname", jtext(secretname_default(&slug))),
-    ]);
+    ];
+    // sdkgen writes these only where they differ from a header named Authorization.
+    if let Some(found) = auth_cfg.filter(|_| auth_active) {
+        for key in ["name", "in"] {
+            let text = strdef(found, key);
+            if !text.is_empty() {
+                auth_entries.push((key, jtext(text)));
+            }
+        }
+    }
+    let auth = jobj(auth_entries);
 
     let mut entities = BTreeMap::new();
     if let Some(Json::Map(entdefs)) = jget(config, "entity") {
@@ -113,9 +151,13 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
                     }
                     let mut kind = strdef(field, "kind");
                     if kind.is_empty() {
-                        kind = strdef(field, "type");
+                        kind = jget(field, "type").map(kind_of).unwrap_or_default();
                     }
-                    fields.insert(fname, jobj(vec![("kind", jtext(kind))]));
+                    let mut entry = vec![("kind", jtext(kind))];
+                    if matches!(jget(field, "req"), Some(Json::Bool(true))) {
+                        entry.push(("req", Json::Bool(true)));
+                    }
+                    fields.insert(fname, jobj(entry));
                 }
             }
 
@@ -135,10 +177,8 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
                             let mut params: Vec<Json> = Vec::new();
                             if let Some(Json::List(parts)) = jget(pdef, "parts") {
                                 for part in parts {
-                                    if let Json::Str(text) = part {
-                                        if let Some(stripped) = text.strip_prefix(':') {
-                                            params.push(jtext(stripped));
-                                        }
+                                    if let Some(name) = param_of(part) {
+                                        params.push(jtext(name));
                                     }
                                 }
                             }

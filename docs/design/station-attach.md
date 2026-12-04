@@ -144,8 +144,12 @@ whose binding carries `url` gets the header.
 instance. The placeholder rides in the envelope, `Station-Grant`
 carries the grant, and the proxy swaps the credential in on the
 outbound hop, in headers and, where its binding carries `url`, in the
-URL query. It writes a query value encoded as above, and fills an empty
-`Authorization` with the value only when it placed it nowhere else. Without an attached proxy the operation fails
+URL query. It writes a query value encoded as above. Only when it
+placed the value nowhere else does it place it where the descriptor's
+`auth` says, as the SDK would and only where that place is empty: a
+header under its name, `Authorization` by default, with the prefix; or
+the raw value in a query parameter or a cookie, after any the request
+already carries. Without an attached proxy the operation fails
 `station_no_proxy` and never falls back to the chain (§14). It fails
 the same way when the proxy issued no grant, because the instance is
 pending approval or the proxy's own config does not resolve it. Grants

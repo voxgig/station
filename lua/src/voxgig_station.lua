@@ -609,6 +609,42 @@ M.parse_json = json_parse
 -- table literal below it; both shapes land here). Returns the
 -- descriptor plus a list of legacy warnings (multi-return, the Lua
 -- idiom).
+local function nonempty(v)
+  return type(v) == 'string' and v ~= ''
+end
+
+-- A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+local function param_of(part)
+  if type(part) ~= 'string' then
+    return nil
+  end
+  if string.sub(part, 1, 1) == ':' then
+    return string.sub(part, 2)
+  end
+  if #part >= 2 and string.sub(part, 1, 1) == '{' and string.sub(part, -1) == '}' then
+    return string.sub(part, 2, -2)
+  end
+  return nil
+end
+
+-- A type is a backticked struct sentinel, or a `$ONE` list of them.
+local function kind_of(t)
+  if type(t) == 'string' then
+    if #t >= 3 and string.sub(t, 1, 2) == '`$' and string.sub(t, -1) == '`' then
+      return string.sub(t, 3, -2)
+    end
+    return t
+  end
+  if M.islist(t) and #t == 2 and t[1] == '`$ONE`' and M.islist(t[2]) then
+    local kinds = {}
+    for i, member in ipairs(t[2]) do
+      kinds[i] = kind_of(member)
+    end
+    return table.concat(kinds, '|')
+  end
+  return ''
+end
+
 function M.normalize_descriptor(config, active_features)
   local warnings = {}
   local main = getk(config, 'main') or {}
@@ -642,6 +678,14 @@ function M.normalize_descriptor(config, active_features)
     prefix = auth_active and tostring(getk(optauth, 'prefix') or '') or '',
     secretname = M.secretname_default(slug),
   })
+  -- sdkgen writes these only where they differ from a header named Authorization.
+  if auth_active then
+    for _, key in ipairs({ 'name', 'in' }) do
+      if nonempty(getk(optauth, key)) then
+        auth[key] = getk(optauth, key)
+      end
+    end
+  end
 
   local entities = M.map({})
   local entdefs = getk(config, 'entity') or {}
@@ -654,9 +698,14 @@ function M.normalize_descriptor(config, active_features)
       for _, f in ipairs(fdefs) do
         local fname = getk(f, 'name')
         if not isnil(fname) then
-          fields[tostring(fname)] = M.map({
-            kind = tostring(getk(f, 'kind') or getk(f, 'type') or ''),
+          local kind = getk(f, 'kind')
+          local field = M.map({
+            kind = nonempty(kind) and kind or kind_of(getk(f, 'type')),
           })
+          if getk(f, 'req') == true then
+            field.req = true
+          end
+          fields[tostring(fname)] = field
         end
       end
     end
@@ -674,8 +723,9 @@ function M.normalize_descriptor(config, active_features)
             local parts = getk(p, 'parts')
             if type(parts) == 'table' then
               for _, part in ipairs(parts) do
-                if type(part) == 'string' and string.sub(part, 1, 1) == ':' then
-                  params[#params + 1] = string.sub(part, 2)
+                local param = param_of(part)
+                if param ~= nil then
+                  params[#params + 1] = param
                 end
               end
             end

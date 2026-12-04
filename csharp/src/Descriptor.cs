@@ -110,6 +110,18 @@ namespace Voxgig.Station
                     ? TextOr(GetProp(options["auth"], "prefix"), "") : "",
                 ["secretname"] = SecretnameDefault(slug),
             };
+            // sdkgen writes these only where they differ from a header named Authorization.
+            if (authActive)
+            {
+                foreach (string key in new[] { "name", "in" })
+                {
+                    string text = TextOr(GetProp(options["auth"], key), null);
+                    if (null != text)
+                    {
+                        auth[key] = text;
+                    }
+                }
+            }
 
             var entities = new Dictionary<string, object>();
             Dictionary<string, object> entdefs = AsMap(GetProp(config, "entity"));
@@ -125,17 +137,15 @@ namespace Voxgig.Station
                         object fname = GetProp(f, "name");
                         if (null != f && null != fname)
                         {
-                            object kind = GetProp(f, "kind");
-                            if (null == kind)
+                            var field = new Dictionary<string, object>
                             {
-                                kind = GetProp(f, "type");
+                                ["kind"] = TextOr(GetProp(f, "kind"), null) ?? KindOf(GetProp(f, "type")),
+                            };
+                            if (GetProp(f, "req") is true)
+                            {
+                                field["req"] = true;
                             }
-                            fields[Convert.ToString(fname, CultureInfo.InvariantCulture)] =
-                                new Dictionary<string, object>
-                                {
-                                    ["kind"] = null == kind
-                                        ? "" : Convert.ToString(kind, CultureInfo.InvariantCulture),
-                                };
+                            fields[Convert.ToString(fname, CultureInfo.InvariantCulture)] = field;
                         }
                     }
                 }
@@ -171,9 +181,10 @@ namespace Voxgig.Station
                             {
                                 foreach (object part in parts)
                                 {
-                                    if (part is string ptext && ptext.StartsWith(":"))
+                                    string param = ParamOf(part);
+                                    if (null != param)
                                     {
-                                        pparams.Add(ptext.Substring(1));
+                                        pparams.Add(param);
                                     }
                                 }
                             }
@@ -406,6 +417,45 @@ namespace Voxgig.Station
                 }
             }
             return ab.Length.CompareTo(bb.Length);
+        }
+
+        // A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+        internal static string ParamOf(object part)
+        {
+            if (!(part is string text))
+            {
+                return null;
+            }
+            if (text.StartsWith(":", StringComparison.Ordinal))
+            {
+                return text.Substring(1);
+            }
+            if (text.StartsWith("{", StringComparison.Ordinal) && text.EndsWith("}", StringComparison.Ordinal))
+            {
+                return text.Substring(1, text.Length - 2);
+            }
+            return null;
+        }
+
+        // A type is a backticked struct sentinel, or a `$ONE` list of them.
+        internal static string KindOf(object type)
+        {
+            if (type is string text)
+            {
+                return text.StartsWith("`$", StringComparison.Ordinal) && text.EndsWith("`", StringComparison.Ordinal)
+                    ? text.Substring(2, text.Length - 3) : text;
+            }
+            if (type is IList<object> list && 2 == list.Count && "`$ONE`".Equals(list[0])
+                && list[1] is IList<object> members)
+            {
+                var kinds = new List<string>();
+                foreach (object member in members)
+                {
+                    kinds.Add(KindOf(member));
+                }
+                return string.Join("|", kinds);
+            }
+            return "";
         }
 
         // --- small shared helpers (map-shaped data, sekreto style) ---

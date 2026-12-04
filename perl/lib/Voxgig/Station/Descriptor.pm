@@ -84,6 +84,39 @@ sub _truthy {
     return $val ? 1 : 0;
 }
 
+sub _nonempty {
+    my ($val) = @_;
+    return defined $val && !ref $val && '' ne $val ? 1 : 0;
+}
+
+# A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+sub _param_of {
+    my ($part) = @_;
+    return undef unless defined $part && !ref $part;
+    return substr( $part, 1 ) if 0 == index( $part, ':' );
+    return substr( $part, 1, length($part) - 2 ) if $part =~ /\A\{.*\}\z/s;
+    return undef;
+}
+
+# A type is a backticked struct sentinel, or a `$ONE` list of them.
+sub _kind_of {
+    my ($type) = @_;
+    if ( defined $type && !ref $type ) {
+        return $type =~ /\A`\$.*`\z/s
+          ? substr( $type, 2, length($type) - 3 )
+          : "$type";
+    }
+    if (   _islist($type)
+        && 2 == @$type
+        && _nonempty( $type->[0] )
+        && '`$ONE`' eq $type->[0]
+        && _islist( $type->[1] ) )
+    {
+        return join( '|', map { _kind_of($_) } @{ $type->[1] } );
+    }
+    return '';
+}
+
 # Normalize a generated SDK's embedded config into descriptor v1 (design
 # station.md 4). Returns ( \%descriptor, \@warnings ).
 sub normalize_descriptor {
@@ -121,6 +154,13 @@ sub normalize_descriptor {
         : '',
         secretname => secretname_default($slug),
     };
+    # sdkgen writes these only where they differ from a header named Authorization.
+    if ( $auth_active && _ismap( $options->{auth} ) ) {
+        for my $key (qw(name in)) {
+            $auth->{$key} = "$options->{auth}{$key}"
+              if _nonempty( $options->{auth}{$key} );
+        }
+    }
 
     my %entities;
     my $entdefs = _ismap( $config->{entity} ) ? $config->{entity} : {};
@@ -130,8 +170,14 @@ sub normalize_descriptor {
         my %fields;
         for my $field ( @{ _islist( $ent->{fields} ) ? $ent->{fields} : [] } ) {
             next unless _ismap($field) && defined $field->{name};
-            my $kind = defined $field->{kind} ? $field->{kind} : $field->{type};
-            $fields{ $field->{name} } = { kind => _str($kind) };
+            my $row = {
+                kind => _nonempty( $field->{kind} )
+                ? "$field->{kind}"
+                : _kind_of( $field->{type} )
+            };
+            $row->{req} = JSON::PP::true
+              if _isbool( $field->{req} ) && $field->{req};
+            $fields{ $field->{name} } = $row;
         }
 
         my %ops;
@@ -149,8 +195,8 @@ sub normalize_descriptor {
                     method => _str( $p->{method} ),
                     path   => _str($path),
                     params => [
-                        map  { substr( $_, 1 ) }
-                        grep { defined $_ && !ref $_ && 0 == index( $_, ':' ) }
+                        grep { defined $_ }
+                        map  { _param_of($_) }
                           @{ _islist( $p->{parts} ) ? $p->{parts} : [] }
                     ],
                 };

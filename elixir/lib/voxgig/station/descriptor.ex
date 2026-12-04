@@ -83,6 +83,17 @@ defmodule Voxgig.Station.Descriptor do
       "secretname" => secretname_default(slug)
     }
 
+    # sdkgen writes these only where they differ from a header named Authorization.
+    auth =
+      if auth_active do
+        Enum.reduce(["name", "in"], auth, fn key, acc ->
+          value = mget(options["auth"], key)
+          if nonempty?(value), do: Map.put(acc, key, value), else: acc
+        end)
+      else
+        auth
+      end
+
     entities =
       mmap(mget(config, "entity"))
       |> Map.new(fn {ename, e} -> {to_string(ename), entity_view(mmap(e))} end)
@@ -143,7 +154,10 @@ defmodule Voxgig.Station.Descriptor do
         f = mmap(f)
 
         if nil != f["name"] do
-          Map.put(acc, to_string(f["name"]), %{"kind" => strv(first_str(f["kind"], f["type"]))})
+          kind = if nonempty?(f["kind"]), do: f["kind"], else: kind_of(f["type"])
+          field = %{"kind" => kind}
+          field = if true == f["req"], do: Map.put(field, "req", true), else: field
+          Map.put(acc, to_string(f["name"]), field)
         else
           acc
         end
@@ -162,8 +176,8 @@ defmodule Voxgig.Station.Descriptor do
 
             params =
               listv(p["parts"])
-              |> Enum.filter(fn s -> is_binary(s) and String.starts_with?(s, ":") end)
-              |> Enum.map(fn s -> String.slice(s, 1..-1//1) end)
+              |> Enum.map(&param_of/1)
+              |> Enum.reject(&is_nil/1)
 
             point = %{
               "method" => strv(p["method"]),
@@ -274,6 +288,29 @@ defmodule Voxgig.Station.Descriptor do
 
   defp strv(v) when is_binary(v), do: v
   defp strv(_), do: ""
+
+  defp nonempty?(v), do: is_binary(v) and v != ""
+
+  # A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+  defp param_of(":" <> name), do: name
+
+  defp param_of("{" <> rest) do
+    if String.ends_with?(rest, "}"), do: binary_part(rest, 0, byte_size(rest) - 1), else: nil
+  end
+
+  defp param_of(_), do: nil
+
+  # A type is a backticked struct sentinel, or a `$ONE` list of them.
+  defp kind_of("`$" <> rest = type) do
+    if String.ends_with?(rest, "`"), do: binary_part(rest, 0, byte_size(rest) - 1), else: type
+  end
+
+  defp kind_of(type) when is_binary(type), do: type
+
+  defp kind_of(["`$ONE`", members]) when is_list(members),
+    do: Enum.map_join(members, "|", &kind_of/1)
+
+  defp kind_of(_), do: ""
 
   defp first_str(a, b) do
     cond do

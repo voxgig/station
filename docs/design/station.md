@@ -620,8 +620,8 @@ descriptor v1
 ├─ version                       (SDK package version)
 ├─ target                        (language target id, e.g. 'ts', 'go')
 ├─ base, server[]                (base URL + server-variable spec)
-├─ auth: { active, prefix, secretname-default }
-├─ entities: { <name>: { fields, ops: { <op>:
+├─ auth: { active, prefix, name?, in?, secretname-default }
+├─ entities: { <name>: { fields: { <field>: { kind, req? } }, ops: { <op>:
 │      { points: [{ method, path, params, select? }] } } } }
 └─ features: [ name + active state + declared options + transport role ]
 ```
@@ -682,6 +682,25 @@ and `POST /planet/{id}/terraform` under one op with `select.$action`).
 `station_call` v1 targets each op's canonical point (the `opShape`
 canonical-point rule); action routes via station are an open question
 (§18), but the descriptor does not throw the information away.
+
+**Read from the config sdkgen writes.** A point's `params` are the
+names its `parts` carry, in order: a part written `{name}`, as sdkgen
+writes one, gives `name`, and so does one written `:name`. A field's
+`kind` is its config's `kind` where that is a non-empty string, and
+otherwise its `type` read as a kind: a struct sentinel such as
+`` `$STRING` `` gives `STRING`, any other string gives itself, and
+`` [`$ONE`, [members]] `` gives its members' kinds joined by `|`. A
+field carries `req: true` only where its config's `req` is `true`,
+which is what `station_describe` reports as requiredness. And where
+auth is active, `auth` carries the config's `name` and `in` when each
+is a non-empty string. sdkgen writes them only where the credential
+is not a header named `Authorization`, and `in` is `header`, `query`
+or `cookie`. The proxy places a credential it injects where they say,
+as the SDK's own `prepareAuth` does: in a header, under its name and
+with the prefix, or raw in a query parameter or a cookie (§7). The
+corpus pins each rule with an entry in sdkgen's own shape
+(`descriptor#sdkgen-shape`, `#field-kinds`, `#auth-in-query`,
+`#auth-renamed-header`).
 
 **Canonical form.** "Byte-equivalent descriptors across languages" is
 only meaningful with a serialization spec, so descriptor v1 defines
@@ -1094,7 +1113,9 @@ error payload; every error carries a §14 catalog code.
 
 `station_call` is the significant one: the proxy synthesizes the HTTP
 request directly from the descriptor and sends it through the same
-policy, injection, and capture path as library traffic. **The agent
+policy, injection, and capture path as library traffic. It places the
+credential where the descriptor's `auth` says (§4), and the capture
+holds the placeholder in that place. **The agent
 surface therefore has no dependency on any language runtime** — a
 Python app's integrations are callable by an agent whether or not
 Python is installed where the proxy runs. This is what the canonical

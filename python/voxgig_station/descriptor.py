@@ -33,6 +33,31 @@ def _legacy_slug(name):
     return str(name or '').lower()
 
 
+def _nonempty(v):
+    return isinstance(v, str) and '' != v
+
+
+def _param_of(part):
+    # A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+    if not isinstance(part, str):
+        return None
+    if part.startswith(':'):
+        return part[1:]
+    if part.startswith('{') and part.endswith('}'):
+        return part[1:-1]
+    return None
+
+
+def _kind_of(type_):
+    # A type is a backticked struct sentinel, or a `$ONE` list of them.
+    if isinstance(type_, str):
+        return type_[2:-1] if type_.startswith('`$') and type_.endswith('`') else type_
+    if (isinstance(type_, list) and 2 == len(type_) and '`$ONE`' == type_[0]
+            and isinstance(type_[1], list)):
+        return '|'.join(_kind_of(t) for t in type_[1])
+    return ''
+
+
 def normalize_descriptor(config, active_features=None):
     """Normalize a generated SDK's embedded config into descriptor v1
     (design station.md 4). The config is the one every SDK carries
@@ -65,6 +90,11 @@ def normalize_descriptor(config, active_features=None):
         'prefix': str(options['auth'].get('prefix') or '') if auth_active else '',
         'secretname': secretname_default(slug),
     }
+    # sdkgen writes these only where they differ from a header named Authorization.
+    if auth_active:
+        for key in ('name', 'in'):
+            if _nonempty(options['auth'].get(key)):
+                auth[key] = options['auth'][key]
 
     entities = {}
     entdefs = config.get('entity') or {}
@@ -73,7 +103,11 @@ def normalize_descriptor(config, active_features=None):
         fields = {}
         for f in e.get('fields') or []:
             if isinstance(f, dict) and f.get('name') is not None:
-                fields[f['name']] = {'kind': str(f.get('kind') or f.get('type') or '')}
+                kind = f.get('kind')
+                field = {'kind': kind if _nonempty(kind) else _kind_of(f.get('type'))}
+                if True is f.get('req'):
+                    field['req'] = True
+                fields[f['name']] = field
         ops = {}
         opdefs = e.get('op') or {}
         for opname in sorted(opdefs.keys()):
@@ -85,8 +119,8 @@ def normalize_descriptor(config, active_features=None):
                 point = {
                     'method': str(p.get('method') or ''),
                     'path': str(p.get('orig') or p.get('path') or ''),
-                    'params': [s[1:] for s in (p.get('parts') or [])
-                               if isinstance(s, str) and s.startswith(':')],
+                    'params': [name for name in map(_param_of, p.get('parts') or [])
+                               if name is not None],
                 }
                 if p.get('select') is not None:
                     point['select'] = p['select']

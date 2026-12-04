@@ -41,6 +41,31 @@ module VoxgigStation
 
   # Normalize a generated SDK's embedded config into descriptor v1
   # (design station.md 4). Returns { descriptor:, warnings: }.
+  def descriptor_nonempty(v)
+    v.is_a?(String) && '' != v
+  end
+
+  # A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+  def descriptor_param_of(part)
+    return nil unless part.is_a?(String)
+    return part[1..] if part.start_with?(':')
+    return part[1...-1] if part.start_with?('{') && part.end_with?('}')
+
+    nil
+  end
+
+  # A type is a backticked struct sentinel, or a `$ONE` list of them.
+  def descriptor_kind_of(type)
+    if type.is_a?(String)
+      return type.start_with?('`$') && type.end_with?('`') ? type[2...-1] : type
+    end
+    if type.is_a?(Array) && 2 == type.length && '`$ONE`' == type[0] && type[1].is_a?(Array)
+      return type[1].map { |t| descriptor_kind_of(t) }.join('|')
+    end
+
+    ''
+  end
+
   def normalize_descriptor(config, active_features = nil)
     warnings = []
     config = {} unless config.is_a?(Hash)
@@ -70,6 +95,12 @@ module VoxgigStation
       'prefix' => auth_active ? (options['auth']['prefix'] || '').to_s : '',
       'secretname' => secretname_default(slug),
     }
+    # sdkgen writes these only where they differ from a header named Authorization.
+    if auth_active
+      %w[name in].each do |key|
+        auth[key] = options['auth'][key] if descriptor_nonempty(options['auth'][key])
+      end
+    end
 
     entities = {}
     entdefs = config['entity'].is_a?(Hash) ? config['entity'] : {}
@@ -80,7 +111,9 @@ module VoxgigStation
       (e['fields'].is_a?(Array) ? e['fields'] : []).each do |f|
         next unless f.is_a?(Hash) && !f['name'].nil?
 
-        fields[f['name']] = { 'kind' => (f['kind'] || f['type'] || '').to_s }
+        field = { 'kind' => descriptor_nonempty(f['kind']) ? f['kind'] : descriptor_kind_of(f['type']) }
+        field['req'] = true if true == f['req']
+        fields[f['name']] = field
       end
 
       ops = {}
@@ -95,8 +128,7 @@ module VoxgigStation
             'method' => (p['method'] || '').to_s,
             'path' => (p['orig'] || p['path'] || '').to_s,
             'params' => (p['parts'].is_a?(Array) ? p['parts'] : [])
-              .select { |s| s.is_a?(String) && s.start_with?(':') }
-              .map { |s| s[1..] },
+              .map { |s| descriptor_param_of(s) }.compact,
           }
           point['select'] = p['select'] unless p['select'].nil?
           points << point

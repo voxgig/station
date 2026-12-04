@@ -45,20 +45,26 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   }
 
   const authActive = null != options.auth
-  const auth = {
+  const auth: Descriptor['auth'] = {
     active: authActive,
     prefix: authActive ? String(options.auth.prefix || '') : '',
     secretname: secretnameDefault(slug),
   }
+  // sdkgen writes these only where they differ from a header named Authorization.
+  if (authActive && nonempty(options.auth.name)) { auth.name = options.auth.name }
+  if (authActive && nonempty(options.auth.in)) { auth.in = options.auth.in }
 
   const entities: Record<string, DescriptorEntity> = {}
   const entdefs = config?.entity || {}
   for (const ename of Object.keys(entdefs).sort()) {
     const e = entdefs[ename] || {}
-    const fields: Record<string, { kind: string }> = {}
+    const fields: DescriptorEntity['fields'] = {}
     for (const f of e.fields || []) {
       if (null != f && null != f.name) {
-        fields[f.name] = { kind: String(f.kind || f.type || '') }
+        const field: DescriptorEntity['fields'][string] =
+          { kind: nonempty(f.kind) ? f.kind : kindOf(f.type) }
+        if (true === f.req) { field.req = true }
+        fields[f.name] = field
       }
     }
     const ops: Record<string, { points: DescriptorPoint[] }> = {}
@@ -71,8 +77,7 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
         const point: DescriptorPoint = {
           method: String(p.method || ''),
           path: String(p.orig || p.path || ''),
-          params: (p.parts || []).filter((s: any) => 'string' === typeof s &&
-            s.startsWith(':')).map((s: string) => s.slice(1)),
+          params: (p.parts || []).map(paramOf).filter((s: string | null) => null != s),
         }
         if (null != p.select) { point.select = p.select }
         points.push(point)
@@ -114,6 +119,29 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   }
 
   return { descriptor, warnings }
+}
+
+function nonempty(v: any): v is string {
+  return 'string' === typeof v && '' !== v
+}
+
+// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+function paramOf(part: any): string | null {
+  if ('string' !== typeof part) { return null }
+  if (part.startsWith(':')) { return part.slice(1) }
+  if (part.startsWith('{') && part.endsWith('}')) { return part.slice(1, -1) }
+  return null
+}
+
+// A type is a backticked struct sentinel, or a `$ONE` list of them.
+function kindOf(type: any): string {
+  if ('string' === typeof type) {
+    return type.startsWith('`$') && type.endsWith('`') ? type.slice(2, -1) : type
+  }
+  if (Array.isArray(type) && 2 === type.length && '`$ONE`' === type[0] && Array.isArray(type[1])) {
+    return type[1].map(kindOf).join('|')
+  }
+  return ''
 }
 
 const UTF8 = new TextEncoder()

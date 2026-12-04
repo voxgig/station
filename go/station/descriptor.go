@@ -56,6 +56,49 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
+// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+func paramOf(part any) (string, bool) {
+	s, is := part.(string)
+	if !is {
+		return "", false
+	}
+	if strings.HasPrefix(s, ":") {
+		return s[1:], true
+	}
+	if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
+		return s[1 : len(s)-1], true
+	}
+	return "", false
+}
+
+// A type is a backticked struct sentinel, or a `$ONE` list of them.
+func kindOf(typ any) string {
+	switch t := typ.(type) {
+	case string:
+		if strings.HasPrefix(t, "`$") && strings.HasSuffix(t, "`") {
+			return t[2 : len(t)-1]
+		}
+		return t
+	case []any:
+		if members, is := listOfOne(t); is {
+			kinds := make([]string, len(members))
+			for i, m := range members {
+				kinds[i] = kindOf(m)
+			}
+			return strings.Join(kinds, "|")
+		}
+	}
+	return ""
+}
+
+func listOfOne(t []any) ([]any, bool) {
+	if 2 != len(t) || "`$ONE`" != t[0] {
+		return nil, false
+	}
+	members, is := t[1].([]any)
+	return members, is
+}
+
 // NormalizeDescriptor turns a generated SDK's embedded config into
 // descriptor v1 (design §4). The config is the one every SDK carries
 // (config main / feature / options / entity); the descriptor is a VIEW
@@ -102,6 +145,14 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 		"prefix":     authPrefix,
 		"secretname": SecretnameDefault(slug),
 	}
+	// sdkgen writes these only where they differ from a header named Authorization.
+	if authActive {
+		for _, key := range []string{"name", "in"} {
+			if v := asString(asMap(options["auth"])[key]); "" != v {
+				auth[key] = v
+			}
+		}
+	}
 
 	entities := map[string]any{}
 	entdefs := asMap(config["entity"])
@@ -117,9 +168,13 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 				}
 				kind := asString(fm["kind"])
 				if "" == kind {
-					kind = asString(fm["type"])
+					kind = kindOf(fm["type"])
 				}
-				fields[asString(fm["name"])] = map[string]any{"kind": kind}
+				field := map[string]any{"kind": kind}
+				if true == fm["req"] {
+					field["req"] = true
+				}
+				fields[asString(fm["name"])] = field
 			}
 		}
 
@@ -141,8 +196,8 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 					params := []any{}
 					if parts, is := pm["parts"].([]any); is {
 						for _, part := range parts {
-							if s, is := part.(string); is && strings.HasPrefix(s, ":") {
-								params = append(params, s[1:])
+							if name, is := paramOf(part); is {
+								params = append(params, name)
 							}
 						}
 					}

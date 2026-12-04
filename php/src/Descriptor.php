@@ -59,6 +59,40 @@ function legacy_slug(string $name): string
  * @param mixed $active_features options['feature'] map (activation state)
  * @return array{descriptor: array<string,mixed>, warnings: string[]}
  */
+function descriptor_nonempty(mixed $v): bool
+{
+    return is_string($v) && '' !== $v;
+}
+
+// A path parameter is written `:name`, or `{name}` as sdkgen writes it.
+function descriptor_param_of(mixed $part): ?string
+{
+    if (!is_string($part)) {
+        return null;
+    }
+    if (str_starts_with($part, ':')) {
+        return substr($part, 1);
+    }
+    if (str_starts_with($part, '{') && str_ends_with($part, '}')) {
+        return substr($part, 1, -1);
+    }
+    return null;
+}
+
+// A type is a backticked struct sentinel, or a `$ONE` list of them.
+function descriptor_kind_of(mixed $type): string
+{
+    if (is_string($type)) {
+        return str_starts_with($type, '`$') && str_ends_with($type, '`')
+            ? substr($type, 2, -1) : $type;
+    }
+    if (is_array($type) && array_is_list($type) && 2 === count($type)
+        && '`$ONE`' === $type[0] && is_array($type[1]) && array_is_list($type[1])) {
+        return implode('|', array_map(fn($t) => descriptor_kind_of($t), $type[1]));
+    }
+    return '';
+}
+
 function normalize_descriptor(mixed $config, mixed $active_features = null): array
 {
     $warnings = [];
@@ -93,6 +127,14 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
             ? (string) ($options['auth']['prefix'] ?? '') : '',
         'secretname' => secretname_default($slug),
     ];
+    // sdkgen writes these only where they differ from a header named Authorization.
+    if ($auth_active && is_array($options['auth'])) {
+        foreach (['name', 'in'] as $key) {
+            if (descriptor_nonempty($options['auth'][$key] ?? null)) {
+                $auth[$key] = $options['auth'][$key];
+            }
+        }
+    }
 
     $entities = [];
     $entdefs = is_array($config['entity'] ?? null) ? $config['entity'] : [];
@@ -104,8 +146,13 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
         $fields = [];
         foreach ((is_array($e['fields'] ?? null) ? $e['fields'] : []) as $f) {
             if (is_array($f) && null !== ($f['name'] ?? null)) {
-                $fields[$f['name']] =
-                    ['kind' => (string) ($f['kind'] ?? $f['type'] ?? '')];
+                $kind = $f['kind'] ?? null;
+                $field = ['kind' => descriptor_nonempty($kind)
+                    ? $kind : descriptor_kind_of($f['type'] ?? null)];
+                if (true === ($f['req'] ?? null)) {
+                    $field['req'] = true;
+                }
+                $fields[$f['name']] = $field;
             }
         }
 
@@ -122,8 +169,9 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
                 }
                 $params = [];
                 foreach ((is_array($p['parts'] ?? null) ? $p['parts'] : []) as $s) {
-                    if (is_string($s) && str_starts_with($s, ':')) {
-                        $params[] = substr($s, 1);
+                    $param = descriptor_param_of($s);
+                    if (null !== $param) {
+                        $params[] = $param;
                     }
                 }
                 $point = [
