@@ -75,10 +75,11 @@ build-typescript:
 test-c4:
 	cd typescript && STATION_REQUIRE_C4=1 npm run test-some --pattern=c4-plugin
 
-# spec/config-shape.json is the artifact every port reads; the
-# TypeScript port ships a mirror of it because package.json ships
-# dist/src only and validateConfig runs at open(), not just under test.
-# typescript/test/shape.test.ts fails on drift.
+# spec/config-shape.json is the artifact every port reads. The
+# typescript, javascript and python packages ship no spec/, and
+# validateConfig runs at open(), not just under test, so each carries a
+# copy of its own: a module mirror in the npm ports, the file itself as
+# package data in python. Each port's suite fails on drift.
 sync-shape:
 	python3 tools/sync-shape.py
 
@@ -136,6 +137,13 @@ omni-isolation:
 	python3 tools/omni_isolation.py
 	@echo "-------- and the guard itself, mutation-tested --------"
 	python3 tools/omni_isolation_selftest.py
+
+# The python port installed as a consumer installs it: the committed tree
+# into a fresh venv, used with no checkout in reach. It installs the commit
+# HEAD names, so commit first, and it needs the network.
+.PHONY: python-install-check
+python-install-check:
+	python3 tools/python-install-check.py
 
 .PHONY: pack-diff
 pack-diff:

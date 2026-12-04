@@ -85,9 +85,10 @@ What step 1 means when the SDK runs:
   own path only, and php checks `function_exists`. php needs one more
   change, in §4.2.
 
-An application that binds the SDK installs station itself. Outside
-typescript, javascript and go that is still a checkout of this
-repository, until W3.3 to W3.5 and W3.8 give each port a manifest. The
+An application that binds the SDK installs station itself. In python
+pip installs it from this repository at a commit, since W3.3. Outside
+typescript, javascript, go and python it is still a checkout of this
+repository, until W3.4, W3.5 and W3.8 give each port a manifest. The
 generated README says so (§4.3).
 
 

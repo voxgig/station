@@ -1,4 +1,4 @@
-.PHONY: build test clean inspect
+.PHONY: build test clean inspect install-check
 
 build:
 
@@ -10,3 +10,6 @@ clean:
 
 inspect:
 	@python3 --version
+
+install-check:
+	python3 ../tools/python-install-check.py
