@@ -95,4 +95,30 @@ describe('loader-root', () => {
     equal(join(dir, 'index.js'), fileURLToPath(sdk.from))
     st.close()
   })
+
+  test('the preload takes a package\'s import entry, and sdk() its require entry', async () => {
+    const root = app()
+    const dir = writePackage(root, '@acme/dual-sdk',
+      { exports: { import: './esm.mjs', require: './cjs.cjs' } },
+      { 'esm.mjs': esm('dual'), 'cjs.cjs': 'throw new Error("the require entry loaded")\n' })
+
+    const st = station('dual', '@acme/dual-sdk', root)
+    throws(() => st.sdk('dual'), (e: any) =>
+      'station_sdk_load' === e.code && /the require entry loaded/.test(String(e.message)))
+
+    await st.load()
+    equal(join(dir, 'esm.mjs'), fileURLToPath(st.sdk('dual').from))
+    st.close()
+  })
+
+  test('the preload finds an import-only package from the root', async () => {
+    const root = app()
+    const dir = writePackage(root, '@acme/import-sdk',
+      { exports: { import: './esm.mjs' } }, { 'esm.mjs': esm('imp') })
+
+    const st = station('imp', '@acme/import-sdk', root)
+    await st.load()
+    equal(join(dir, 'esm.mjs'), fileURLToPath(st.sdk('imp').from))
+    st.close()
+  })
 })

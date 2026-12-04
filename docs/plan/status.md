@@ -1,8 +1,8 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W5.7's, merged
-after `cc0c2da`, and **CI is green on every lane.** It was red on every
-pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
+Snapshot, **2026-12-04**. `main`'s last code change is W5.7's
+follow-up, merged after `caf98bf`, and **CI is green on every lane.**
+It was red on every pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
 again (D-2026-11-17-1). **W4.10's checkpoint exists** since 2026-11-25,
@@ -41,12 +41,16 @@ wrong status file is worse than none.**
   daemon, so the typescript lane skips its two tests against one: 224
   pass and 22 skip there, where a run here with the daemon built passes
   226 and skips 20.
-- **W5.7, run here on its branch.** `make e2e-test` passes 7 of 7 in
-  each of three runs. typescript passes 230 of 250 tests and skips 20,
-  with the daemon built; javascript passes 62; `make fixtures-test`
-  passes 77, none skipped; the proxy's 83 tests pass. CI skips the
-  end-to-end suite, which needs the daemon and the fixtures, until its
-  lane is written and applied.
+- **CI, on `main` at `caf98bf`.** Run 47267424528, on the push that
+  merged voxgig/station#124 (W5.7), is green on every lane: the ports
+  job's twenty, typescript at 228 of 250 tests passing and 22 skipped,
+  javascript at 62.
+- **W5.7's follow-up, run here on its branch.** `make e2e-test` passes
+  7 of 7, and so do the e2e job's three steps, run in a copy of CI's
+  directory layout. typescript passes 236 of 256 tests and skips 20,
+  with the daemon built; javascript passes 68; `make fixtures-test`
+  passes 77, none skipped. CI skips the end-to-end suite, which needs
+  the daemon and the fixtures, until its lane's patch is applied.
 - **CI, on `main` at `df1d3d1`.** Run 47119176726, on the push that
   merged voxgig/station#122 (W5.4), is green on every lane.
 - **CI, on `main` at `4db76c8`.** Run 46989291052, on the push that
@@ -109,7 +113,8 @@ wrong status file is worse than none.**
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
 from the run on `cc0c2da`, before W5.7, which adds four tests each to
 typescript and javascript, the loader's, and an end-to-end suite that
-CI skips.
+CI skips, and before its follow-up, which adds six more each, the
+resolver's and two of the loader's.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -130,8 +135,9 @@ fixtures-test` runs thirteen suites, 77 tests, none skipped, all
 passing; CI runs them once the fixture lane's patch is applied.
 The end-to-end suite of W5.7 is the same: `make e2e-test` builds the
 daemon and runs it against the fixtures, and CI skips it until its
-lane exists. Neither CI nor the fixture suites see W4.10's flag day,
-since none of them opens a `station.json` beside an SDK. The
+lane's patch, `e2e-ci-lane.patch`, is applied. Neither CI nor the
+fixture suites see W4.10's flag day, since none of them opens a
+`station.json` beside an SDK. The
 end-to-end suite does, but only in typescript, whose struct is its own
 npm dependency rather than a copy an SDK carries, so it cannot see the
 flag day either. Measured by hand on 2026-11-27: beside an SDK
@@ -186,7 +192,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Three are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch` and `plugin-ci-pin.patch`. They apply in either order, re-checked against `main` on 2026-11-13. | W5.1, W4.3 and W8.2 now; W3.11, W4.4 and W5.7 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Four are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch` and `e2e-ci-lane.patch`. They apply in any order: all 24 orders were checked against `main` at `caf98bf` on 2026-12-04. | W5.1, W4.3, W8.2 and W5.7 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -222,7 +228,9 @@ git push origin --delete chore/comment-policy \
   tap event. Running it made the loader resolve a package from the
   application root, gave each MCP tool a CLI verb, and made `status`
   report each plugin's mode, rung and secret resolution. It found
-  W4.11 and W5.11.
+  W4.11 and W5.11. A follow-up wrote the suite's CI lane as a patch,
+  and made `station.load()` import the entry Node's own `import`
+  would.
 - **W5.10: the wire's gaps W5.5 found** (2026-12-03). A credential in
   the URL and a binary request body now go through the proxy, by an
   addition to protocol 1 that the binding advertises as `carries`.

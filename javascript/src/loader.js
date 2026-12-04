@@ -27,12 +27,12 @@
 //
 // A port of typescript/src/loader.ts, which is canonical.
 
-const { createRequire } = require('node:module')
 const Path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const { StationError } = require('./error')
 const { factoryFor, provide } = require('./factory')
+const { importPath, rootRequire } = require('./resolve')
 
 // The fixed alias every generated package exports.
 //
@@ -117,13 +117,9 @@ function factoryFromModule(api, mod, exportName) {
 
 // The folder `package` resolves from: the one `open()` searches for
 // station.json, so a package resolves as the application's own
-// `require` would, wherever station itself is installed.
+// `require` and `import` would, wherever station itself is installed.
 function loaderRoot(folder) {
   return Path.resolve(folder || process.cwd())
-}
-
-function rootRequire(root) {
-  return createRequire(root + Path.sep)
 }
 
 function notImported(api, pkg, root, e) {
@@ -176,21 +172,8 @@ async function loadAsync(api, pkg, exportName, root) {
   if (null != factoryFor(api)) { return true }
 
   const from = loaderRoot(root)
-  let target = pkg
-  try {
-    target = pathToFileURL(rootRequire(from).resolve(pkg)).href
-  }
-  catch (e) {
-    // Exports with only an `import` condition are invisible to require's
-    // resolution, and Node offers no ESM resolver that takes a parent, so
-    // such a package is imported by name from here, as before.
-    if ('ERR_PACKAGE_PATH_NOT_EXPORTED' !== e?.code) {
-      throw notImported(api, pkg, from, e)
-    }
-  }
-
   let mod
-  try { mod = await import(target) }
+  try { mod = await import(pathToFileURL(importPath(from, pkg)).href) }
   catch (e) { throw notImported(api, pkg, from, e) }
 
   if (null != factoryFor(api)) { return true }
