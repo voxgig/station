@@ -1,7 +1,8 @@
 # Status: where the next session starts
 
 Snapshot, **2026-12-04**. `main`'s last code change is W5.7's
-follow-up, merged after `caf98bf`, and **CI is green on every lane.**
+second follow-up, merged after `1ac9a93`, and **CI is green on every
+lane.**
 It was red on every pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
@@ -45,12 +46,17 @@ wrong status file is worse than none.**
   merged voxgig/station#124 (W5.7), is green on every lane: the ports
   job's twenty, typescript at 228 of 250 tests passing and 22 skipped,
   javascript at 62.
-- **W5.7's follow-up, run here on its branch.** `make e2e-test` passes
-  7 of 7, and so do the e2e job's three steps, run in a copy of CI's
-  directory layout. typescript passes 236 of 256 tests and skips 20,
-  with the daemon built; javascript passes 68; `make fixtures-test`
-  passes 77, none skipped. CI skips the end-to-end suite, which needs
-  the daemon and the fixtures, until its lane's patch is applied.
+- **CI, on `main` at `1ac9a93`.** Run 47274015876, on the push that
+  merged voxgig/station#125 (W5.7's follow-up), is green on every
+  lane: typescript at 234 of 256 tests passing and 22 skipped,
+  javascript at 68.
+- **W5.7's second follow-up, run here on its branch.** `make e2e-test`
+  passes 7 of 7; typescript passes 237 of 257 tests and skips 20, with
+  the daemon built; javascript passes 69; `make fixtures-test` passes
+  77, none skipped. CI skips the end-to-end suite, which needs the
+  daemon and the fixtures, until its lane's patch is applied. The first
+  follow-up's run of the e2e job's three steps, in a copy of CI's
+  directory layout, passed 7 of 7.
 - **CI, on `main` at `df1d3d1`.** Run 47119176726, on the push that
   merged voxgig/station#122 (W5.4), is green on every lane.
 - **CI, on `main` at `4db76c8`.** Run 46989291052, on the push that
@@ -113,8 +119,8 @@ wrong status file is worse than none.**
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
 from the run on `cc0c2da`, before W5.7, which adds four tests each to
 typescript and javascript, the loader's, and an end-to-end suite that
-CI skips, and before its follow-up, which adds six more each, the
-resolver's and two of the loader's.
+CI skips, and before its two follow-ups, which add seven more each,
+the resolver's four and three of the loader's.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -230,7 +236,8 @@ git push origin --delete chore/comment-policy \
   report each plugin's mode, rung and secret resolution. It found
   W4.11 and W5.11. A follow-up wrote the suite's CI lane as a patch,
   and made `station.load()` import the entry Node's own `import`
-  would.
+  would. A second held that resolver to Node on an escaped target, a
+  quoted `NODE_OPTIONS` and a manifest's byte-order mark.
 - **W5.10: the wire's gaps W5.5 found** (2026-12-03). A credential in
   the URL and a binary request body now go through the proxy, by an
   addition to protocol 1 that the binding advertises as `carries`.

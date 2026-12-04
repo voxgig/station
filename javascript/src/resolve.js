@@ -3,6 +3,7 @@
 const Fs = require('node:fs')
 const { createRequire } = require('node:module')
 const Path = require('node:path')
+const { fileURLToPath, pathToFileURL } = require('node:url')
 
 function rootRequire(root) {
   return createRequire(root + Path.sep)
@@ -15,9 +16,11 @@ function importConditions(
   nodeOptions = process.env.NODE_OPTIONS ?? '',
   requireModule = true === process.features.require_module,
 ) {
-  const flags = argv.concat(nodeOptions.split(/\s+/))
+  // Node applies NODE_OPTIONS before argv, so the last addons flag wins.
+  const flags = nodeOptionsArgs(nodeOptions).concat(argv)
   const conds = new Set(['node', 'import', 'default'])
-  if (!flags.includes('--no-addons')) { conds.add('node-addons') }
+  const addons = flags.filter((f) => '--addons' === f || '--no-addons' === f).pop()
+  if ('--no-addons' !== addons) { conds.add('node-addons') }
   if (requireModule) { conds.add('module-sync') }
   flags.forEach((flag, i) => {
     const named = flag.startsWith('--conditions=') ? flag.slice(13)
@@ -25,6 +28,23 @@ function importConditions(
     if (null != named && '' !== named) { conds.add(named) }
   })
   return conds
+}
+
+// Node's own split: a space separates only outside double quotes, the
+// quotes are dropped, and inside them a backslash escapes.
+function nodeOptionsArgs(text) {
+  const args = []
+  let quoted = false
+  let fresh = true
+  for (let i = 0; i < text.length; i++) {
+    let c = text[i]
+    if ('\\' === c && quoted) { c = text[++i] ?? '' }
+    else if (' ' === c && !quoted) { fresh = true; continue }
+    else if ('"' === c) { quoted = !quoted; continue }
+    if (fresh) { args.push(c) } else { args[args.length - 1] += c }
+    fresh = false
+  }
+  return args
 }
 
 // The file `import()` from `root` reaches for `pkg`. A package without
@@ -37,7 +57,10 @@ function importPath(root, pkg, conds = importConditions()) {
 }
 
 const PACKAGE_NAME = /^(@[^/]+\/[^/]+|[^@/][^/]*)(\/.*)?$/
-const BAD_SEGMENT = /^(\.\.?|node_modules)$/i
+// Spelled out, as Node's own check is, to catch the percent-encoded forms.
+const BAD_SEGMENT = new RegExp('^((\\.|%2e)(\\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)' +
+  '(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)' +
+  '(e|%65|%45)(s|%73|%53))$', 'i')
 
 function failure(code, message) {
   return Object.assign(new Error(message), { code })
@@ -48,7 +71,10 @@ function isMap(v) {
 }
 
 function readManifest(dir) {
-  try { return JSON.parse(Fs.readFileSync(Path.join(dir, 'package.json'), 'utf8')) }
+  try {
+    const text = Fs.readFileSync(Path.join(dir, 'package.json'), 'utf8')
+    return JSON.parse(text.replace(/^\uFEFF/, ''))
+  }
   catch { return undefined }
 }
 
@@ -106,7 +132,11 @@ function exportsTarget(dir, subpath, exports, conds) {
       : 'Package subpath \'' + subpath + '\' is not defined by "exports"') +
       ' in ' + manifest)
   }
-  return found
+  if (/%2f|%5c/i.test(found.pathname)) {
+    throw failure('ERR_INVALID_MODULE_SPECIFIER', 'Resolved path ' +
+      JSON.stringify(found.pathname) + ' must not include encoded "/" or "\\" characters')
+  }
+  return fileURLToPath(found)
 }
 
 function subpathTarget(dir, subpath, map, conds) {
@@ -165,17 +195,20 @@ function target(dir, t, match, conds) {
 }
 
 function targetFile(dir, t, match) {
-  const segments = (s) => s.split(/[\\/]/)
-  if (!t.startsWith('./') || segments(t.slice(2)).some((s) => BAD_SEGMENT.test(s))) {
+  const manifest = pathToFileURL(Path.join(dir, 'package.json'))
+  const invalid = (s) => s.split(/[\\/]/).some((x) => BAD_SEGMENT.test(x))
+  const resolved = t.startsWith('./') && !invalid(t.slice(2)) ? new URL(t, manifest) : undefined
+  if (null == resolved || !resolved.pathname.startsWith(new URL('.', manifest).pathname)) {
     throw failure('ERR_INVALID_PACKAGE_TARGET', 'Invalid "exports" target ' +
       JSON.stringify(t) + ' in ' + Path.join(dir, 'package.json'))
   }
-  if (null != match && segments(match).some((s) => BAD_SEGMENT.test(s))) {
+  if (null == match) { return resolved }
+  if (invalid(match)) {
     throw failure('ERR_INVALID_MODULE_SPECIFIER', 'Subpath match ' +
       JSON.stringify(match) + ' is not a valid module path in ' +
       Path.join(dir, 'package.json'))
   }
-  return Path.join(dir, null == match ? t : t.split('*').join(match))
+  return new URL(resolved.href.split('*').join(match))
 }
 
 module.exports = {

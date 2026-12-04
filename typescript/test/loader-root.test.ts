@@ -111,6 +111,17 @@ describe('loader-root', () => {
     st.close()
   })
 
+  test('the preload loads a target the manifest writes URL-escaped', async () => {
+    const root = app()
+    const dir = writePackage(root, '@acme/escaped-sdk',
+      { exports: { import: './entry%20point.mjs' } }, { 'entry point.mjs': esm('esc') })
+
+    const st = station('esc', '@acme/escaped-sdk', root)
+    await st.load()
+    equal(join(dir, 'entry point.mjs'), fileURLToPath(st.sdk('esc').from))
+    st.close()
+  })
+
   test('the preload finds an import-only package from the root', async () => {
     const root = app()
     const dir = writePackage(root, '@acme/import-sdk',
