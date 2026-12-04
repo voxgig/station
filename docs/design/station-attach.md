@@ -2,7 +2,8 @@
 
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
 against a proxy that says it carries them. W5.6 ports it to javascript,
-and go and python follow in W5.8. The wire is [`station.md`](./station.md)
+W5.12 repairs five defects its review found in both, and go and python
+follow in W5.8. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -23,11 +24,13 @@ The token is `~/.voxgig/station/token`. A missing token file means no
 proxy has ever run for this user, so the library goes solo at once,
 without probing, and the warning names `not found`. That keeps an
 unproxied machine exactly as fast as it was, with its warning at
-construction, as before.
+construction, as before. Under `require` the library still probes again
+as §6 says, reading the file anew each time, so a proxy started later
+is found.
 
 With a token, the probe runs in the background (§2.1: `open()` never
 blocks). It is one `GET /v1/health?nonce=<32 random bytes, hex>`,
-bounded at 1 second, and it carries no token, since the proxy has not
+bounded at 1 second to the end of its answer, and it carries no token, since the proxy has not
 proved itself yet. The answer must carry
 `Station-Proof: hex(HMAC-SHA256(token, nonce))`: 64 lowercase hex
 digits, then compared in constant time. Every failure reads as absence,
@@ -179,6 +182,13 @@ An answer with no `Station-Status` is the proxy's own: its error body
 is mapped as §5 says, and an answer with neither is not the proxy
 speaking, so the library detaches as for no answer.
 
+A forward is bounded at 35 seconds until its headers arrive, since the
+body it streams may run longer. Every answer the library reads whole is
+bounded to its last byte: the proxy's own answer to a forward, the
+probe, a registration, an events batch and the end of a session. A far
+end that sends headers and then stalls cannot hold an operation, or the
+process, past its bound.
+
 The library keeps its own policy checks in front of the envelope.
 `mode`, `hosts` and the redirect rule refuse before anything is sent,
 so a proxy without the profile cannot widen what the library allows.
@@ -210,7 +220,13 @@ The operation in hand then continues according to its instance.
 
 Any operation after the loss starts a probe in the background, with
 backoff from 1 second up to 30. The operation itself does not wait for
-the probe. Reattaching registers every instance anew (§3.4).
+the probe. A probe that fails doubles the wait before the next one, and
+each probe reads the token file again, so a proxy that restarts with a
+new token is found. Reattaching registers every instance anew (§3.4).
+
+Cancelling is not losing. An operation whose caller aborts its signal
+rejects with the caller's own reason, as a direct send would, and the
+link and its sessions stay as they were.
 
 ## 7. Gaps the wire does not close
 
@@ -248,6 +264,9 @@ Each is recorded, and each fails safe rather than leaking.
   - the response mapping;
   - the error mapping;
   - losing and reattaching the proxy;
+  - a stalled answer, a caller's cancellation, an IPv6 address, the
+    backoff after a failed reprobe, and a token file written after
+    construction;
   - `close()`.
 - **The real daemon.** A second suite, in both ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the

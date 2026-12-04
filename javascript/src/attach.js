@@ -20,7 +20,7 @@ const DEFAULT_URL = 'http://127.0.0.1:8299'
 const PROBE_TIMEOUT = 1000
 const ATTACH_WAIT = 3000
 const CALL_TIMEOUT = 5000
-// The proxy's own upstream timeout is 30s; this bounds the headers only.
+// The proxy's own upstream timeout is 30s; a relayed body may run past this.
 const FORWARD_TIMEOUT = 35000
 const FLUSH_DELAY = 250
 const QUEUE_MAX = 1000
@@ -295,7 +295,7 @@ class ProxyLink {
       this.state = 'closed'
     }
     else if ('solo' === open.link) {
-      this.solo(open.cause, false)
+      this.solo(open.cause)
     }
     else {
       this.probing = this.probe()
@@ -358,17 +358,19 @@ class ProxyLink {
 
   async forward(s, corr, env, extra) {
     let res
+    let body = null
     try {
       res = await this.request('POST', '/v1/forward',
         forwardHeaders(s.id, s.instance, corr, extra.grant, extra.redact, extra.credential),
-        JSON.stringify(env), FORWARD_TIMEOUT, extra.signal)
+        JSON.stringify(env), FORWARD_TIMEOUT, extra.signal, relayed)
+      if (!relayed(res)) { body = await collect(res) }
     }
     catch (e) {
+      // The caller's own signal says nothing about the proxy.
+      if (true === extra.signal?.aborted) { return { aborted: extra.signal.reason } }
       return { lost: { delivered: !UNDELIVERED.has(e?.code) }, message: describe(e) }
     }
 
-    // Only an answer with no upstream status is read here; any other body streams on.
-    const body = null == header(res.rawHeaders, 'station-status') ? await collect(res) : null
     const answer = answerOf(res.rawHeaders, body)
     if ('lost' in answer) {
       return { ...answer, message: 'proxy answered ' + res.statusCode + ' without an upstream status' }
@@ -395,7 +397,7 @@ class ProxyLink {
     if ('attached' !== this.state) { return }
     this.sessions.clear()
     this.registering.clear()
-    this.solo(cause, true)
+    this.solo(cause)
   }
 
   queueEvent(ev, ref) {
@@ -440,11 +442,11 @@ class ProxyLink {
     this.sessions.clear()
   }
 
-  solo(cause, lost) {
+  solo(cause) {
     this.state = 'solo'
     this.cause = cause
     this.stopTimers()
-    if (lost || 'require' === this.mode) {
+    if (reprobes(this.mode, this.everAttached)) {
       this.nextProbe = Date.now() + this.backoff
       this.backoff = nextBackoff(this.backoff)
     }
@@ -452,9 +454,15 @@ class ProxyLink {
   }
 
   maybeReprobe() {
-    if ('solo' !== this.state || null == this.token || null == this.base) { return }
+    if ('solo' !== this.state || null == this.base) { return }
     if (!reprobes(this.mode, this.everAttached)) { return }
     if (Date.now() < this.nextProbe) { return }
+    // A proxy started since the last probe may have written the token, or a new one.
+    this.token = readToken()
+    if (null == this.token) {
+      this.failed('not found')
+      return
+    }
     this.state = 'probing'
     this.probing = this.probe()
   }
@@ -468,14 +476,15 @@ class ProxyLink {
     const nonce = Crypto.randomBytes(32).toString('hex')
     const ask = probeRequest(this.token, nonce)
     let res
+    let body
     try {
       res = await this.request(ask.method, ask.path, ask.headers, null, PROBE_TIMEOUT)
+      body = await collect(res)
     }
     catch (e) {
       const none = verdict(this.token, nonce, null)
       return this.failed(UNDELIVERED.has(e?.code) ? none.cause : none.cause + ': ' + describe(e))
     }
-    const body = await collect(res)
     const answer = verdict(this.token, nonce, {
       status: res.statusCode ?? 0,
       proof: header(res.rawHeaders, 'station-proof'),
@@ -495,7 +504,7 @@ class ProxyLink {
   }
 
   failed(cause) {
-    if ('closed' !== this.state) { this.solo(cause, false) }
+    if ('closed' !== this.state) { this.solo(cause) }
     return false
   }
 
@@ -511,15 +520,16 @@ class ProxyLink {
       instance: known.instance,
     })
     let res
+    let text
     try {
       res = await this.request('POST', '/v1/register', { 'content-type': 'application/json' },
         body, CALL_TIMEOUT)
+      text = (await collect(res)).toString('utf8')
     }
     catch (e) {
       this.lose('lost: ' + describe(e))
       return null
     }
-    const text = (await collect(res)).toString('utf8')
     let parsed = null
     try { parsed = JSON.parse(text) } catch (_e) { }
     if (200 !== res.statusCode || 'string' !== typeof parsed?.session) {
@@ -628,26 +638,32 @@ class ProxyLink {
     if (null != this.beatTimer) { clearInterval(this.beatTimer); this.beatTimer = null }
   }
 
-  request(method, path, headers, body, timeout, signal) {
+  request(method, path, headers, body, timeout, signal, streams = () => false) {
     const base = this.base
     const lib = 'https:' === base.protocol ? Https : Http
     const all = wireHeaders(this.token, path, headers)
     const data = null == body ? null : Buffer.from(body, 'utf8')
     if (null != data) { all['content-length'] = data.length }
     const prefix = base.pathname.replace(/\/+$/, '')
-    // The timeout bounds the wait for headers; a streamed body may run on.
-    const ac = new AbortController()
-    const timer = setTimeout(() => ac.abort(), timeout)
     return new Promise((resolve, reject) => {
+      let got = null
       const req = lib.request({
         protocol: base.protocol,
-        hostname: base.hostname,
+        // Node takes an IPv6 literal without its brackets.
+        hostname: base.hostname.replace(/^\[(.*)\]$/, '$1'),
         port: base.port || undefined,
         method,
         path: prefix + path,
         headers: all,
-        signal: null == signal ? ac.signal : AbortSignal.any([ac.signal, signal]),
-      }, (res) => { clearTimeout(timer); resolve(res) })
+        signal,
+      }, (res) => {
+        got = res
+        // A streamed body may outlast the deadline; a buffered one may not.
+        if (streams(res)) { clearTimeout(timer) } else { res.once('close', () => clearTimeout(timer)) }
+        resolve(res)
+      })
+      const timer = setTimeout(() => (got ?? req).destroy(new DOMException('timed out', 'TimeoutError')),
+        timeout)
       req.on('error', (e) => { clearTimeout(timer); reject(e) })
       req.end(data ?? undefined)
     })
@@ -670,12 +686,18 @@ function header(raw, name) {
   return null
 }
 
+// Only the proxy's own answers are read whole; a relayed one streams to the SDK.
+function relayed(res) {
+  return null != header(res.rawHeaders, 'station-status')
+}
+
 function collect(res) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const parts = []
     res.on('data', (c) => parts.push(c))
     res.on('end', () => resolve(Buffer.concat(parts)))
-    res.on('error', () => resolve(Buffer.concat(parts)))
+    res.on('error', reject)
+    res.on('close', () => reject(new Error('answer cut short')))
   })
 }
 

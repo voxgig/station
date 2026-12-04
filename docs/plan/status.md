@@ -1,11 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W5.6: the
-javascript port attaches to the proxy, as typescript does. Before it,
-the first part of W3.2 made station's ts and elixir adapters build
-without station installed, and its php port register an SDK whose
-autoload file runs first, and W8.3's go half put go on voxgig/plugin.
-**CI was green on every lane** at both of those merges.
+Snapshot, **2026-12-04**. `main`'s last code change is W5.12: the
+five defects W5.6's review found in attach, repaired in typescript
+and javascript alike. Before it, W5.6 made the javascript port attach
+to the proxy, as typescript does, the first part of W3.2 made
+station's ts and elixir adapters build without station installed,
+and its php port register an SDK whose autoload file runs first, and
+W8.3's go half put go on voxgig/plugin. **CI was green on every lane**
+at each of those merges.
 It was red on every pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
@@ -126,6 +128,9 @@ CI skips, and before its two follow-ups, which add seven more each,
 the resolver's four and three of the loader's. W5.6 adds 33 to
 javascript: the wire's three corpus sections, 28 tests against a fake
 proxy, and two against the daemon, which CI skips until it builds one.
+W5.12 adds six to each of the two: a probe and a registration that
+stall, an IPv6 address, a caller's cancellation, the backoff after a
+failed reprobe, and a token file written after construction.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -169,8 +174,8 @@ one, and on a struct from before the change each refuses it.
 
 **W3.2.** Its note, [`station-dependencies.md`](../design/station-dependencies.md),
 and station's first part of it went in together. sdkgen's part,
-`sdkgen-25`, is next, as a pull request to sdkgen, and then the feature model marks
-the six dependencies optional, which is W3.2's exit.
+`sdkgen-25`, is in review as voxgig/sdkgen#605. Once it merges, the
+feature model marks the six dependencies optional, which is W3.2's exit.
 
 **W9 and W10 are complete**: W9.7, likeness
 as the live test, merged on 2026-11-30, and W10's exit holds (see
@@ -186,8 +191,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W3.2**'s sdkgen part, `sdkgen-25`: the note's §4. Then the
-   feature model marks the six dependencies optional.
+1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
+   model marks the six dependencies optional.
 2. **W4.11**, the descriptor read from the config sdkgen writes, which
    W5.7 found: corpus first, then each port with the section.
 3. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
@@ -231,6 +236,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.12: the five defects in attach** (2026-12-04). Review of W5.6
+  found five, in both ports: an answer that stalled after its headers
+  held its caller past every deadline, an IPv6 literal kept its
+  brackets and never attached, a failed reprobe left the backoff where
+  it was, a caller's cancellation read as a lost proxy and detached
+  the link, and the token file was read only at construction. Each is
+  repaired in typescript, then in javascript, and
+  `station-attach.md` says what the library now does.
 - **W5.6: javascript attaches** (2026-12-04). `javascript/src/attach.js`
   ports typescript's wire client, and the javascript core takes it as
   typescript's does, so both npm packages attach, for 0.6.0

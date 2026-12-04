@@ -758,6 +758,12 @@ class Station {
         this.emitHttp(name, corr, fullurl, senddef, out.status, started, out.bytes)
         return out.response
       }
+      // Cancelled as a direct send would be, and the link stays as it is.
+      if ('aborted' in out) {
+        this.emitHttp(name, corr, fullurl, senddef, 0, started, 0)
+        this.emitErr(name, fctx, out.aborted)
+        throw out.aborted
+      }
 
       let next = after(this.proxyMode, rung, attempt, out)
       if ('then' in next && 'renew' === next.then) {
