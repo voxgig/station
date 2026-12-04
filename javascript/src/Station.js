@@ -19,7 +19,7 @@ const {
   selectProfile,
 } = require('./profile')
 const { factoryFor, provide } = require('./factory')
-const { loadAsync, loadSync } = require('./loader')
+const { loadAsync, loadSync, loaderRoot } = require('./loader')
 const {
   checkfeatures, checkpin, composefeatures, featuremap, featuresources, mergefeatures,
   resolveorder,
@@ -186,6 +186,7 @@ class Station {
       ?? (undefined !== this.opts.config
         ? true
         : 'user' !== configScope(this.opts.folder))
+    this.root = loaderRoot(this.opts.folder)
 
     // Normalize, then validate (design §4.2). A malformed station.json
     // fails open() with EVERY error at once - an eighteen-instance
@@ -896,7 +897,7 @@ class Station {
 
     const pkg = this.loaderPackage(api, block)
     if (null != pkg) {
-      loadSync(api, pkg, block.export)
+      loadSync(api, pkg, block.export, this.root)
       const loaded = factoryFor(api)
       if (null != loaded) { return loaded }
     }
@@ -941,7 +942,7 @@ class Station {
       if (null != factoryFor(api)) { continue }
       const pkg = this.loaderPackage(api, block)
       if (null == pkg) { continue }
-      await loadAsync(api, pkg, block.export)
+      await loadAsync(api, pkg, block.export, this.root)
     }
   }
 

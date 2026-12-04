@@ -147,7 +147,7 @@ pack-diff:
 # skip into a failure.
 SDKS ?= $(CURDIR)/test/sdk
 
-.PHONY: fixtures fixtures-test
+.PHONY: fixtures fixtures-test e2e-test
 fixtures:
 	tools/fixtures.sh $(SDKS)
 
@@ -162,6 +162,16 @@ fixtures-test:
 	cd ruby && ruby test/quickstart_test.rb && ruby test/retrofit_test.rb
 	cd php && php test/quickstart.php && php test/retrofit.php
 	cd perl && prove -Ilib -It t/quickstart.t t/retrofit.t
+
+# Phase 1's exit for typescript (station.md §17): the §11 quickstarts and the
+# §12 agent transcript, run against the generated SDKs and the daemon built
+# here, which STATION_REQUIRE_E2E makes the suite fail without.
+e2e-test: export STATION_TEST_SDKS = $(SDKS)
+e2e-test: export STATION_REQUIRE_E2E = 1
+e2e-test: export STATION_PROXY_BIN ?= $(CURDIR)/proxy/voxgig-station
+e2e-test:
+	$(MAKE) -C proxy build
+	cd typescript && npx tsc && node --test --test-concurrency=1 dist/test/e2e.test.js
 
 # The traffic demonstration: traffic generates its SDK, with sdkgen-validpack's
 # seed library and mock, into $(SDKS)/traffic-sdk, and links station-view and

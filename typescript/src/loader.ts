@@ -1,4 +1,8 @@
 
+import { createRequire } from 'node:module'
+import * as Path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
 import { StationError } from './error'
 import { Factory, factoryFor, provide } from './factory'
 
@@ -66,29 +70,46 @@ export function factoryFromModule(
   return { construct, config }
 }
 
+/** The folder `package` resolves from: the one `open()` searches for
+ * station.json, so a package resolves as the application's own
+ * `require` would, wherever station itself is installed. */
+export function loaderRoot(folder?: string): string {
+  return Path.resolve(folder || process.cwd())
+}
+
+function rootRequire(root: string): NodeRequire {
+  return createRequire(root + Path.sep)
+}
+
+function notImported(api: string, pkg: string, root: string, e: any): StationError {
+  return new StationError('station_sdk_load',
+    'api "' + api + '": package "' + pkg + '" could not be imported from ' +
+    root + ': ' + String(e?.message || e))
+}
+
 /** Synchronous load, for CommonJS. Returns true when the api has a
  * factory afterwards — either because importing the package triggered
  * self-registration, or because one was built from its exports. */
-export function loadSync(api: string, pkg: string, exportName?: string): boolean {
+export function loadSync(
+  api: string, pkg: string, exportName?: string, root?: string
+): boolean {
   checkPackage(api, pkg)
   if (null != factoryFor(api)) { return true }
 
+  const from = loaderRoot(root)
   let mod: any
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    mod = require(pkg)
+    mod = rootRequire(from)(pkg)
   }
   catch (e: any) {
     const code = String(e?.code || '')
-    if ('ERR_REQUIRE_ESM' === code) {
+    if ('ERR_REQUIRE_ESM' === code || 'ERR_REQUIRE_ASYNC_MODULE' === code) {
       throw new StationError('station_sdk_load',
         'api "' + api + '": package "' + pkg + '" is ESM-only and cannot be ' +
         'loaded synchronously; `await station.load()` at startup, then ' +
         'sdk() is synchronous again for everything (§6.3)')
     }
-    throw new StationError('station_sdk_load',
-      'api "' + api + '": package "' + pkg + '" could not be imported: ' +
-      String(e?.message || e))
+    throw notImported(api, pkg, from, e)
   }
 
   if (null != factoryFor(api)) { return true }
@@ -101,18 +122,27 @@ export const nativeImport: (p: string) => Promise<any> =
   new Function('p', 'return import(p)') as any
 
 export async function loadAsync(
-  api: string, pkg: string, exportName?: string
+  api: string, pkg: string, exportName?: string, root?: string
 ): Promise<boolean> {
   checkPackage(api, pkg)
   if (null != factoryFor(api)) { return true }
 
-  let mod: any
-  try { mod = await nativeImport(pkg) }
-  catch (e: any) {
-    throw new StationError('station_sdk_load',
-      'api "' + api + '": package "' + pkg + '" could not be imported: ' +
-      String(e?.message || e))
+  const from = loaderRoot(root)
+  let target = pkg
+  try {
+    target = pathToFileURL(rootRequire(from).resolve(pkg)).href
   }
+  catch (e: any) {
+    // An import-only package is invisible to require's resolution, and no
+    // ESM resolver takes a parent, so it is imported by name from here.
+    if ('ERR_PACKAGE_PATH_NOT_EXPORTED' !== e?.code) {
+      throw notImported(api, pkg, from, e)
+    }
+  }
+
+  let mod: any
+  try { mod = await nativeImport(target) }
+  catch (e: any) { throw notImported(api, pkg, from, e) }
 
   if (null != factoryFor(api)) { return true }
 

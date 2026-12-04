@@ -1308,7 +1308,11 @@ has rules:**
 
 - Only **module names** resolved by the host language's ordinary
   resolution from the application root. Never a filesystem path, never a
-  URL, never anything relative.
+  URL, never anything relative. The application root is the `folder`
+  given to `open()`, else the working directory: the folder the search
+  for `station.json` starts from, wherever station itself is installed.
+  An SDK the application installed resolves, then, as the
+  application's own `require` would resolve it.
 - **`package` and `export` are honoured only from repo-scoped config.**
   `station.json` is found by walking cwd upward to the repo root and
   then falling back to `~/.voxgig/station.json`

@@ -235,6 +235,7 @@ make version-set V=X.Y.Z  # move every port to a new version in one diff
 make release-plan      # per port: is VERSION released, and what would a release do
 make fixtures          # generate the SDKs the integration suites need, into test/sdk
 make fixtures-test     # run those suites against them; a missing SDK fails, not skips
+make e2e-test          # the §11 quickstarts and the §12 transcript, typescript against those SDKs and the daemon
 make traffic           # generate the traffic demonstration's SDK and mock, into test/sdk
 make traffic-test      # drive tools/traffic.js over MCP and read the calls back from station-view
 ```
@@ -245,7 +246,11 @@ against them, never against the published station. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,
 `STATION_VIEW_HOME` and `STATION_MCP_HOME`, or siblings). It links both
-extensions' `@voxgig/station` to this checkout.
+extensions' `@voxgig/station` to this checkout. `make e2e-test` needs
+`make fixtures` first; it builds the daemon from `proxy/`, which needs
+the voxgig/sekreto and voxgig/plugin checkouts (`SEKRETO_HOME`,
+`PLUGIN_HOME`, or siblings), and fails rather than skips without the
+daemon or the SDKs.
 
 `make test` and the per-port suites need a **voxgig/omni checkout**
 (`OMNI_HOME`, or a sibling directory); the c port also needs a

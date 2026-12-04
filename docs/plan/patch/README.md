@@ -52,6 +52,7 @@ yet. A lane added before then would be red.
 |---|---|---|
 | W4.4 | A `ref:` on the `struct` checkout | Stage 5 complete (W4.2). `build.yml` says to pin struct then and not before. |
 | W3.11 | A `port` value for `sdkgen-station` in `release.yml` | The package registered for trusted publishing, and its release scripts |
+| W5.7 | An `e2e` job: the proxy built against the pinned sekreto, the fixtures generated, then `make e2e-test`, which fails rather than skips without the daemon or the SDKs | W5.7's suite and its `make` target, which land with the pull request that carries this row. The job generates the fixtures as `fixtures-ci-lane.patch` does, so it can follow that patch or carry the steps itself |
 
 
 ## Writing one
