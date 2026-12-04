@@ -51,6 +51,10 @@ BEGIN {
         File::Spec->rel2abs(__FILE__) );    # .../lib/Voxgig
     $LIBROOT = File::Basename::dirname($dir);    # .../lib
     unshift @INC, $LIBROOT unless grep { $_ eq $LIBROOT } @INC;
+
+    # Loaded by path, as a generated SDK loads it, it answers to its name
+    # too, or a later `require Voxgig::Station` compiles it again.
+    $INC{'Voxgig/Station.pm'} //= __FILE__;
 }
 
 # Locate Voxgig::Plugin, which Voxgig::Sekreto is built on: sekreto's
