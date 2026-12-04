@@ -1249,6 +1249,23 @@ testcase('provide_is_idempotent_and_a_different_pair_conflicts', function () {
     raises(fn() => provide('solar', solarfactory()), 'station_factory_conflict');
 });
 
+// Composer loads the autoload files of two packages that do not depend
+// on each other in an order of its own, so an SDK can load first.
+testcase('a_factory_left_pending_before_the_library_loads_is_registered', function () {
+    $code = '$GLOBALS["voxgig_station_pending"][] = ["solar", ["construct" => null, '
+        . '"config" => ' . var_export(SDKCONFIG, true) . ']];'
+        . 'require ' . var_export(__DIR__ . '/../src/Station.php', true) . ';'
+        . 'echo json_encode([\Voxgig\Station\provided(), '
+        . '\Voxgig\Station\factory_for("solar")["descriptor"]["slug"], '
+        . 'array_key_exists("voxgig_station_pending", $GLOBALS)]);';
+    $out = shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' 2>&1');
+    eq('[["solar"],"solar",false]', trim((string) $out));
+
+    $none = 'require ' . var_export(__DIR__ . '/../src/Station.php', true) . ';'
+        . 'echo json_encode(\Voxgig\Station\provided());';
+    eq('[]', trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($none) . ' 2>&1')));
+});
+
 // --- the loader's rules (station.md 6.3) ---
 
 testcase('check_package_takes_module_names_only', function () {

@@ -1,8 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W8.3's go
-half, which puts go on voxgig/plugin, and **CI is green on every
-lane.**
+Snapshot, **2026-12-04**. `main`'s last code change is the first part
+of W3.2: station's ts and elixir adapters build without station
+installed, and its php port registers an SDK whose autoload file runs
+first. Before it, W8.3's go half put go on voxgig/plugin, and **CI was
+green on every lane** at that merge.
 It was red on every pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
@@ -154,7 +156,7 @@ one, and on a struct from before the change each refuses it.
 
 | part | state |
 |---|---|
-| `sdkgen-station/` | The feature model and an adapter per target. Never published. ts and js SDKs register themselves; no other target does. |
+| `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do; W3.10 is to see each do it. |
 | `proxy/` | About 9,700 lines with tests. Builds against CI's sekreto pin since W5.1, and has 83 tests since W5.7, which gave each MCP tool its CLI verb. No CI lane until its patch is applied. |
 | attach | In typescript (W5.5), held by the corpus's wire sections (W5.4), and run end to end against generated SDKs and the real daemon since W5.7. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. javascript follows in W5.6, then go and python in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
@@ -162,7 +164,12 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-Nothing in station itself. **W9 and W10 are complete**: W9.7, likeness
+**W3.2.** Its note, [`station-dependencies.md`](../design/station-dependencies.md),
+and station's first part of it went in together. sdkgen's part,
+`sdkgen-25`, is next, as a pull request to sdkgen, and then the feature model marks
+the six dependencies optional, which is W3.2's exit.
+
+**W9 and W10 are complete**: W9.7, likeness
 as the live test, merged on 2026-11-30, and W10's exit holds (see
 "Recently settled"). The three SDKs W9.7 regenerated wait for the
 maintainer in their own repositories (`sdk-1`, below).
@@ -176,14 +183,17 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W3.2**, now that the route is ruled. It begins with a document.
+1. **W3.2**'s sdkgen part, `sdkgen-25`: the note's §4. Then the
+   feature model marks the six dependencies optional.
 2. **W5.6**, javascript attaches, so that both npm packages attach in
    the same release. W5.4's sections are its contract: it takes the
    three off its pending list.
 3. **W4.11**, the descriptor read from the config sdkgen writes, which
    W5.7 found: corpus first, then each port with the section.
+4. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
+   SDK of each target register, then close #30.
 
-None waits on anything else.
+Only W3.2's last step waits, on sdkgen's part merging.
 
 
 ## Blocked on a human
