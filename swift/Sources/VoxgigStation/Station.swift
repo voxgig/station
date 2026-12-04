@@ -645,17 +645,14 @@ public final class Station {
     broker.refresh()
   }
 
-  /// close(): flush (solo: nothing in flight), then warn on profile
-  /// plugin keys that matched no registered plugin - a typo'd key
-  /// silently configuring nothing is the worst outcome for a
-  /// secrets-and-policy file (design 11).
+  /// close(): flush (solo: nothing in flight), then warn of what
+  /// validation cannot see. A typo'd key silently configuring nothing is
+  /// the worst outcome for a secrets-and-policy file.
   public func close() {
     gate.lock()
     if !closed {
-      if let entries = profile.get("sdk").asMap {
-        for slug in Descriptor.sortedKeys(entries) where nil == registry[slug] {
-          warn(nil, "profile plugin key \"" + slug + "\" matched no registered plugin")
-        }
+      for message in unused() {
+        warn(nil, message)
       }
       closed = true
     }
@@ -689,6 +686,27 @@ public final class Station {
       out[key] = val
     }
     return .map(out)
+  }
+
+  /// A declared instance nothing built, and an api block whose free-form
+  /// key no instance shares.
+  private func unused() -> [String] {
+    var out: [String] = []
+    var apis = Set(registry.keys.map { Profile.refapi($0) })
+    if let entries = profile.get("sdk").asMap {
+      for ref in Descriptor.sortedKeys(entries) {
+        apis.insert(Profile.refapi(ref))
+        if nil == registry[ref] && false != entries[ref]?.get("active").asBool {
+          out.append("declared instance \"" + ref + "\" was never built")
+        }
+      }
+    }
+    if let blocks = profile.get("api").asMap {
+      for slug in Descriptor.sortedKeys(blocks) where !apis.contains(slug) {
+        out.append("api block \"" + slug + "\" is referenced by no instance")
+      }
+    }
+    return out
   }
 
   func warn(_ plugin: String?, _ message: String) {

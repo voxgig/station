@@ -172,7 +172,7 @@ sub reset_env {
             client  => $self,
             utility => $self->{utility},
             options => $self->{options},
-            config  => $CONFIG,
+            config  => $class->config,
         };
 
         # sdkgen's list form names its entries; a generated SDK reads them so.
@@ -187,6 +187,21 @@ sub reset_env {
         }
         return $self;
     }
+}
+
+{
+
+    package BillingSDK;
+    our @ISA    = ('StubSDK');
+    our $CONFIG = {
+        %{$StubSDK::CONFIG},
+        main => {
+            %{ $StubSDK::CONFIG->{main} },
+            name => 'Billing',
+            slug => 'billing'
+        },
+    };
+    sub config { return $CONFIG }
 }
 
 sub stub_factory {
@@ -214,25 +229,49 @@ subtest 'open is idempotent and conflicts error' => sub {
     is( Voxgig::Station->current, undef, 'reset drops ambient' );
 };
 
-subtest 'close resets ambient and warns unmatched plugin keys' => sub {
+subtest 'close resets ambient and warns of what no instance used' => sub {
     reset_env();
+    provide( 'gnarly-pets', stub_factory() );
     my $st = Voxgig::Station->open(
         {
             config => {
                 station  => 1,
                 profiles => {
-                    default =>
-                      { sdk => { 'typo-slug' => { base => 'http://x' } } }
+                    default => {
+                        api => {
+                            'gnarly-pets' => { base => 'http://s' },
+                            'gnarly-ptes' => { base => 'http://t' },
+                            pets          => {},
+                            billing       => {},
+                        },
+                        sdk => {
+                            'gnarly-pets$eu' => {},
+                            'gnarly-pets$us' => {},
+                            'gnarly-pets$ca' => {},
+                            'pets$off'       => { active => JSON::PP::false },
+                        },
+                    }
                 },
             }
         }
     );
+    $st->sdk('gnarly-pets$eu');
+    $st->create('gnarly-pets$ca');
+    $st->connect('BillingSDK');
+    my $before = scalar @{ $st->events };
     $st->close;
-    my @warns = grep {
-        'station' eq $_->{kind}
-          && 0 <= index( ( $_->{meta}{warn} || '' ), 'typo-slug' )
-    } @{ $st->events };
-    is( scalar @warns, 1, 'one warning' );
+    my @events = @{ $st->events };
+    my @warns  = map { $_->{meta}{warn} }
+      grep { 'station' eq $_->{kind} && defined $_->{meta}{warn} }
+      @events[ $before .. $#events ];
+    is_deeply(
+        \@warns,
+        [
+            'declared instance "gnarly-pets$us" was never built',
+            'api block "gnarly-ptes" is referenced by no instance',
+        ],
+        'the instance nothing built, and the api block nothing used'
+    );
     is( Voxgig::Station->current, undef, 'close resets ambient' );
 };
 

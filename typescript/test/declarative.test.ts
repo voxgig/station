@@ -99,6 +99,38 @@ describe('declarative-front-door', () => {
     st.close()
   })
 
+  test('close() warns of a declared instance never built and an api block no instance uses', () => {
+    const stripe = fakeSDK('stripe')
+    const billing = fakeSDK('billing')
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+    const st = new Station({
+      config: {
+        station: 1,
+        profiles: {
+          default: {
+            api: {
+              stripe: { base: 'http://s' }, strpie: { base: 'http://t' }, pets: {}, billing: {},
+            },
+            sdk: {
+              'stripe$eu': {}, 'stripe$us': {}, 'stripe$ca': {}, 'pets$off': { active: false },
+            },
+          },
+        },
+      },
+    })
+    st.sdk('stripe$eu')
+    st.create('stripe$ca')
+    st.connect(billing.SDK)
+    const before = st.events().length
+    st.close()
+    deepStrictEqual(st.events().slice(before)
+      .filter((e: any) => 'station' === e.kind && null != e.meta?.warn)
+      .map((e: any) => e.meta.warn), [
+      'declared instance "stripe$us" was never built',
+      'api block "strpie" is referenced by no instance',
+    ])
+  })
+
   test('create() is uncached and auto-tagged', () => {
     const stripe = fakeSDK('stripe')
     provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })

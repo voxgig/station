@@ -1467,28 +1467,41 @@ class Station {
     this.broker.refresh()
   }
 
-  // close(): warn on profile plugin keys that matched no registered
-  // plugin - a typo'd key silently configuring nothing is the worst
-  // outcome for a secrets-and-policy file (design §11). Solo work happens
-  // at once; the promise covers ending the proxy sessions.
+  // Solo work happens at once; the promise covers ending the proxy sessions.
   close() {
     if (this.closed) { return Promise.resolve() }
-    for (const slug of Object.keys(this.profile.sdk)) {
-      if (!this.registry.has(slug)) {
-        this.emit({
-          t: Date.now(), kind: 'station',
-          meta: {
-            warn: 'profile plugin key "' + slug +
-              '" matched no registered plugin',
-          },
-        })
-      }
+    for (const warn of this.unused()) {
+      this.emit({ t: Date.now(), kind: 'station', meta: { warn } })
     }
     this.closed = true
     if (Station.ambient === this) {
       Station.reset()
     }
     return null == this.link ? Promise.resolve() : this.link.close()
+  }
+
+  // Validation cannot see these: a declared instance nothing built, and an
+  // api block whose free-form key no instance shares.
+  unused() {
+    const out = []
+    const built = new Set()
+    const apis = new Set()
+    for (const name of this.registry.keys()) {
+      built.add(this.declaredRef(name))
+      apis.add(refapi(name))
+    }
+    for (const ref of Object.keys(this.profile.sdk).sort()) {
+      apis.add(refapi(ref))
+      if (!built.has(ref) && false !== this.profile.sdk[ref].active) {
+        out.push('declared instance "' + ref + '" was never built')
+      }
+    }
+    for (const slug of Object.keys(this.profile.api).sort()) {
+      if (!apis.has(slug)) {
+        out.push('api block "' + slug + '" is referenced by no instance')
+      }
+    }
+    return out
   }
 
   emit(ev) {

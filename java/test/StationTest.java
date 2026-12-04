@@ -628,6 +628,35 @@ public final class StationTest {
       }
     });
 
+    testcase("front door: close() warns of what no instance used", () -> {
+      Factory.resetFactories();
+      try {
+        Station.provide("pad", padfactory());
+        Station st = memoryStation(map("PAD_EU_APIKEY", "k"),
+            map("pad$eu", map(), "pad$us", map(), "pad$ca", map(),
+                "pets$off", map("active", false)),
+            map("pad", map("base", "http://s"), "dap", map("base", "http://t"),
+                "pets", map(), "test-plug", map()));
+        st.sdk("pad$eu");
+        st.create("pad$ca");
+        bind(st, new Object(), st.options(map()));
+        int before = st.events().size();
+        st.close();
+        List<Object> warns = new ArrayList<>();
+        List<Map<String, Object>> events = st.events();
+        for (Map<String, Object> ev : events.subList(before, events.size())) {
+          Object warn = Descriptor.getprop(ev.get("meta"), "warn");
+          if ("station".equals(ev.get("kind")) && null != warn) {
+            warns.add(warn);
+          }
+        }
+        checkeq(warns, List.of("declared instance \"pad$us\" was never built",
+            "api block \"dap\" is referenced by no instance"), "the two warnings, in order");
+      } finally {
+        Factory.resetFactories();
+      }
+    });
+
     testcase("front door: autotag skips a DECLARED tag, not just a live one", () -> {
       Factory.resetFactories();
       try {

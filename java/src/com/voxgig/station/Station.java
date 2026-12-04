@@ -1717,21 +1717,13 @@ public class Station {
     broker.refresh();
   }
 
-  /**
-   * close(): flush (solo: nothing in flight), then warn on declared
-   * instances that matched no registered client - a typo'd key silently
-   * configuring nothing is the worst outcome for a secrets-and-policy file
-   * (design 11).
-   */
+  /** close(): flush (solo: nothing in flight), then warn of what no instance used. */
   public synchronized void close() {
     if (closed) {
       return;
     }
-    for (String ref : Descriptor.asmap(profile.get("sdk")).keySet()) {
-      if (!registry.containsKey(ref)) {
-        warn(null, null, "profile plugin key \"" + ref
-            + "\" matched no registered plugin");
-      }
+    for (String warning : unused()) {
+      warn(null, null, warning);
     }
     closed = true;
     synchronized (Station.class) {
@@ -1742,6 +1734,32 @@ public class Station {
   }
 
   // --- internals ---
+
+  // What validation cannot see: a declared instance nothing built, and an
+  // api block whose free-form key no instance shares.
+  private List<String> unused() {
+    List<String> out = new ArrayList<>();
+    Set<String> built = new TreeSet<>();
+    Set<String> apis = new TreeSet<>();
+    for (String name : registry.keySet()) {
+      built.add(declaredRef(name));
+      apis.add(Profile.refapi(name));
+    }
+    Map<String, Object> sdk = Descriptor.asmap(profile.get("sdk"));
+    for (String ref : new TreeSet<>(sdk.keySet())) {
+      apis.add(Profile.refapi(ref));
+      if (!built.contains(ref)
+          && !Boolean.FALSE.equals(Descriptor.asmap(sdk.get(ref)).get("active"))) {
+        out.add("declared instance \"" + ref + "\" was never built");
+      }
+    }
+    for (String slug : new TreeSet<>(Descriptor.asmap(profile.get("api")).keySet())) {
+      if (!apis.contains(slug)) {
+        out.add("api block \"" + slug + "\" is referenced by no instance");
+      }
+    }
+    return out;
+  }
 
   private Map<String, Object> event(String kind, String plugin, String api,
       String corr) {

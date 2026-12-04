@@ -1095,6 +1095,29 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual(False, row['live'])
         st.close()
 
+    def test_close_warns_of_what_no_instance_used(self):
+        billing = dict(PAD_CONFIG, main=dict(PAD_CONFIG['main'], name='Billing', slug='billing'))
+
+        class BillingSDK(FakeSDK):
+            config = billing
+
+        st = Station({'config': cfg(
+            api={'pad': {'base': 'http://s'}, 'dap': {'base': 'http://t'},
+                 'pets': {}, 'billing': {}},
+            sdk={'pad$eu': {}, 'pad$us': {}, 'pad$ca': {},
+                 'pets$off': {'active': False}})})
+        st.sdk('pad$eu')
+        st.create('pad$ca')
+        st.connect(BillingSDK)
+        before = len(st.events())
+        st.close()
+        warns = [e['meta']['warn'] for e in st.events()[before:]
+                 if 'station' == e['kind'] and 'warn' in (e.get('meta') or {})]
+        self.assertEqual([
+            'declared instance "pad$us" was never built',
+            'api block "dap" is referenced by no instance',
+        ], warns)
+
     def test_no_factory_names_the_remedies(self):
         reset_factories()
         st = Station({'config': cfg(sdk={'pad': {}})})

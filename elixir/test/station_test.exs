@@ -172,7 +172,7 @@ defmodule Voxgig.StationTest do
     assert ev["meta"]["warn"] =~ "hashicorp"
   end
 
-  test "close warns on profile plugin keys matching no registered plugin" do
+  test "close warns of a declared instance never built" do
     config = %{
       "station" => 1,
       "profiles" => %{"default" => %{"sdk" => %{"typod" => %{"base" => "http://x"}}}}
@@ -181,8 +181,44 @@ defmodule Voxgig.StationTest do
     st = Station.new(%{"config" => config, "proxy" => "off"})
     Station.close(st)
     [ev] = Station.events(st)
-    assert ev["meta"]["warn"] =~ "typod"
-    assert ev["meta"]["warn"] =~ "matched no registered plugin"
+    assert ~s(declared instance "typod" was never built) == ev["meta"]["warn"]
+  end
+
+  test "close warns of what no instance used" do
+    config = %{
+      "station" => 1,
+      "profiles" => %{
+        "default" => %{
+          "api" => %{"pad" => %{}, "dap" => %{}, "pets" => %{}, "billing" => %{}},
+          "sdk" => %{"pad" => %{}, "pad$us" => %{}, "pets$off" => %{"active" => false}}
+        }
+      }
+    }
+
+    sdk = fn slug ->
+      %{
+        "main" => %{"name" => slug, "slug" => slug, "version" => "1.0.0", "target" => "elixir"},
+        "options" => %{"base" => "http://localhost:8901"},
+        "entity" => %{},
+        "feature" => %{}
+      }
+    end
+
+    st = Station.new(%{"config" => config, "proxy" => "off"})
+    Station.register(st, make_ref(), sdk.("pad"), nil, nil)
+    Station.register(st, make_ref(), sdk.("billing"), nil, nil)
+    before = length(Station.events(st))
+    Station.close(st)
+
+    warns =
+      for %{"kind" => "station", "meta" => %{"warn" => warn}} <-
+            Enum.drop(Station.events(st), before),
+          do: warn
+
+    assert [
+             ~s(declared instance "pad$us" was never built),
+             ~s(api block "dap" is referenced by no instance)
+           ] == warns
   end
 
   # --- the event ring (design station.md 6) ---

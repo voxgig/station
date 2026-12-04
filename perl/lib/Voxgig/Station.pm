@@ -1689,30 +1689,39 @@ sub refresh_secrets {
     return;
 }
 
-# close: flush (solo: nothing in flight), then warn on profile plugin
-# keys that matched no registered plugin - a typo'd key silently
-# configuring nothing is the worst outcome for a secrets-and-policy file
-# (design station.md 11).
+# close: flush (solo: nothing in flight), then warn of what no instance
+# used.
 sub close {
     my ($self) = @_;
     return if $self->{closed};
 
-    for my $slug ( sort keys %{ $self->{profile}{sdk} } ) {
-        next if exists $self->{registry}{$slug};
+    for my $warn ( $self->_unused ) {
         $self->_emit(
-            {
-                t    => _now_ms(),
-                kind => 'station',
-                meta => {
-                    warn => 'profile plugin key "' . $slug
-                      . '" matched no registered plugin',
-                },
-            }
-        );
+            { t => _now_ms(), kind => 'station', meta => { warn => $warn } } );
     }
     $self->{closed} = 1;
     Voxgig::Station->_reset_if($self);
     return;
+}
+
+# What validation cannot see: a declared instance nothing built, and an
+# api block whose free-form key no instance shares.
+sub _unused {
+    my ($self) = @_;
+    my %built = map { ( $self->declared_ref($_) => 1 ) } keys %{ $self->{registry} };
+    my %apis  = map { ( refapi($_) => 1 ) } keys %{ $self->{registry} };
+    my @out;
+    for my $ref ( sort keys %{ $self->{profile}{sdk} } ) {
+        $apis{ refapi($ref) } = 1;
+        next if $built{$ref};
+        next if _isfalse( $self->{profile}{sdk}{$ref}{active} );
+        push @out, 'declared instance "' . $ref . '" was never built';
+    }
+    for my $slug ( sort keys %{ $self->{profile}{api} } ) {
+        push @out, 'api block "' . $slug . '" is referenced by no instance'
+          unless $apis{$slug};
+    }
+    return @out;
 }
 
 sub closed {

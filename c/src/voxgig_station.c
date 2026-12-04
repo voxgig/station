@@ -2731,35 +2731,62 @@ void vxstn_station_free(vxstn_station* st) {
   free(st);
 }
 
+static bool built(vxstn_station* st, const char* ref) {
+  size_t i;
+  for (i = 0; i < st->nplugins; i++) {
+    if (0 == strcmp(vxstn_declared_ref(st, st->plugins[i].name), ref)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool api_used(const vxstn_station* st, const vxstn_val* sdk, const char* slug) {
+  size_t i, n = 0;
+  bool used = false;
+  const char** refs = vxstn_sortedkeys(sdk, &n);
+  for (i = 0; !used && i < st->nplugins + n; i++) {
+    char* api = vxstn_refapi(i < st->nplugins ? st->plugins[i].name : refs[i - st->nplugins]);
+    used = 0 == strcmp(api, slug);
+    free(api);
+  }
+  free(refs);
+  return used;
+}
+
+static void warn_of(vxstn_station* st, const char* head, const char* key, const char* tail) {
+  vxstn_sb warn;
+  vxstn_sb_init(&warn);
+  vxstn_sb_put(&warn, head);
+  vxstn_sb_put(&warn, key);
+  vxstn_sb_put(&warn, tail);
+  vxstn_emit_warn(st, NULL, warn.buf);
+  free(warn.buf);
+}
+
 void vxstn_close(vxstn_station* st) {
-  const vxstn_val* plugin;
+  const vxstn_val* sdk;
   size_t n = 0, i;
   const char** keys;
   if (NULL == st || st->closed) {
     return;
   }
-  /* Warn on profile plugin keys that matched no registered plugin - a
-   * typo'd key silently configuring nothing is the worst outcome for a
-   * secrets-and-policy file (design 11). */
-  plugin = vxstn_map_get(st->profile, "sdk");
-  keys = vxstn_sortedkeys(plugin, &n);
+  /* A typo'd key silently configuring nothing is the worst outcome for a
+   * secrets-and-policy file, and validation cannot see it. */
+  sdk = vxstn_map_get(st->profile, "sdk");
+  keys = vxstn_sortedkeys(sdk, &n);
   for (i = 0; i < n; i++) {
-    size_t j;
-    bool found = false;
-    for (j = 0; j < st->nplugins; j++) {
-      if (0 == strcmp(st->plugins[j].name, keys[i])) {
-        found = true;
-        break;
-      }
+    const vxstn_val* activev = vxstn_map_get(vxstn_map_get(sdk, keys[i]), "active");
+    if (!built(st, keys[i])
+        && !(NULL != activev && VXSTN_BOOL == activev->kind && !activev->b)) {
+      warn_of(st, "declared instance \"", keys[i], "\" was never built");
     }
-    if (!found) {
-      vxstn_sb warn;
-      vxstn_sb_init(&warn);
-      vxstn_sb_put(&warn, "profile plugin key \"");
-      vxstn_sb_put(&warn, keys[i]);
-      vxstn_sb_put(&warn, "\" matched no registered plugin");
-      vxstn_emit_warn(st, NULL, warn.buf);
-      free(warn.buf);
+  }
+  free(keys);
+  keys = vxstn_sortedkeys(vxstn_map_get(st->profile, "api"), &n);
+  for (i = 0; i < n; i++) {
+    if (!api_used(st, sdk, keys[i])) {
+      warn_of(st, "api block \"", keys[i], "\" is referenced by no instance");
     }
   }
   free(keys);

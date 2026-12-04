@@ -324,7 +324,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     check(warn.contains('hashicorp'), 'names the kind');
   });
 
-  testcase('close warns on profile plugin keys matching no plugin', () {
+  testcase('close warns of a declared instance never built', () {
     final st = Station({
       'proxy': 'off',
       'config': {
@@ -341,9 +341,49 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     st.close();
     final events = st.events();
     eq(events.length, 1, 'one warning');
-    final warn = events[0]['meta']['warn'].toString();
-    check(warn.contains('typod'), 'names the key');
-    check(warn.contains('matched no registered plugin'), 'says why');
+    eq(events[0]['meta']['warn'], 'declared instance "typod" was never built',
+        'names the ref');
+  });
+
+  testcase('close warns of what no instance used', () {
+    final st = Station({
+      'proxy': 'off',
+      'config': {
+        'station': 1,
+        'profiles': {
+          'default': {
+            'api': {
+              'gnarly-pets': {'base': 'http://s'},
+              'gnarly-pest': {'base': 'http://t'},
+              'pets': {},
+              'billing': {},
+            },
+            'sdk': {
+              'gnarly-pets': {},
+              r'gnarly-pets$us': {},
+              r'pets$off': {'active': false},
+            },
+          }
+        }
+      },
+    });
+    bindCtx(st, makeCtx());
+    final billing = makeCtx();
+    billing.config['main']['slug'] = 'billing';
+    bindCtx(st, billing);
+    final before = st.events().length;
+    st.close();
+    final warns = st
+        .events()
+        .sublist(before)
+        .where((e) => 'station' == e['kind'] && null != e['meta']?['warn'])
+        .map((e) => e['meta']['warn'])
+        .toList();
+    eq(warns.length, 2, 'two warnings');
+    eq(warns[0], r'declared instance "gnarly-pets$us" was never built',
+        'the instance');
+    eq(warns[1], 'api block "gnarly-pest" is referenced by no instance',
+        'the api block');
   });
 
   // --- the event ring (design station.md 6) ---

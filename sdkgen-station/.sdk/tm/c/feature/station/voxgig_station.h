@@ -508,11 +508,9 @@ void vxstn_reset(void);
 vxstn_station* vxstn_station_new(const vxstn_open_opts* opts, vxstn_error** err);
 void vxstn_station_free(vxstn_station* st);
 
-/* close(): solo has nothing in flight; warns on profile plugin keys
- * that matched no registered plugin - a typo'd key silently configuring
- * nothing is the worst outcome for a secrets-and-policy file (design
- * station.md 11). Idempotent. Drops the ambient slot when it is this
- * instance. */
+/* close(): solo has nothing in flight; warns of a declared instance
+ * never built and of an api block no instance references. Idempotent.
+ * Drops the ambient slot when it is this instance. */
 void vxstn_close(vxstn_station* st);
 
 /* --- registration (design station.md 3 item 1, called by the adapter) --- */

@@ -1567,30 +1567,51 @@ class Station
         $this->broker->refresh();
     }
 
-    /**
-     * close(): flush (solo: nothing in flight), then warn on profile
-     * instance keys that matched no registered instance - a typo'd key
-     * silently configuring nothing is the worst outcome for a
-     * secrets-and-policy file (design station.md 11).
-     */
+    /** close(): flush (solo: nothing in flight), then warn of what no instance used. */
     public function close(): void
     {
         if ($this->closed) {
             return;
         }
-        foreach (array_keys($this->profile['sdk']) as $ref) {
-            if (!isset($this->registry[$ref])) {
-                $this->emit([
-                    't' => now_ms(), 'kind' => 'station',
-                    'meta' => [
-                        'warn' => 'profile plugin key "' . $ref .
-                            '" matched no registered plugin',
-                    ],
-                ]);
-            }
+        foreach ($this->unused() as $warn) {
+            $this->emit(['t' => now_ms(), 'kind' => 'station', 'meta' => ['warn' => $warn]]);
         }
         $this->closed = true;
         self::_reset_if($this);
+    }
+
+    /**
+     * What validation cannot see: a declared instance nothing built, and an
+     * api block whose free-form key no instance shares.
+     *
+     * @return list<string>
+     */
+    private function unused(): array
+    {
+        $out = [];
+        $built = [];
+        $apis = [];
+        foreach (array_keys($this->registry) as $name) {
+            $built[$this->declared_ref((string) $name)] = true;
+            $apis[refapi((string) $name)] = true;
+        }
+        $refs = array_map('strval', array_keys($this->profile['sdk']));
+        sort($refs, SORT_STRING);
+        foreach ($refs as $ref) {
+            $apis[refapi($ref)] = true;
+            if (!isset($built[$ref]) &&
+                false !== ($this->profile['sdk'][$ref]['active'] ?? null)) {
+                $out[] = 'declared instance "' . $ref . '" was never built';
+            }
+        }
+        $slugs = array_map('strval', array_keys($this->profile['api']));
+        sort($slugs, SORT_STRING);
+        foreach ($slugs as $slug) {
+            if (!isset($apis[$slug])) {
+                $out[] = 'api block "' . $slug . '" is referenced by no instance';
+            }
+        }
+        return $out;
     }
 
     public function is_closed(): bool

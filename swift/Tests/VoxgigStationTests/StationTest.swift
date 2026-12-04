@@ -1031,10 +1031,48 @@ final class StationTest: XCTestCase {
     XCTAssertTrue(hasWarn(st, "no swift sekreto port"), "env-only chain said at construction")
   }
 
-  func testCloseWarnsUnmatchedProfilePluginKeys() throws {
+  func testCloseWarnsOfADeclaredInstanceNeverBuilt() throws {
     let st = try memStation(.map(["typoed": .map(["base": .str("http://x")])]))
+    let before = st.events().count
     st.close()
-    XCTAssertTrue(hasWarn(st, "matched no registered plugin"), "typo'd key warned")
+    XCTAssertEqual(
+      ["declared instance \"typoed\" was never built"],
+      st.events().dropFirst(before).compactMap { $0.get("meta").get("warn").asStr })
+  }
+
+  func testCloseWarnsOfWhatNoInstanceUsed() throws {
+    let profile: [String: SJson] = [
+      "secrets": .map(["providers": .list([.map(["kind": .str("env")])])]),
+      "api": .map([
+        "test-plug": .map(["base": .str("http://s")]),
+        "test-pulg": .map(["base": .str("http://t")]),
+        "pets": .map([:]),
+        "billing": .map([:]),
+      ]),
+      "sdk": .map([
+        "test-plug": .map([:]),
+        "test-plug$us": .map([:]),
+        "pets$off": .map(["active": .bool(false)]),
+      ]),
+    ]
+    let st = try Station(
+      .map([
+        "config": .map([
+          "station": .num(1),
+          "profiles": .map(["default": .map(profile)]),
+        ])
+      ]))
+    _ = try bind(st, NSObject())
+    _ = try st.featureBinding(
+      NSObject(), ["station"], sdkConfig("Billing", "billing"), .map([:]), .map([:]), "")
+    let before = st.events().count
+    st.close()
+    XCTAssertEqual(
+      [
+        "declared instance \"test-plug$us\" was never built",
+        "api block \"test-pulg\" is referenced by no instance",
+      ],
+      st.events().dropFirst(before).compactMap { $0.get("meta").get("warn").asStr })
   }
 
   func testDescriptorSurface() throws {

@@ -555,7 +555,7 @@ int main(int argc, char** argv) {
             "station_secret_name", "resolve_profile keeps its own check");
   });
 
-  testcase("close-warns-on-typo-plugin-key", [] {
+  testcase("close-warns-of-a-declared-instance-never-built", [] {
     vs::StationOptions opts;
     opts.has_config = true;
     opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
@@ -566,13 +566,55 @@ int main(int argc, char** argv) {
     auto events = st.events();
     bool warned = false;
     for (const auto& ev : events) {
-      if (std::string::npos !=
-          ev.get("meta").get("warn").str_or("").find("typo-plugin")) {
+      if ("declared instance \"typo-plugin\" was never built" ==
+          ev.get("meta").get("warn").str_or("")) {
         warned = true;
       }
     }
-    check(warned, "typo'd plugin key warned at close");
+    check(warned, "typo'd instance warned at close");
     st.close();  // idempotent
+  });
+
+  testcase("close-warns-of-what-no-instance-used", [] {
+    vs::reset_factories();
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "api": { "gnarly-pets": {}, "gnarly-ptes": {}, "pets": {}, "billing": {} },
+      "sdk": { "gnarly-pets$eu": {}, "gnarly-pets$us": {}, "gnarly-pets$ca": {},
+               "pets$off": { "active": false } } } } })");
+    vs::Station st(opts);
+    vs::Factory factory;
+    factory.config = petconfig();
+    factory.construct = [&st](const vs::Jval& options) -> std::shared_ptr<void> {
+      auto client = std::make_shared<vs::Jval>(options);
+      st._register(client.get(), petconfig(), entry_of(options.get("feature"), "station"));
+      return client;
+    };
+    vs::provide("gnarly-pets", factory);
+    auto eu = st.sdk("gnarly-pets$eu");
+    auto ca = st.create("gnarly-pets$ca");
+    int billing = 0;
+    st._register(&billing, vs::parse_json(R"({
+      "main": { "name": "Billing", "slug": "billing", "version": "0.0.1", "target": "cpp" },
+      "options": { "base": "http://localhost:8904" }, "entity": {}, "feature": {} })"),
+                 vs::Jval::absent());
+    size_t before = st.events().size();
+    st.close();
+    std::string warns;
+    auto events = st.events();
+    for (size_t i = before; i < events.size(); i++) {
+      std::string warn = events[i].get("meta").get("warn").str_or("");
+      if ("station" == events[i].get("kind").str_or("") && !warn.empty()) {
+        warns += warn + "|";
+      }
+    }
+    checkeq(warns,
+            "declared instance \"gnarly-pets$us\" was never built|"
+            "api block \"gnarly-ptes\" is referenced by no instance|",
+            "close warns of what no instance used");
+    vs::reset_factories();
   });
 
   testcase("station-json-loaded-from-disk-upward", [] {

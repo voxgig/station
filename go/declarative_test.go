@@ -259,6 +259,49 @@ func TestDeclarativeUnknownAndInactiveInstances(t *testing.T) {
 	}
 }
 
+func TestCloseWarnsOfWhatNoInstanceUsed(t *testing.T) {
+	provideFake(t, "stripe", nil)
+	st := declarative(t, map[string]any{
+		"default": map[string]any{
+			"api": map[string]any{
+				"stripe":  map[string]any{"base": "http://s"},
+				"strpie":  map[string]any{"base": "http://t"},
+				"pets":    map[string]any{},
+				"billing": map[string]any{},
+			},
+			"sdk": map[string]any{
+				"stripe$eu": map[string]any{},
+				"stripe$us": map[string]any{},
+				"stripe$ca": map[string]any{},
+				"pets$off":  map[string]any{"active": false},
+			},
+		},
+	})
+	if _, err := st.SDK("stripe$eu"); nil != err {
+		t.Fatal(err)
+	}
+	if _, err := st.Create("stripe$ca", nil); nil != err {
+		t.Fatal(err)
+	}
+	fakeFactory(fakeSDKConfig("billing", nil)).Construct(map[string]any{
+		"feature": map[string]any{"station": map[string]any{"station": st}},
+	})
+
+	before := len(st.Events())
+	st.Close()
+	warns := []string{}
+	for _, ev := range st.Events()[before:] {
+		if warn, has := ev.Meta["warn"].(string); has && "station" == ev.Kind {
+			warns = append(warns, warn)
+		}
+	}
+	want := `declared instance "stripe$us" was never built|` +
+		`api block "strpie" is referenced by no instance`
+	if want != strings.Join(warns, "|") {
+		t.Fatalf("close() warned %q", warns)
+	}
+}
+
 // --- §5.4: the loader divergence, stated rather than implied ---
 
 func TestDeclarativePackageIsNotHonouredHere(t *testing.T) {

@@ -660,15 +660,21 @@ fn open_is_idempotent_and_conflicts_loudly() {
 }
 
 #[test]
-fn close_warns_on_unmatched_profile_plugin_keys() {
+fn close_warns_of_a_declared_instance_never_built() {
     let station = open_station(station_config(
         r#", "sdk": { "typod-slug": { "base": "http://x" } }"#,
     ));
     station.close();
-    let warned = events_of(&station, "station")
+    let warns: Vec<String> = events_of(&station, "station")
         .iter()
-        .any(|ev| format!("{:?}", ev.meta).contains("typod-slug"));
-    assert!(warned, "typo'd profile key warned at close");
+        .filter_map(|ev| ev.meta.as_ref().map(|meta| jstr(meta, "warn")))
+        .filter(|warn| !warn.is_empty())
+        .collect();
+    assert!(
+        warns.contains(&"declared instance \"typod-slug\" was never built".to_string()),
+        "typo'd instance warned at close: {:?}",
+        warns
+    );
     Station::reset();
 }
 
@@ -1112,6 +1118,41 @@ fn the_declared_order_reaches_the_constructor_as_init_order() {
     assert!(matches!(jget(&retry, "retries"), Some(Json::Num(n)) if 7.0 == *n));
     Station::reset();
     reset_factories();
+}
+
+#[test]
+fn close_warns_of_what_no_instance_used() {
+    Station::reset();
+    reset_factories();
+    provide("taskpad", fake_factory()).expect("provided");
+    let station = open_station(station_config(
+        r#", "api": { "taskpad": { "base": "http://s" }, "tsakpad": { "base": "http://t" },
+               "pets": {}, "billing": {} },
+             "sdk": { "taskpad$eu": {}, "taskpad$us": {}, "taskpad$ca": {},
+               "pets$off": { "active": false } }"#,
+    ));
+    station.sdk("taskpad$eu").expect("built");
+    station.create("taskpad$ca", None).expect("created");
+    let mut billing = spec(Rc::new(()), &["test", "station"]);
+    billing.config = parse(&billing.config.json().replace("taskpad", "billing"));
+    bind(billing);
+
+    let before = station.events().len();
+    station.close();
+    let warns: Vec<String> = station.events()[before..]
+        .iter()
+        .filter(|ev| "station" == ev.kind)
+        .filter_map(|ev| ev.meta.as_ref().map(|meta| jstr(meta, "warn")))
+        .filter(|warn| !warn.is_empty())
+        .collect();
+    assert_eq!(
+        vec![
+            "declared instance \"taskpad$us\" was never built".to_string(),
+            "api block \"tsakpad\" is referenced by no instance".to_string(),
+        ],
+        warns
+    );
+    Station::reset();
 }
 
 #[test]
