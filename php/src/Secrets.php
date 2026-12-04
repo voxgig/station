@@ -170,10 +170,11 @@ class SecretBroker
 
     public function __construct(array $providers)
     {
-        // The full plugin set, because the profile, not station, chooses the
-        // chain: sekreto keeps every kind but dotenv/env/file/memory behind a
-        // plugin definition the caller passes in, so without it a profile
-        // naming hashicorp or minivault fails at open() with "unknown provider kind".
+        // Every plugin kind the loaded sekreto carries, because the profile,
+        // not station, chooses the chain: sekreto keeps every kind but
+        // dotenv/env/file/memory behind a plugin definition the caller passes
+        // in, so without it a profile naming hashicorp or minivault fails at
+        // open() with "unknown provider kind".
         $plugins = sekreto_plugins();
         $this->sekreto = new \Voxgig\Sekreto\Sekreto([
             'plugins' => $plugins,

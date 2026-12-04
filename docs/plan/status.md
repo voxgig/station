@@ -1,10 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W3.5: the php
-port's `composer.json` states what it requires, an application's
-Composer installs it from an archive of this repository, with sekreto,
-plugin and struct from archives of theirs, and the port carries the
-config shape beside its source. Before it, W3.4 gave the ruby port a
+Snapshot, **2026-12-04**. `main`'s last code change is W3.19: station's
+php port opens in a process with a php SDK generated with the `secrets`
+feature, and builds its broker from the plugin kinds that SDK's copy of
+sekreto carries. Before it, W3.5 had the php port's `composer.json`
+state what it requires: an application's Composer installs it from an
+archive of this repository, with sekreto, plugin and struct from
+archives of theirs, and the port carries the config shape beside its
+source. W3.4 gave the ruby port a
 gemspec, so an application's Bundler installs it from git, as a gem
 that carries the config shape as data, and W3.3 had the python port
 install outside a checkout, with the config shape carried as package
@@ -218,9 +221,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.19**, which W3.5 found: a php SDK with the `secrets` feature
-   and station in one process, where station cannot open today.
-3. **W3.6 to W3.9**, in order: each port installable on its own terms,
+2. **W3.6 to W3.9**, in order: each port installable on its own terms,
    Java and Kotlin next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
@@ -261,6 +262,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.19: php's station beside an SDK with `secrets`** (2026-12-04).
+  Such an SDK carries a copy of sekreto with the plugins of only the
+  groups its model turned on, and no `plugins/plugins.php`, and station
+  takes that copy. The broker now builds the kinds the copy carries,
+  where it required the full set and could not open. A profile naming
+  another kind fails at `open()` with sekreto's `unknown provider kind`,
+  which lists the kinds available. Checked by hand against a php SDK
+  create-sdkgen 0.35.0 generated with the `vault` group on, which
+  Composer installed beside the port.
 - **W3.5: php states its requirements** (2026-12-04).
   `php/composer.json` requires sekreto and struct. None of the four is
   on Packagist, so `php/README.md` gives the application's

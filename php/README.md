@@ -97,10 +97,12 @@ the `secrets` feature, and loads it by path, while PHP holds one
 definition of a class per process. So the other three declare no
 autoload: station loads each on first use, taking a copy the
 application already has before the one Composer installed, and sekreto
-finds plugin beside it under `vendor/`. An SDK with the `secrets`
-feature cannot share a process with station yet: the copy of sekreto it
-carries, which station then takes, leaves out the full set of plugins
-station's broker loads.
+finds plugin beside it under `vendor/`. Beside an SDK with the
+`secrets` feature, station takes the copy of sekreto that SDK carries,
+which holds the plugins of only the groups its model turned on. A
+profile there can name those kinds and the four built in: any other
+fails at `open()` with sekreto's `unknown provider kind`, which lists
+the kinds available.
 
 From a checkout, a `path` repository naming `php/` stands in for
 station's archive: `make fixtures` installs the generated SDKs into

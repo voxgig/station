@@ -847,6 +847,73 @@ testcase('a_profile_naming_a_plugin_kind_opens', function () {
     eq('default', $st->status()['profile']);
 });
 
+// A generated SDK with the secrets feature carries sekreto with no
+// plugins/plugins.php, and only the plugin files of the groups its model
+// turned on. Loaded first, as its classmap loads it, that copy is station's.
+testcase('a_profile_opens_beside_the_sekreto_an_sdk_carries', function () {
+    \Voxgig\Station\sekreto_load();
+    $sekreto = dirname((string) (new \ReflectionClass(\Voxgig\Sekreto\Sekreto::class))->getFileName(), 2);
+    $env = getenv();
+    $env['PLUGIN_HOME'] = dirname((string) (new \ReflectionFunction('Voxgig\Plugin\make_host'))->getFileName(), 3);
+    $env['PAD_APIKEY'] = 'beside-an-sdk';
+
+    $tmp = sys_get_temp_dir() . '/station-sdk-sekreto-' . getmypid();
+    $copy = $tmp . '/feature/secrets/sekreto';
+    @mkdir($copy . '/src', 0777, true);
+    @mkdir($copy . '/plugins', 0777, true);
+    $vault = ['boru', 'hashicorp', 'httpjson', 'runcmd'];
+    try {
+        foreach (glob($sekreto . '/src/*.php') ?: [] as $file) {
+            copy($file, $copy . '/src/' . basename($file));
+        }
+        foreach ($vault as $name) {
+            copy($sekreto . '/plugins/' . $name . '.php', $copy . '/plugins/' . $name . '.php');
+        }
+        $open = function (string $kind) use ($copy, $tmp, $env): array {
+            $code = 'require ' . var_export($copy . '/src/Sekreto.php', true) . ';'
+                . 'require ' . var_export(__DIR__ . '/../src/Station.php', true) . ';'
+                . 'try {'
+                . '  $st = new \Voxgig\Station\Station(["config" => ["station" => 1, "profiles" => ["default" => ['
+                . '    "secrets" => ["providers" => [["kind" => "env"],'
+                . '      ["kind" => "' . $kind . '", "addr" => "http://127.0.0.1:9", "token" => "t"]]],'
+                . '    "sdk" => ["pad" => ["secret" => "pad.apikey"]]]]]]);'
+                . '  echo json_encode($st->warm(["pad"])), "\n";'
+                . '} catch (\Voxgig\Sekreto\SekretoError $e) {'
+                . '  echo $e->getMessage(), "\n";'
+                . '}'
+                . 'echo json_encode(array_values(preg_grep("~/sekreto/~", get_included_files())));';
+            $proc = proc_open([PHP_BINARY, '-r', $code],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, $env);
+            $out = (string) stream_get_contents($pipes[1]);
+            $err = (string) stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            eq(0, proc_close($proc), $out . $err);
+            [$said, $files] = explode("\n", $out, 2);
+            return [$said, json_decode($files, true)];
+        };
+
+        [$said, $files] = $open('hashicorp');
+        eq('{"warmed":["pad"],"missed":[]}', $said);
+        eq([], array_values(array_filter($files,
+            fn(string $f) => !str_starts_with($f, realpath($copy) . '/'))));
+        $plugins = array_values(preg_grep('~/plugins/~', $files));
+        sort($plugins, SORT_STRING);
+        eq(array_map(fn(string $n) => realpath($copy) . '/plugins/' . $n . '.php', $vault), $plugins);
+
+        [$said] = $open('doppler');
+        ok(1 === preg_match('~^sekreto: unknown provider kind: doppler \(available: ([^)]*)\)~', $said, $m), $said);
+        $kinds = explode(', ', $m[1]);
+        sort($kinds, SORT_STRING);
+        eq(['boru', 'dotenv', 'env', 'file', 'hashicorp', 'memory'], $kinds);
+    } finally {
+        array_map('unlink', array_merge(glob($copy . '/src/*') ?: [], glob($copy . '/plugins/*') ?: []));
+        foreach ([$copy . '/src', $copy . '/plugins', $copy, $tmp . '/feature/secrets', $tmp . '/feature', $tmp] as $dir) {
+            @rmdir($dir);
+        }
+    }
+});
+
 testcase('secret_option_overrides_the_default_name', function () {
     putenv('CUSTOM_TOKEN=custom-9');
     try {
