@@ -745,3 +745,35 @@ Consequences:
   typescript's behaviour for every port, and W5.6 and W5.8 follow them.
 
 Revisit if: W5.4's sections disagree with what W5.5 does.
+
+## D-2026-12-04-1 — The rest of the plan is worked through, and the attach release is 0.6.0
+
+**Status: ruled by the owner by question on 2026-12-04. Gates: the
+release train (`docs/plan/plan.md` §6), and every item `status.md`
+lists to pick up.**
+
+With W5.7 merged, the owner was asked which item to take next, and
+what the release table should say of 0.5.0, which it still listed as
+the attach release though 0.5.0 had shipped on 2026-11-28 with W10's
+work (D-2026-11-28-1).
+
+Two questions, each ruled:
+
+1. **What comes next.** Offered: W5.11, recommended, W4.11, W5.3 or
+   W5.6. Ruled, in the owner's words: **"complete the plan; you have
+   permission to pr and merge".** The items go in the order
+   `status.md` gives, each in a pull request of its own, merged once
+   CI is green. An item that needs the maintainer is recorded and
+   passed over. Not chosen: one of the four alone.
+2. **The release table.** Ruled: **0.5.0 is recorded as released, and
+   attach moves to 0.6.0,** with the same gate, W5 items 1–7. Not
+   chosen: leaving the table as it was, with the row listed as stale in
+   `status.md`.
+
+Consequences:
+- The release table records 0.5.0 as released from `b26a62a`, and a
+  0.6.0 row carries attach in typescript and javascript, with the proxy
+  binary, as Phase 1's exit.
+
+Revisit when: an item on the plan needs the owner's choice between two
+ways of doing it.
