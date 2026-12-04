@@ -365,4 +365,63 @@ subtest 'the options hold no secret after a live request' => sub {
     $st->close;
 };
 
+# An application that loads station and, with `import`, the SDK too. It
+# counts what a second copy of either library would redefine.
+my $BY_NAME_APP = <<'PERL';
+my @W;
+BEGIN { $SIG{__WARN__} = sub { push @W, $_[0] } }
+use JSON::PP ();
+use Voxgig::Station;
+my ( $mode, $base ) = @ARGV;
+require TaskpadSDK if 'import' eq $mode;
+my $before = Voxgig::Station::Factory::provided();
+my $block  = { base => $base };
+$block->{package} = 'TaskpadSDK' if 'key' eq $mode;
+my $station = Voxgig::Station->open( { config => { station => 1,
+    profiles => { default => { sdk => { taskpad => $block } } } } } );
+my $list = $station->sdk('taskpad')->Todo->list;
+my @http = grep { 'http' eq $_->{kind} } @{ $station->events };
+$station->close;
+print JSON::PP->new->canonical->encode( {
+    before    => $before,
+    after     => Voxgig::Station::Factory::provided(),
+    count     => scalar @$list,
+    status    => [ map { $_->{http}{status} } @http ],
+    redefined => scalar( grep { /redefined/ } @W ),
+} );
+PERL
+
+# Each run is a fresh process, so nothing this one loaded can stand in for
+# the SDK registering itself. The SDK's lib is where an application finds it.
+sub by_name {
+    my ($mode) = @_;
+    local $ENV{TASKPAD_APIKEY} = $APIKEY;
+    my $lib    = Cwd::abs_path( File::Spec->catdir( $HERE, '..', 'lib' ) );
+    my $sdklib = Cwd::abs_path( File::Spec->catdir( $SDK_DIR, 'lib' ) );
+    open( my $fh, '-|', $^X, '-I', $lib, '-I', $sdklib, '-e', $BY_NAME_APP,
+        $mode, $BASE )
+      or die "perl: $!";
+    my $out = do { local $/; <$fh> };
+    close $fh;
+    is( $?, 0, 'the application exits cleanly' );
+    return eval { JSON::PP::decode_json($out) } || {};
+}
+
+subtest 'sdk() builds the SDK the package key names, with no import of it' => sub {
+    my $got = by_name('key');
+    is_deeply( $got->{before}, [], 'nothing registered before' );
+    is_deeply( $got->{after}, ['taskpad'], 'loading it registered it' );
+    ok( 0 < ( $got->{count} // 0 ), 'list() returns entities' );
+    is_deeply( $got->{status}, [200], 'one request, answered' );
+    is( $got->{redefined}, 0, 'one copy of station and of struct' );
+};
+
+subtest 'an import of the SDK registers it, so sdk() needs no package key' => sub {
+    my $got = by_name('import');
+    is_deeply( $got->{before}, ['taskpad'], 'the import registered it' );
+    ok( 0 < ( $got->{count} // 0 ), 'list() returns entities' );
+    is_deeply( $got->{status}, [200], 'one request, answered' );
+    is( $got->{redefined}, 0, 'one copy of station and of struct' );
+};
+
 done_testing();

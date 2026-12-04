@@ -252,6 +252,11 @@ on npm only ([`upstream.md`](upstream.md), registries).
   W3.10 found it compiling a second of each.
 - The fixtures move to a create-sdkgen whose SDKs register themselves,
   so that each fixture suite holds W3.10's result in CI.
+- The loader builds an SDK generated without the station feature by
+  name in python, ruby and perl, as typescript does, where W3.16 found
+  each unable to read the SDK's config.
+- go and python gain fixture suites, so that W3's exit has evidence in
+  CI for those two as well.
 - `@voxgig/sdkgen-station` gets a release route.
 - The fleet's SDKs are regenerated on the result.
 

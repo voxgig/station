@@ -245,7 +245,9 @@ make traffic-test      # drive tools/traffic.js over MCP and read the calls back
 
 `make fixtures` needs npm registry access, and the typescript and
 javascript ports installed and built: the SDKs it generates are built
-against them, never against the published station. `make traffic` needs
+against them, never against the published station. It needs composer
+too, which installs the php SDK into an application, with this
+checkout's php port as its station. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,
 `STATION_VIEW_HOME` and `STATION_MCP_HOME`, or siblings). It links both

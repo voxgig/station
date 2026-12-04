@@ -395,5 +395,41 @@ testcase('the_client_and_the_station_hold_no_secret_after_a_live_request', funct
     $station->close();
 });
 
+// An application that installed the SDK with Composer, run in a fresh
+// process, so nothing this one loaded can stand in for the SDK registering
+// itself when the autoloader loads it.
+const BY_NAME_APP = <<<'PHP'
+require $argv[1] . '/vendor/autoload.php';
+$before = \Voxgig\Station\provided();
+$station = \Voxgig\Station\Station::open(['config' => ['station' => 1,
+    'profiles' => ['default' => ['sdk' => ['taskpad' => ['base' => $argv[2]]]]]]]);
+$list = $station->sdk('taskpad')->Todo()->list();
+$http = array_values(array_filter($station->events(), fn($e) => 'http' === $e['kind']));
+$station->close();
+echo json_encode(['before' => $before, 'count' => count($list),
+    'status' => array_map(fn($e) => $e['http']['status'], $http)]);
+PHP;
+
+testcase('installing_the_sdk_with_composer_registers_it_so_sdk_needs_no_import', function () use ($base, $sdk_root) {
+    $app = $sdk_root . '/taskpad-php-app';
+    ok(file_exists($app . '/vendor/autoload.php'), 'no Composer application: run `make fixtures`');
+
+    $proc = proc_open(
+        [PHP_BINARY, '-d', 'display_errors=stderr', '-r', BY_NAME_APP, $app, $base],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        null,
+        array_merge(getenv(), ['TASKPAD_APIKEY' => APIKEY])
+    );
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    eq(0, proc_close($proc), $err);
+
+    $got = json_decode($out, true);
+    eq(['taskpad'], $got['before']);
+    ok(0 < $got['count']);
+    eq([200], $got['status']);
+});
+
 echo "\npass: $pass, fail: $fail\n";
 exit(0 < $fail ? 1 : 0);

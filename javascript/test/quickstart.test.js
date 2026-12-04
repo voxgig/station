@@ -12,10 +12,11 @@
 const { test, describe, before, after, beforeEach } = require('node:test')
 const { equal, ok, deepEqual, match } = require('node:assert')
 
-const { spawn } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
 const Path = require('node:path')
 
 const Fs = require('node:fs')
+const Os = require('node:os')
 const { inspect } = require('node:util')
 
 const { Station } = require('../src/Station')
@@ -34,6 +35,49 @@ function loadSDK() {
 // The integration suites run against REAL generated SDKs; without a
 // generated checkout (STATION_TEST_SDKS) they skip rather than fail.
 const HAVE_SDKS = Fs.existsSync(Path.join(SDK_ROOT, 'gnarly-pets-sdk', 'js', 'src'))
+
+// An application that imports station and, with `import`, the SDK too.
+const APP = `
+const { Station, provided } = require('@voxgig/station-js')
+const mode = process.argv[2]
+if ('import' === mode) { require('@voxgig-sdk/gnarly-pets-sdk-js') }
+const before = provided()
+const block = 'key' === mode ? { package: '@voxgig-sdk/gnarly-pets-sdk-js' } : {}
+const station = Station.open({
+  config: { station: 1, profiles: { default: { sdk: { 'gnarly-pets': block } } } },
+})
+station.sdk('gnarly-pets').Pet().list().then((list) => {
+  const http = station.events().filter((e) => 'http' === e.kind)
+  console.log(JSON.stringify({
+    before, after: provided(), count: list.length,
+    status: http.map((e) => e.http.status),
+  }))
+  station.close()
+})
+`
+
+// Each run is a fresh process, so nothing this suite loaded can stand
+// in for the SDK registering itself.
+function byName(mode) {
+  const app = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'station-byname-'))
+  try {
+    const link = (pkg, to) => {
+      const at = Path.join(app, 'node_modules', pkg)
+      Fs.mkdirSync(Path.dirname(at), { recursive: true })
+      Fs.symlinkSync(to, at, 'dir')
+    }
+    link('@voxgig/station-js', Path.join(__dirname, '..'))
+    link('@voxgig-sdk/gnarly-pets-sdk-js', Path.join(SDK_ROOT, 'gnarly-pets-sdk', 'js'))
+    Fs.writeFileSync(Path.join(app, 'app.js'), APP)
+    const out = execFileSync(process.execPath, ['app.js', mode], {
+      cwd: app, env: { ...process.env, GNARLY_PETS_APIKEY: APIKEY }, encoding: 'utf8',
+    })
+    return JSON.parse(out)
+  }
+  finally {
+    Fs.rmSync(app, { recursive: true, force: true })
+  }
+}
 
 let server
 
@@ -232,5 +276,20 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
     finally {
       delete process.env.GNARLY_PETS_APIKEY
     }
+  })
+
+  test('sdk() builds the SDK the package key names, with no import of it', () => {
+    const got = byName('key')
+    deepEqual(got.before, [])
+    deepEqual(got.after, ['gnarly-pets'])
+    ok(0 < got.count)
+    deepEqual(got.status, [200])
+  })
+
+  test('an import of the SDK registers it, so sdk() needs no package key', () => {
+    const got = byName('import')
+    deepEqual(got.before, ['gnarly-pets'])
+    ok(0 < got.count)
+    deepEqual(got.status, [200])
   })
 })
