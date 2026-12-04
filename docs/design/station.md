@@ -1028,8 +1028,11 @@ event, so each port's own suite pins this.
 `http.durationMs` runs to the response's headers. `http.bytes` is the
 response body's `Content-Length`, and a body that declares none is
 counted as the SDK reads it, in bytes: its event waits for the body's
-end, or for the operation's next request or end, and counts what was
-read by then.
+end, for the operation's next request or end, or for `close()`, and
+counts what was read by then. A call outside an operation, as
+`direct()` and `graphql()` make, waits for its body's end or for
+`close()`: two such calls can run at once, so the next one ends
+nothing.
 
 Producers: the transport middleware (`http` events — wire truth,
 including `direct()`/`graphql()`, one event per attempt); the hook

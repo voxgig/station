@@ -119,6 +119,7 @@ export class Station {
   private aliasOf = new Map<string, string>()
 
   private closed = false
+  private waiting = new Set<() => void>()
   private ext: Extensions | null = null
 
   // Ambient instance (design §10.2): open() is the idempotent
@@ -568,7 +569,7 @@ export class Station {
   }
 
   // Without a Content-Length the body is counted as the SDK reads it, and
-  // the event waits for its end, or the operation's next request or end.
+  // the event waits for its end, the operation's next request or end, or close().
   private responded(name: string, fctx: any, fullurl: string, senddef: any,
     res: any, status: number, started: number): any {
     const corr = fctx?.station$?.corr
@@ -583,12 +584,15 @@ export class Station {
     const send = (bytes: number) => {
       if (open) {
         open = false
+        this.waiting.delete(flush)
         this.emitHttp(name, corr, fullurl, senddef, status, started, bytes, at)
       }
     }
     const counted = countedBody(body, send)
+    const flush = () => send(counted.read())
+    this.waiting.add(flush)
     const st = fctx?.station$
-    if (null != st) { (st.pending = st.pending || []).push(() => send(counted.read())) }
+    if (null != st) { (st.pending = st.pending || []).push(flush) }
     return new Response(counted.stream, { status: res.status, statusText: res.statusText, headers: res.headers })
   }
 
@@ -1311,6 +1315,7 @@ export class Station {
   /** Solo work happens at once; the promise covers ending the proxy sessions. */
   close(): Promise<void> {
     if (this.closed) { return Promise.resolve() }
+    for (const flush of Array.from(this.waiting)) { flush() }
     if (null !== this.ext) {
       this.ext.close()
       this.ext = null

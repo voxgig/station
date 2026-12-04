@@ -5,7 +5,8 @@ small gaps W5.7 found: `close()` warns of a declared instance nothing
 built and of an `api` block no instance uses, `station_call` says why
 no credential went, the traffic tool reads newest first, a registration
 names its application, and an `http` event counts a body that declares
-no length. Before it, W4.11 made every port read the descriptor from
+no length. Its follow-up has `close()` emit every `http` event still
+waiting for its body. Before it, W4.11 made every port read the descriptor from
 the config sdkgen writes, and the proxy place a credential where the
 descriptor says, W5.12 repaired the five defects W5.6's review found
 in attach, in typescript and javascript alike, and W5.6 made the
@@ -251,7 +252,9 @@ git push origin --delete chore/comment-policy \
   back with `before`. In typescript and javascript, a registration
   names its application, so `status` prints its `app:`, and an `http`
   event's `bytes` counts a body that declares no length as the SDK
-  reads it.
+  reads it. A follow-up, from review, has `close()` emit every `http`
+  event still waiting for a body nobody read, before the extensions
+  are taken down.
 - **W4.11: the descriptor, from the config sdkgen writes** (2026-12-04).
   Every port with the descriptor section reads a point's `params` from
   the `{name}` parts sdkgen writes, a field's `kind` from its type's
