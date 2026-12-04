@@ -51,7 +51,7 @@ station), `DECISION NEEDED`.
 | | | typescript and javascript lockfiles, transitive | 0.1.7, through sekreto. javascript takes 0.2.0 directly once its CI lane links it (W8.3) | npm 0.2.0 |
 | **voxgig/omni** | tests only | `build.yml` checkout | `dcbab7a` (voxgig/omni#36, 2026-08-22) | `main` is `ef55ad0`; npm 0.2.0; `go/v0.2.0` |
 | **voxgig/sdkgen** | generator, for sdkgen-station | `sdkgen-station/package.json` peer | `>=3.6` | npm 4.48.1 on 2026-11-26, vendoring struct at `sdk-20261125-1959-0`, with `$NOF` (`sdkgen-18`), and keeping an entity's data when a response carries none (`sdkgen-23`). 4.48.0, the same day, was the first release with both. `main` is `84fb893`, the 4.48.1 release |
-| **voxgig/create-sdkgen** | scaffolds the fixture SDKs | `tools/fixtures.sh`, `tools/traffic.sh` | `CREATE_SDKGEN` defaults to `0.31.12`, since 2026-11-27 (W4.10) | npm 0.31.12 on 2026-11-26, which takes sdkgen `~4.48.1`, and struct's validate corpus at `358af9d` |
+| **voxgig/create-sdkgen** | scaffolds the fixture SDKs | `tools/fixtures.sh`, `tools/traffic.sh` | `CREATE_SDKGEN` defaults to `0.35.0`, since 2026-12-04 (W3.16) | npm 0.35.0 on 2026-12-04, which takes sdkgen `~4.60.0`, whose go, py, rb, php and perl SDKs register themselves |
 
 Three things in that table are worth knowing. The first two are rows
 W4.4 and W4.5 of the plan register:

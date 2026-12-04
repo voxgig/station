@@ -15,6 +15,7 @@
 # rather than fails.
 
 require 'minitest/autorun'
+require 'open3'
 require 'pp'
 
 require_relative 'helper'
@@ -66,7 +67,42 @@ if HAVE_SDK
   end
 end
 
+# An application that requires station and, with `import`, the SDK too.
+BY_NAME_APP = <<~RUBY
+  require 'json'
+  require 'voxgig_station'
+  mode, base = ARGV
+  require 'Taskpad_sdk' if 'import' == mode
+  before = VoxgigStation.provided
+  block = { 'base' => base }
+  block['package'] = 'Taskpad_sdk' if 'key' == mode
+  station = VoxgigStation::Station.open('config' => {
+    'station' => 1, 'profiles' => { 'default' => { 'sdk' => { 'taskpad' => block } } }
+  })
+  list = station.sdk('taskpad').Todo.list
+  http = station.events.select { |e| 'http' == e['kind'] }
+  puts JSON.generate('before' => before, 'after' => VoxgigStation.provided,
+                     'count' => list.length, 'status' => http.map { |e| e['http']['status'] })
+  station.close
+RUBY
+
 class QuickstartRb < Minitest::Test
+  # Each run is a fresh process, so nothing this one loaded can stand in
+  # for the SDK registering itself. The load path is an installed gem's.
+  def by_name(mode)
+    libs = [
+      File.join(sibling('plugin', 'ruby/lib/voxgig_plugin.rb'), 'ruby', 'lib'),
+      File.join(sibling('sekreto', 'ruby/lib/voxgig_sekreto.rb'), 'ruby', 'lib'),
+      File.expand_path(File.join(HERE, '..', 'lib')),
+      SDK_DIR
+    ]
+    out, err, status = Open3.capture3({ 'TASKPAD_APIKEY' => APIKEY },
+                                      RbConfig.ruby, *libs.flat_map { |l| ['-I', l] },
+                                      '-e', BY_NAME_APP, mode, BASE)
+    assert status.success?, err
+    JSON.parse(out)
+  end
+
   def setup
     unless HAVE_SDK
       flunk 'STATION_REQUIRE_SDKS is set but there is no generated rb SDK - run `make fixtures`' if ENV['STATION_REQUIRE_SDKS']
@@ -300,5 +336,20 @@ class QuickstartRb < Minitest::Test
     refute_includes PP.pp(pad.options_map, +''), APIKEY
 
     st.close
+  end
+
+  def test_sdk_builds_the_sdk_the_package_key_names_with_no_import_of_it
+    got = by_name('key')
+    assert_equal [], got['before']
+    assert_equal ['taskpad'], got['after']
+    assert got['count'].positive?
+    assert_equal [200], got['status']
+  end
+
+  def test_an_import_of_the_sdk_registers_it_so_sdk_needs_no_package_key
+    got = by_name('import')
+    assert_equal ['taskpad'], got['before']
+    assert got['count'].positive?
+    assert_equal [200], got['status']
   end
 end

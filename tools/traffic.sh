@@ -15,7 +15,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:?usage: tools/traffic.sh <dir>}
-CREATE_SDKGEN=${CREATE_SDKGEN:-0.31.12}
+CREATE_SDKGEN=${CREATE_SDKGEN:-0.35.0}
 VALIDPACK_HOME=${VALIDPACK_HOME:-$ROOT/../sdkgen-validpack}
 STATION_VIEW_HOME=${STATION_VIEW_HOME:-$ROOT/../station-view}
 STATION_MCP_HOME=${STATION_MCP_HOME:-$ROOT/../station-mcp}
@@ -49,7 +49,9 @@ build traffic-sdk/ts-seed
 build traffic-sdk/ts-mock
 
 for home in "$STATION_VIEW_HOME" "$STATION_MCP_HOME"; do
-  STATION_HOME="$ROOT" make -s -C "$home" link
+  mkdir -p "$home/typescript/node_modules/@voxgig"
+  rm -rf "$home/typescript/node_modules/@voxgig/station"
+  ln -s "$ROOT/typescript" "$home/typescript/node_modules/@voxgig/station"
 done
 
 echo "traffic: done; run node tools/traffic.js with STATION_TRAFFIC_SDK=$OUT/traffic-sdk"
