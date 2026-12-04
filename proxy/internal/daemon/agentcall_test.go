@@ -212,6 +212,53 @@ func TestStationCallPlacesTheCredentialAsTheDescriptorSays(t *testing.T) {
 	}
 }
 
+// station_call says what it did with the credential, so an upstream
+// refusal of a call that carried none does not read as a wrong key.
+func TestStationCallSaysWhetherItSentTheCredential(t *testing.T) {
+	bearer := `{"active":true,"prefix":"Bearer","name":"authorization"}`
+	cases := []struct {
+		name, resolve, auth string
+		approve             bool
+		want                string
+	}{
+		{"R2", "proxy", bearer, true, "sent: "},
+		{"R1", "library", bearer, true, `not sent (R1): the application resolves this secret`},
+		{"pending", "proxy", bearer, false, "run voxgig-station approve voxgig-solardemo"},
+		{"auth off", "proxy", `{"active":false}`, true, noCredential},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			up := newUpstream(t)
+			cfgPath := stationJSONFor(t, `"127.0.0.1"`, c.resolve, "full")
+			ts, _ := newTestProxyServer(t, func(cfg *Config) { cfg.StationConfigPath = cfgPath })
+			if c.approve {
+				if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+					t.Fatalf("approve: %d", resp.StatusCode)
+				}
+			}
+			registerDescriptor(t, ts, "voxgig-solardemo", fmt.Sprintf(`{"station":1,"name":"Solardemo",
+			  "slug":"voxgig-solardemo","base":%q,"auth":%s,
+			  "entities":{"planet":{"fields":{},"ops":{"list":{"points":[
+			    {"method":"GET","path":"/planet","select":{}}]}}}}}`, up.ts.URL, c.auth))
+
+			payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+				"plugin": "voxgig-solardemo", "entity": "planet", "op": "list",
+			})
+			if isErr {
+				t.Fatalf("call errored: %v", payload)
+			}
+			got, _ := payload["credential"].(string)
+			if !strings.Contains(got, c.want) {
+				t.Errorf("credential = %q, want it to say %q", got, c.want)
+			}
+			sent := up.last(t).Headers.Get("Authorization") != ""
+			if sent != strings.HasPrefix(got, "sent: ") {
+				t.Errorf("credential = %q, but an Authorization header went: %v", got, sent)
+			}
+		})
+	}
+}
+
 // R2's fallback, for an envelope that holds no placeholder, places the
 // credential where the descriptor says, as the SDK would.
 func TestForwardR2FallbackFollowsTheDescriptor(t *testing.T) {

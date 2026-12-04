@@ -148,8 +148,25 @@ func TestTrafficPrintsOneLinePerCapture(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 ||
 		lines[0] != "12345678  2026-12-04T03:33:55Z  solardemo  GET http://127.0.0.1:9/api/planet  401  3ms  headers  degraded" ||
-		lines[1] != "more: --cursor 12345678" {
+		lines[1] != "more: --before 12345678" {
 		t.Fatalf("output:\n%s", out.String())
+	}
+
+	out = captureStdout(t)
+	if err := trafficCmd([]string{"--cursor", "0", "--url", url, "--token", testToken}); err != nil {
+		t.Fatal(err)
+	}
+	if want := (toolCall{"station_traffic", map[string]any{"cursor": float64(0)}}); !reflect.DeepEqual((*calls)[1], want) {
+		t.Fatalf("call = %+v, want %+v: a cursor of 0 reads forward from the oldest", (*calls)[1], want)
+	}
+	if !strings.HasSuffix(out.String(), "more: --cursor 12345678\n") {
+		t.Fatalf("a forward read pages with --cursor:\n%s", out.String())
+	}
+	if err := trafficCmd([]string{"--before", "9", "--url", url, "--token", testToken}); err != nil {
+		t.Fatal(err)
+	}
+	if want := (toolCall{"station_traffic", map[string]any{"before": float64(9)}}); !reflect.DeepEqual((*calls)[2], want) {
+		t.Fatalf("call = %+v, want %+v", (*calls)[2], want)
 	}
 	if err := trafficCmd([]string{"a", "--plugin", "b", "--url", url, "--token", testToken}); err == nil {
 		t.Error("an instance named twice must be refused")

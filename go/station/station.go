@@ -1551,24 +1551,12 @@ func (st *Station) Close() {
 		st.mu.Unlock()
 		return
 	}
-	unmatched := []string{}
-	for name := range st.profile.Sdk {
-		if _, has := st.registry[name]; !has {
-			unmatched = append(unmatched, name)
-		}
-	}
-	sort.Strings(unmatched)
+	warns := st.unused()
 	st.closed = true
 	st.mu.Unlock()
 
-	for _, name := range unmatched {
-		st.emit(Event{
-			T: nowMs(), Kind: "station",
-			Meta: map[string]any{
-				"warn": "profile plugin key \"" + name +
-					"\" matched no registered plugin",
-			},
-		})
+	for _, warn := range warns {
+		st.emit(Event{T: nowMs(), Kind: "station", Meta: map[string]any{"warn": warn}})
 	}
 
 	ambientMu.Lock()
@@ -1577,6 +1565,44 @@ func (st *Station) Close() {
 		ambientOpts = ""
 	}
 	ambientMu.Unlock()
+}
+
+// unused names what validation cannot see: a declared instance nothing
+// built, and an api block whose free-form key no instance shares.
+func (st *Station) unused() []string {
+	out := []string{}
+	built := map[string]bool{}
+	apis := map[string]bool{}
+	for name := range st.registry {
+		declared := name
+		if alias, has := st.aliasOf[name]; has {
+			declared = alias
+		}
+		built[declared] = true
+		apis[RefApi(name)] = true
+	}
+	refs := []string{}
+	for ref := range st.profile.Sdk {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	for _, ref := range refs {
+		apis[RefApi(ref)] = true
+		if !built[ref] && false != st.profile.Sdk[ref]["active"] {
+			out = append(out, "declared instance \""+ref+"\" was never built")
+		}
+	}
+	slugs := []string{}
+	for slug := range st.profile.Api {
+		slugs = append(slugs, slug)
+	}
+	sort.Strings(slugs)
+	for _, slug := range slugs {
+		if !apis[slug] {
+			out = append(out, "api block \""+slug+"\" is referenced by no instance")
+		}
+	}
+	return out
 }
 
 func (st *Station) emit(event Event) {

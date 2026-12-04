@@ -1025,6 +1025,12 @@ host; a base that is not one fails every request anyway. A dot segment
 in a parameter is the SDK's to encode. No corpus section can see an
 event, so each port's own suite pins this.
 
+`http.durationMs` runs to the response's headers. `http.bytes` is the
+response body's `Content-Length`, and a body that declares none is
+counted as the SDK reads it, in bytes: its event waits for the body's
+end, or for the operation's next request or end, and counts what was
+read by then.
+
 Producers: the transport middleware (`http` events — wire truth,
 including `direct()`/`graphql()`, one event per attempt); the hook
 bridge (`op` events, correlated via `corr`); and the existing features
@@ -1100,8 +1106,8 @@ registration would blow MCP hosts' tool budgets by the second SDK.
 | `station_status` | is station itself healthy: proxy version, per-plugin mode + isolation rung + secret resolution state, drop counters |
 | `station_integrations` | list plugins with a compact entity/op summary — one call answers "what can I call" |
 | `station_describe {plugin, entity?}` | drill into a descriptor: entities, ops, params, field types and requiredness |
-| `station_call {plugin, entity, op, query?, data?}` | execute an operation (canonical point, §4) |
-| `station_traffic {plugin?, since?, grep?, cursor?}` | query recent redacted captures (cursor-based; the MCP skin of tap) |
+| `station_call {plugin, entity, op, query?, data?}` | execute an operation (canonical point, §4); the result's `credential` says whether one was sent, and if not, why (R1, or not yet approved) |
+| `station_traffic {plugin?, since?, grep?, before?, cursor?}` | query recent redacted captures, newest first, paging back with `before`; `cursor` reads forward instead, to follow new traffic (the MCP skin of tap) |
 | `station_replay {id, mutate?}` | replay a capture, under §6's per-class semantics and §16's gates |
 | `station_secrets {plugin?}` | resolution *status* per plugin — which store answered, never values, straight from sekreto's `sources()`/`stores()`/`has` (`describe()` returns `env:<prefix>`, `dotenv:<file>`, `hashicorp`, … — safe by construction) — plus secret-free remediation for anything unresolved ("set env var `VOXGIG_SOLARDEMO_APIKEY`"; "`hashicorp` is in the chain but returned a miss") |
 | `station_policy {plugin?}` | effective policy view |

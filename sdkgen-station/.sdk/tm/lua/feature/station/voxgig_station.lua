@@ -2209,24 +2209,15 @@ function Station:refresh_secrets()
   self.broker:refresh()
 end
 
--- close(): flush (solo: nothing in flight), then warn on profile plugin
--- keys that matched no registered plugin - a typo'd key silently
--- configuring nothing is the worst outcome for a secrets-and-policy
--- file (design station.md 11).
+-- close(): flush (solo: nothing in flight), then warn of what validation
+-- cannot see - a typo'd key silently configuring nothing is the worst
+-- outcome for a secrets-and-policy file.
 function Station:close()
   if self.closed then
     return
   end
-  for _, slug in ipairs(sortedkeys(self.profile.sdk)) do
-    if self.registry[slug] == nil then
-      self:_emit({
-        t = now_ms(), kind = 'station',
-        meta = {
-          warn = 'profile plugin key "' .. slug ..
-            '" matched no registered plugin',
-        },
-      })
-    end
+  for _, warn in ipairs(self:_unused()) do
+    self:_emit({ t = now_ms(), kind = 'station', meta = { warn = warn } })
   end
   self.closed = true
   reset_if(self)
@@ -2236,6 +2227,29 @@ end
 
 function Station:_emit(ev)
   self.buffer:emit(ev)
+end
+
+-- A declared instance nothing built, and an api block whose free-form key
+-- no instance shares.
+function Station:_unused()
+  local out, apis = {}, {}
+  for name in pairs(self.registry) do
+    apis[M.refapi(name)] = true
+  end
+  for _, ref in ipairs(sortedkeys(self.profile.sdk)) do
+    apis[M.refapi(ref)] = true
+    local block = self.profile.sdk[ref]
+    if self.registry[ref] == nil
+        and not (type(block) == 'table' and block.active == false) then
+      out[#out + 1] = 'declared instance "' .. ref .. '" was never built'
+    end
+  end
+  for _, slug in ipairs(sortedkeys(self.profile.api or {})) do
+    if not apis[slug] then
+      out[#out + 1] = 'api block "' .. slug .. '" is referenced by no instance'
+    end
+  end
+  return out
 end
 
 function Station:_emit_http(slug, corr, fullurl, fetchdef, status, started, bytes)

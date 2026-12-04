@@ -1235,22 +1235,13 @@ module VoxgigStation
       @broker.refresh
     end
 
-    # close: flush (solo: nothing in flight), then warn on declared
-    # instances that matched no registered client - a typo'd key silently
-    # configuring nothing is the worst outcome for a secrets-and-policy
-    # file (design station.md 11).
+    # close: flush (solo: nothing in flight), then warn of what no
+    # instance used.
     def close
       return if @closed
 
-      registered = @registry_mutex.synchronize { @registry.keys }
-      @profile['sdk'].each_key do |name|
-        next if registered.include?(name)
-
-        emit('t' => now_ms, 'kind' => 'station',
-             'meta' => {
-               'warn' => 'profile plugin key "' + name +
-                 '" matched no registered plugin',
-             })
+      unused.each do |warn|
+        emit('t' => now_ms, 'kind' => 'station', 'meta' => { 'warn' => warn })
       end
       @closed = true
       Station._reset_if(self)
@@ -1262,6 +1253,25 @@ module VoxgigStation
     end
 
     private
+
+    # What validation cannot see: a declared instance nothing built, and
+    # an api block whose free-form key no instance shares.
+    def unused
+      registered = @registry_mutex.synchronize { @registry.keys }
+      built = registered.to_h { |name| [declared_ref(name), true] }
+      apis = registered.to_h { |name| [VoxgigStation.refapi(name), true] }
+      out = []
+      @profile['sdk'].keys.sort.each do |ref|
+        apis[VoxgigStation.refapi(ref)] = true
+        next if built[ref] || false == @profile['sdk'][ref]['active']
+
+        out << ('declared instance "' + ref + '" was never built')
+      end
+      @profile['api'].keys.sort.each do |slug|
+        out << ('api block "' + slug + '" is referenced by no instance') unless apis[slug]
+      end
+      out
+    end
 
     def construct(sdk_class, opts)
       if @closed

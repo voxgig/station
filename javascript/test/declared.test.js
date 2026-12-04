@@ -205,6 +205,41 @@ describe('declared-options-and-feature-schema', () => {
     finally { resetFactories() }
   })
 
+  test('close() warns of a declared instance never built and an api block no instance uses', () => {
+    resetFactories()
+    const stripe = bindingSDK('stripe')
+    const billing = bindingSDK('billing')
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+    const st = new Station({
+      config: {
+        station: 1,
+        profiles: {
+          default: {
+            api: {
+              stripe: { base: 'http://s' }, strpie: { base: 'http://t' }, pets: {}, billing: {},
+            },
+            sdk: {
+              'stripe$eu': {}, 'stripe$us': {}, 'stripe$ca': {}, 'pets$off': { active: false },
+            },
+          },
+        },
+      },
+      proxy: 'off', load: false,
+    })
+    st.sdk('stripe$eu')
+    st.create('stripe$ca')
+    st.connect(billing.SDK)
+    const before = st.events().length
+    st.close()
+    resetFactories()
+    deepStrictEqual(st.events().slice(before)
+      .filter((e) => 'station' === e.kind && null != e.meta?.warn)
+      .map((e) => e.meta.warn), [
+      'declared instance "stripe$us" was never built',
+      'api block "strpie" is referenced by no instance',
+    ])
+  })
+
   test('sdk() takes the test feature options its optspec declares', () => {
     resetFactories()
     try {

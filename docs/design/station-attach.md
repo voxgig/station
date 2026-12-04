@@ -60,7 +60,7 @@ bound instance once it is attached:
 ```
 POST /v1/register
 { "descriptor": <the instance's descriptor>,
-  "process": { "pid": <pid>, "lang": "<port>" },
+  "process": { "pid": <pid>, "lang": "<port>", "app": "<name>" },
   "instance": "<ref>" }
 → { "session": "<id>", "binding": { "state", "capture", "resolve",
     "ttlSeconds", "carries"?, "hosts"?, "secret"?, "grant"?,
@@ -73,6 +73,11 @@ body of bytes. A binding without it carries neither, as a proxy from
 before W5.10 does. It is in the binding rather than in health because
 a renewal can bring another proxy's answer, so the library reads it
 again at each attempt of an operation.
+
+`app` names the application for `status`: the `name` in the nearest
+`package.json` up from the application root, the folder `open()`
+searches for `station.json`, without leaving its repository; else the
+file name of the main script.
 
 An instance bound before the probe finishes registers when it does.
 `instance` is the declared instance, which the proxy's own config names.

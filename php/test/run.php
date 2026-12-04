@@ -451,7 +451,7 @@ testcase('open_is_idempotent_and_conflicts_error', function () {
     eq(null, Station::current());
 });
 
-testcase('close_resets_ambient_and_warns_unmatched_plugin_keys', function () {
+testcase('close_resets_ambient_and_warns_of_a_declared_instance_never_built', function () {
     $st = Station::open(['config' => [
         'station' => 1,
         'profiles' => ['default' => ['sdk' => ['typo-slug' => ['base' => 'http://x']]]],
@@ -460,7 +460,8 @@ testcase('close_resets_ambient_and_warns_unmatched_plugin_keys', function () {
     $warns = array_values(array_filter($st->events(), fn($e) =>
         'station' === $e['kind'] &&
         str_contains((string) ($e['meta']['warn'] ?? ''), 'typo-slug')));
-    eq(1, count($warns));
+    eq(['declared instance "typo-slug" was never built'],
+        array_map(fn($e) => $e['meta']['warn'], $warns));
     eq(null, Station::current());
 });
 
@@ -1710,6 +1711,53 @@ class SelfBoundSDK extends FakeClient
         }
     }
 }
+
+class BillingSDK extends FakeClient
+{
+    public function __construct(array $options)
+    {
+        $this->options = $options;
+        $utility = new FakeUtility();
+        $utility->fetcher = fn($_c, $_u, $_d) => [okres(), null];
+        $config = SDKCONFIG;
+        $config['main']['name'] = 'Billing';
+        $config['main']['slug'] = 'billing';
+        $ctx = new FakeCtx($this, $utility, $options, $config);
+        $fopts = byname($options['feature'] ?? null)['station'] ?? [];
+        foreach (($options['extend'] ?? []) as $f) {
+            $this->features[] = $f;
+            $f->init($ctx, $fopts);
+        }
+    }
+}
+
+testcase('close_warns_of_what_no_instance_used', function () {
+    Station::provide('solar', solarfactory());
+    $st = new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => [
+            'api' => [
+                'solar' => ['base' => 'http://s'], 'slaor' => ['base' => 'http://t'],
+                'pets' => [], 'billing' => [],
+            ],
+            'sdk' => ['solar$eu' => [], 'solar$us' => [], 'solar$ca' => [],
+                'pets$off' => ['active' => false]],
+        ]],
+    ]]);
+    $st->sdk('solar$eu');
+    $st->create('solar$ca');
+    $st->connect(BillingSDK::class);
+    $before = count($st->events());
+    $st->close();
+    $warns = [];
+    foreach (array_slice($st->events(), $before) as $e) {
+        if ('station' === $e['kind'] && isset($e['meta']['warn'])) {
+            $warns[] = $e['meta']['warn'];
+        }
+    }
+    eq(['declared instance "solar$us" was never built',
+        'api block "slaor" is referenced by no instance'], $warns);
+});
 
 const NOTES = [
     'base' => 'http://127.0.0.1:9',

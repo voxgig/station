@@ -657,7 +657,7 @@ static void test_close_warns(void) {
   for (i = 0; i < events->len; i++) {
     const char* warn = vxstn_strval(
         vxstn_map_get(vxstn_map_get(events->items[i], "meta"), "warn"));
-    if (NULL != strstr(warn, "typod")) {
+    if (0 == strcmp(warn, "declared instance \"typod\" was never built")) {
       warned = true;
     }
   }
@@ -1940,6 +1940,65 @@ static void test_declarative(void) {
   vxstn_reset();
 }
 
+static void test_close_warns_unused(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(SOLAR_CONFIG, NULL);
+  vxstn_val* events;
+  fake_client* a = NULL;
+  fake_client* b = NULL;
+  int taskpad = 0;
+  size_t before, i;
+  char warns[256] = "";
+
+  vxstn_reset_factories();
+  vxstn_reset();
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json =
+      "{\"station\":1,\"profiles\":{\"default\":{"
+      "\"api\":{\"solar\":{},\"slaor\":{},\"pets\":{},\"taskpad\":{}},"
+      "\"sdk\":{\"solar$eu\":{},\"solar$us\":{},\"solar$ca\":{},"
+      "\"pets$off\":{\"active\":false}}}}}";
+  st = vxstn_open(&opts, &err);
+  CHECK(NULL != st && NULL == err);
+  if (NULL == st) {
+    vxstn_val_free(config);
+    return;
+  }
+  CHECK(NULL != vxstn_provide("solar", fake_construct, NULL, config, &err));
+  a = (fake_client*)vxstn_sdk(st, "solar$eu", &err);
+  b = (fake_client*)vxstn_create(st, "solar$ca", NULL, &err);
+  CHECK(NULL != a && NULL != b && NULL == err);
+  vxstn_binding_free(vxstn_register(st, &taskpad, TASKPAD_CONFIG, NULL, NULL, NULL));
+
+  events = vxstn_events(st);
+  before = events->len;
+  vxstn_val_free(events);
+  vxstn_close(st);
+  events = vxstn_events(st);
+  for (i = before; i < events->len; i++) {
+    if (0 == strcmp(vxstn_strval(vxstn_map_get(events->items[i], "kind")), "station")) {
+      const char* warn =
+          vxstn_strval(vxstn_map_get(vxstn_map_get(events->items[i], "meta"), "warn"));
+      if ('\0' != warn[0]) {
+        strncat(warns, warn, sizeof(warns) - strlen(warns) - 1);
+        strncat(warns, "|", sizeof(warns) - strlen(warns) - 1);
+      }
+    }
+  }
+  CHECK_STR(warns, "declared instance \"solar$us\" was never built|"
+                   "api block \"slaor\" is referenced by no instance|");
+  vxstn_val_free(events);
+  fake_free(a);
+  fake_free(b);
+  vxstn_val_free(config);
+  vxstn_reset_factories();
+  vxstn_station_free(st);
+  vxstn_reset();
+}
+
 /* create()'s per-call features join the merge: log, declared outside
    retry, is placed by the resolver rather than by the alphabet, and retry
    keeps the api's max beside the per-call key. */
@@ -2085,6 +2144,7 @@ int main(void) {
   test_wrap_order();
   test_ambient();
   test_close_warns();
+  test_close_warns_unused();
   test_outcome();
   test_emit_http();
   test_emit_http_path();

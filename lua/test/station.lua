@@ -1109,6 +1109,31 @@ testcase('env-only-says-so', function()
   checkeq(station:status().secrets, 'env-only')
 end)
 
+testcase('close-unused', function()
+  local station = st.new({ proxy = 'off', config = {
+    station = 1,
+    profiles = { default = {
+      api = { taskpad = {}, tsakpad = {}, pets = {}, billing = {} },
+      sdk = { taskpad = {}, ['taskpad$us'] = {}, ['pets$off'] = { active = false } },
+    } },
+  } })
+  bind(station, {})
+  local billing = make_config()
+  billing.main.name = 'Billing'
+  billing.main.slug = 'billing'
+  bind(station, { config = billing })
+  local before = #station:events()
+  station:close()
+  local warns = {}
+  for i, ev in ipairs(station:events()) do
+    if i > before and ev.kind == 'station' and ev.meta ~= nil and ev.meta.warn ~= nil then
+      warns[#warns + 1] = ev.meta.warn
+    end
+  end
+  checkeq(table.concat(warns, '|'), 'declared instance "taskpad$us" was never built|'
+    .. 'api block "tsakpad" is referenced by no instance')
+end)
+
 testcase('close', function()
   local station = st.new({ proxy = 'off', config = {
     station = 1,
@@ -1117,12 +1142,11 @@ testcase('close', function()
   station:close()
   local warned = false
   for _, ev in ipairs(station:events()) do
-    local warn = ev.meta ~= nil and ev.meta.warn or ''
-    if string.find(warn, 'typo', 1, true) ~= nil then
+    if ev.meta ~= nil and ev.meta.warn == 'declared instance "typo" was never built' then
       warned = true
     end
   end
-  check(warned, 'close() warns on profile plugin keys matching nothing')
+  check(warned, 'close() warns of a declared instance never built')
 
   checkfails('station_no_plugin', function()
     station:connect({ new = function() end }, {})

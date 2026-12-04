@@ -466,28 +466,16 @@ defmodule Voxgig.Station do
     nil
   end
 
-  # close: flush (solo: nothing in flight), then warn on profile plugin
-  # keys that matched no registered plugin - a typo'd key silently
-  # configuring nothing is the worst outcome for a secrets-and-policy
-  # file (design station.md 11). Idempotent; drops the ambient slot when
-  # this instance holds it.
+  # close: flush (solo: nothing in flight), then warn of what validation
+  # cannot see - a typo'd key silently configuring nothing is the worst
+  # outcome for a secrets-and-policy file. Idempotent; drops the ambient
+  # slot when this instance holds it.
   def close(station) do
     state = state!(station)
 
     if not state.closed do
-      state.profile["sdk"]
-      |> Map.keys()
-      |> Enum.sort()
-      |> Enum.each(fn slug ->
-        if not Map.has_key?(state.registry, slug) do
-          emit(station, %{
-            "t" => now_ms(),
-            "kind" => "station",
-            "meta" => %{
-              "warn" => "profile plugin key \"" <> slug <> "\" matched no registered plugin"
-            }
-          })
-        end
+      Enum.each(unused(state), fn warn ->
+        emit(station, %{"t" => now_ms(), "kind" => "station", "meta" => %{"warn" => warn}})
       end)
 
       put!(station, %{state!(station) | closed: true})
@@ -499,6 +487,27 @@ defmodule Voxgig.Station do
     end
 
     nil
+  end
+
+  # A declared instance nothing built, and an api block whose free-form key
+  # no instance shares.
+  defp unused(state) do
+    sdk = state.profile["sdk"] || %{}
+    refs = sdk |> Map.keys() |> Enum.sort()
+    apis = MapSet.new(Map.keys(state.registry) ++ refs, &Profile.refapi/1)
+
+    instances =
+      for ref <- refs,
+          not Map.has_key?(state.registry, ref),
+          false != (sdk[ref] || %{})["active"],
+          do: "declared instance \"" <> ref <> "\" was never built"
+
+    blocks =
+      for slug <- (state.profile["api"] || %{}) |> Map.keys() |> Enum.sort(),
+          not MapSet.member?(apis, slug),
+          do: "api block \"" <> slug <> "\" is referenced by no instance"
+
+    instances ++ blocks
   end
 
   def closed?(station), do: state!(station).closed

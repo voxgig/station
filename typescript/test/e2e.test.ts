@@ -288,7 +288,7 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
 
     const status = await cli(dev, ['status'])
     equal(status.code, 0, status.err)
-    match(status.out, /lang:typescript/)
+    equal(status.out.match(/ lang:typescript app:e2e-app events:/g)?.length, 2, status.out)
     // Each instance's mode and rung, as the library derives the rung.
     match(status.out, /\n {2}solardemo +pending +live +none +sessions:1\n/)
     match(status.out, /\n {2}taskpad +pending +live +R1 +sessions:1\n/)

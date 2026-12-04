@@ -102,8 +102,11 @@ meet the agent's gates. `call` takes path parameters and query values
 as repeated `--query name=value`, and a body as `--data '<json>'`; a
 mutating `call`, or `replay --mutate`, needs `--agent-write` on the
 daemon and the instance's `agent.write` policy. `traffic` prints one
-line per capture, oldest first, and `--json` prints the tool's answer
-as it is. A tool's refusal is the verb's error, candidates included.
+line per capture, newest first; when more match, a last line names the
+flag that pages on, `--before <id>` for older captures, or
+`--cursor <id>` after a read forward from `--cursor`. `--json` prints
+the tool's answer as it is. A tool's refusal is the verb's error,
+candidates included.
 `replay` reports what the tool reports: the capture qualifies, and the
 engine is Phase 2's.
 
@@ -143,7 +146,7 @@ redacted *auth headers* excepted, since replay restores them through
 the credential path (§8.5).
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
-filters — the query skin over the capture store) and `POST /v1/mcp`
+filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`
 (below).
 
 ## The agent surface (MCP, §7)
@@ -177,10 +180,17 @@ registered descriptor (canonical point) and sends it through the same
 policy, injection, and capture path as library traffic — no language
 runtime involved. The canonical point is the op's first point that is
 not an action route (`select.$action`), else its first. Under
-`resolve: proxy` the credential goes in `Authorization` as the SDK
-writes it: the descriptor's `auth.prefix`, a space and the value, or
-the value alone when the prefix is empty. The descriptor carries no
-header name, so an SDK whose client sets `auth.name` is not matched.
+`resolve: proxy` the credential goes where the descriptor's `auth`
+says, as the SDK places it: raw in the query parameter or cookie that
+`auth.in` and `auth.name` name, or in the header `auth.name` names
+(`Authorization` when it names none) as `auth.prefix`, a space and the
+value, or the value alone when the prefix is empty. The result's
+`credential` says whether one went, and if not, why: an R1 instance's
+key is the application's, so the proxy holds none for it and an
+upstream 401 says nothing about the key, and an instance not yet
+approved gets none. `station_traffic` returns the newest captures
+first, and pages back with `before`; given `cursor`, it reads forward
+instead, oldest first, to follow new traffic.
 
 Safety posture (§7, §12): `station_call` allows `load`/`list` by
 default; a mutating op (and replay of a mutating capture) needs **both**

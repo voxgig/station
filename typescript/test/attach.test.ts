@@ -9,6 +9,7 @@ import { deepStrictEqual, equal, ok, rejects } from 'node:assert'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
+import { appName } from '../src/attach'
 import { provide, resetFactories } from '../src/factory'
 
 // station-attach.md §8: a fake proxy that speaks the wire and records
@@ -174,9 +175,12 @@ describe('attach', () => {
 
   test('a proxy that proves the token carries the operation as an envelope', async () => {
     withToken(TOKEN)
+    const app = Path.join(home, 'app')
+    Fs.mkdirSync(app)
+    Fs.writeFileSync(Path.join(app, 'package.json'), '{"name":"attach-app"}')
     const fake = await fakeProxy()
     try {
-      const st = new Station({ config: null, proxy: fake.url })
+      const st = new Station({ config: null, proxy: fake.url, folder: app })
       await until(() => 'attached' === st.status().mode)
       const { send, direct } = bound(st, 'acme')
       const res = await send('http://api.test/notes?q=1')
@@ -191,6 +195,7 @@ describe('attach', () => {
       const body = JSON.parse(reg.body)
       equal(body.instance, 'acme')
       equal(body.process.lang, 'typescript')
+      equal(body.process.app, 'attach-app')
       equal(body.descriptor.slug, 'acme')
 
       const fwd = fake.seen.find((s) => '/v1/forward' === s.path)!
@@ -897,5 +902,37 @@ describe('attach', () => {
       await st.close()
     }
     finally { await fake.stop() }
+  })
+})
+
+describe('appName', () => {
+  let top = ''
+  before(() => {
+    top = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'station-app-'))
+    const put = (rel: string, text: string) => {
+      Fs.mkdirSync(Path.dirname(Path.join(top, rel)), { recursive: true })
+      Fs.writeFileSync(Path.join(top, rel), text)
+    }
+    Fs.mkdirSync(Path.join(top, 'repo', '.git'), { recursive: true })
+    put('repo/package.json', '{"name":"outer"}')
+    put('repo/a/package.json', '{"private":true}')
+    put('repo/a/b/package.json', 'not json{')
+    Fs.mkdirSync(Path.join(top, 'repo', 'a', 'b', 'c'))
+    put('repo/inner/package.json', '{"name":"inner"}')
+    Fs.mkdirSync(Path.join(top, 'bare', '.git'), { recursive: true })
+    Fs.mkdirSync(Path.join(top, 'bare', 'src'))
+    put('package.json', '{"name":"beyond-the-repository"}')
+  })
+  after(() => Fs.rmSync(top, { recursive: true, force: true }))
+
+  test('the nearest package.json that names the application', () => {
+    equal(appName(Path.join(top, 'repo', 'inner'), '/srv/main.js'), 'inner')
+    equal(appName(Path.join(top, 'repo', 'a', 'b', 'c'), '/srv/main.js'), 'outer',
+      'one with no name, or not JSON, is passed over')
+  })
+
+  test('within the repository, else the main script', () => {
+    equal(appName(Path.join(top, 'bare', 'src'), '/srv/main.js'), 'main.js')
+    equal(appName(Path.join(top, 'bare', 'src'), ''), '')
   })
 })

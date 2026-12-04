@@ -1500,11 +1500,23 @@ carries the whole resolved feature set. No new seam — the same
 ### 7.6 `close()`
 
 The `close()`-time warning for profile keys that matched no registered
-plugin narrows: with declarative instances, station creates what the
-config declares, so an unmatched `sdk` key is no longer possible. The
-warning survives for **`api` blocks that no instance references** — a
-real typo case that validation cannot catch, since an api block key is
-a free-form slug.
+plugin narrows to what validation cannot see. With declarative
+instances, station creates what the config declares, so an `sdk` key
+is no longer a typo: `station.sdk()` of an undeclared ref fails with
+`station_no_instance`. Two warnings remain, each a `station` event
+whose `meta.warn` is the text:
+
+- `declared instance "<ref>" was never built`, for a declared ref no
+  instance was built for, unless its block says `active: false`. An
+  instance `create()` builds under an assigned tag counts for the ref
+  it was created from.
+- `api block "<slug>" is referenced by no instance`, for an **`api`
+  block that no instance references** — a real typo case that
+  validation cannot catch, since an api block key is a free-form slug.
+  A declared ref references its api whether or not it was built.
+
+Every port emits the instance warnings first, sorted by ref, then the
+api-block warnings, sorted by slug.
 
 
 ## 8. Managing SDK features

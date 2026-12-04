@@ -36,6 +36,18 @@ function proof(token, nonce) {
   return Crypto.createHmac('sha256', token).update(nonce).digest('hex')
 }
 
+/** The `app` a registration names: the nearest package.json's `name` up
+ * from the application root, within its repository, else the main
+ * script's file name. */
+function appName(root, main = process.argv[1]) {
+  for (let dir = Path.resolve(root); ; dir = Path.dirname(dir)) {
+    const name = packageName(Path.join(dir, 'package.json'))
+    if (null != name) { return name }
+    if (Fs.existsSync(Path.join(dir, '.git')) || Path.dirname(dir) === dir) { break }
+  }
+  return Path.basename(main ?? '')
+}
+
 // The decisions below are pure, so the corpus's `degrade`, `envelope` and
 // `redact` sections run them as they are.
 
@@ -250,6 +262,16 @@ function envelopeHeaders(headers) {
   return out
 }
 
+function packageName(file) {
+  try {
+    const name = JSON.parse(Fs.readFileSync(file, 'utf8'))?.name
+    return 'string' === typeof name && '' !== name ? name : null
+  }
+  catch (_e) {
+    return null
+  }
+}
+
 function readToken() {
   try {
     const text = Fs.readFileSync(tokenPath(), 'utf8').trim()
@@ -264,10 +286,11 @@ function readToken() {
 const UNDELIVERED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'])
 
 class ProxyLink {
-  constructor(proxy, warn) {
+  constructor(proxy, warn, app = '') {
     this.state = 'probing'
     this.cause = ''
     this.warn = warn
+    this.app = app
     this.probing = null
     this.everAttached = false
     this.nextProbe = 0
@@ -382,14 +405,12 @@ class ProxyLink {
 
     const { status, headers, empty } = answer.response
     const out = new Headers()
-    let bytes = 0
     for (const [name, value] of headers) {
       try { out.append(name, value) } catch (_e) { }
-      if ('content-length' === name) { bytes = parseInt(value, 10) || 0 }
     }
     if (empty) { res.resume() }
     const stream = empty ? null : Readable.toWeb(res)
-    return { response: new Response(stream, { status, headers: out }), status, bytes }
+    return { response: new Response(stream, { status, headers: out }), status }
   }
 
   // Lost after attaching (§14): solo now, and probe again with backoff.
@@ -516,7 +537,7 @@ class ProxyLink {
     if (null == known) { return null }
     const body = JSON.stringify({
       descriptor: known.descriptor,
-      process: { pid: process.pid, lang: 'javascript' },
+      process: { pid: process.pid, lang: 'javascript', app: this.app },
       instance: known.instance,
     })
     let res
@@ -734,6 +755,7 @@ module.exports = {
   ProxyLink,
   after,
   answerOf,
+  appName,
   aside,
   carried,
   discover,

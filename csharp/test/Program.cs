@@ -636,6 +636,36 @@ internal static class Program
                 Map("default", Map("sdk", Map("stripe$live", Map())))))).Close();
         });
 
+        TestCase("close: warns of a declared instance never built and an api block no instance uses", () =>
+        {
+            var st = new Station(Map("config", Map("station", 1L, "profiles", Map("default", Map(
+                "secrets", Map("providers", Vals(Map("kind", "memory", "values",
+                    Map("TEST_PLUG_APIKEY", "k", "BILLING_APIKEY", "k")))),
+                "api", Map("test-plug", Map(), "tset-plug", Map(), "pets", Map(), "billing", Map()),
+                "sdk", Map("test-plug$eu", Map(), "test-plug$us", Map(),
+                    "pets$off", Map("active", false)))))));
+            Bind(st, new object(), st.Options("test-plug$eu", Map()));
+            var billing = st.Options(Map());
+            st.FeatureBinding(new object(), new List<string> { "station" }, null,
+                SdkConfig("Billing", "billing"), billing,
+                Descriptor.AsMap(Descriptor.GetProp(billing["feature"], "station")));
+            int before = st.Events().Count;
+            st.Close();
+            var warns = new List<string>();
+            foreach (var ev in st.Events().GetRange(before, st.Events().Count - before))
+            {
+                if ("station".Equals(ev["kind"])
+                    && ev.GetValueOrDefault("meta") is Dictionary<string, object> meta
+                    && meta.GetValueOrDefault("warn") is string warn)
+                {
+                    warns.Add(warn);
+                }
+            }
+            string got = string.Join("|", warns);
+            Check("declared instance \"test-plug$us\" was never built"
+                + "|api block \"tset-plug\" is referenced by no instance" == got, got);
+        });
+
         TestCase("binding: registers, plants placeholder, hoists a resident key", () =>
         {
             Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "real-key-1"), null);

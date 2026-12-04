@@ -5068,10 +5068,9 @@ class Station {
   // warm() with no argument: the ACTIVE declared instances.
   WarmResult warm() { return warm(std::vector<std::string>(), true); }
 
-  // close(): flush (solo: nothing in flight), then warn on profile
-  // plugin keys that matched no registered plugin - a typo'd key
-  // silently configuring nothing is the worst outcome for a
-  // secrets-and-policy file (design station.md 11).
+  // close(): flush (solo: nothing in flight), then warn of what
+  // validation cannot see - a typo'd key silently configuring nothing is
+  // the worst outcome for a secrets-and-policy file.
   void close() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -5080,27 +5079,14 @@ class Station {
       }
       closed_ = true;
     }
-    std::vector<std::string> keys;
-    for (const auto& entry : profile_.sdk.mval) {
-      keys.push_back(entry.first);
-    }
-    std::sort(keys.begin(), keys.end());
-    for (const auto& slug : keys) {
-      bool registered;
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        registered = 0 < registry_.count(slug);
-      }
-      if (!registered) {
-        Jval ev = Jval::map();
-        ev.set("t", Jval::num(static_cast<double>(now_ms())));
-        ev.set("kind", Jval::str("station"));
-        Jval meta = Jval::map();
-        meta.set("warn", Jval::str("profile plugin key \"" + slug +
-                                   "\" matched no registered plugin"));
-        ev.set("meta", meta);
-        emit(ev);
-      }
+    for (const auto& warn : unused()) {
+      Jval ev = Jval::map();
+      ev.set("t", Jval::num(static_cast<double>(now_ms())));
+      ev.set("kind", Jval::str("station"));
+      Jval meta = Jval::map();
+      meta.set("warn", Jval::str(warn));
+      ev.set("meta", meta);
+      emit(ev);
     }
     {
       std::lock_guard<std::mutex> lock(detail::ambient_mutex());
@@ -5109,6 +5095,46 @@ class Station {
         detail::ambient_key_ref().clear();
       }
     }
+  }
+
+  // A declared instance nothing built, and an api block whose free-form
+  // key no instance shares.
+  std::vector<std::string> unused() const {
+    std::vector<std::string> names;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      for (const auto& entry : registry_) {
+        names.push_back(entry.first);
+      }
+    }
+    std::set<std::string> built;
+    std::set<std::string> apis;
+    for (const auto& name : names) {
+      built.insert(declared_ref(name));
+      apis.insert(refapi(name));
+    }
+    std::vector<std::string> out;
+    std::set<std::string> refs;
+    for (const auto& entry : profile_.sdk.mval) {
+      refs.insert(entry.first);
+    }
+    for (const auto& ref : refs) {
+      apis.insert(refapi(ref));
+      Jval active = profile_.sdk.get(ref).get("active");
+      if (0 == built.count(ref) && !(active.isbool() && !active.bval)) {
+        out.push_back("declared instance \"" + ref + "\" was never built");
+      }
+    }
+    std::set<std::string> slugs;
+    for (const auto& entry : profile_.api.mval) {
+      slugs.insert(entry.first);
+    }
+    for (const auto& slug : slugs) {
+      if (0 == apis.count(slug)) {
+        out.push_back("api block \"" + slug + "\" is referenced by no instance");
+      }
+    }
+    return out;
   }
 
   bool closed() const {

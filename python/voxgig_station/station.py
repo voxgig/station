@@ -1413,24 +1413,33 @@ class Station:
         self._broker.refresh()
 
     def close(self):
-        """close(): flush (solo: nothing in flight), then warn on profile
-        instance keys that matched no registered instance - a typo'd key
-        silently configuring nothing is the worst outcome for a
-        secrets-and-policy file (design station.md 11)."""
+        """Flush (solo: nothing in flight), then warn of what no instance
+        used."""
         if self._closed:
             return
-        with self._lock:
-            registered = set(self._registry.keys())
-        for name in self._profile['sdk'].keys():
-            if name not in registered:
-                self._emit({
-                    't': _now_ms(), 'kind': 'station',
-                    'meta': {'warn': 'profile plugin key "' + name +
-                             '" matched no registered plugin'},
-                })
+        for warn in self._unused():
+            self._emit({'t': _now_ms(), 'kind': 'station', 'meta': {'warn': warn}})
         self._closed = True
         if Station._ambient is self:
             Station.reset()
+
+    def _unused(self):
+        """What validation cannot see: a declared instance nothing built,
+        and an api block whose free-form key no instance shares."""
+        with self._lock:
+            registered = list(self._registry.keys())
+        out = []
+        built = set(self.declared_ref(name) for name in registered)
+        apis = set(refapi(name) for name in registered)
+        for ref in sorted(self._profile['sdk'].keys()):
+            apis.add(refapi(ref))
+            if ref not in built and \
+                    False is not self._profile['sdk'][ref].get('active'):
+                out.append('declared instance "' + ref + '" was never built')
+        for slug in sorted(self._profile['api'].keys()):
+            if slug not in apis:
+                out.append('api block "' + slug + '" is referenced by no instance')
+        return out
 
     def _emit(self, ev):
         self._buffer.emit(ev)

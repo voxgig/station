@@ -741,32 +741,50 @@ class Station {
 
   void refreshSecrets() => _broker.refresh();
 
+  // A declared instance nothing built, and an api block whose free-form
+  // key no instance shares.
+  List<String> _unused() {
+    final out = <String>[];
+    final sdk = _profile['sdk'];
+    final api = _profile['api'];
+    final apis = <String>{for (final name in _registry.keys) refapi(name)};
+    if (sdk is Map) {
+      final refs = sdk.keys.map((k) => k.toString()).toList()..sort();
+      for (final ref in refs) {
+        apis.add(refapi(ref));
+        final block = sdk[ref];
+        if (!_registry.containsKey(ref) &&
+            !(block is Map && false == block['active'])) {
+          out.add('declared instance "' + ref + '" was never built');
+        }
+      }
+    }
+    if (api is Map) {
+      final slugs = api.keys.map((k) => k.toString()).toList()..sort();
+      for (final slug in slugs) {
+        if (!apis.contains(slug)) {
+          out.add('api block "' + slug + '" is referenced by no instance');
+        }
+      }
+    }
+    return out;
+  }
+
   bool get closed => _closed;
 
-  // close(): flush (solo: nothing in flight), then warn on profile
-  // plugin keys that matched no registered plugin - a typo'd key
-  // silently configuring nothing is the worst outcome for a
-  // secrets-and-policy file (design station.md 11).
+  // close(): flush (solo: nothing in flight), then warn of what
+  // validation cannot see. A typo'd key silently configuring nothing is
+  // the worst outcome for a secrets-and-policy file.
   void close() {
     if (_closed) {
       return;
     }
-    final sdk = _profile['sdk'];
-    if (sdk is Map) {
-      final keys = sdk.keys.map((k) => k.toString()).toList()..sort();
-      for (final slug in keys) {
-        if (!_registry.containsKey(slug)) {
-          emit(<String, dynamic>{
-            't': _now(),
-            'kind': 'station',
-            'meta': {
-              'warn': 'profile plugin key "' +
-                  slug +
-                  '" matched no registered plugin',
-            },
-          });
-        }
-      }
+    for (final warn in _unused()) {
+      emit(<String, dynamic>{
+        't': _now(),
+        'kind': 'station',
+        'meta': {'warn': warn},
+      });
     }
     _closed = true;
     if (identical(_ambient, this)) {

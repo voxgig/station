@@ -1190,34 +1190,20 @@ impl Station {
         self.broker.refresh();
     }
 
-    /// close(): flush (solo: nothing in flight), then warn on declared
-    /// file (design §11). An ASSIGNED tag counts for the instance it
+    /// close(): flush (solo: nothing in flight), then warn of what
+    /// validation cannot see. An ASSIGNED tag counts for the instance it
     /// stands for, which is what `declared_ref` is.
     pub fn close(self: &Rc<Station>) {
         if self.closed.get() {
             return;
         }
-        let covered: BTreeSet<String> = self
-            .registry
-            .borrow()
-            .keys()
-            .map(|name| self.declared_ref(name))
-            .collect();
-        for reference in self.profile.sdk.keys() {
-            if !covered.contains(reference) {
-                self.emit(StationEvent {
-                    t: now_ms(),
-                    kind: "station".to_string(),
-                    meta: Some(jobj(vec![(
-                        "warn",
-                        jtext(format!(
-                            "profile plugin key \"{}\" matched no registered plugin",
-                            reference
-                        )),
-                    )])),
-                    ..Default::default()
-                });
-            }
+        for warn in self.unused() {
+            self.emit(StationEvent {
+                t: now_ms(),
+                kind: "station".to_string(),
+                meta: Some(jobj(vec![("warn", jtext(warn))])),
+                ..Default::default()
+            });
         }
         self.closed.set(true);
         AMBIENT.with(|ambient| {
@@ -1229,6 +1215,38 @@ impl Station {
                 *ambient.borrow_mut() = None;
             }
         });
+    }
+
+    /// A declared instance nothing built, and an api block whose
+    /// free-form key no instance shares.
+    fn unused(&self) -> Vec<String> {
+        let mut built: BTreeSet<String> = BTreeSet::new();
+        let mut apis: BTreeSet<String> = BTreeSet::new();
+        for name in self.registry.borrow().keys() {
+            built.insert(self.declared_ref(name));
+            apis.insert(refapi(name));
+        }
+        let mut out = Vec::new();
+        for (reference, block) in &self.profile.sdk {
+            apis.insert(refapi(reference));
+            if !built.contains(reference)
+                && !matches!(jget(block, "active"), Some(Json::Bool(false)))
+            {
+                out.push(format!(
+                    "declared instance \"{}\" was never built",
+                    reference
+                ));
+            }
+        }
+        for slug in self.profile.api.keys() {
+            if !apis.contains(slug) {
+                out.push(format!(
+                    "api block \"{}\" is referenced by no instance",
+                    slug
+                ));
+            }
+        }
+        out
     }
 
     pub(crate) fn emit(&self, ev: StationEvent) {

@@ -1,10 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W4.11: every
-port reads the descriptor from the config sdkgen writes, and the proxy
-places a credential where the descriptor says. Before it, W5.12
-repaired the five defects W5.6's review found in attach, in typescript
-and javascript alike, and W5.6 made the javascript port attach
+Snapshot, **2026-12-04**. `main`'s last code change is W5.11, the
+small gaps W5.7 found: `close()` warns of a declared instance nothing
+built and of an `api` block no instance uses, `station_call` says why
+no credential went, the traffic tool reads newest first, a registration
+names its application, and an `http` event counts a body that declares
+no length. Before it, W4.11 made every port read the descriptor from
+the config sdkgen writes, and the proxy place a credential where the
+descriptor says, W5.12 repaired the five defects W5.6's review found
+in attach, in typescript and javascript alike, and W5.6 made the
+javascript port attach
 to the proxy, as typescript does, the first part of W3.2 made
 station's ts and elixir adapters build without station installed,
 and its php port register an SDK whose autoload file runs first, and
@@ -236,6 +241,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.11: the small gaps W5.7 found** (2026-12-04). `close()` warns,
+  in every port, of a declared instance nothing built and of an `api`
+  block no instance uses, in place of the old "profile plugin key"
+  words. `station_call` says whether it sent the credential, and why
+  not: an R1 instance's key is the application's, an instance not yet
+  approved is told the verb, and an SDK with auth off sends none.
+  `station_traffic` and the `traffic` verb read newest first, paging
+  back with `before`. In typescript and javascript, a registration
+  names its application, so `status` prints its `app:`, and an `http`
+  event's `bytes` counts a body that declares no length as the SDK
+  reads it.
 - **W4.11: the descriptor, from the config sdkgen writes** (2026-12-04).
   Every port with the descriptor section reads a point's `params` from
   the `{name}` parts sdkgen writes, a field's `kind` from its type's

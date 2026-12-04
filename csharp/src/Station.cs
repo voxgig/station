@@ -1015,10 +1015,9 @@ namespace Voxgig.Station
         }
 
         /// <summary>
-        /// Close(): flush (solo: nothing in flight), then warn on profile
-        /// plugin keys that matched no registered plugin - a typo'd key
-        /// silently configuring nothing is the worst outcome for a
-        /// secrets-and-policy file (design 11).
+        /// Close(): flush (solo: nothing in flight), then warn of what
+        /// validation cannot see - a typo'd key silently configuring nothing
+        /// is the worst outcome for a secrets-and-policy file.
         /// </summary>
         public void Close()
         {
@@ -1028,13 +1027,9 @@ namespace Voxgig.Station
                 {
                     return;
                 }
-                foreach (string slug in Descriptor.AsMap(profile["sdk"]).Keys)
+                foreach (string warning in Unused())
                 {
-                    if (!registry.ContainsKey(slug))
-                    {
-                        Warn(null, "profile plugin key \"" + slug
-                            + "\" matched no registered plugin");
-                    }
+                    Warn(null, warning);
                 }
                 closed = true;
             }
@@ -1066,6 +1061,40 @@ namespace Voxgig.Station
                 out_["corr"] = corr;
             }
             return out_;
+        }
+
+        // A declared instance nothing built, and an api block whose
+        // free-form key no instance shares.
+        private List<string> Unused()
+        {
+            var output = new List<string>();
+            var apis = new HashSet<string>();
+            foreach (string name in registry.Keys)
+            {
+                apis.Add(Profile.RefApi(name));
+            }
+            var sdk = Descriptor.AsMap(profile["sdk"]);
+            var refs = new List<string>(sdk.Keys);
+            refs.Sort(StringComparer.Ordinal);
+            foreach (string ref_ in refs)
+            {
+                apis.Add(Profile.RefApi(ref_));
+                if (!registry.ContainsKey(ref_)
+                    && !false.Equals(Descriptor.AsMap(sdk[ref_]).GetValueOrDefault("active")))
+                {
+                    output.Add("declared instance \"" + ref_ + "\" was never built");
+                }
+            }
+            var slugs = new List<string>(Descriptor.AsMap(profile.GetValueOrDefault("api")).Keys);
+            slugs.Sort(StringComparer.Ordinal);
+            foreach (string slug in slugs)
+            {
+                if (!apis.Contains(slug))
+                {
+                    output.Add("api block \"" + slug + "\" is referenced by no instance");
+                }
+            }
+            return output;
         }
 
         private void Warn(string plugin, string message)

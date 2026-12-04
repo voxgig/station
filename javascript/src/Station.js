@@ -11,7 +11,7 @@
 // so the difference is closed.
 
 const {
-  ATTACH_WAIT, ProxyLink, after, aside, carried, envelopeOf, placed, route,
+  ATTACH_WAIT, ProxyLink, after, appName, aside, carried, envelopeOf, placed, route,
 } = require('./attach')
 const { StationError } = require('./error')
 const { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } = require('./ref')
@@ -243,7 +243,7 @@ class Station {
               : 'proxy absent (' + cause + '); running solo',
           },
         })
-      })
+      }, appName(this.root))
       this.buffer.tap((ev) => this.link?.queueEvent(ev, ev.plugin))
     }
   }
@@ -505,6 +505,7 @@ class Station {
   // --- the transport middleware (design §3.3, §5.3) ---
 
   async _transport(name, inner, fctx, fullurl, fetchdef) {
+    settle(fctx.station$)
     const link = this.link
     const entry = this.registry.get(name)
     const rung = entry?.rung ?? 'none'
@@ -660,12 +661,31 @@ class Station {
       return this.scrubbed(res, placed)
     }
 
-    let bytes = 0
-    const cl = res?.headers?.get?.('content-length')
-    if (null != cl) { bytes = parseInt(cl, 10) || 0 }
-    this.emitHttp(name, corr, fullurl, senddef, res?.status || 0, started, bytes)
+    return this.responded(name, fctx, fullurl, senddef, res, res?.status || 0, started)
+  }
 
-    return res
+  // Without a Content-Length the body is counted as the SDK reads it, and
+  // the event waits for its end, or the operation's next request or end.
+  responded(name, fctx, fullurl, senddef, res, status, started) {
+    const corr = fctx?.station$?.corr
+    const at = Date.now()
+    const declared = res?.headers?.get?.('content-length')
+    const body = null == declared && res instanceof Response ? res.body : null
+    if (null == body) {
+      this.emitHttp(name, corr, fullurl, senddef, status, started, parseInt(declared, 10) || 0, at)
+      return res
+    }
+    let open = true
+    const send = (bytes) => {
+      if (open) {
+        open = false
+        this.emitHttp(name, corr, fullurl, senddef, status, started, bytes, at)
+      }
+    }
+    const counted = countedBody(body, send)
+    const st = fctx?.station$
+    if (null != st) { (st.pending = st.pending || []).push(() => send(counted.read())) }
+    return new Response(counted.stream, { status: res.status, statusText: res.statusText, headers: res.headers })
   }
 
   // The envelope (design §8.2, station-attach.md §4). A gap the wire cannot
@@ -755,8 +775,7 @@ class Station {
       })
 
       if ('response' in out) {
-        this.emitHttp(name, corr, fullurl, senddef, out.status, started, out.bytes)
-        return out.response
+        return this.responded(name, fctx, fullurl, senddef, out.response, out.status, started)
       }
       // Cancelled as a direct send would be, and the link stays as it is.
       if ('aborted' in out) {
@@ -860,7 +879,7 @@ class Station {
     return 'string' !== typeof message || message === this.redact(message)
   }
 
-  emitHttp(slug, corr, fullurl, fetchdef, status, started, bytes) {
+  emitHttp(slug, corr, fullurl, fetchdef, status, started, bytes, at = Date.now()) {
     let host = '', path = ''
     try {
       const u = new URL(fullurl)
@@ -871,7 +890,7 @@ class Station {
       t: started, kind: 'http', plugin: slug, api: refapi(slug), corr,
       http: {
         method: fetchdef?.method || 'GET', host, path, status,
-        durationMs: Date.now() - started, bytes,
+        durationMs: at - started, bytes,
       },
     })
   }
@@ -901,6 +920,7 @@ class Station {
     const st = ctx.station$
     if (null == st || st.closed) { return }
     st.closed = true
+    settle(st)
     this.emit({
       t: Date.now(), kind: 'op', plugin: name, api: refapi(name), corr: st.corr,
       // ctx.op is the SDK's resolved Operation: name + entity, in the
@@ -1467,22 +1487,11 @@ class Station {
     this.broker.refresh()
   }
 
-  // close(): warn on profile plugin keys that matched no registered
-  // plugin - a typo'd key silently configuring nothing is the worst
-  // outcome for a secrets-and-policy file (design §11). Solo work happens
-  // at once; the promise covers ending the proxy sessions.
+  // Solo work happens at once; the promise covers ending the proxy sessions.
   close() {
     if (this.closed) { return Promise.resolve() }
-    for (const slug of Object.keys(this.profile.sdk)) {
-      if (!this.registry.has(slug)) {
-        this.emit({
-          t: Date.now(), kind: 'station',
-          meta: {
-            warn: 'profile plugin key "' + slug +
-              '" matched no registered plugin',
-          },
-        })
-      }
+    for (const warn of this.unused()) {
+      this.emit({ t: Date.now(), kind: 'station', meta: { warn } })
     }
     this.closed = true
     if (Station.ambient === this) {
@@ -1491,9 +1500,68 @@ class Station {
     return null == this.link ? Promise.resolve() : this.link.close()
   }
 
+  // Validation cannot see these: a declared instance nothing built, and an
+  // api block whose free-form key no instance shares.
+  unused() {
+    const out = []
+    const built = new Set()
+    const apis = new Set()
+    for (const name of this.registry.keys()) {
+      built.add(this.declaredRef(name))
+      apis.add(refapi(name))
+    }
+    for (const ref of Object.keys(this.profile.sdk).sort()) {
+      apis.add(refapi(ref))
+      if (!built.has(ref) && false !== this.profile.sdk[ref].active) {
+        out.push('declared instance "' + ref + '" was never built')
+      }
+    }
+    for (const slug of Object.keys(this.profile.api).sort()) {
+      if (!apis.has(slug)) {
+        out.push('api block "' + slug + '" is referenced by no instance')
+      }
+    }
+    return out
+  }
+
   emit(ev) {
     this.buffer.emit(ev)
   }
+}
+
+// The events of responses an operation has not read to the end.
+function settle(st) {
+  for (const flush of st?.pending?.splice(0) ?? []) { flush() }
+}
+
+// The body as the SDK reads it, counted; `end` hears the count at its end,
+// error or cancellation. Nothing is read ahead of the reader.
+function countedBody(body, end) {
+  const reader = body.getReader()
+  let bytes = 0
+  const stream = new ReadableStream({
+    async pull(ctl) {
+      try {
+        const next = await reader.read()
+        if (next.done) {
+          end(bytes)
+          ctl.close()
+          return
+        }
+        bytes += next.value.byteLength
+        ctl.enqueue(next.value)
+      }
+      catch (e) {
+        end(bytes)
+        ctl.error(e)
+      }
+    },
+    cancel(reason) {
+      end(bytes)
+      return reader.cancel(reason)
+    },
+  }, { highWaterMark: 0 })
+  return { stream, read: () => bytes }
 }
 
 // Fetch infers these from the body; an envelope carries headers only.

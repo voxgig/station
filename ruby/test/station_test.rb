@@ -176,13 +176,23 @@ class SolarSDK
     @utility = FakeUtility.new
     @utility.fetcher = ->(_c, _u, _d) { [okres, nil] }
     @client.options = options
-    @ctx = FakeCtx.new(@client, @utility, options, SOLAR_CONFIG)
+    @ctx = FakeCtx.new(@client, @utility, options, config)
 
     fopts = byname(options['feature'])['station'] || {}
     (options['extend'] || []).each do |f|
       @client.features << f
       f.init(@ctx, fopts)
     end
+  end
+
+  def config
+    SOLAR_CONFIG
+  end
+end
+
+class BillingSDK < SolarSDK
+  def config
+    SOLAR_CONFIG.merge('main' => SOLAR_CONFIG['main'].merge('name' => 'Billing', 'slug' => 'billing'))
   end
 end
 
@@ -276,16 +286,30 @@ class TestStation < Minitest::Test
     assert_nil VoxgigStation::Station.current
   end
 
-  def test_close_resets_ambient_and_warns_unmatched_plugin_keys
+  def test_close_resets_ambient_and_warns_of_what_no_instance_used
+    VoxgigStation::Station.provide('solar', SOLAR_FACTORY)
     st = VoxgigStation::Station.open('config' => {
       'station' => 1,
-      'profiles' => { 'default' => { 'sdk' => { 'typo-slug' => { 'base' => 'http://x' } } } },
+      'profiles' => { 'default' => {
+        'api' => {
+          'solar' => { 'base' => 'http://s' }, 'slaor' => { 'base' => 'http://t' },
+          'pets' => {}, 'billing' => {},
+        },
+        'sdk' => {
+          'solar$eu' => {}, 'solar$us' => {}, 'solar$ca' => {},
+          'pets$off' => { 'active' => false },
+        },
+      } },
     })
+    st.sdk('solar$eu')
+    st.create('solar$ca')
+    st.connect(BillingSDK)
+    before = st.events.length
     st.close
-    warns = st.events.select do |e|
-      'station' == e['kind'] && e.dig('meta', 'warn').to_s.include?('typo-slug')
-    end
-    assert_equal 1, warns.length
+    warns = st.events[before..].select { |e| 'station' == e['kind'] }
+              .map { |e| e.dig('meta', 'warn') }.compact
+    assert_equal ['declared instance "solar$us" was never built',
+                  'api block "slaor" is referenced by no instance'], warns
     assert_nil VoxgigStation::Station.current
   end
 

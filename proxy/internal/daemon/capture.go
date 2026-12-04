@@ -151,10 +151,10 @@ func (cs *CaptureStore) Snapshot() []*CaptureEntry {
 	return append([]*CaptureEntry(nil), cs.entries...)
 }
 
-// Query is the cursor-based read over the store (GET /v1/traffic and
-// the station_traffic tool): entries with ID > cursor, oldest first,
-// filtered by plugin/corr, up to limit. more reports whether matching
-// entries remained beyond the limit.
+// Query is the cursor-based read over the store (GET /v1/traffic, and
+// the station_traffic tool given a cursor): entries with ID > cursor,
+// oldest first, filtered by plugin/corr, up to limit. more reports
+// whether matching entries remained beyond the limit.
 func (cs *CaptureStore) Query(cursor uint64, limit int, plugin string, corr string) (entries []*CaptureEntry, more bool) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -166,6 +166,27 @@ func (cs *CaptureStore) Query(cursor uint64, limit int, plugin string, corr stri
 			continue
 		}
 		if corr != "" && e.Corr != corr {
+			continue
+		}
+		if len(entries) >= limit {
+			return entries, true
+		}
+		entries = append(entries, e)
+	}
+	return entries, false
+}
+
+// Before reads the other way: entries with ID < before, or every entry
+// when before is 0, newest first.
+func (cs *CaptureStore) Before(before uint64, limit int, plugin string) (entries []*CaptureEntry, more bool) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	for i := len(cs.entries) - 1; i >= 0; i-- {
+		e := cs.entries[i]
+		if before != 0 && e.ID >= before {
+			continue
+		}
+		if plugin != "" && e.Plugin != plugin {
 			continue
 		}
 		if len(entries) >= limit {
