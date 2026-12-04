@@ -1,4 +1,4 @@
-From 34525dc70e65d1a3e6e1df60199b01041df9ca50 Mon Sep 17 00:00:00 2001
+From 07dbf3d069d62c8bf5d07fe29da9c2b1e62254ea Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 12 Nov 2026 17:45:18 +0000
 Subject: [PATCH] ci: run the integration suites against generated SDKs
@@ -10,6 +10,8 @@ The suites that drive a real generated SDK through station skip in the
 - checks out the siblings at the revisions `ports` uses, and installs
   and builds the typescript and javascript ports the way their lanes
   do, since the SDKs are built against those two ports;
+- sets up go, python and ruby at the versions `ports` uses, since
+  their suites run here too;
 - runs `make fixtures`, which generates the SDKs from test/api/ with
   this checkout's sdkgen-station;
 - runs `make fixtures-test`, which sets STATION_REQUIRE_SDKS, so a
@@ -22,14 +24,14 @@ does not conflict with the patch that adds the `proxy` job.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
 ---
- .github/workflows/build.yml | 61 +++++++++++++++++++++++++++++++++++++
- 1 file changed, 61 insertions(+)
+ .github/workflows/build.yml | 68 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 68 insertions(+)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..79851a7 100644
+index b240a16..88e917c 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -346,3 +346,64 @@ jobs:
+@@ -346,3 +346,71 @@ jobs:
              exit 1
            fi
            echo "all $(printf '%s\n' "$OUTCOMES" | awk 'NF' | wc -l) ports green"
@@ -39,7 +41,8 @@ index b240a16..79851a7 100644
 +  # test/api/ with this checkout's sdkgen-station, then runs the suites
 +  # against them with STATION_REQUIRE_SDKS set, so a missing SDK fails
 +  # instead of skipping. The setup is the typescript and javascript lanes'
-+  # own, since the SDKs are built against those two ports.
++  # own, since the SDKs are built against those two ports, and each other
++  # toolchain is the version `ports` sets up.
 +  fixtures:
 +    name: the integration suites, against generated SDKs
 +    runs-on: ubuntu-latest
@@ -69,6 +72,12 @@ index b240a16..79851a7 100644
 +      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
 +        with:
 +          node-version: 24
++      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
++        with:
++          go-version: '1.24'
++      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
++        with:
++          python-version: '3.12'
 +      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
 +        with:
 +          ruby-version: '3.3'
