@@ -76,14 +76,15 @@ W4.4 and W4.5 of the plan register:
 ## Registries
 
 Where each package is published. "—" means the registry was queried
-and has no such package. A blank means it was not checked.
+and has no such package. A blank means it was not checked. Station's
+row, and the npm and Go columns, were read on 2026-12-04.
 
 | | npm | Go tags | PyPI | RubyGems | crates.io | NuGet | Maven Central | Packagist | Hex | pub.dev |
 |---|---|---|---|---|---|---|---|---|---|---|
-| **station** | 0.3.0, and `-js` 0.3.0 | v0.3.0 | — | — | — | — | — | — | — | — |
+| **station** | 0.5.0, and `-js` 0.5.0 | v0.5.0 | — | — | — | — | — | — | — | — |
 | **sdkgen-station** | — | | | | | | | | | |
-| **sekreto** | 0.3.0, and `-js` 0.2.0 | — | — | — | — | — | | | | |
-| **struct** | 0.4.0, and `-js` 0.2.0 | v0.2.0 | yes | yes | 0.1.7 | yes | — | — | yes | yes |
+| **sekreto** | 0.3.1, and `-js` 0.2.1 | — | — | — | — | — | | | | |
+| **struct** | 0.5.1, and `-js` 0.3.1 | v0.3.1 | yes | yes | 0.1.7 | yes | — | — | yes | yes |
 | **plugin** | 0.2.0, and `-js` 0.2.0 | v0.2.0 | — | | — | | | | | |
 | **omni** | 0.2.0 | v0.2.0 | | | | | | | | |
 
@@ -91,7 +92,9 @@ The consequence is what DEC-1 ruled on, and its answer is the staged
 route (D-2026-11-11-1). Station cannot be published anywhere but npm
 until sekreto is, and sekreto's own Python package takes plugin from
 git because plugin is not on PyPI either. At `32b83ac`, sekreto's Ruby
-and PHP ports carry no gemspec and no `composer.json`.
+and PHP ports carry no gemspec and no `composer.json`. What a generated
+SDK's dependency on station resolves to, target by target, is in
+[`station-dependencies.md`](../design/station-dependencies.md) (W3.2).
 
 
 ## voxgig/sdkgen
@@ -108,7 +111,7 @@ sections were written.
 | sdkgen-4 | `configDefinition(model, target.name)` in every `Config_*` component (§9.3) | in the tree | DONE | Nothing. All twenty do. |
 | sdkgen-5 | A misspelled feature option is refused | [sdkgen#422] | DONE, released in 4.52.0 | Closed 2026-11-28 by sdkgen#546. A feature's option spec is closed unless its model says `strict: false`, which is why station's model had to declare the keys its connect adds (W3.14). See also `struct-2`. |
 | sdkgen-6 | An `extend`-carried feature is added at its `featureorder` slot, not appended when its `__after__` anchor is absent | [sdkgen#489] | DONE, released in 4.52.0 | Closed 2026-11-28 by sdkgen#546. W2.1, for newly generated SDKs. The constructor gives an `extend`-supplied instance the slot the order gives its name in fifteen targets (read on 2026-11-30); clojure appends its `extend` features after the ordered ones, and c, cpp, ocaml and rust have no `extend` seam. |
-| sdkgen-7 | A generated SDK registers itself with station at module load in every target that can express it (§6.2; §11 item 2) | [sdkgen#490] | OPEN | Filed 2026-11-12. W3.10, and Stage 4's exit outside ts and js. Only `cmp/ts` and `cmp/js` have a `MainStation` fragment, and `ReadmeStation` tells ten targets that loading the package registers it. |
+| sdkgen-7 | A generated SDK registers itself with station at module load in every target that can express it (§6.2; §11 item 2) | [sdkgen#490] | DONE, released in 4.56.0 | Closed 2026-11-30. Filed 2026-11-12, when only `cmp/ts` and `cmp/js` had a `MainStation` fragment and `ReadmeStation` told ten targets that loading the package registers it. Since 4.56.0 go, py, rb, php and perl have one too, each registering only when the station library is installed, and the README says only what each target's station port does. W3.10 is station's half: seeing a generated SDK of each register. php's fragment relies on Composer loading station first, which `sdkgen-25` stops relying on. |
 | sdkgen-8 | `PreDone` runs for every operation that ends | [sdkgen#428] | DONE, released in 4.52.0 | Closed 2026-11-28 by sdkgen#546. W2.6. It decides which stage station's `op` event can ride. |
 | sdkgen-9 | The SDK does not keep a hoisted credential in its own options | [sdkgen#491]; related: [sdkgen#274] | DONE, released in 4.51.0 | Closed 2026-11-27 by sdkgen#541. The SDK half of W2.2. [#37] found the key under `options().__derived__.clean.values`. The registry now lives on the client's root context, beside the options, and `options()` returns what the caller set. |
 | sdkgen-10 | `Package_*` consumes `collectDeps` in clojure, ocaml and scala, and in haskell and lean in the language pack (§9.2) | —; sdkgen `docs/design/feature-tags.md` | NOT FILED | W7.3. Twelve targets call it now, elixir among them, which the design still lists as missing. ts and js carry feature deps inline; c, cpp and zig vendor. |
@@ -126,6 +129,7 @@ sections were written.
 | sdkgen-22 | Every target's struct-corpus runner runs every section and group of the corpus, not only `validate` | — | NOT FILED | Found by `sdkgen-21` on 2026-11-19 (read): php leaves out all of `nullsem`, all of `select` and transform's `apply`, `each`, `format` and `pack`; rb, clojure and lua all of `nullsem`; java, kotlin and cpp `getpath.handler`, `inject.basic`, `merge.basic`, `transform.basic` and `walk.log`; swift getpath's `handler`, `relative` and `special`, `inject.basic`, `merge.basic`, `transform.basic` and walk's `copy`, `depth` and `log`; c transform's `apply`, `basic`, `format` and `modify` and walk's `copy` and `log`; zig `inject.basic`, `merge.basic`, `transform.basic` and `walk.log`. The owner ruled on 2026-11-19 to take it up as sdkgen's next pull request, after the current one merges, with the same check per runner (D-2026-11-19-2). |
 | sdkgen-23 | A response that carries no data keeps the entity's data, and an empty payload validates as a map | [sdkgen#525] | DONE, merged 2026-11-26 | Found by the review of [sdkgen#523] on 2026-11-26, and verified. In PHP, struct's `transform` now returns its no-value sentinel for a reference that resolves to nothing, an empty `stdClass`, where the struct on sdkgen's `main` returned `[]`. The sentinel is truthy, so a 204 on update, patch or remove clears the entity's data. PHP's validate feature hands struct an empty payload as `[]`, which struct reads as a list and refuses against a map spec. A check of every target found the first in three more: perl's, java's and scala's struct return a truthy sentinel too, on `main` as well, so their update already cleared data on a 204. **Merged as [sdkgen#525] (`96f8435`) on 2026-11-26**, with CI green on every lane and no review finding. Each of the four maps the sentinel to null in its response transform, at sdkgen's own boundary rather than in the vendored struct, and php's validate feature checks an empty payload as a map. Each new test fails without its change. The other sixteen were right already: go and csharp return null, and ts, js, py, rb and lua their language's nil (probed). The rest test for no-value or get null back (read). Released in 4.48.0 on 2026-11-26. |
 | sdkgen-24 | perl's `audit` keys its emit-once mark by the context's address, and never clears it | — | NOT FILED | Found during W10.7 on 2026-11-27 (probed). perl's audit feature marks a context as recorded under `refaddr($ctx)`, and nothing clears the mark, so a context allocated at a freed one's address is never recorded. A probe that frees each context between operations recorded 28 to 50 of 50, and the existing "audit keeps the newest" test fails about once in 80 runs for it. ruby, php and lua key the mark by identity or by a weak map. It predates `sdkgen-17`, which left it alone. |
+| sdkgen-25 | A feature dependency the SDK can use without requiring it, php's registration in whichever order Composer loads the two packages, and a README that says which of D-2026-11-11-1's steps its target is on | — | NOT FILED | W3.2, from its note's §4 ([`station-dependencies.md`](../design/station-dependencies.md)): `optional: true` on a feature dependency, left out by `collectDeps`, written by `Package_ts` and `Package_js` as an optional peer and by `Package_php` under `suggest`; php's `MainStation` fragment leaves its factory in a pending list when station has not loaded yet, which station's php port drains since W3.2's first pull request; and one more `ReadmeStation` fact. It goes to sdkgen as W3.2's pull request rather than an issue. An sdkgen without it writes an optional dependency as it does today. |
 
 ### sdkgen-18, target by target
 

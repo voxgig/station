@@ -96,7 +96,7 @@ the plan depends on all of them.
 | **W0** | Close out 0.2.0 | `AGENTS.md`, Releasing | nothing | whoever may dispatch the release workflow |
 | **W1** | Land the review queue | — | review | review and merge rights; no new code |
 | **W2** | Make the solo library safe for live use | §3.3, §5, §6, §16 | W1 | anyone; canonical first |
-| **W3** | Installable in every language | §9.2, §9.6; Stage 4 | nothing, since DEC-1 was ruled | anyone, plus upstream releases |
+| **W3** | Installable in every language | §9.2, §9.6; Stage 4; `station-dependencies.md` | nothing, since DEC-1 was ruled | anyone, plus upstream releases |
 | **W4** | One contract in every port | §13; Stage 5 | W1 | anyone; a workflow change goes in as a patch |
 | **W5** | The proxy and the agent surface | §7, §8; Phase 1 exit | W2 for the library half | anyone; a workflow change goes in as a patch |
 | **W6** | Phase 2's remainder | §6, §17 | W5 | anyone |
@@ -233,9 +233,12 @@ on npm only ([`upstream.md`](upstream.md), registries).
 
 - The route is staged, by the ruling of 2026-11-11 (D-2026-11-11-1):
   make station an optional dependency of a generated SDK wherever the
-  language allows it, as it already is in TypeScript and JavaScript;
-  give each port a manifest that installs from a git pin; and publish
-  to a registry as sekreto and plugin arrive there.
+  language allows it; give each port a manifest that installs from a
+  git pin; and publish to a registry as sekreto and plugin arrive
+  there. In TypeScript and JavaScript station is a peer dependency,
+  which npm installs unless it is marked optional. What each target
+  takes, and what sdkgen and station change for it, is
+  [`station-dependencies.md`](../design/station-dependencies.md).
 - Make each port installable on its own terms: Python ships the config
   shape as package data and takes struct from PyPI ([#39]); Ruby gains a
   gemspec; PHP declares its requirements; Java gains a build file; Rust

@@ -3,7 +3,14 @@ import type { Context, FeatureOptions } from '../../types'
 
 import { BaseFeature } from '../base/BaseFeature'
 
-import type { featureBinding } from '@voxgig/station'
+
+// What the adapter calls on station's binding. Declared here so that
+// neither the SDK's build nor its declarations need station installed.
+type StationBinding = {
+  PrePoint(ctx: any): void
+  PreDone(ctx: any): void
+  PreUnexpected(ctx: any): void
+}
 
 
 class StationFeature extends BaseFeature {
@@ -11,13 +18,13 @@ class StationFeature extends BaseFeature {
   name = 'station'
   active = true
 
-  _binding: ReturnType<typeof featureBinding> = null
+  _binding: StationBinding | null = null
 
 
   // Loaded here rather than at module load: init runs only for an active
   // feature, so an SDK that is never bound loads without station installed.
   init(ctx: Context, options: FeatureOptions): void | Promise<any> {
-    const station: { featureBinding: typeof featureBinding } = require('@voxgig/station')
+    const station = require('@voxgig/station')
     this._binding = station.featureBinding(ctx, options)
   }
 

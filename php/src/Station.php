@@ -1764,3 +1764,10 @@ class Station
         ]);
     }
 }
+
+// An SDK whose autoload file Composer ran before this one left its
+// factory here for the library to register.
+foreach ($GLOBALS['voxgig_station_pending'] ?? [] as [$api, $factory]) {
+    provide($api, $factory);
+}
+unset($GLOBALS['voxgig_station_pending']);
