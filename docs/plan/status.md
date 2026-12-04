@@ -1,10 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is the first part
-of W3.2: station's ts and elixir adapters build without station
-installed, and its php port registers an SDK whose autoload file runs
-first. Before it, W8.3's go half put go on voxgig/plugin, and **CI was
-green on every lane** at that merge.
+Snapshot, **2026-12-04**. `main`'s last code change is W5.6: the
+javascript port attaches to the proxy, as typescript does. Before it,
+the first part of W3.2 made station's ts and elixir adapters build
+without station installed, and its php port register an SDK whose
+autoload file runs first, and W8.3's go half put go on voxgig/plugin.
+**CI was green on every lane** at both of those merges.
 It was red on every pull request from 2026-11-16, when voxgig/struct's `main` dropped the `$ONE` checker station's shape
 was written with, until voxgig/station#95 moved station onto `$NOF` and
 npm took struct 0.4.0. #95 merged on 2026-11-20, so pull requests merge
@@ -102,7 +103,7 @@ wrong status file is worse than none.**
 | port | secrets | corpus sections | guard | declarative front door | suite in CI | released as |
 |---|---|---|---|---|---|---|
 | typescript (canonical) | sekreto | 14 | yes | yes | 246 tests: 224 pass, 22 skipped | npm `@voxgig/station` 0.5.0 |
-| javascript | sekreto | 11, 3 pending | yes | yes | 58 pass | npm `@voxgig/station-js` 0.5.0 |
+| javascript | sekreto | 14 | yes | yes | 58 pass | npm `@voxgig/station-js` 0.5.0 |
 | go | sekreto | 11, 3 pending | yes | yes | three packages pass | tag `go/v0.5.0` |
 | python | sekreto | 11, 3 pending | yes | yes | 126 pass | — |
 | ruby | sekreto | 11, 3 pending | yes | yes | 93 and 12 pass | — |
@@ -122,7 +123,9 @@ The "released as" column is 0.5.0, from `b26a62a`. The counts are
 from the run on `cc0c2da`, before W5.7, which adds four tests each to
 typescript and javascript, the loader's, and an end-to-end suite that
 CI skips, and before its two follow-ups, which add seven more each,
-the resolver's four and three of the loader's.
+the resolver's four and three of the loader's. W5.6 adds 33 to
+javascript: the wire's three corpus sections, 28 tests against a fake
+proxy, and two against the daemon, which CI skips until it builds one.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -130,9 +133,9 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `config`, `feature` and `instanceref`. csharp and swift lack `config`
 and `feature`: they took `instanceref` with W1.1. All sixteen read the
 `sdk` grammar. The corpus has three more, the wire's: `degrade`,
-`envelope` and `redact` (W5.4). typescript runs them, and the other
-ten ports with a guard pin them as pending until each has a wire
-client, c and cpp for all of v1.
+`envelope` and `redact` (W5.4). typescript and javascript run them,
+and the other nine ports with a guard pin them as pending until each
+has a wire client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -158,7 +161,7 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do; W3.10 is to see each do it. |
 | `proxy/` | About 9,700 lines with tests. Builds against CI's sekreto pin since W5.1, and has 83 tests since W5.7, which gave each MCP tool its CLI verb. No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), held by the corpus's wire sections (W5.4), and run end to end against generated SDKs and the real daemon since W5.7. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. javascript follows in W5.6, then go and python in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5) and javascript (W5.6), both held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's suites run against a fake proxy and the real daemon. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. go and python follow in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -185,12 +188,9 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s sdkgen part, `sdkgen-25`: the note's §4. Then the
    feature model marks the six dependencies optional.
-2. **W5.6**, javascript attaches, so that both npm packages attach in
-   the same release. W5.4's sections are its contract: it takes the
-   three off its pending list.
-3. **W4.11**, the descriptor read from the config sdkgen writes, which
+2. **W4.11**, the descriptor read from the config sdkgen writes, which
    W5.7 found: corpus first, then each port with the section.
-4. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
+3. **W3.10**, no longer blocked since sdkgen 4.56.0: see a generated
    SDK of each target register, then close #30.
 
 Only W3.2's last step waits, on sdkgen's part merging.
@@ -231,6 +231,12 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.6: javascript attaches** (2026-12-04). `javascript/src/attach.js`
+  ports typescript's wire client, and the javascript core takes it as
+  typescript's does, so both npm packages attach, for 0.6.0
+  (D-2026-12-04-1). javascript runs all fourteen corpus sections, the
+  wire's three among them, and ports typescript's attach suites, one
+  against a fake proxy and one against the real daemon.
 - **W8.3: go takes voxgig/plugin** (2026-12-04). go's ref grammar,
   feature order and option ladder are plugin's `v0.2.0`, so go is the
   first port after the canonical on the library, and the first on its
