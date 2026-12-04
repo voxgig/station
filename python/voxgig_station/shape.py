@@ -20,8 +20,8 @@
 # A port of typescript/src/shape.ts, which is canonical.
 
 import json
-import os
 import re
+from importlib import resources
 
 from voxgig_sekreto import validname
 
@@ -29,8 +29,6 @@ from .descriptor import envtoken
 from .error import StationError
 from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
 from .structhome import structmod
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
 
 # struct is a RUNTIME dependency (validate_config runs at open(), not
 # only under test), but it is resolved on FIRST USE rather than at
@@ -167,9 +165,8 @@ def _normfeatures(f):
 # ---------------------------------------------------------------------
 
 # `spec/config-shape.json`, design 4.3 verbatim - the artifact every port
-# reads. This port runs straight from the repo (like omnihome's
-# specfile), so it reads the JSON itself rather than shipping a mirror
-# the way a compiled or published artifact must.
+# reads, carried in this package as data so that an installed station
+# finds it with no checkout beside it. `make sync-shape` writes the copy.
 _CONFIG_SHAPE = None
 
 
@@ -178,10 +175,9 @@ def config_shape():
     rewrites the spec it walks can change the shape the next one reads."""
     global _CONFIG_SHAPE
     if _CONFIG_SHAPE is None:
-        file = os.path.abspath(
-            os.path.join(_HERE, '..', '..', 'spec', 'config-shape.json'))
-        with open(file, encoding='utf-8') as handle:
-            _CONFIG_SHAPE = json.load(handle)
+        text = resources.files(__package__).joinpath(
+            'config-shape.json').read_text(encoding='utf-8')
+        _CONFIG_SHAPE = json.loads(text)
     return _struct().clone(_CONFIG_SHAPE)
 
 

@@ -1,0 +1,39 @@
+From 9517aada5e8343bb37f82fc474dc178535b15762 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:53:44 +0000
+Subject: [PATCH] build: install the python port outside a checkout in the
+ ports job
+
+The step runs `make -C station python-install-check`: it installs
+python/ from the committed tree into a fresh venv, with sekreto and
+struct from the git pins in its manifest, and uses it from a directory
+with no checkout in reach. It fails if station, struct, sekreto or
+plugin loads from anywhere but the venv. W3.3.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..7bd4fdd 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -227,2 +227,9 @@ jobs:
+         run: make -C station/python test
++      # The python port as a consumer installs it: the committed tree into
++      # a fresh venv, its dependencies from the git pins in its manifest,
++      # and used from a directory with no checkout in reach.
++      - name: python installs outside a checkout
++        id: python-install
++        continue-on-error: true
++        run: make -C station python-install-check
+       - name: ruby
+@@ -321,2 +328,3 @@ jobs:
+             python ${{ steps.python.outcome }}
++            python-install ${{ steps.python-install.outcome }}
+             ruby ${{ steps.ruby.outcome }}
+-- 
+2.43.0
+

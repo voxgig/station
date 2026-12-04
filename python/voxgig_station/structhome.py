@@ -1,11 +1,7 @@
-# Locate the sibling voxgig/struct checkout whose python port backs
-# validate_config (design station.md 4).
-#
-# struct is not published yet, so this port finds it on disk - by
-# $STRUCT_HOME, or by looking where a checkout usually sits. (The same
-# convention omnihome.py uses for voxgig/omni, and sekreto follows.)
-# Unlike omni this is a RUNTIME dependency: validate_config runs at
-# open(), not just under test.
+# Locate voxgig/struct, whose python port backs validate_config (design
+# station.md 4). An installed station has it as a declared dependency.
+# Run from a checkout, this port finds it on disk - by $STRUCT_HOME, or
+# where a sibling checkout usually sits, as omnihome.py finds voxgig/omni.
 #
 # typescript/src/shape.ts is canonical for what it is used for.
 
@@ -30,13 +26,13 @@ def structhome(marker=_MARKER):
         if candidate and os.path.exists(os.path.join(candidate, marker)):
             return os.path.abspath(candidate)
 
-    raise FileNotFoundError('station: voxgig/struct not found - set STRUCT_HOME')
+    raise FileNotFoundError(
+        'station: voxgig/struct not found - install voxgig-struct, or set STRUCT_HOME')
 
 
 def structmod():
     """The struct python port itself: the installed package when there is
-    one, else the sibling checkout - the same order tests use for
-    sekreto."""
+    one, else a checkout - the same order the tests use for sekreto."""
     try:
         import voxgig_struct
     except ImportError:

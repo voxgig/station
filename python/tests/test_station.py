@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -61,6 +62,7 @@ from voxgig_station import (  # noqa: E402
 )
 from voxgig_station.events import EventBuffer  # noqa: E402
 from voxgig_station.secrets import SecretBroker  # noqa: E402
+from voxgig_station.structhome import structmod  # noqa: E402
 
 
 CONFIG = {
@@ -1657,6 +1659,50 @@ class TestConfigShape(unittest.TestCase):
         first = config_shape()
         first['profiles'] = 'eaten'
         self.assertNotEqual('eaten', config_shape()['profiles'])
+
+    def test_the_package_carries_the_spec_file_byte_for_byte(self):
+        with open(os.path.join(_HERE, '..', '..', 'spec',
+                               'config-shape.json'), 'rb') as handle:
+            spec = handle.read()
+        with open(os.path.join(_HERE, '..', 'voxgig_station',
+                               'config-shape.json'), 'rb') as handle:
+            carried = handle.read()
+        self.assertEqual(spec, carried, 'run make sync-shape')
+
+    def test_the_shape_loads_with_no_checkout_beside_the_package(self):
+        # The package alone, with no spec/ above it, as an installed
+        # station sits; its dependencies on the path, as pip puts them.
+        import voxgig_plugin
+        import voxgig_sekreto
+        deps = [os.path.dirname(os.path.dirname(os.path.abspath(m.__file__)))
+                for m in (structmod(), voxgig_sekreto, voxgig_plugin)]
+        work = tempfile.mkdtemp()
+        try:
+            site = os.path.join(work, 'site')
+            shutil.copytree(os.path.join(_HERE, '..', 'voxgig_station'),
+                            os.path.join(site, 'voxgig_station'),
+                            ignore=shutil.ignore_patterns('__pycache__'))
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ('STRUCT_HOME', 'SEKRETO_HOME', 'PLUGIN_HOME')}
+            env['PYTHONPATH'] = os.pathsep.join([site] + deps)
+            code = (
+                'import json, voxgig_station\n'
+                'from voxgig_station import Station, StationError\n'
+                'try:\n'
+                '    Station({"config": {"station": 1, "profiles": {"default":'
+                ' {"sdk": {"pad": {"actve": True}}}}}})\n'
+                '    code = None\n'
+                'except StationError as e:\n'
+                '    code = e.code\n'
+                'print(json.dumps([voxgig_station.__file__, code]))\n')
+            out = subprocess.run([sys.executable, '-c', code], cwd=work,
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(0, out.returncode, out.stderr)
+            where, code = json.loads(out.stdout)
+            self.assertTrue(where.startswith(site), where)
+            self.assertEqual('station_config_invalid', code)
+        finally:
+            shutil.rmtree(work)
 
     def test_the_two_block_specs_are_identical(self):
         profile = config_shape()['profiles']['`$CHILD`']

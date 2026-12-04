@@ -5,7 +5,25 @@ outbound integrations. A port of `typescript/src/`, which is canonical.
 
 ```sh
 make test                     # conformance corpus + unit suite
+make install-check            # install from the committed tree, use it with no checkout
 ```
+
+## Install
+
+Not on PyPI yet. pip installs the port from this repository, at a
+commit:
+
+```sh
+pip install "voxgig-station @ git+https://github.com/voxgig/station.git@<commit>#subdirectory=python"
+```
+
+Its two dependencies come the same way, each pinned by git:
+[voxgig/sekreto](https://github.com/voxgig/sekreto) at the commit
+station's CI checks out, and [voxgig/struct](https://github.com/voxgig/struct)
+at the checkpoint the generated SDKs vendor. PyPI's `voxgig-struct`
+predates the `$NOF` the config shape is written in, so it cannot stand
+in. voxgig/plugin arrives through sekreto. Python 3.10 or later, which
+struct asks for.
 
 ```py
 from voxgig_station import Station
@@ -42,12 +60,12 @@ value in at send time, into a copied fetchdef (copy-on-inject —
 `ctrl.explain`/`ctx.spec` never see the value).
 
 The config grammar validates through the Python port of
-[voxgig/struct](https://github.com/voxgig/struct), which
-`voxgig_station/structhome.py` finds as a sibling checkout (set
-`STRUCT_HOME` if yours is elsewhere — the same convention as omni
-below). Unlike omni this is a **runtime** dependency: `validate_config`
-runs at `open()`, not just under test. sekreto and struct are the only
-two, and there will be no third.
+[voxgig/struct](https://github.com/voxgig/struct). An installed station
+has it as a dependency; run from a checkout, `voxgig_station/structhome.py`
+finds a sibling struct checkout instead (set `STRUCT_HOME` if yours is
+elsewhere — the same convention as omni below). Unlike omni this is a
+**runtime** dependency: `validate_config` runs at `open()`, not just
+under test. sekreto and struct are the two this port declares.
 
 ## Layout
 
@@ -63,7 +81,8 @@ two, and there will be no third.
 | `voxgig_station/descriptor.py` | descriptor normalizer, canonical serializer, `envtoken`/`secretname_default` |
 | `voxgig_station/secrets.py` | the sekreto-backed broker: miss vs error, exact-value scrub (no length floor) |
 | `voxgig_station/profile.py` | `station.json` lookup, config scope, profile selection + merge (providers replace wholesale) |
-| `voxgig_station/structhome.py` | locates the sibling voxgig/struct checkout |
+| `voxgig_station/structhome.py` | finds voxgig/struct: the installed package, else a sibling checkout |
+| `voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as package data; `make sync-shape` writes it |
 | `voxgig_station/events.py` | the bounded ring + tap |
 | `voxgig_station/error.py` | the pinned error-code catalog |
 | `tests/test_conform.py` | the 10-section corpus (`spec/station.json`) through the Python voxgig/omni runner |
@@ -102,11 +121,11 @@ two, and there will be no third.
   resolution cache is keyed by secret name (§5.3), so several instances
   sharing one api-level `secret` cost one round-trip rather than one
   each.
-- `spec/config-shape.json` is read **from the repo at runtime**, not
-  mirrored: this port runs from source the way the JavaScript one does,
-  so there is no shipped copy to drift. Every `config_shape()` call
-  returns a fresh deep copy, because struct's validator consumes the
-  spec it walks.
+- The package carries `spec/config-shape.json` **as data**, byte for
+  byte, and reads it with `importlib.resources`, so an installed station
+  needs no checkout beside it. `make sync-shape` writes the copy, and a
+  test fails when it drifts. Every `config_shape()` call returns a fresh
+  deep copy, because struct's validator consumes the spec it walks.
 
 ## Testing
 
@@ -131,3 +150,11 @@ the SDKs `make fixtures` generates, found through `STATION_TEST_SDKS`,
 and each case that builds an SDK by name runs in a process of its own.
 They skip without an SDK; `make fixtures-test` sets
 `STATION_REQUIRE_SDKS`, so there a missing SDK fails.
+
+`make install-check` installs `python/` as the commit `HEAD` names it
+(or `REV`) into a fresh venv, with its dependencies from the pins above,
+and uses it from a directory with no checkout in reach: the config
+shape loads, a misspelled key is refused, and an environment secret
+resolves. It fails if any of station, struct, sekreto or plugin loads
+from anywhere but the venv. It needs the network, and so is not part
+of `make test`.

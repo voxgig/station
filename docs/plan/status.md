@@ -1,8 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W3.18: go and
-python have fixture suites, so each of the seven ports whose generated
-SDKs register themselves holds that in one. Before it, W3.17 had the
+Snapshot, **2026-12-04**. `main`'s last code change is W3.3: the
+python port installs outside a checkout, with the config shape carried
+as package data and sekreto and struct pinned by git. Before it, W3.18
+gave go and python fixture suites, so each of the seven ports whose
+generated SDKs register themselves holds that in one, and W3.17 had the
 loader build an SDK generated without the station feature by name in
 python, ruby, perl and php, from the config each keeps behind
 `shared_config()`, W3.16 moved the fixtures to a create-sdkgen whose
@@ -210,8 +212,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.3 to W3.9**, in order: each port installable on its own terms,
-   Python first.
+2. **W3.4 to W3.9**, in order: each port installable on its own terms,
+   Ruby next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -222,7 +224,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Five are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch` and `javascript-plugin-link.patch`. They apply in any order: all 120 orders were checked against `main` at `e7c25e3` on 2026-12-04, with `fixtures-ci-lane.patch` as W3.18 rewrote it. javascript's half of W8.3 waits on the last. | W5.1, W4.3, W8.2, W5.7 and W8.3 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Six are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch` and `python-install-check.patch`. They apply in any order: all 720 orders were checked against `main` at `7cfa06d` on 2026-12-04, with `fixtures-ci-lane.patch` as W3.18 rewrote it. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3 and W3.3 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -251,6 +253,13 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.3: python installs outside a checkout** (2026-12-04). The
+  package carries `spec/config-shape.json` as data, and
+  `pyproject.toml` pins sekreto and struct by git: PyPI's struct is
+  0.1.0, which predates `$NOF` (`struct-13`). `make
+  python-install-check` installs the committed tree into a fresh venv
+  and uses it with no checkout in reach, and `python-install-check.patch`
+  runs it in the `ports` job.
 - **W3.18: fixture suites for go and python** (2026-12-04). python
   ports ruby's quickstart and retrofit suites. go's suite builds an
   application that imports the generated go SDK, against this
@@ -505,10 +514,7 @@ git push origin --delete chore/comment-policy \
 
 ## Known to be stale, and left
 
-Each is source or prose the plan schedules:
-
-- `python/pyproject.toml` and `structhome.py` say struct is not
-  published. W3.3.
+Nothing, as of W3.3.
 
 [plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24
