@@ -56,10 +56,19 @@ function fill(root: string): void {
       './sdk/*': { import: './esm/*.mjs', require: './cjs/*.cjs' },
       './sdk/beta': './beta.mjs',
     },
-  }, ['flat/other.mjs', 'esm/alpha.mjs', 'cjs/alpha.cjs', 'esm/beta.mjs', 'beta.mjs'])
+  }, ['flat/other.mjs', 'esm/alpha.mjs', 'cjs/alpha.cjs', 'esm/beta.mjs', 'beta.mjs', 'esm/a b.mjs'])
   pkg(root, 'mixed', { exports: { '.': './esm.mjs', import: './esm.mjs' } }, ['esm.mjs'])
   pkg(root, 'nomain', { exports: { './x': './x.mjs' } }, ['x.mjs'])
   pkg(root, 'escape', { exports: { '.': './../outside.mjs' } }, [])
+  pkg(root, 'dotted', { exports: { '.': './%2e%2e/outside.mjs' } }, [])
+  pkg(root, 'tabbed', { exports: { '.': './.\t./outside.mjs' } }, [])
+  pkg(root, 'encsep', { exports: { '.': './a%2Fb.mjs' } }, [])
+  pkg(root, 'escaped', { exports: { '.': './entry%20point.mjs' } }, ['entry point.mjs'])
+  pkg(root, 'bommed', {}, ['esm.mjs'])
+  write(root, {
+    [join('node_modules', 'bommed', 'package.json')]:
+      '\uFEFF' + JSON.stringify({ name: 'bommed', exports: { import: './esm.mjs' } }),
+  })
   pkg(root, 'legacy', { main: 'index.js' }, ['index.js'])
   pkg(root, 'shadow', { main: 'index.js' }, ['index.js'])
   pkg(dirname(root), 'shadow', { exports: DUAL }, ENTRIES)
@@ -81,7 +90,7 @@ describe('resolve', () => {
     for (const spec of [
       'dual', '@acme/dual', 'nested', 'sugar', 'importonly', 'sync', 'fallback',
       'sub', 'sub/edge', 'pat/sdk/alpha', 'pat/sdk/beta', 'pat/other', 'nomain/x',
-      'legacy', 'shadow', 'self-app',
+      'legacy', 'shadow', 'self-app', 'escaped', 'pat/sdk/a%20b', 'bommed',
     ]) {
       equal(pathToFileURL(importPath(root, spec)).href, node(spec), spec)
     }
@@ -95,6 +104,7 @@ describe('resolve', () => {
 
     for (const spec of [
       'requireonly', 'sub/missing', 'escape', 'pat/node_modules/x', 'mixed', 'nomain',
+      'dotted', 'tabbed', 'encsep', 'pat/%2e%2e/x', 'pat/%4eode_modules/x',
     ]) {
       let want = ''
       try { node(spec) }
@@ -110,6 +120,12 @@ describe('resolve', () => {
     deepEqual(
       [...importConditions(['--conditions=dev', '-C', 'edge'], ' --conditions stage --no-addons', true)].sort(),
       ['default', 'dev', 'edge', 'import', 'module-sync', 'node', 'stage'])
+    deepEqual(
+      [...importConditions([], '--conditions="dev" -C "two words" --conditions="say \\"hi\\""', false)].sort(),
+      ['default', 'dev', 'import', 'node', 'node-addons', 'say "hi"', 'two words'])
+    ok(importConditions(['--addons'], '--no-addons', false).has('node-addons'))
+    ok(!importConditions(['--no-addons'], '--addons', false).has('node-addons'))
+    ok(importConditions([], '--no-addons --addons', false).has('node-addons'))
   })
 
   test('a condition given to node picks the entry Node\'s import picks', async () => {
@@ -118,6 +134,8 @@ describe('resolve', () => {
       ['flag.mjs', ...ENTRIES])
     pkg(root, 'opted', { exports: { 'station-env': './env.mjs', ...DUAL } },
       ['env.mjs', ...ENTRIES])
+    pkg(root, 'addon', { exports: { 'node-addons': './addon.mjs', default: './plain.mjs' } },
+      ['addon.mjs', 'plain.mjs'])
     write(root, { 'probe.mjs': 'export default (s) => import.meta.resolve(s)\n' })
 
     const script =
@@ -125,19 +143,21 @@ describe('resolve', () => {
       'const { pathToFileURL } = require("node:url")\n' +
       'import(' + JSON.stringify(pathToFileURL(join(root, 'probe.mjs')).href) + ').then((m) => {\n' +
       '  const root = ' + JSON.stringify(root) + '\n' +
-      '  console.log(JSON.stringify(["flagged", "opted"].map((s) =>\n' +
+      '  console.log(JSON.stringify(["flagged", "opted", "addon"].map((s) =>\n' +
       '    [pathToFileURL(importPath(root, s)).href, m.default(s)])))\n' +
       '})\n'
-    const run = spawnSync(process.execPath, ['-C', 'station-flag', '-e', script], {
+    const run = spawnSync(process.execPath, ['-C', 'station-flag', '--addons', '-e', script], {
       encoding: 'utf8',
-      env: { ...process.env, NODE_OPTIONS: '--conditions=station-env' },
+      env: { ...process.env, NODE_OPTIONS: '--conditions="station-env" --no-addons' },
     })
     equal('', run.stderr)
 
-    const [[flagged, nodeFlagged], [opted, nodeOpted]] = JSON.parse(run.stdout)
+    const [[flagged, nodeFlagged], [opted, nodeOpted], [addon, nodeAddon]] = JSON.parse(run.stdout)
     equal(nodeFlagged, flagged)
     equal(nodeOpted, opted)
+    equal(nodeAddon, addon)
     ok(flagged.endsWith('/flag.mjs'), flagged)
     ok(opted.endsWith('/env.mjs'), opted)
+    ok(addon.endsWith('/addon.mjs'), addon)
   })
 })
