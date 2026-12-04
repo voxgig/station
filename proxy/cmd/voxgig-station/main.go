@@ -32,23 +32,35 @@ func main() {
 		if err := runCmd(os.Args[2:]); err != nil {
 			log.Fatalf("voxgig-station: %v", err)
 		}
-	case "status":
-		exitOnErr(statusCmd(os.Args[2:]))
-	case "approve":
-		exitOnErr(approveCmd(os.Args[2:]))
-	case "tap":
-		exitOnErr(tapCmd(os.Args[2:]))
-	case "mcp":
-		exitOnErr(mcpCmd(os.Args[2:]))
 	case "version":
 		fmt.Printf("voxgig-station %s (protocol %d)\n", daemon.Version, daemon.Protocol)
 	case "help", "-h", "--help":
 		usage(os.Stdout)
 	default:
-		fmt.Fprintf(os.Stderr, "voxgig-station: unknown command %q\n\n", os.Args[1])
-		usage(os.Stderr)
-		os.Exit(2)
+		verb, known := verbs[os.Args[1]]
+		if !known {
+			fmt.Fprintf(os.Stderr, "voxgig-station: unknown command %q\n\n", os.Args[1])
+			usage(os.Stderr)
+			os.Exit(2)
+		}
+		exitOnErr(verb(os.Args[2:]))
 	}
+}
+
+// Every MCP tool has the verb its name gives, less the station_ prefix
+// (§6); a test holds that.
+var verbs = map[string]func([]string) error{
+	"status":       statusCmd,
+	"approve":      approveCmd,
+	"tap":          tapCmd,
+	"mcp":          mcpCmd,
+	"traffic":      trafficCmd,
+	"integrations": integrationsCmd,
+	"describe":     describeCmd,
+	"call":         callCmd,
+	"replay":       replayCmd,
+	"secrets":      secretsCmd,
+	"policy":       policyCmd,
 }
 
 func exitOnErr(err error) {
@@ -66,6 +78,16 @@ Usage:
   voxgig-station status [flags]         show plugins, sessions, stores, bounds
   voxgig-station approve <ref> [flags]  bless an instance's base/hosts/name triple
   voxgig-station tap [plugin] [flags]   stream live events as NDJSON
+  voxgig-station traffic [plugin] [flags]
+                                        list recent redacted captures
+  voxgig-station integrations [flags]   list instances with their entities and ops
+  voxgig-station describe <ref> [entity] [flags]
+                                        show an instance's entities and ops
+  voxgig-station call <ref> <entity> <op> [flags]
+                                        run one op against the upstream
+  voxgig-station replay <id> [flags]    check a capture for replay (--mutate)
+  voxgig-station secrets [ref] [flags]  where each secret resolves; never a value
+  voxgig-station policy [ref] [flags]   the effective policy per instance
   voxgig-station mcp [flags]            MCP server on stdio (bridges to the daemon)
   voxgig-station version                print version
   voxgig-station help                   this text
@@ -92,10 +114,30 @@ Run flags:
   --agent-write          arm the daemon half of the mutating-agent gate (default off)
   --agent-read           the agent.read knob (default true locally)
 
-Verb flags (status / approve / tap):
+Verb flags (every verb but run):
   --url u                daemon URL (default: VOXGIG_STATION_URL, else http://%s)
   --token t              bearer token (default: read the token file)
   --token-file path      token file (default ~/.voxgig/station/token)
+
+traffic flags:
+  --plugin ref           only captures for this instance (or name it first)
+  --since dur            only captures newer than this, e.g. 5m
+  --grep text            only captures whose redacted exchange holds this text
+  --cursor id            only captures after this id
+  --limit n              most captures to show (default 20, at most 100)
+  --json                 print the raw JSON
+
+call flags:
+  --query name=value     a path parameter or query value (repeatable)
+  --data json            the request body, for a mutating op
+
+replay flags:
+  --mutate               replay a mutating capture (the write gates still apply)
+
+traffic, integrations, describe, call, replay, secrets and policy are
+the CLI form of the station_* MCP tools of the same names, and meet the
+same gates: a mutating call or replay needs --agent-write on the daemon
+and the instance's agent.write policy.
 
 Every verb authenticates the daemon first: a nonce on /v1/health must
 come back with a valid Station-Proof before the bearer token is sent.

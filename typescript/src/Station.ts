@@ -13,7 +13,7 @@ import {
   selectProfile, ResolvedProfile,
 } from './profile'
 import { FactoryEntry, factoryFor, provide } from './factory'
-import { loadAsync, loadSync } from './loader'
+import { loadAsync, loadSync, loaderRoot } from './loader'
 import {
   checkfeatures, checkpin, composefeatures, featuremap, featuresources, mergefeatures,
   resolveorder,
@@ -108,6 +108,7 @@ export class Station {
   // has already collapsed the levels that provenance has to name.
   private raw: any = null
   private repoScoped = true
+  private root: string
   private requireProxy: boolean
   private proxyMode: 'off' | 'auto' | 'require'
   private link: ProxyLink | null = null
@@ -163,6 +164,7 @@ export class Station {
       ?? (undefined !== this.opts.config
         ? true
         : 'user' !== configScope(this.opts.folder))
+    this.root = loaderRoot(this.opts.folder)
 
     if (null != config) {
       validateConfig(normalizeConfig(config))
@@ -904,7 +906,7 @@ export class Station {
 
     const pkg = this.loaderPackage(api, block)
     if (null != pkg) {
-      loadSync(api, pkg, block.export)
+      loadSync(api, pkg, block.export, this.root)
       const loaded = factoryFor(api)
       if (null != loaded) { return loaded }
     }
@@ -946,7 +948,7 @@ export class Station {
       if (null != factoryFor(api)) { continue }
       const pkg = this.loaderPackage(api, block)
       if (null == pkg) { continue }
-      await loadAsync(api, pkg, block.export)
+      await loadAsync(api, pkg, block.export, this.root)
     }
   }
 

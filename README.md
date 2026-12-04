@@ -63,13 +63,16 @@ and C# and Swift nine; the front door is their remaining tranche (see
 CI runs every port's unit and corpus suites. The end-to-end suites run
 against real generated SDKs: `make fixtures` generates them into
 `test/sdk/`, and `make fixtures-test` runs those suites against them,
-failing rather than skipping when one is missing. CI's ports job does
-not generate them, so there they skip.
+failing rather than skipping when one is missing. `make e2e-test` runs
+TypeScript end to end through the proxy daemon, the quickstarts and the
+agent transcript among them, against the same SDKs. CI's ports job
+generates neither, so there both skip.
 
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference
-points). Not built yet: attaching a library to the proxy, and the
-proxy features `proxy/README.md` lists as deferred.
+points). TypeScript attaches to the proxy, and JavaScript, Go and
+Python are next. Not built yet: attaching any other port, and the proxy
+features `proxy/README.md` lists as deferred.
 
 - [`docs/plan/`](./docs/plan/README.md) — the plan and its registers:
   the workstreams in order, one row per item with its evidence, what

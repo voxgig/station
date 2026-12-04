@@ -45,7 +45,7 @@ func statusCmd(args []string) error {
 }
 
 func printJSON(v map[string]any) error {
-	enc := jsonEncoder(os.Stdout)
+	enc := jsonEncoder(stdout)
 	return enc.Encode(v)
 }
 
@@ -70,29 +70,43 @@ func printStatus(st map[string]any) {
 		return l
 	}
 
-	fmt.Printf("voxgig-station %s at %s — protocol %d, up %ds\n",
+	fmt.Fprintf(stdout, "voxgig-station %s at %s — protocol %d, up %ds\n",
 		str(st["version"]), str(st["listen"]), num(st["protocol"]), num(st["uptimeSeconds"]))
 
 	plugins := list(st["plugins"])
-	fmt.Printf("\nplugins (%d):\n", len(plugins))
+	fmt.Fprintf(stdout, "\nplugins (%d):\n", len(plugins))
 	if len(plugins) == 0 {
-		fmt.Println("  (none registered)")
+		fmt.Fprintln(stdout, "  (none registered)")
 	}
 	for _, p := range plugins {
 		pm := m(p)
-		fmt.Printf("  %-30s %-9s sessions:%d\n",
-			str(pm["plugin"]), str(pm["state"]), num(pm["sessions"]))
+		fmt.Fprintf(stdout, "  %-30s %-9s %-5s %-4s sessions:%d\n",
+			str(pm["plugin"]), str(pm["state"]), str(pm["mode"]), str(pm["rung"]), num(pm["sessions"]))
+	}
+
+	resolution := m(st["secretResolution"])
+	refs := make([]string, 0, len(resolution))
+	for ref := range resolution {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	fmt.Fprintf(stdout, "\nsecrets (%d):\n", len(refs))
+	if len(refs) == 0 {
+		fmt.Fprintln(stdout, "  (none)")
+	}
+	for _, ref := range refs {
+		fmt.Fprintf(stdout, "  %-30s %s\n", ref, str(resolution[ref]))
 	}
 
 	sessions := list(st["sessions"])
-	fmt.Printf("\nsessions (%d):\n", len(sessions))
+	fmt.Fprintf(stdout, "\nsessions (%d):\n", len(sessions))
 	if len(sessions) == 0 {
-		fmt.Println("  (none)")
+		fmt.Fprintln(stdout, "  (none)")
 	}
 	for _, s := range sessions {
 		sm := m(s)
 		proc := m(sm["process"])
-		fmt.Printf("  %s  %-30s %-9s pid:%d lang:%s app:%s events:%d expires:%s\n",
+		fmt.Fprintf(stdout, "  %s  %-30s %-9s pid:%d lang:%s app:%s events:%d expires:%s\n",
 			str(sm["session"])[:8], str(sm["plugin"]), str(sm["state"]),
 			num(proc["pid"]), str(proc["lang"]), str(proc["app"]),
 			num(sm["events"]), str(sm["expiresAt"]))
@@ -100,25 +114,25 @@ func printStatus(st map[string]any) {
 
 	ev := m(st["events"])
 	ring := m(ev["ring"])
-	fmt.Printf("\nevents: ring %d/%d (total %d, dropped %d), invalid %d, tap subscribers %d (dropped %d)\n",
+	fmt.Fprintf(stdout, "\nevents: ring %d/%d (total %d, dropped %d), invalid %d, tap subscribers %d (dropped %d)\n",
 		num(ring["size"]), num(ring["capacity"]), num(ring["total"]), num(ring["dropped"]),
 		num(ev["invalid"]), num(ev["tapSubscribers"]), num(ev["tapDropped"]))
 
 	cap := m(st["captures"])
-	fmt.Printf("captures: %d entries / %d bytes (bounds %d entries / %d bytes), evicted %d, degraded %d\n",
+	fmt.Fprintf(stdout, "captures: %d entries / %d bytes (bounds %d entries / %d bytes), evicted %d, degraded %d\n",
 		num(cap["entries"]), num(cap["bytes"]), num(cap["maxEntries"]), num(cap["maxBytes"]),
 		num(cap["evicted"]), num(cap["degraded"]))
 
-	fmt.Printf("grants: %d active\n", num(m(st["grants"])["active"]))
+	fmt.Fprintf(stdout, "grants: %d active\n", num(m(st["grants"])["active"]))
 
 	pol := m(st["policy"])
 	file := str(pol["configFile"])
 	if file == "" {
 		file = "(no proxy-side station.json)"
 	}
-	fmt.Printf("policy: profile %q from %s\n", str(pol["profile"]), file)
-	fmt.Printf("  covered:  %s\n", joinAny(list(pol["covered"])))
-	fmt.Printf("  approved: %s\n", joinAny(list(pol["approved"])))
+	fmt.Fprintf(stdout, "policy: profile %q from %s\n", str(pol["profile"]), file)
+	fmt.Fprintf(stdout, "  covered:  %s\n", joinAny(list(pol["covered"])))
+	fmt.Fprintf(stdout, "  approved: %s\n", joinAny(list(pol["approved"])))
 
 	bounds := m(st["bounds"])
 	keys := make([]string, 0, len(bounds))
@@ -126,11 +140,11 @@ func printStatus(st map[string]any) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Printf("bounds:")
+	fmt.Fprintf(stdout, "bounds:")
 	for _, k := range keys {
-		fmt.Printf(" %s=%d", k, num(bounds[k]))
+		fmt.Fprintf(stdout, " %s=%d", k, num(bounds[k]))
 	}
-	fmt.Println()
+	fmt.Fprintln(stdout)
 }
 
 func joinAny(items []any) string {
@@ -153,13 +167,14 @@ func joinAny(items []any) string {
 func approveCmd(args []string) error {
 	fs := flag.NewFlagSet("approve", flag.ExitOnError)
 	urlF, tokenF, tokenFileF := clientFlags(fs)
-	if err := fs.Parse(args); err != nil {
+	positionals, err := parseArgs(fs, args)
+	if err != nil {
 		return err
 	}
-	ref := fs.Arg(0)
-	if ref == "" || fs.NArg() > 1 {
-		return fmt.Errorf("usage: voxgig-station approve [flags] <instance-ref>")
+	if len(positionals) != 1 || positionals[0] == "" {
+		return fmt.Errorf("usage: voxgig-station approve <instance-ref> [flags]")
 	}
+	ref := positionals[0]
 	c, err := resolveClient(*urlF, *tokenF, *tokenFileF)
 	if err != nil {
 		return err
@@ -187,13 +202,17 @@ func tapCmd(args []string) error {
 	fs := flag.NewFlagSet("tap", flag.ExitOnError)
 	urlF, tokenF, tokenFileF := clientFlags(fs)
 	pluginF := fs.String("plugin", "", "only events for this instance ref")
-	if err := fs.Parse(args); err != nil {
+	positionals, err := parseArgs(fs, args)
+	if err != nil {
 		return err
 	}
 	// `voxgig-station tap [plugin]` (§6) - the positional form works too.
 	plugin := *pluginF
-	if plugin == "" && fs.NArg() == 1 {
-		plugin = fs.Arg(0)
+	if len(positionals) > 1 || (len(positionals) == 1 && plugin != "") {
+		return fmt.Errorf("usage: voxgig-station tap [plugin] [flags] (name the instance once)")
+	}
+	if len(positionals) == 1 {
+		plugin = positionals[0]
 	}
 	c, err := resolveClient(*urlF, *tokenF, *tokenFileF)
 	if err != nil {

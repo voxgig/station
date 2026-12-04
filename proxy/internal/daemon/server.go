@@ -612,6 +612,7 @@ func (s *Server) statusPayload() map[string]any {
 	type pluginView struct {
 		Plugin   string `json:"plugin"`
 		State    string `json:"state"`
+		Mode     string `json:"mode"`
 		Resolve  string `json:"resolve"`
 		Rung     string `json:"rung"`
 		Sessions int    `json:"sessions"`
@@ -636,11 +637,8 @@ func (s *Server) statusPayload() map[string]any {
 		})
 		pv, ok := byPlugin[sess.Plugin]
 		if !ok {
-			rung := "R1"
-			if state == StateApproved && eff.Resolve == "proxy" {
-				rung = "R2"
-			}
-			pv = &pluginView{Plugin: sess.Plugin, State: state, Resolve: eff.Resolve, Rung: rung}
+			pv = &pluginView{Plugin: sess.Plugin, State: state, Mode: eff.Mode,
+				Resolve: eff.Resolve, Rung: s.rung(eff)}
 			byPlugin[sess.Plugin] = pv
 			pluginOrder = append(pluginOrder, sess.Plugin)
 		}
@@ -654,13 +652,14 @@ func (s *Server) statusPayload() map[string]any {
 	tapSubs, tapDropped := s.hub.Stats()
 	configFile, profile, covered, approved := s.policy.Snapshot()
 	return map[string]any{
-		"ok":            true,
-		"version":       Version,
-		"protocol":      Protocol,
-		"listen":        s.cfg.Listen,
-		"uptimeSeconds": int64(now.Sub(s.start) / time.Second),
-		"sessions":      sessViews,
-		"plugins":       pluginViews,
+		"ok":               true,
+		"version":          Version,
+		"protocol":         Protocol,
+		"listen":           s.cfg.Listen,
+		"uptimeSeconds":    int64(now.Sub(s.start) / time.Second),
+		"sessions":         sessViews,
+		"plugins":          pluginViews,
+		"secretResolution": s.secretResolution(),
 		"events": map[string]any{
 			"ring":           s.ring.Stats(),
 			"invalid":        s.invalidEvents.Load(),

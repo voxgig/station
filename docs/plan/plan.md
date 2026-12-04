@@ -280,6 +280,10 @@ do.
 - The corpus gains the sections §13 names and it lacks, starting with
   `event`, so that an event's shape is pinned once and not sixteen
   times.
+- Found during W5.7, with no issue yet: the descriptor reads a point's
+  parameters, a field's kind and requiredness, and the credential
+  header from a config shape sdkgen does not write, and the corpus pins
+  that shape (W4.11).
 
 **Exit:** all sixteen ports run every corpus section or pin it as
 pending by name; every port has a completeness guard; the integration
@@ -314,6 +318,9 @@ attach.
 8. Attach in go and python, then the rest of tier A, then tier B with
    its one declared dependency. Tier C does not attach in v1.
 9. The proxy binary gets a release route.
+10. The wire's gaps W5.5 found: a credential in the URL and a binary
+    request body go through the proxy.
+11. The small gaps W5.7 found, none of which leaks a secret.
 
 **Exit:** Phase 1's exit, as the design states it.
 

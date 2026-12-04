@@ -105,6 +105,16 @@ func toolDefinitions() []map[string]any {
 	}
 }
 
+// ToolNames lists the MCP tools in definition order.
+func ToolNames() []string {
+	defs := toolDefinitions()
+	names := make([]string, 0, len(defs))
+	for _, def := range defs {
+		names = append(names, def["name"].(string))
+	}
+	return names
+}
+
 // --- argument helpers (tolerant: arguments arrive as valid JSON) -------
 
 func toolArgs(raw json.RawMessage) map[string]any {
@@ -162,9 +172,36 @@ type mcpOp struct {
 }
 
 type mcpPoint struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
-	Params any    `json:"params,omitempty"`
+	Method string         `json:"method"`
+	Path   string         `json:"path"`
+	Params any            `json:"params,omitempty"`
+	Select map[string]any `json:"select,omitempty"`
+}
+
+// canonicalPoint is sdkgen's opShape rule: the first point that is not
+// a `$action` route, else the first point. apidef folds action routes
+// into `create`, often ahead of the entity's own route.
+func canonicalPoint(points []mcpPoint) mcpPoint {
+	for _, p := range points {
+		if _, action := p.Select["$action"]; !action {
+			return p
+		}
+	}
+	return points[0]
+}
+
+// credential is the header value the SDK itself builds: an empty prefix
+// sends the raw key, as an apiKey scheme does; any other is space-joined.
+// A descriptor with no auth block keeps the Bearer default.
+func credential(auth *mcpAuth, value string) string {
+	prefix := "Bearer"
+	if auth != nil {
+		prefix = auth.Prefix
+	}
+	if prefix == "" {
+		return value
+	}
+	return prefix + " " + value
 }
 
 // agentRefs is the union of live registrations and config-covered
@@ -263,12 +300,19 @@ func mutatingMethod(method string) bool {
 // --- the tools ----------------------------------------------------------
 
 func (s *Server) toolStatus(_ json.RawMessage) (any, *toolError) {
-	payload := s.statusPayload()
-	// Per-plugin secret resolution state (§7 station_status): placement
-	// probes only (Has, never Get), for resolve:proxy instances.
+	return s.statusPayload(), nil
+}
+
+// secretResolution is §7's per-plugin secret resolution state:
+// placement probes only (Has, never Get), for resolve:proxy instances.
+func (s *Server) secretResolution() map[string]string {
 	resolution := map[string]string{}
 	for _, ref := range s.agentRefs() {
 		eff := s.policy.EffectiveFor(ref)
+		if s.authOff(ref) {
+			resolution[ref] = noCredential
+			continue
+		}
 		if eff.Resolve != "proxy" {
 			resolution[ref] = "library-resolved (R1); the application's own chain answers"
 			continue
@@ -283,8 +327,32 @@ func (s *Server) toolStatus(_ json.RawMessage) (any, *toolError) {
 			resolution[ref] = "resolved by " + store
 		}
 	}
-	payload["secretResolution"] = resolution
-	return payload, nil
+	return resolution
+}
+
+const noCredential = "none: the SDK sends no credential, so there is no secret to place"
+
+// authOff reports whether the instance's latest registered descriptor
+// switches auth off: the library's rung none, a request with no
+// credential at all. An instance with no live session is not known to.
+func (s *Server) authOff(ref string) bool {
+	var d struct {
+		Auth *mcpAuth `json:"auth"`
+	}
+	descriptor := s.sessions.LatestDescriptor(ref)
+	return descriptor != nil && json.Unmarshal(descriptor, &d) == nil && d.Auth != nil && !d.Auth.Active
+}
+
+// rung is the library's isolation rung for an instance (§5.3), as the
+// proxy sees it.
+func (s *Server) rung(eff Effective) string {
+	switch {
+	case s.authOff(eff.Ref):
+		return "none"
+	case eff.State == StateApproved && eff.Resolve == "proxy":
+		return "R2"
+	}
+	return "R1"
 }
 
 func (s *Server) toolIntegrations(_ json.RawMessage) (any, *toolError) {
@@ -389,9 +457,9 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 		return nil, &toolError{Code: CodeNoOp,
 			Message: fmt.Sprintf("op %q declares no points in the descriptor", opName)}
 	}
-	// v1 targets the op's canonical point - the first (§4); action
-	// routes are an open question (§18).
-	point := points[0]
+	// v1 targets the op's canonical point (§4); action routes are an
+	// open question (§18).
+	point := canonicalPoint(points)
 	method := strings.ToUpper(point.Method)
 	if method == "" {
 		method = http.MethodGet
@@ -490,11 +558,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 		if rerr != nil {
 			return nil, &toolError{Code: rerr.code, Message: rerr.message}
 		}
-		prefix := "Bearer"
-		if desc.Auth != nil && desc.Auth.Prefix != "" {
-			prefix = desc.Auth.Prefix
-		}
-		headers.Set("Authorization", prefix+" "+value)
+		headers.Set("Authorization", credential(desc.Auth, value))
 		injected = true
 	}
 
@@ -712,6 +776,11 @@ func (s *Server) toolSecrets(raw json.RawMessage) (any, *toolError) {
 			"state":   eff.State,
 			"resolve": eff.Resolve,
 			"secret":  eff.Secret, // the NAME; values never appear here
+		}
+		if s.authOff(ref) {
+			item["placement"] = noCredential
+			out = append(out, item)
+			continue
 		}
 		if eff.Resolve != "proxy" {
 			item["placement"] = "library (R1): the application resolves this secret; the proxy-side chain is not authoritative for it"

@@ -75,17 +75,37 @@ traffic. The authoritative design is
 
 ```
 $ voxgig-station run                  # daemon on 127.0.0.1:8299 (alias: serve)
-$ voxgig-station status               # plugins, sessions, stores, bounds
+$ voxgig-station status               # plugins with mode and rung, secrets, sessions, bounds
 $ voxgig-station approve solardemo    # bless a pending instance's triple
 $ voxgig-station tap [plugin]         # live NDJSON event stream (ctrl-c stops)
+$ voxgig-station traffic solardemo --grep 401   # recent redacted captures
+$ voxgig-station integrations         # instances, entities and ops
+$ voxgig-station describe solardemo planet      # entities, ops, params
+$ voxgig-station call solardemo planet load --query planet_id=p1
+$ voxgig-station replay 12            # check a capture for replay
+$ voxgig-station secrets [ref]        # where each secret resolves, never a value
+$ voxgig-station policy [ref]         # the effective policy
 $ voxgig-station mcp                  # MCP server on stdio (for `claude mcp add`)
 ```
 
-`status`/`approve`/`tap` discover the daemon per §8.1 — `--url` flag,
-else `VOXGIG_STATION_URL`, else `http://127.0.0.1:8299` — and read the
-bearer token from `--token`, else the token file. `approve` talks only
+Every verb but `run` discovers the daemon per §8.1 — `--url` flag,
+else `VOXGIG_STATION_URL`, else `http://127.0.0.1:8299` — and reads the
+bearer token from `--token`, else the token file. A flag may follow the
+instance it names. `approve` talks only
 to the running daemon: the daemon owns approval state, and when it is
 down the verb says how to start it rather than forking the state.
+
+Each tool below has a verb of the same name, less the `station_`
+prefix (§6): `status` reads `GET /v1/status`, and the others send one
+`tools/call` to `POST /v1/mcp` and print what the tool returns, so they
+meet the agent's gates. `call` takes path parameters and query values
+as repeated `--query name=value`, and a body as `--data '<json>'`; a
+mutating `call`, or `replay --mutate`, needs `--agent-write` on the
+daemon and the instance's `agent.write` policy. `traffic` prints one
+line per capture, oldest first, and `--json` prints the tool's answer
+as it is. A tool's refusal is the verb's error, candidates included.
+`replay` reports what the tool reports: the capture qualifies, and the
+engine is Phase 2's.
 
 Daemon flags (`run`): `--listen`, `--token-file`, `--config` (own
 station.json; default cwd-up lookup then `~/.voxgig/station.json`),
@@ -114,7 +134,7 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll (change or 25s) |
-| `GET /v1/status` | sessions/plugins with live state, ring fill, capture fill, grants, policy coverage, every bound, uptime |
+| `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime |
 
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or body
@@ -155,7 +175,12 @@ unknown plugin/entity/op errors carry the valid candidates in the
 payload. `station_call` synthesizes the HTTP request from the
 registered descriptor (canonical point) and sends it through the same
 policy, injection, and capture path as library traffic — no language
-runtime involved.
+runtime involved. The canonical point is the op's first point that is
+not an action route (`select.$action`), else its first. Under
+`resolve: proxy` the credential goes in `Authorization` as the SDK
+writes it: the descriptor's `auth.prefix`, a space and the value, or
+the value alone when the prefix is empty. The descriptor carries no
+header name, so an SDK whose client sets `auth.name` is not matched.
 
 Safety posture (§7, §12): `station_call` allows `load`/`list` by
 default; a mutating op (and replay of a mutating capture) needs **both**

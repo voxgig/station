@@ -1,0 +1,100 @@
+// A port of typescript/test/loader-root.test.ts, which is canonical.
+
+const { afterEach, beforeEach, describe, test } = require('node:test')
+const { equal, ok, throws } = require('node:assert')
+const { mkdirSync, mkdtempSync, realpathSync, writeFileSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { fileURLToPath } = require('node:url')
+
+const { Station } = require('../src/Station')
+const { resetFactories } = require('../src/factory')
+
+// An application folder outside station's own install, so a package
+// found here was found from the application root and nowhere else.
+function app() {
+  return realpathSync(mkdtempSync(join(tmpdir(), 'station-root-')))
+}
+
+function writePackage(root, name, manifest, files) {
+  const dir = join(root, 'node_modules', ...name.split('/'))
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, ...manifest }))
+  for (const [file, text] of Object.entries(files)) {
+    writeFileSync(join(dir, file), text)
+  }
+  return dir
+}
+
+const CONFIG = (slug) =>
+  '{ main: { slug: "' + slug + '", name: "' + slug + '", version: "1.0.0" }, ' +
+  'options: { auth: { prefix: "Bearer " }, server: {} }, entity: {} }'
+
+const cjs = (slug) =>
+  'const config = ' + CONFIG(slug) + '\n' +
+  'class SDK { constructor(options) { this.options = options; this.from = __filename } }\n' +
+  'module.exports = { SDK, config }\n'
+
+const esm = (slug) =>
+  'export const config = ' + CONFIG(slug) + '\n' +
+  'export class SDK { constructor(options) { this.options = options; this.from = import.meta.url } }\n'
+
+function station(slug, pkg, folder) {
+  return new Station({
+    config: { station: 1, profiles: { default: { sdk: { [slug]: { package: pkg } } } } },
+    proxy: 'off',
+    ...(undefined === folder ? {} : { folder }),
+  })
+}
+
+describe('loader-root', () => {
+  beforeEach(() => resetFactories())
+  afterEach(() => resetFactories())
+
+  test('a package resolves from the application root, not from station', () => {
+    const root = app()
+    const dir = writePackage(root, '@acme/loaded-sdk', { main: 'index.js' }, { 'index.js': cjs('loaded') })
+
+    const st = station('loaded', '@acme/loaded-sdk', root)
+    equal(join(dir, 'index.js'), st.sdk('loaded').from)
+    st.close()
+  })
+
+  test('the root is the working directory when no folder is given', () => {
+    const root = app()
+    const dir = writePackage(root, '@acme/cwd-sdk', { main: 'index.js' }, { 'index.js': cjs('cwd') })
+
+    const was = process.cwd()
+    process.chdir(root)
+    let st
+    try { st = station('cwd', '@acme/cwd-sdk') }
+    finally { process.chdir(was) }
+
+    equal(join(dir, 'index.js'), st.sdk('cwd').from)
+    st.close()
+  })
+
+  test('a missing package names the root it was looked for from', () => {
+    const root = app()
+    const st = station('absent', '@acme/absent-sdk', root)
+    throws(() => st.sdk('absent'), (e) =>
+      'station_sdk_load' === e.code && -1 !== String(e.message).indexOf(root))
+    st.close()
+  })
+
+  test('an async ESM package names the preload, which loads it from the root', async () => {
+    const root = app()
+    const dir = writePackage(root, '@acme/tla-sdk', { type: 'module', exports: './index.js' },
+      { 'index.js': 'await Promise.resolve()\n' + esm('tla') })
+
+    const st = station('tla', '@acme/tla-sdk', root)
+    throws(() => st.sdk('tla'), (e) =>
+      'station_sdk_load' === e.code && /station\.load\(\)/.test(String(e.message)))
+
+    await st.load()
+    const sdk = st.sdk('tla')
+    ok(sdk instanceof Object)
+    equal(join(dir, 'index.js'), fileURLToPath(sdk.from))
+    st.close()
+  })
+})
