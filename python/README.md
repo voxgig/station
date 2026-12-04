@@ -68,6 +68,8 @@ two, and there will be no third.
 | `voxgig_station/error.py` | the pinned error-code catalog |
 | `tests/test_conform.py` | the 10-section corpus (`spec/station.json`) through the Python voxgig/omni runner |
 | `tests/test_station.py` | focused unit tests against a miniature of the py SDK's seams |
+| `tests/test_quickstart.py` | the quickstarts against a generated py SDK and the taskpad test server |
+| `tests/test_retrofit.py` | `connect()` and `adopt()` on a py SDK generated without the station feature |
 
 ## py-specific notes
 
@@ -123,3 +125,9 @@ corpus's fourteen sections run. `PENDING` holds the wire's three,
 `degrade`, `envelope` and `redact`, which pin what a library decides
 when it attaches to the proxy, until W5.8 gives this port its wire
 client.
+
+`tests/test_quickstart.py` and `tests/test_retrofit.py` run against
+the SDKs `make fixtures` generates, found through `STATION_TEST_SDKS`,
+and each case that builds an SDK by name runs in a process of its own.
+They skip without an SDK; `make fixtures-test` sets
+`STATION_REQUIRE_SDKS`, so there a missing SDK fails.
