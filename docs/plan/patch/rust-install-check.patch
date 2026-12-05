@@ -1,0 +1,71 @@
+From 922c9153ad1572be26b801519f6d2a5aec902ef4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 00:54:58 +0000
+Subject: [PATCH] build: build the rust port as an application does in the
+ ports job
+
+The new step runs `make -C station rust-install-check`. It builds an
+application from the manifest rust/README.md gives, with the committed
+tree in station's place and a fresh CARGO_HOME. Cargo fetches sekreto
+and plugin from GitHub at the commits the manifests name and struct
+from crates.io, and the application runs from a directory with no
+checkout in reach. It fails unless station, sekreto, plugin and struct
+each resolve once, from their own source.
+
+The rust steps no longer set SEKRETO_HOME, which the Makefile stopped
+reading when the library took sekreto from git, and the comment above
+them says what `vendor` links now: omni, for the corpus package. W3.7.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 25 ++++++++++++++++---------
+ 1 file changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..8db6a3e 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -248,9 +248,10 @@ jobs:
+       # `make test`, not a bare `cargo test`: Cargo.toml names path
+-      # dependencies under vendor/, and the Makefile's `vendor` target is
+-      # what links them to the sibling checkouts. Calling cargo directly
+-      # skips it and the build cannot resolve voxgig_sekreto.
++      # dependencies under vendor/ in the corpus package, and the
++      # Makefile's `vendor` target is what links them to the omni
++      # checkout. Calling cargo directly skips it and the corpus cannot
++      # resolve voxgig_omni.
+       # Register 4.13 (omni): the conformance suite is a separate
+-      # package (rust/corpus). Only vendor/sekreto is linked - the
+-      # library genuinely depends on it - and the build must pass with
+-      # no omni link present.
++      # package (rust/corpus). The library takes sekreto and plugin from
++      # git and struct from crates.io, so it links no checkout at all, and
++      # the build must pass with no omni link present.
+       - name: rust builds without omni
+@@ -258,4 +259,2 @@ jobs:
+         continue-on-error: true
+-        env:
+-          SEKRETO_HOME: ${{ github.workspace }}/sekreto
+         run: make -C station/rust build-clean
+@@ -265,5 +264,12 @@ jobs:
+         env:
+-          SEKRETO_HOME: ${{ github.workspace }}/sekreto
+           OMNI_HOME: ${{ github.workspace }}/omni
+         run: make -C station/rust test
++      # The rust port as an application's Cargo takes it: the manifest
++      # rust/README.md gives, with the committed tree in station's place,
++      # sekreto and plugin from GitHub and struct from crates.io, built
++      # with a fresh CARGO_HOME and run with no checkout in reach.
++      - name: rust installs outside a checkout
++        id: rust-install
++        continue-on-error: true
++        run: make -C station rust-install-check
+       - name: c
+@@ -327,2 +333,3 @@ jobs:
+             rust-no-omni ${{ steps.rust-no-omni.outcome }}
++            rust-install ${{ steps.rust-install.outcome }}
+             c ${{ steps.c.outcome }}
+-- 
+2.43.0
+
