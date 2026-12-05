@@ -1,0 +1,44 @@
+From 52a06d5ab388b6f0d39658c59a2f1f1b47757d6f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 23:54:19 +0000
+Subject: [PATCH] build: install the java port outside a checkout in the ports
+ job
+
+The step runs `make -C station java-install-check`: it runs the install
+block in java/README.md with the committed tree in station's place,
+which fetches sekreto, plugin and struct from GitHub at the commits it
+names and installs the four into a fresh local Maven repository, then
+builds an application whose pom names com.voxgig:station, and runs it
+from a directory with no checkout in reach. It fails if the
+application's classpath holds anything but the four jars, or if
+station, sekreto, plugin or struct loads from anywhere but its own.
+W3.6.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..f16655c 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -247,2 +247,10 @@ jobs:
+         run: make -C station/java test
++      # The java port as an application's Maven takes it: the committed
++      # tree, with sekreto, plugin and struct from GitHub at the commits
++      # java/README.md names, installed into a fresh local repository and
++      # used from a directory with no checkout in reach.
++      - name: java installs outside a checkout
++        id: java-install
++        continue-on-error: true
++        run: make -C station java-install-check
+       # `make test`, not a bare `cargo test`: Cargo.toml names path
+@@ -325,2 +333,3 @@ jobs:
+             java ${{ steps.java.outcome }}
++            java-install ${{ steps.java-install.outcome }}
+             rust ${{ steps.rust.outcome }}
+-- 
+2.43.0
+
