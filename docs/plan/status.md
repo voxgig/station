@@ -1,6 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W5.3:
+Snapshot, **2026-12-05**. `main`'s last code change is W4.8's first
+part: the root `make test-ruby`, `test-php`, `test-dart`, `test-elixir`
+and `test-lua` run each port's own `make test`, as the other ports'
+targets do, so the root `make test-dart` passes where it failed, and
+elixir's suite holds that `connect` and `adopt` keep `as` and
+`instance` out of an SDK's options. Before it, W5.3 added
 `voxgig-station testkit`, the daemon in deterministic mode, whose clock
 moves only when a test moves it and whose upstreams answer from a
 transcript, so a library tests attachment, grants and their renewal
@@ -154,9 +159,20 @@ wrong status file is worse than none.**
   takes sdkgen 4.60.0, `make fixtures-test` passes 118 tests in seven
   ports, none skipped, and `make traffic-test` 4 of 4, beside station-view
   `1fefee0`, station-mcp `cede44e` and sdkgen-validpack `c799ab4`.
-- **W5.3, run here on its branch.** The proxy's 98 tests pass;
-  typescript passes 252 of 272 tests and skips 20, with the daemon
-  built; javascript passes 116.
+- **CI, on `main` at `97300dd`.** Run 47483672122, on the push that
+  merged voxgig/station#149 (W5.3), is green on every lane: typescript
+  at 249 of 272 tests passing and 23 skipped, javascript at 113 of 116
+  and 3 skipped. CI builds no daemon, so the tests against one skip;
+  run here with it built, typescript passes 252 and skips 20,
+  javascript passes 116, and the proxy's 98 tests pass.
+- **W4.8's first part, run here on its branch.** Each root target it
+  changes passes: ruby's six suites, with 97, 7, 3 and 12 tests in the
+  four that need no generated SDK and the other two skipping; php's
+  101, with its two suites against generated SDKs skipping likewise;
+  dart's 73, under Dart 3.14.2; elixir's 52; lua's 51 and 8.
+  `ruby-ci-lane.patch` applies to `main` at `97300dd` alone and with
+  the thirteen pending patches in every order, and actionlint 1.7.12
+  finds nothing in the result.
 - **The fixtures, on 2026-12-05.** On W3.9's tree, with no
   `PLUGIN_HOME`, `SEKRETO_HOME` or `STRUCT_HOME` set, `make
   fixtures-test` passes the same 118 tests, none skipped: the perl SDK
@@ -236,6 +252,11 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W4.8.** Its first part is on `main` (see "Recently settled"). The
+second, removing the first-element checks, waits on a survey of each
+port's struct: a port's check can go only where its struct refuses the
+bad element itself.
+
 **W3.2.** Its note, [`station-dependencies.md`](../design/station-dependencies.md),
 and station's first part of it went in together. sdkgen's part,
 `sdkgen-25`, merged as voxgig/sdkgen#605 on 2026-12-05, and is in no
@@ -265,8 +286,11 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 2. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    is W3.9.
-3. **W4.8**, the small repairs its row lists, the root `make test-dart`
-   first.
+3. **W4.8**'s second part: drop the explicit first-element checks of
+   `station-declarative-config.md` §4.4 in each port whose struct
+   refuses the bad element itself, after checking every port's struct,
+   and move the three corpus entries that pin their wording to
+   struct's own.
 4. **W5.8**, attach in go, then python. W5.3's testkit and W5.4's
    corpus sections hold each.
 
@@ -280,7 +304,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Thirteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch` and `dart-install-check.patch`. They apply in any order: all 6,227,020,800 orders were checked against `main` at `ff02c57` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Fourteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch` and `ruby-ci-lane.patch`. They apply in any order: all 87,178,291,200 orders were checked against `main` at `97300dd` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8 and W4.8 now; W3.11 and W4.4 when theirs are written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. | W3.8 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
@@ -310,6 +334,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.8's first part: the root test targets, and elixir's test**
+  (2026-12-05). The root `make test-dart` ran `dart test`, which needs
+  `package:test`, which the port has never had, so it failed; the root
+  `make test-ruby` ran three of ruby's six suites, and `make test-php`
+  one of php's three. Each of those, and `test-elixir` and `test-lua`,
+  now runs the port's own `make test`, as the other ports' targets
+  did. elixir's station suite holds that `connect` and `adopt` move
+  `as` and `instance` out of the SDK's options and onto the station
+  entry, as eight ports' suites do. CI's ruby lane never ran
+  `placement_test.rb` or `exposure_test.rb`, and `ruby-ci-lane.patch`
+  adds both.
 - **W5.3: `voxgig-station testkit`** (2026-12-05). The daemon in
   deterministic mode, as `station.md` §13 asks
   ([`station-testkit.md`](../design/station-testkit.md)). Its clock
