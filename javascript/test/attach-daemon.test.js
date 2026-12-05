@@ -76,6 +76,46 @@ async function withDaemon(sdk, api, run) {
   }
 }
 
+// The daemon in testkit mode: its clock moves only when told, and the
+// transcript answers for the API, so nothing here reaches a network.
+async function withTestkit(config, transcript, run) {
+  const home = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'station-testkit-'))
+  const configFile = Path.join(home, 'station.json')
+  const transcriptFile = Path.join(home, 'transcript.json')
+  Fs.writeFileSync(configFile, JSON.stringify(config))
+  Fs.writeFileSync(transcriptFile, JSON.stringify(transcript))
+  const daemon = ChildProcess.spawn(BIN, ['testkit', '--config', configFile,
+    '--transcript', transcriptFile, '--session-ttl', '1h'],
+  { env: { ...process.env, HOME: home }, stdio: ['ignore', 'pipe', 'ignore'] })
+  const saved = process.env.HOME
+  try {
+    const line = await new Promise((resolve, reject) => {
+      let out = ''
+      const timer = setTimeout(() => reject(new Error('testkit printed nothing in 10s')), 10000)
+      daemon.stdout.on('data', (chunk) => {
+        out += chunk
+        if (out.includes('\n')) { clearTimeout(timer); resolve(out.slice(0, out.indexOf('\n'))) }
+      })
+      daemon.on('exit', (code) => { clearTimeout(timer); reject(new Error('testkit exited ' + code)) })
+    })
+    const { url, tokenFile } = JSON.parse(line)
+    const token = Fs.readFileSync(tokenFile, 'utf8').trim()
+    const wire = (path, method = 'GET', body) => fetch(url + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, 'Station-Protocol': '1' },
+      body: undefined === body ? undefined : JSON.stringify(body),
+    }).then((r) => r.json())
+
+    process.env.HOME = home
+    await run({ url, wire })
+  }
+  finally {
+    if (null == saved) { delete process.env.HOME } else { process.env.HOME = saved }
+    daemon.kill()
+    Fs.rmSync(home, { recursive: true, force: true })
+  }
+}
+
 function boundTo(st) {
   const client = { _features: [{ name: 'station' }], _mode: 'live' }
   const ctx = {
@@ -160,4 +200,51 @@ describe('attach-daemon', () => {
         await st.close()
       })
     })
+
+  test('a grant the testkit clock expires renews by re-registering, and the operation goes once more', SKIP,
+    () => withTestkit({
+      station: 1,
+      profiles: {
+        default: {
+          secrets: { providers: [{ kind: 'memory', values: { ACME_APIKEY: VALUE } }] },
+          sdk: { acme: { resolve: 'proxy', capture: 'full', policy: { hosts: ['api.acme.test'] } } },
+        },
+      },
+    }, {
+      transcript: 1,
+      exchanges: ['first', 'second'].map((name) => ({
+        name,
+        request: {
+          method: 'GET', url: 'https://api.acme.test/item',
+          headers: { authorization: 'Bearer ' + VALUE },
+        },
+        response: { headers: { 'content-type': 'text/plain' }, body: name },
+      })),
+    }, async ({ url, wire }) => {
+      await wire('/v1/approve/acme', 'POST')
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: url,
+      })
+      await until(() => 'attached' === st.status().mode, 5000)
+      const { ctx, send } = boundTo(st)
+      ok(!String(ctx.options.apikey).includes(VALUE), 'the application never holds the value')
+
+      equal(await (await send('https://api.acme.test/item')).text(), 'first')
+      const before = (await wire('/v1/status')).sessions.map((s) => s.session)
+
+      equal((await wire('/v1/testkit/clock', 'POST', { advance: '16m' })).clock, '2026-01-01T00:16:00Z')
+      equal(await (await send('https://api.acme.test/item')).text(), 'second',
+        'the daemon refused the expired grant, and the library renewed it and sent once more')
+
+      const after = (await wire('/v1/status')).sessions.map((s) => s.session)
+      ok(after.some((s) => !before.includes(s)), 'renewal registered a new session')
+      const kit = await wire('/v1/testkit')
+      deepStrictEqual(kit.exchanges.map((x) => x.used), [true, true])
+      equal(kit.unmatched, 0, 'every request the daemon sent was one the transcript expected')
+      const traffic = await wire('/v1/traffic?plugin=acme')
+      equal(traffic.captures.length, 2)
+      ok(!JSON.stringify(traffic).includes(VALUE), 'no capture holds the value: ' + JSON.stringify(traffic))
+      await st.close()
+    }))
 })

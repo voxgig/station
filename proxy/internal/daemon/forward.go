@@ -79,9 +79,10 @@ func credentialHeader(h string) (string, bool) {
 // "Bearer [station:x]" becomes "Bearer <value>".
 var placeholderRe = regexp.MustCompile(`\[station:[^\]]*\]`)
 
-func newUpstreamClient(timeout time.Duration) *http.Client {
+func newUpstreamClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
 	return &http.Client{
-		Timeout: timeout,
+		Transport: transport,
+		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -429,14 +430,14 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 		ureq.Header[http.CanonicalHeaderKey(k)] = vs
 	}
 
-	start := time.Now()
+	start := s.cfg.Now()
 	ures, err := s.upstream.Do(ureq)
 	if err != nil {
 		s.recordCapture(&exchange{
 			sess: sess, corr: corr, eff: eff, redactNames: redactNames,
 			transient: transient, injected: injected, env: &env,
 			envHeaders: env.Headers, status: 0,
-			duration: time.Since(start), upstreamErr: err.Error(),
+			duration: s.cfg.Now().Sub(start), upstreamErr: err.Error(),
 		})
 		// The error quotes the URL sent, which may hold a placed credential.
 		msg, _ := scrubText("upstream request failed: "+err.Error(), transient)
@@ -463,7 +464,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 		transient: transient, injected: injected, env: &env,
 		envHeaders: env.Headers, status: ures.StatusCode,
 		resHeaders: ures.Header, resBody: capBody,
-		duration: time.Since(start),
+		duration: s.cfg.Now().Sub(start),
 	})
 }
 

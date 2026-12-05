@@ -21,8 +21,9 @@ that turns generated SDKs into station plugins. Three ports have a
 release route: `@voxgig/station` and `@voxgig/station-js` on npm, and
 the Go module by tag. The others are consumed from this repository.
 
-The proxy (D2) is written, in [`proxy/`](./proxy/). On `main`,
-TypeScript and JavaScript attach to it; 0.6.0 is the release planned
+The proxy (D2) is written, in [`proxy/`](./proxy/), with
+`voxgig-station testkit`, the same daemon in deterministic mode, for
+the libraries' tests. On `main`, TypeScript and JavaScript attach to it; 0.6.0 is the release planned
 to carry that. CI does not build it yet, so the suites that need the
 daemon skip there. Every other port runs in-process.
 

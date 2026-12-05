@@ -60,6 +60,10 @@ func NewServer(cfg Config, token string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	var transport http.RoundTripper
+	if cfg.Testkit != nil {
+		transport = cfg.Testkit
+	}
 
 	s := &Server{
 		cfg:          cfg,
@@ -72,7 +76,7 @@ func NewServer(cfg Config, token string) (*Server, error) {
 		grants:       NewGrants(cfg.GrantTTL, cfg.Now),
 		broker:       brk,
 		captures:     NewCaptureStore(cfg.CaptureMaxEntries, cfg.CaptureMaxBytes),
-		upstream:     newUpstreamClient(cfg.UpstreamTimeout),
+		upstream:     newUpstreamClient(cfg.UpstreamTimeout, transport),
 		allowedHosts: allowedHostSet(cfg.Listen),
 	}
 	return s, nil
@@ -206,6 +210,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.routeRef(w, r, http.MethodDelete, "/v1/grants/", s.handleGrantRevoke)
 	case strings.HasPrefix(r.URL.Path, "/v1/policy/"):
 		s.routeRef(w, r, http.MethodGet, "/v1/policy/", s.handlePolicy)
+	case s.cfg.Testkit != nil && r.URL.Path == "/v1/testkit":
+		s.route(w, r, http.MethodGet, s.handleTestkit)
+	case s.cfg.Testkit != nil && r.URL.Path == "/v1/testkit/clock":
+		s.route(w, r, http.MethodPost, s.handleTestkitClock)
+	case s.cfg.Testkit != nil && r.URL.Path == "/v1/testkit/transcript":
+		s.route(w, r, http.MethodPut, s.handleTestkitTranscript)
 	default:
 		writeError(w, http.StatusNotFound, CodeNoRoute,
 			fmt.Sprintf("unknown path %q", r.URL.Path))
@@ -651,7 +661,7 @@ func (s *Server) statusPayload() map[string]any {
 
 	tapSubs, tapDropped := s.hub.Stats()
 	configFile, profile, covered, approved := s.policy.Snapshot()
-	return map[string]any{
+	payload := map[string]any{
 		"ok":               true,
 		"version":          Version,
 		"protocol":         Protocol,
@@ -694,4 +704,8 @@ func (s *Server) statusPayload() map[string]any {
 			"upstreamTimeoutSec": int(s.cfg.UpstreamTimeout.Seconds()),
 		},
 	}
+	if s.cfg.Testkit != nil {
+		payload["testkit"] = s.cfg.Testkit.state()
+	}
+	return payload
 }

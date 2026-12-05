@@ -30,6 +30,7 @@ const (
 	CodeUpstream        = "station_upstream"        // upstream unreachable/failed before a response
 	CodeNoRoute         = "station_no_route"
 	CodeNoCapture       = "station_no_capture"
+	CodeTestkitInvalid  = "station_testkit_invalid"
 )
 
 type wireError struct {
