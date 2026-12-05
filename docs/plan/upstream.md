@@ -43,6 +43,7 @@ station), `DECISION NEEDED`.
 | | | `c/vendor/sekreto`, since W1.6 | `SEKRETO_C_COMMIT`, `32b83ac` | — |
 | | | `java/pom.xml`, since W3.6 | `com.voxgig:sekreto-java` 0.0.0, which `java/deps/sekreto/pom.xml` builds from an archive of `32b83ac` that `java/README.md` names, since its Java port has no build file and states no version (`sekreto-10`) | not on Maven Central |
 | | | `rust/Cargo.toml` and `rust/corpus/Cargo.toml`, since W3.7 | a git pin of `32b83ac`, for `voxgig_sekreto` and `voxgig_sekreto_plugins` | not on crates.io |
+| | | `csharp/src/Station.csproj`, since W3.8 | no version: a private project reference to the archive of `32b83ac` that `csharp/README.md` names, whose two assemblies the package `make pack` builds carries, since its C# port declares no package id or version (`sekreto-12`) | not on NuGet |
 | **voxgig/struct** | library | `build.yml` checkout | **unpinned**, until Stage 5 is complete, and not pinned for the drift of 2026-11-16 (D-2026-11-17-1) | `main` is `358af9d` on 2026-11-25, which the checkpoint `sdk-20261125-1959-0` names: the validate changes of [struct#192] (a list spec is closed) and [struct#193] (`$REST`), on top of `publish.yml`'s go target (D-2026-11-20-1), the c and cpp fixes of [struct#184] (`struct-9`, `struct-10`), a change to its PHP CI job and the release bump `03b9f2f` (`struct-7`). On 2026-11-16 it dropped `$ONE` (`struct-3`). |
 | | | `typescript/package.json` | `^0.4.0`, locked 0.4.0, since 2026-11-20 (W4.10) | npm 0.4.0 |
 | | | `javascript/package.json` | `@voxgig/struct-js` `^0.2.0`, locked 0.2.0, since 2026-11-20 (W4.10) | npm 0.2.0 |
@@ -62,6 +63,7 @@ station), `DECISION NEEDED`.
 | | | `php/`, through sekreto since W3.5 | an application's `composer.json` declares plugin as an archive of `8605cdc`, the checkpoint, at 0.2.0, its `VERSION` (`plugin-10`) | not on Packagist |
 | | | `java/`, through sekreto since W3.6 | `java/deps/sekreto/pom.xml` names `com.voxgig:plugin-java` 0.2.0, which `java/deps/plugin/pom.xml` builds from an archive of `8605cdc`, the checkpoint, that `java/README.md` names: its `java/` is the `java/v0.2.0` tag's (`plugin-11`) | not on Maven Central |
 | | | `rust/`, through sekreto since W3.7 | a `[patch]` for sekreto's repository in `rust/Cargo.toml` and `rust/corpus/Cargo.toml`, which `rust/README.md` gives an application too, takes `8605cdc`, the checkpoint, from git, as sekreto's crates name plugin by a path its own `make deps` links (`sekreto-11`) | not on crates.io (`plugin-12`) |
+| | | `csharp/`, through sekreto since W3.8 | sekreto's project takes a `PluginPath`, the archive of `8605cdc`, the checkpoint, that `csharp/README.md` names, and the package `make pack` builds carries plugin's assembly, since its C# port declares no package id or version (`plugin-13`) | not on NuGet |
 | **voxgig/omni** | tests only | `build.yml` checkout | `dcbab7a` (voxgig/omni#36, 2026-08-22) | `main` is `ef55ad0`; npm 0.2.0; `go/v0.2.0` |
 | **voxgig/sdkgen** | generator, for sdkgen-station | `sdkgen-station/package.json` peer | `>=3.6` | npm 4.48.1 on 2026-11-26, vendoring struct at `sdk-20261125-1959-0`, with `$NOF` (`sdkgen-18`), and keeping an entity's data when a response carries none (`sdkgen-23`). 4.48.0, the same day, was the first release with both. `main` is `84fb893`, the 4.48.1 release |
 | **voxgig/create-sdkgen** | scaffolds the fixture SDKs | `tools/fixtures.sh`, `tools/traffic.sh` | `CREATE_SDKGEN` defaults to `0.35.0`, since 2026-12-04 (W3.16) | npm 0.35.0 on 2026-12-04, which takes sdkgen `~4.60.0`, whose go, py, rb, php and perl SDKs register themselves |
@@ -83,11 +85,12 @@ W4.4 and W4.5 of the plan register:
   crates.io's: 0.2.0 from its lockfile for the library's own tests, and
   the newest 0.2 for the corpus, whose lockfile git ignores. The lanes
   that link the checkout run struct `main`.
-- **Moving the sekreto pin is ten edits**: `build.yml`, `go/go.mod`,
+- **Moving the sekreto pin is eleven edits**: `build.yml`, `go/go.mod`,
   `proxy/go.mod` (since W5.1), the npm ranges, `SEKRETO_C_COMMIT`
   with a `make vendor-refresh` (since W1.6), `python/pyproject.toml`
-  (since W3.3), the archive URLs in `php/README.md` (since W3.5)
-  and `java/README.md` (since W3.6), and the git pins in
+  (since W3.3), the archive URLs in `php/README.md` (since W3.5),
+  `java/README.md` (since W3.6) and `csharp/README.md` (since W3.8),
+  and the git pins in
   `rust/Cargo.toml` and `rust/corpus/Cargo.toml` (since W3.7), with a
   `cargo update` that moves `rust/Cargo.lock`.
 
@@ -102,9 +105,9 @@ row, and the npm and Go columns, were read on 2026-12-04.
 |---|---|---|---|---|---|---|---|---|---|---|
 | **station** | 0.5.0, and `-js` 0.5.0 | v0.5.0 | — | — | — | — | — | — | — | — |
 | **sdkgen-station** | — | | | | | | | | | |
-| **sekreto** | 0.3.1, and `-js` 0.2.1 | — | — | — | —, read on 2026-12-05 | — | —, read on 2026-12-04 | —, read on 2026-12-04 | | |
+| **sekreto** | 0.3.1, and `-js` 0.2.1 | — | — | — | —, read on 2026-12-05 | —, read on 2026-12-05 | —, read on 2026-12-04 | —, read on 2026-12-04 | | |
 | **struct** | 0.5.1, and `-js` 0.3.1 | v0.3.1 | 0.1.0, read on 2026-12-04 | 0.1.1, read on 2026-12-04 | 0.2.1, read on 2026-12-05 | yes | `struct-java` 0.1.0, read on 2026-12-04 | — | yes | yes |
-| **plugin** | 0.2.0, and `-js` 0.2.0 | v0.2.0 | — | — | —, read on 2026-12-05 | | —, read on 2026-12-04 | —, read on 2026-12-04 | | |
+| **plugin** | 0.2.0, and `-js` 0.2.0 | v0.2.0 | — | — | —, read on 2026-12-05 | —, read on 2026-12-05 | —, read on 2026-12-04 | —, read on 2026-12-04 | | |
 | **omni** | 0.2.0 | v0.2.0 | | | | | | | | |
 
 The consequence is what DEC-1 ruled on, and its answer is the staged
@@ -154,6 +157,7 @@ sections were written.
 | sdkgen-26 | A generated SDK takes the struct its process has already loaded | — | NOT FILED | Found by W3.10 (php) and W3.15 (perl) on 2026-12-04. Both SDKs load their own vendored struct by file path. Where station has already taken struct from another file, a checkout found by `STRUCT_HOME` for one, php's copy declares `ListRef` a second time, a fatal error, and perl's compiles over the one loaded, redefining 181 subroutines. Station's side is done: since W3.15 perl's station takes a struct an SDK loaded, and records the one it loads under the real path an SDK requires, so the two share a copy whenever they find the same file. Only the SDK can keep from loading its own copy when another is loaded. Since W3.5 station's php port declares struct with no autoload. In a Composer application the SDK's entry file is a `files` autoload, so its struct loads before station opens and station takes it; the collision remains where an SDK is loaded by path after station has loaded struct. |
 | sdkgen-27 | A kotlin SDK's Gradle build reads a repository its model declares, beside Maven Central | — | NOT FILED | Found by W3.6 on 2026-12-04. `Package_kotlin` writes `mavenCentral()` alone into `build.gradle.kts` (read, at `44890f5`), so a kotlin SDK with the station feature cannot resolve `com.voxgig:station` from the local repository `make -C java install` fills, where a java SDK's Maven does, the local repository being Maven's first. The taskpad SDK create-sdkgen 0.35.0 generated in kotlin, on sdkgen 4.60.0, fails to resolve it, and with `mavenLocal()` added by an init script passes its suite, 181 tests, 3 skipped (run). A project can only fork the component today. Maven Central (`station-dependencies.md` §6) would close it too. |
 | sdkgen-28 | A rust SDK's manifest takes a dependency from git, or carries `[patch]` tables | — | NOT FILED | Found by W3.7 on 2026-12-05. `Package_rust` writes a dependency's version, `default-features` and features, and nothing else (read, at `8109af8`), so a rust SDK with the station feature names `voxgig_station = ">=0.5.0"`, which no registry serves. The taskpad SDK create-sdkgen 0.35.0 generated in rust, on sdkgen 4.60.0, cannot resolve it with a fresh `CARGO_HOME`, and with the two `[patch]` tables `rust/README.md` gives, in a `.cargo/config.toml`, passes its suite, 140 tests (run). An application that depends on the SDK carries the tables in its own manifest, which is the manifest Cargo reads; the SDK's own repository can only add the file by hand. crates.io (`station-dependencies.md` §6) would close it too, once sekreto and plugin are there. |
+| sdkgen-29 | A csharp SDK's build reads a package source its model declares | — | NOT FILED | Found by W3.8 on 2026-12-05. sdkgen writes no `nuget.config` for a csharp SDK and no restore source in its project (read, at `8109af8`), so its build reads the sources of the machine it runs on, nuget.org by default, and a csharp SDK with the station feature cannot restore `Voxgig.Station`. The taskpad SDK create-sdkgen 0.35.0 generated in csharp, on sdkgen 4.60.0, fails to restore it with an empty global packages folder (NU1101), and with a `nuget.config` naming the feed `make -C csharp pack` writes passes its suite, 199 tests, and with the `secrets` feature too, 242 (run). An application that depends on the SDK restores by its own `nuget.config`, which NuGet reads for the whole restore; the SDK's own repository can only add the file by hand. nuget.org (`station-dependencies.md` §6) would close it too. |
 
 ### sdkgen-18, target by target
 
@@ -192,6 +196,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 | sekreto-9 | A `composer.json` for its PHP port | — | NOT FILED | Found by W3.5 on 2026-12-04: there is none at `32b83ac`, which CI checks out, or at `82e890e`, `main` that day, and the PHP port states no version. Composer reads a package's `composer.json` only at the root of its repository, so station's application declares sekreto itself: an archive of `32b83ac`, at 0.0.0, requiring plugin, with no autoload. A manifest of sekreto's own, at the root, would state its requirements and version. `sekreto-1` is the registry half. |
 | sekreto-10 | A Maven build for its Java port | — | NOT FILED | Found by W3.6 on 2026-12-04: `java/` has a Makefile and no `pom.xml` or Gradle build at `32b83ac`, which CI checks out, or at `82e890e`, `main` that day, and the Java port states no version. Station's `java/deps/sekreto/pom.xml` builds it from a tree of the repository as `com.voxgig:sekreto-java` 0.0.0, the core and its `plugins/` in one jar, and names plugin. A build of sekreto's own would state its coordinates and version. `sekreto-1` is the registry half. |
 | sekreto-11 | Its Rust crates name plugin by a source Cargo can fetch | — | NOT FILED | Found by W3.7 on 2026-12-05. `rust/Cargo.toml` and each crate under `rust/plugins/` name `voxgig_plugin` by a path to `.plugin/rust`, a link its `make deps` creates and `.gitignore` excludes, at `32b83ac`, which CI checks out, and at `82e890e`, `main` that day. So a git dependency on sekreto does not build as it stands: Cargo looks for that path in its own checkout of sekreto and finds nothing. Station's rust port, its corpus package and every application supply plugin with a `[patch]` for sekreto's repository, at `8605cdc`, the checkpoint. A git or registry dependency in sekreto's manifests would end that; the registry half is `plugin-12`. |
+| sekreto-12 | Its C# port declares a package id and version | — | NOT FILED | Found by W3.8 on 2026-12-05: `csharp/src/Sekreto.csproj` and `csharp/plugins/SekretoPlugins.csproj` declare no `PackageId` or `Version` at `32b83ac`, which CI checks out, and NuGet has no sekreto (read). So no package of station's can name sekreto as a dependency: station's references to the two projects are private, and the package `make -C csharp pack` builds carries their assemblies, `VoxgigSekreto` and `VoxgigSekretoPlugins`, in its own `lib/`. A package id and version of sekreto's own would let station's package name it, and a NuGet release would follow, as `sekreto-1` for the other registries. |
 
 
 ## voxgig/struct
@@ -235,6 +240,7 @@ The four obligations between the two repositories are in plugin's
 | plugin-10 | A `composer.json` for its PHP port | — | NOT FILED | Found by W3.5 on 2026-12-04, at `8605cdc`, `main` that day. As `sekreto-9`: station's application declares plugin as an archive of `8605cdc`, at 0.2.0, the version its `VERSION` gives, until plugin has a manifest at its root. A Packagist release would follow it, as `plugin-5` for PyPI. |
 | plugin-11 | A Maven build for its Java port | — | NOT FILED | Found by W3.6 on 2026-12-04, at `8605cdc`, `main` that day: `java/` has a Makefile and no `pom.xml` or Gradle build. As `sekreto-10`: station's `java/deps/plugin/pom.xml` builds it from a tree of the repository as `com.voxgig:plugin-java` 0.2.0, the version its `VERSION` gives, and its `java/` is the `java/v0.2.0` tag's. A Maven Central release would follow it, as `plugin-5` for PyPI. |
 | plugin-12 | A crate on crates.io | — | NOT FILED | Found by W3.7 on 2026-12-05: crates.io has no `voxgig_plugin`, and no sekreto or station either (read). A crate on crates.io may depend only on crates on crates.io, so station's rust port can go there only after sekreto, and sekreto only after plugin. As `plugin-5` for PyPI. |
+| plugin-13 | Its C# port declares a package id and version | — | NOT FILED | Found by W3.8 on 2026-12-05, at `8605cdc`, the checkpoint: `csharp/src/VoxgigPlugin.csproj` declares no `PackageId` or `Version`, and NuGet has no plugin (read). As `sekreto-12`: the package `make -C csharp pack` builds carries `VoxgigPlugin` in its own `lib/`. A NuGet release would follow, as `plugin-5` for PyPI. |
 
 
 ## voxgig/omni

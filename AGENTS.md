@@ -59,7 +59,7 @@ two:
 | `python` | `voxgig-sekreto` by a git pin in `pyproject.toml`, at the commit CI checks out |
 | `go` | `github.com/voxgig/sekreto/go` — in the LIBRARY `go.mod`, not just `testutil/` |
 | `rust` | `voxgig_sekreto` and `voxgig_sekreto_plugins` by a git pin in `rust/Cargo.toml`, at the commit CI checks out; a `[patch]` there, which an application repeats, supplies plugin, as sekreto's crates name it by a path to a link only its own `make deps` creates |
-| `csharp` | `SekretoPath` project reference |
+| `csharp` | a private `SekretoPath` project reference, to a checkout `csharp/Makefile` finds; the package `make pack` builds carries sekreto's assemblies, as sekreto has no NuGet package and declares no package id |
 | `ruby` | `voxgig_sekreto` in `voxgig_station.gemspec`; the application's Gemfile takes it from a checkout by path, as sekreto has no gemspec |
 | `java` | `com.voxgig:sekreto-java` in `java/pom.xml`, which `java/deps/sekreto/pom.xml` builds from a tree of the repository, as sekreto has no build file; `java/Makefile` finds a checkout |
 | `php` | `voxgig/sekreto` in `php/composer.json`; the application's `composer.json` declares it as an archive at a commit, as sekreto has no `composer.json`, and `src/Sekreto.php` loads it from there, else from `SEKRETO_HOME` or a sibling checkout |
@@ -247,6 +247,7 @@ make ruby-install-check    # install ruby/ from the committed tree with Bundler,
 make php-install-check     # install php/ from the committed tree with Composer, from an archive and as php/ alone; use it with no checkout
 make java-install-check    # install java/ from the committed tree into a fresh local Maven repository; use it with no checkout
 make rust-install-check    # build an application from rust/README.md's manifest with the committed tree and a fresh CARGO_HOME; use it with no checkout
+make csharp-install-check  # pack csharp/ from the committed tree into a local feed; an application restores it from there alone and uses it with no checkout
 make fixtures          # generate the SDKs the integration suites need, into test/sdk
 make fixtures-test     # run those suites against them; a missing SDK fails, not skips
 make e2e-test          # the §11 quickstarts and the §12 transcript, typescript against those SDKs and the daemon
@@ -279,6 +280,9 @@ tree too. `make rust-install-check` needs GitHub as well, from which
 Cargo fetches sekreto and plugin at the commits `rust/Cargo.toml` and
 `rust/README.md` name, and crates.io, for struct and the crates the
 others depend on, but no sibling checkout; it builds the committed tree
+too. `make csharp-install-check` needs GitHub as well, from which the
+install block in `csharp/README.md` fetches sekreto and plugin at the
+commits it names, but no sibling checkout; it packs the committed tree
 too. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,

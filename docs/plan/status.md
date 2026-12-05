@@ -1,7 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W3.7: station's
-rust port takes sekreto from git and struct from crates.io, with plugin
+Snapshot, **2026-12-05**. `main`'s last code change is W3.8's csharp
+half: `make pack` builds one NuGet package, `Voxgig.Station`, carrying
+sekreto's and plugin's assemblies, into a folder an application's
+`nuget.config` names as a feed, and an application restores station
+from there with no checkout. Before it, W3.7 had station's rust port
+take sekreto from git and struct from crates.io, with plugin
 supplied to sekreto's crates by a `[patch]`, so it builds with no
 sibling checkout, and an application's Cargo takes station from this
 repository under the name a generated SDK writes. Before it, W3.6 gave
@@ -153,7 +157,7 @@ wrong status file is worse than none.**
 | rust | sekreto | 11, 3 pending | yes | yes | 62 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
-| csharp | sekreto | **9** | **no** | **no** | 44 pass | — |
+| csharp | sekreto | **9** | **no** | **no** | 45 pass | — |
 | swift | env only | **9** | **no** | **no** | 50 pass | — |
 | dart | env only | **8** | **no** | **no** | 72 pass | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
@@ -231,7 +235,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
 2. **W3.8 and W3.9**, in order: each port installable on its own
-   terms, the csharp, swift, dart and elixir manifests next.
+   terms. csharp's half of W3.8 is done; the elixir, dart and swift
+   manifests are next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -242,7 +247,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Ten are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch` and `rust-install-check.patch`. They apply in any order: all 3,628,800 orders were checked against `main` at `9742d53` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6 and W3.7 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Eleven are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch` and `csharp-install-check.patch`. They apply in any order: all 39,916,800 orders were checked against `main` at `215a847` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -271,6 +276,25 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.8, csharp: one NuGet package from a local feed** (2026-12-05).
+  NuGet has no station, sekreto or plugin, and sekreto's and plugin's
+  C# projects declare no package id (`sekreto-12`, `plugin-13`), so
+  `make -C csharp pack` builds one package, `Voxgig.Station`, the name
+  the feature model writes for csharp SDKs. Station's references to
+  sekreto are private, so the package names no dependency. Its `lib/`
+  carries station's assembly, sekreto's two and plugin's, and its
+  `ref/` station's alone:
+  an SDK generated with the `secrets` feature carries sekreto's source,
+  and compiled against both copies it failed with CS0433.
+  `csharp/README.md` gives the block that packs station with sekreto
+  and plugin from archives, and the `nuget.config` whose source mapping
+  takes `Voxgig.Station` from the feed. A csharp SDK create-sdkgen
+  0.35.0 generated passes its suite with that file, and with the
+  `secrets` feature too, and an application beside it opened station
+  and saw its calls. sdkgen writes no `nuget.config` for an SDK
+  (`sdkgen-29`). `make csharp-install-check` builds an application
+  from the README's files with the committed tree, and
+  `csharp-install-check.patch` runs it in the `ports` job.
 - **W3.7: rust resolves its own dependencies** (2026-12-05).
   `rust/Cargo.toml` takes sekreto from git at the commit CI checks out
   and struct 0.2.0 from crates.io, so the port builds with no sibling
