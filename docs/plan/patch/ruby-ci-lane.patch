@@ -1,0 +1,36 @@
+From 75c9f3233dc150bd01c2afeb388e01342d35f3e1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 05:31:20 +0000
+Subject: [PATCH] ci: the ruby lane runs placement_test.rb and exposure_test.rb
+ (W4.8)
+
+The ruby lane named three of the port's suites, so placement_test.rb
+and exposure_test.rb ran nowhere in CI, though ruby/Makefile's test
+target runs them. The lane now runs both, between station_test.rb and
+conform_test.rb.
+
+retrofit_test.rb stays out of this lane: the fixtures lane's
+`make fixtures-test` runs it against generated SDKs, and here it would
+only skip.
+
+The lane's last line is unchanged, so this applies before or after
+ruby-install-check.patch, which anchors on it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..cc91389 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -233,2 +233,4 @@ jobs:
+           ruby test/station_test.rb
++          ruby test/placement_test.rb
++          ruby test/exposure_test.rb
+           ruby test/conform_test.rb
+-- 
+2.43.0
+
