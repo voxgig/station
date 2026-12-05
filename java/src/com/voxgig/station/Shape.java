@@ -297,12 +297,7 @@ public final class Shape {
    * config that touches three of them must not die because the eighteenth
    * has a typo'd package name - then the reserved and secret scans.
    *
-   * <p>The design 4.4 workarounds are merged into the SAME throw as
-   * struct's own errors: a struct new enough to reject a first-element gap
-   * itself reports a DIFFERENT spelling ("to be at least 1 of ..."), and
-   * the corpus pins the explicit one - so the pinned message is produced
-   * here either way, and behaviour is identical whatever struct version
-   * resolves.
+   * <p>The budget check's faults join struct's in the same throw.
    *
    * <p>Takes the NORMALIZED form. Handing it a raw config is the mistake
    * design 4.2 exists to prevent, so every caller goes through
@@ -540,10 +535,10 @@ public final class Shape {
           scan(block.get("options"), bpath + ".options", scan);
           checkfeatures(block.get("feature"), bpath + ".feature", scan);
 
-          // Design 4.4's explicit checks, applied where the shape cannot
-          // reach, raising the same code the shape would - and pinned in
-          // the corpus so each workaround is removed deliberately when
-          // struct is fixed rather than forgotten.
+          // Applied where the shape cannot reach, raising the same code
+          // the shape would - and pinned in the corpus so the workaround
+          // is removed deliberately when struct is fixed rather than
+          // forgotten.
           checkpolicy(block.get("policy"), bpath + ".policy", scan);
         }
       }
@@ -568,41 +563,21 @@ public final class Shape {
         scan.reserved.add(path + ".station is reserved: station composes its own "
             + "wrap and it cannot be configured from station.json");
       }
-      Object order = getprop(fe.getValue(), "order");
-      if (ismap(order)) {
-        firstelement(getprop(order, "before"), fpath + ".order.before", scan);
-        firstelement(getprop(order, "after"), fpath + ".order.after", scan);
-      }
       scan(fe.getValue(), fpath, scan);
     }
   }
 
   /**
-   * The policy block's design 4.4 workarounds, in one place because they
-   * are one class of gap: struct cannot check what its own defects hide.
-   *
-   * <ul>
-   * <li>`hosts`, `allow.op` and `allow.method` are `$CHILD` string lists,
-   *     so element 0 escapes the shape (see firstelement below).
-   * <li>`budget` is a map whose keys are ALL optional scalars, and struct
-   *     removes an unsatisfied optional key from the spec node - so
-   *     `budget: {rp: 1}` degenerates the spec into an open map and the
-   *     typo passes. `allow` does not have this problem (its `$CHILD` keys
-   *     stay in the spec whether or not the data carries them), and
-   *     neither does `policy` itself (`hosts` anchors it).
-   * </ul>
+   * `budget` is a map whose keys are ALL optional scalars, and struct
+   * removes an unsatisfied optional key from the spec node - so
+   * `budget: {rp: 1}` degenerates the spec into an open map and the typo
+   * passes. `allow` does not have this problem (its `$CHILD` keys stay in
+   * the spec whether or not the data carries them), and neither does
+   * `policy` itself (`hosts` anchors it).
    */
   private static void checkpolicy(Object policy, String path, Scan scan) {
     if (!ismap(policy)) {
       return;
-    }
-
-    firstelement(getprop(policy, "hosts"), path + ".hosts", scan);
-
-    Object allow = getprop(policy, "allow");
-    if (ismap(allow)) {
-      firstelement(getprop(allow, "op"), path + ".allow.op", scan);
-      firstelement(getprop(allow, "method"), path + ".allow.method", scan);
     }
 
     Object budget = getprop(policy, "budget");
@@ -618,29 +593,6 @@ public final class Shape {
             + String.join(", ", unknown));
       }
     }
-  }
-
-  /**
-   * Design 4.4: `$CHILD` in LIST mode DOES NOT VALIDATE ELEMENT 0.
-   * Verified: `["a", 1]` fails at index 1, `[1]` passes, at any list
-   * length. Filed upstream as voxgig/struct#113.
-   *
-   * <p>It reaches THREE string lists in this shape: `policy.hosts`, and the
-   * per-feature `order.before` and `order.after`. Applied where the shape
-   * cannot reach, raising the same code the shape would, and PINNED IN THE
-   * CORPUS so the workaround is removed deliberately when struct is fixed
-   * rather than forgotten.
-   */
-  private static void firstelement(Object list, String path, Scan scan) {
-    if (!(list instanceof List) || ((List<Object>) list).isEmpty()) {
-      return;
-    }
-    Object first = ((List<Object>) list).get(0);
-    if (first instanceof String) {
-      return;
-    }
-    scan.invalid.add("Expected field " + path + ".0 to be string, but found "
-        + kindof(first) + ": " + json(first));
   }
 
   /**

@@ -178,13 +178,7 @@ const UNBROKEN_RUN = new RegExp('[A-Za-z0-9]{' + RUN_BOUND + ',}')
 // touches three of them must not die because the eighteenth has a
 // typo'd package name - then the §5.2 scans.
 //
-// The §4.4 workarounds are merged into the SAME throw as struct's own
-// errors, which is this port's one structural deviation from the
-// canonical two-throw order: a struct new enough to reject a
-// first-element gap itself reports a DIFFERENT spelling ("to be one
-// of ..."), and the corpus pins the explicit one - so the pinned
-// message is produced here either way, and behavior is identical
-// whatever struct version resolves.
+// The budget check's faults join struct's in the same throw.
 //
 // Takes the NORMALIZED form. Handing it a raw config is the mistake
 // §4.2 exists to prevent, so callers go through open()/loadConfig.
@@ -284,7 +278,7 @@ function scanConfig(cfg) {
     if (!ismap(prof)) { continue }
     const ppath = 'profiles.' + pname
 
-    checkfeatures(prof.feature, ppath + '.feature', secrets, reserved, invalid)
+    checkfeatures(prof.feature, ppath + '.feature', secrets, reserved)
 
     for (const bkey of ['api', 'sdk']) {
       if (!ismap(prof[bkey])) { continue }
@@ -306,12 +300,11 @@ function scanConfig(cfg) {
           userinfo(block.base, bpath + '.base', secrets)
         }
         scan(block.options, bpath + '.options', secrets, reserved)
-        checkfeatures(block.feature, bpath + '.feature', secrets, reserved, invalid)
+        checkfeatures(block.feature, bpath + '.feature', secrets, reserved)
 
-        // §4.4's explicit checks, applied where the shape cannot reach,
-        // raising the same code the shape would - and pinned in the
-        // corpus so each workaround is removed deliberately when struct
-        // is fixed rather than forgotten.
+        // Applied where the shape cannot reach, raising the same code the
+        // shape would - and pinned in the corpus so the workaround is
+        // removed deliberately when struct is fixed rather than forgotten.
         checkpolicy(block.policy, bpath + '.policy', invalid)
       }
     }
@@ -323,7 +316,7 @@ function scanConfig(cfg) {
 // A feature map at any level. `station` is reserved: station composes
 // its own wrap and a config that reconfigures it is asking for a state
 // the ordering rules cannot express (§8.4).
-function checkfeatures(f, path, secrets, reserved, invalid) {
+function checkfeatures(f, path, secrets, reserved) {
   if (!ismap(f)) { return }
   for (const name of Object.keys(f)) {
     const fpath = path + '.' + name
@@ -331,40 +324,22 @@ function checkfeatures(f, path, secrets, reserved, invalid) {
       reserved.push(path + '.station is reserved: station composes its own ' +
         'wrap and it cannot be configured from station.json')
     }
-    const order = ismap(f[name]) ? f[name].order : undefined
-    if (ismap(order)) {
-      firstelement(order.before, fpath + '.order.before', invalid)
-      firstelement(order.after, fpath + '.order.after', invalid)
-    }
     scan(f[name], fpath, secrets, reserved)
   }
 }
 
-// The policy block's §4.4 workarounds, in one place because they are
-// one class of gap: struct cannot check what its own defects hide.
-//
-// - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists,
-//   so element 0 escapes the shape (see firstelement below).
-// - `budget` is a map whose keys are ALL optional scalars, and struct
-//   removes an unsatisfied optional key from the spec node - so
-//   `budget: {rp: 1}` degenerates the spec into an open map and the
-//   typo passes. `allow` does not have this problem (its `$CHILD` keys
-//   stay in the spec whether or not the data carries them, keeping the
-//   map closed), and neither does `policy` itself (`hosts` anchors it);
-//   `budget` alone needs the explicit unexpected-key check, phrased as
-//   struct would phrase it.
+// `budget` is a map whose keys are ALL optional scalars, and struct
+// removes an unsatisfied optional key from the spec node - so
+// `budget: {rp: 1}` degenerates the spec into an open map and the typo
+// passes. `allow` does not have this problem (its `$CHILD` keys stay in
+// the spec whether or not the data carries them, keeping the map
+// closed), and neither does `policy` itself (`hosts` anchors it);
+// `budget` alone needs the explicit unexpected-key check, phrased as
+// struct would phrase it.
 const BUDGET_KEYS = ['concurrency', 'rps']
 
 function checkpolicy(policy, path, invalid) {
   if (!ismap(policy)) { return }
-
-  firstelement(policy.hosts, path + '.hosts', invalid)
-
-  const allow = policy.allow
-  if (ismap(allow)) {
-    firstelement(allow.op, path + '.allow.op', invalid)
-    firstelement(allow.method, path + '.allow.method', invalid)
-  }
 
   const budget = policy.budget
   if (ismap(budget)) {
@@ -375,26 +350,6 @@ function checkpolicy(policy, path, invalid) {
         unknown.join(', '))
     }
   }
-}
-
-// §4.4: `$CHILD` in list mode DOES NOT VALIDATE ELEMENT 0. Verified:
-// `["a", 1]` fails at index 1, `[1]` passes. validate_CHILD installs the
-// template across the data's indices, sets keyI = 0 and returns element
-// 0 as the slot value, and the injection loop resumes past it. An
-// upstream struct defect; filing it is a deliverable of this plan.
-//
-// It reaches EVERY string list in the shape. §4.4 says the only one left
-// is `policy.hosts` because the profile-level `order` list is gone - but
-// §8.4's per-feature `order` carries `before`/`after` string lists, so
-// the reach is three lists, not one, and §4.5 pins `order: [7]`
-// accordingly. Applied where the shape cannot reach, raising the same
-// code the shape would, and pinned in the corpus so the workaround is
-// removed deliberately when struct is fixed rather than forgotten.
-function firstelement(list, path, invalid) {
-  if (!Array.isArray(list) || 0 === list.length) { return }
-  if ('string' === typeof list[0]) { return }
-  invalid.push('Expected field ' + path + '.0 to be string, but found ' +
-    kindof(list[0]) + ': ' + JSON.stringify(list[0]))
 }
 
 // Recursive over EVERY nested map and list, not just the top level -

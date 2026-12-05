@@ -205,7 +205,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 
 | # | what station needs | upstream | state | gates, and notes |
 |---|---|---|---|---|
-| struct-1 | `$CHILD` in list mode validates element 0 | [struct#113] | DONE, closed 2026-08-25 | W4.8: station's explicit first-element checks can go once every port's struct carries the fix. |
+| struct-1 | `$CHILD` in list mode validates element 0 | [struct#113] | DONE, closed 2026-08-25 | Every port's struct carries the fix, so W4.8 removed station's explicit first-element checks, and the corpus pins struct's own wording. |
 | struct-2 | A closed map whose keys are all optional still refuses an undeclared key | [struct#175] | OPEN | `sdkgen-5`. A strict feature refuses a misspelled option only when a correctly spelled one is passed beside it. Found by W1.1. |
 | struct-3 | — | [struct#178], a parity pull request across its ports | DONE, merged 2026-11-16 | It replaced `$ONE` with `$NOF` and made `validate` refuse a checker it lacks. Station's CI went red the same day: W4.10, D-2026-11-17-1. |
 | struct-4 | A package on Packagist | — | NOT FILED | W3.5. It is on every other registry station's ports use: W3.6 found `struct-java` 0.1.0 on Maven Central, released 2026-06-30, which predates `$NOF` (`struct-15`). W3.5 read struct's `composer.json` on 2026-12-04, at `358af9d` and at `9c05abb`, `main` that day: it sits in `php/`, where Composer does not read it, and states no PHP version and no autoload. Packagist reads a repository's root as well. Station's application declares struct as an archive of the checkpoint, with no autoload, since a generated SDK loads its own copy by path (`sdkgen-26`). |

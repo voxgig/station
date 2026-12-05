@@ -593,8 +593,8 @@
      },
      {
       "doc": true,
-      "err": "order.before.0 to be string, but found integer: 7",
-      "id": "config#order-first-element-gap",
+      "err": "order.before to be at least 1 of nil, string, [child,string]",
+      "id": "config#order-first-element-type",
       "in": {
        "profiles": {
         "default": {
@@ -613,8 +613,8 @@
       }
      },
      {
-      "err": "policy.hosts.0 to be string, but found integer: 1",
-      "id": "config#hosts-first-element-gap",
+      "err": "policy to be at least 1 of nil, {allow:",
+      "id": "config#hosts-first-element-type",
       "in": {
        "profiles": {
         "default": {
@@ -854,8 +854,8 @@
       }
      },
      {
-      "err": "policy.allow.op.0 to be string, but found integer: 7",
-      "id": "config#policy-allow-first-element-gap",
+      "err": "policy to be at least 1 of nil, {allow:",
+      "id": "config#policy-allow-first-element-type",
       "in": {
        "profiles": {
         "default": {

@@ -1,11 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W4.8's first
-part: the root `make test-ruby`, `test-php`, `test-dart`, `test-elixir`
-and `test-lua` run each port's own `make test`, as the other ports'
-targets do, so the root `make test-dart` passes where it failed, and
-elixir's suite holds that `connect` and `adopt` keep `as` and
-`instance` out of an SDK's options. Before it, W5.3 added
+Snapshot, **2026-12-05**. `main`'s last code change is W4.8's second
+part: every port's struct now refuses a bad first element in a string
+list itself, so the explicit first-element checks are gone from eleven
+ports and three payloads, and three corpus entries pin struct's own
+wording. Before it, W4.8's first part had the root `make test-ruby`,
+`test-php`, `test-dart`, `test-elixir` and `test-lua` run each port's
+own `make test`, as the other ports' targets do, so the root `make
+test-dart` passes where it failed, and elixir's suite holds that
+`connect` and `adopt` keep `as` and `instance` out of an SDK's options.
+Before it, W5.3 added
 `voxgig-station testkit`, the daemon in deterministic mode, whose clock
 moves only when a test moves it and whose upstreams answer from a
 transcript, so a library tests attachment, grants and their renewal
@@ -173,6 +177,14 @@ wrong status file is worse than none.**
   `ruby-ci-lane.patch` applies to `main` at `97300dd` alone and with
   the thirteen pending patches in every order, and actionlint 1.7.12
   finds nothing in the result.
+- **W4.8's second part, run here on its branch.** With the checks
+  removed, every port that runs the `config` section passes against
+  the struct it takes: typescript 252 tests and 20 skipped, javascript
+  116, go, and rust 62 and the corpus. python 149 with 16 skipped,
+  ruby, php 101, perl 100, java 76, c, and cpp 41 and 12 sections pass
+  twice, against struct at `358af9d` and at its `main`, `8a2a1f4`. `make
+  vendor-check` finds the three payloads match, and `make comments
+  comments-test` passes.
 - **The fixtures, on 2026-12-05.** On W3.9's tree, with no
   `PLUGIN_HOME`, `SEKRETO_HOME` or `STRUCT_HOME` set, `make
   fixtures-test` passes the same 118 tests, none skipped: the perl SDK
@@ -252,11 +264,6 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.8.** Its first part is on `main` (see "Recently settled"). The
-second, removing the first-element checks, waits on a survey of each
-port's struct: a port's check can go only where its struct refuses the
-bad element itself.
-
 **W3.2.** Its note, [`station-dependencies.md`](../design/station-dependencies.md),
 and station's first part of it went in together. sdkgen's part,
 `sdkgen-25`, merged as voxgig/sdkgen#605 on 2026-12-05, and is in no
@@ -286,12 +293,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 2. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    is W3.9.
-3. **W4.8**'s second part: drop the explicit first-element checks of
-   `station-declarative-config.md` §4.4 in each port whose struct
-   refuses the bad element itself, after checking every port's struct,
-   and move the three corpus entries that pin their wording to
-   struct's own.
-4. **W5.8**, attach in go, then python. W5.3's testkit and W5.4's
+3. **W5.8**, attach in go, then python. W5.3's testkit and W5.4's
    corpus sections hold each.
 
 W3.8's swift part waits on the owner, and elixir's step of W3.2 on
@@ -334,6 +336,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.8's second part: struct checks element 0 itself** (2026-12-05).
+  `station-declarative-config.md` §4.4 recorded that struct's `$CHILD`
+  skipped element 0 of a list, so `validateConfig` checked the first
+  element of each string list itself. struct fixed it in
+  voxgig/struct#113, and every port's struct now refuses a bad first
+  element alone, so the checks are gone from eleven ports and three
+  payloads. W4.8 is done. The three corpus entries that pinned
+  station's wording pin struct's `$NOF` form instead. The `budget`
+  check stays, as struct still passes an unknown key there.
 - **W4.8's first part: the root test targets, and elixir's test**
   (2026-12-05). The root `make test-dart` ran `dart test`, which needs
   `package:test`, which the port has never had, so it failed; the root

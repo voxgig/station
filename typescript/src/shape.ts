@@ -113,7 +113,7 @@ export function validateConfig(normalized: any): any {
   const errs: string[] = []
   validate(normalized, configShape(), { errs })
 
-  // One throw: struct and the explicit checks can catch the same fault.
+  // The budget check's faults join struct's in the same throw.
   const { secrets, reserved, invalid } = scanConfig(normalized)
 
   if (0 < errs.length || 0 < invalid.length) {
@@ -200,7 +200,7 @@ function scanConfig(cfg: any): {
     if (!ismap(prof)) { continue }
     const ppath = 'profiles.' + pname
 
-    checkfeatures(prof.feature, ppath + '.feature', secrets, reserved, invalid)
+    checkfeatures(prof.feature, ppath + '.feature', secrets, reserved)
 
     for (const bkey of ['api', 'sdk']) {
       if (!ismap(prof[bkey])) { continue }
@@ -220,7 +220,7 @@ function scanConfig(cfg: any): {
           userinfo(block.base, bpath + '.base', secrets)
         }
         scan(block.options, bpath + '.options', secrets, reserved)
-        checkfeatures(block.feature, bpath + '.feature', secrets, reserved, invalid)
+        checkfeatures(block.feature, bpath + '.feature', secrets, reserved)
 
         checkpolicy(block.policy, bpath + '.policy', invalid)
       }
@@ -234,8 +234,7 @@ function scanConfig(cfg: any): {
  * its own wrap and a config that reconfigures it is asking for a state
  * the ordering rules cannot express (§8.4). */
 function checkfeatures(
-  f: any, path: string, secrets: string[], reserved: string[],
-  invalid: string[]
+  f: any, path: string, secrets: string[], reserved: string[]
 ): void {
   if (!ismap(f)) { return }
   for (const name of Object.keys(f)) {
@@ -243,11 +242,6 @@ function checkfeatures(
     if ('station' === name) {
       reserved.push(path + '.station is reserved: station composes its own ' +
         'wrap and it cannot be configured from station.json')
-    }
-    const order = ismap(f[name]) ? f[name].order : undefined
-    if (ismap(order)) {
-      firstelement(order.before, fpath + '.order.before', invalid)
-      firstelement(order.after, fpath + '.order.after', invalid)
     }
     scan(f[name], fpath, secrets, reserved)
   }
@@ -258,14 +252,6 @@ const BUDGET_KEYS = ['concurrency', 'rps']
 function checkpolicy(policy: any, path: string, invalid: string[]): void {
   if (!ismap(policy)) { return }
 
-  firstelement(policy.hosts, path + '.hosts', invalid)
-
-  const allow = policy.allow
-  if (ismap(allow)) {
-    firstelement(allow.op, path + '.allow.op', invalid)
-    firstelement(allow.method, path + '.allow.method', invalid)
-  }
-
   const budget = policy.budget
   if (ismap(budget)) {
     const unknown = Object.keys(budget)
@@ -275,13 +261,6 @@ function checkpolicy(policy: any, path: string, invalid: string[]): void {
         unknown.join(', '))
     }
   }
-}
-
-function firstelement(list: any, path: string, invalid: string[]): void {
-  if (!Array.isArray(list) || 0 === list.length) { return }
-  if ('string' === typeof list[0]) { return }
-  invalid.push('Expected field ' + path + '.0 to be string, but found ' +
-    kindof(list[0]) + ': ' + JSON.stringify(list[0]))
 }
 
 /** Recursive over EVERY nested map and list, not just the top level -

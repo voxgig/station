@@ -308,8 +308,7 @@ func scanConfig(cfg any) (secrets []string, reserved []string, invalid []string)
 		}
 		ppath := "profiles." + pname
 
-		checkconfigfeatures(prof["feature"], ppath+".feature",
-			&secrets, &reserved, &invalid)
+		checkconfigfeatures(prof["feature"], ppath+".feature", &secrets, &reserved)
 
 		for _, bkey := range []string{"api", "sdk"} {
 			blocks, is := prof[bkey].(map[string]any)
@@ -337,8 +336,7 @@ func scanConfig(cfg any) (secrets []string, reserved []string, invalid []string)
 				// `options` is passthrough to a generated constructor,
 				// so it is the one place a value can hide.
 				scan(block["options"], bpath+".options", &secrets, &reserved)
-				checkconfigfeatures(block["feature"], bpath+".feature",
-					&secrets, &reserved, &invalid)
+				checkconfigfeatures(block["feature"], bpath+".feature", &secrets, &reserved)
 
 				checkpolicy(block["policy"], bpath+".policy", &invalid)
 			}
@@ -351,8 +349,7 @@ func scanConfig(cfg any) (secrets []string, reserved []string, invalid []string)
 // A feature map at any level. `station` is reserved: station composes
 // its own wrap and a config that reconfigures it is asking for a state
 // the ordering rules cannot express (§8.4).
-func checkconfigfeatures(f any, path string,
-	secrets *[]string, reserved *[]string, invalid *[]string) {
+func checkconfigfeatures(f any, path string, secrets *[]string, reserved *[]string) {
 
 	fmap, is := f.(map[string]any)
 	if !is {
@@ -364,10 +361,6 @@ func checkconfigfeatures(f any, path string,
 			*reserved = append(*reserved, path+".station is reserved: station "+
 				"composes its own wrap and it cannot be configured from station.json")
 		}
-		if order, is := asMap(fmap[name])["order"].(map[string]any); is {
-			firstelement(order["before"], fpath+".order.before", invalid)
-			firstelement(order["after"], fpath+".order.after", invalid)
-		}
 		scan(fmap[name], fpath, secrets, reserved)
 	}
 }
@@ -378,13 +371,6 @@ func checkpolicy(policy any, path string, invalid *[]string) {
 	pmap, is := policy.(map[string]any)
 	if !is {
 		return
-	}
-
-	firstelement(pmap["hosts"], path+".hosts", invalid)
-
-	if allow, is := pmap["allow"].(map[string]any); is {
-		firstelement(allow["op"], path+".allow.op", invalid)
-		firstelement(allow["method"], path+".allow.method", invalid)
 	}
 
 	if budget, is := pmap["budget"].(map[string]any); is {
@@ -406,18 +392,6 @@ func checkpolicy(policy any, path string, invalid *[]string) {
 				".budget: "+strings.Join(unknown, ", "))
 		}
 	}
-}
-
-func firstelement(list any, path string, invalid *[]string) {
-	items, is := list.([]any)
-	if !is || 0 == len(items) {
-		return
-	}
-	if _, is := items[0].(string); is {
-		return
-	}
-	*invalid = append(*invalid, "Expected field "+path+".0 to be string, "+
-		"but found "+shapekind(items[0])+": "+CanonicalSerialize(items[0]))
 }
 
 // Recursive over EVERY nested map and list, not just the top level - a
