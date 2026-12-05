@@ -74,6 +74,20 @@ MANIFEST = [
      "  spec.add_runtime_dependency(%q<voxgig_omni>.freeze, [\">= 0\"])\n"),
     ('csharp', 'csharp/src/Station.csproj', '</Project>',
      '<ItemGroup><PackageReference Include="Voxgig.Omni" Version="0.1.0" /></ItemGroup></Project>'),
+    ('java', 'java/pom.xml', '<dependencies>',
+     '<dependencies>\n    <dependency>\n      <groupId>com.voxgig</groupId>\n'
+     '      <artifactId>omni-java</artifactId>\n      <version>0.1.0</version>\n    </dependency>'),
+    # A system-scoped jar: the coordinates say nothing, the path is omni's.
+    ('java', 'java/pom.xml', '<dependencies>',
+     '<dependencies>\n    <dependency><groupId>x</groupId><artifactId>runner</artifactId>'
+     '<version>1</version><scope>system</scope>'
+     '<systemPath>${basedir}/../../omni/java/build/runner.jar</systemPath></dependency>'),
+    ('java', 'java/deps/sekreto/pom.xml', '<dependencies>',
+     '<dependencies>\n    <dependency><groupId>com.voxgig</groupId>'
+     '<artifactId>omni-java</artifactId><version>0.1.0</version></dependency>'),
+    ('java', 'java/deps/plugin/pom.xml', '<build>',
+     '<dependencies><dependency><groupId>com.voxgig</groupId>'
+     '<artifactId>omni-java</artifactId><version>0.1.0</version></dependency></dependencies>\n  <build>'),
     # dart has no dependencies section at all, so its reader reads zero
     # entries on the clean tree. This is what proves the reader works rather
     # than merely finding nothing.
@@ -138,6 +152,14 @@ EXEMPT = [
     ('php', 'php/composer.json', '"require": {',
      '"require-dev": { "voxgig/omni": "^0.1" },\n  "require": {',
      "Composer never installs a dependency's require-dev"),
+    ('java', 'java/pom.xml', '<dependencies>',
+     '<dependencies>\n    <dependency><groupId>com.voxgig</groupId>'
+     '<artifactId>omni-java</artifactId><version>0.1.0</version>'
+     '<scope>test</scope></dependency>',
+     "Maven never resolves a dependency's test-scoped dependencies"),
+    ('java', 'java/pom.xml', '<dependencies>',
+     '<!-- <dependency><artifactId>omni-java</artifactId></dependency> -->\n  <dependencies>',
+     'an XML comment declares nothing'),
 ]
 
 

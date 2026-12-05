@@ -22,13 +22,17 @@ checked against RFC 8259 by a small strict reader in this port: a file
 that is not JSON is `station_config_invalid`, not a config. Nothing
 else is added.
 
-Neither is published yet, so `make` finds them the way this port already
-found voxgig/omni: `SEKRETO_HOME` / `STRUCT_HOME`, then `../../struct`,
-then two fixed fallbacks. struct's own build is Maven; this port needs
+Neither is on Maven Central at a version this port can use, so `make`
+finds them the way this port already found voxgig/omni:
+`SEKRETO_HOME` / `STRUCT_HOME`, then `../../struct`, then two fixed
+fallbacks. struct's own build is Maven; this port needs
 one class and nothing else, so `make build` compiles
 `$(STRUCT)/java/src/Struct.java` straight into `build/struct` with the
 same `javac` — no network, no local repository. Only the test suite needs
-voxgig/omni, and only on its classpath.
+voxgig/omni, and only on its classpath. sekreto's core needs
+[voxgig/plugin](https://github.com/voxgig/plugin), which sekreto's own
+Makefile finds. `make install` puts all three in the local Maven
+repository with this port; see Install.
 
 `spec/config-shape.json` is the shape artifact every port reads, and this
 port carries a MIRROR of it (`src/com/voxgig/station/config-shape.json`,
@@ -132,19 +136,78 @@ Java SDK is regeneration with the feature installed. Hoist behaviour is
 identical — a resident `options.apikey` handed to `st.options()` is
 hoisted into the broker and replaced by the placeholder at construction.
 
-## Maven coordinate
+## Install
 
-`com.voxgig:station` is the coordinate generated `pom.xml` files
-declare (the sdkgen-station feature model's `deps.java` entry).
-Publication to Maven Central is pending — until then, build with
-`make build` and put `build/classes` (plus sekreto's and struct's) on the
-classpath, or `mvn install:install-file` a jar of it into the local
-repository.
+Station is not on Maven Central, nor are the three libraries it takes
+at the versions it needs. Maven installs all four into the local
+repository from their repositories, each at a commit:
+
+```sh
+curl -fsSL https://github.com/voxgig/station/archive/<commit>.tar.gz | tar -xz
+curl -fsSL https://github.com/voxgig/sekreto/archive/32b83acba90a8e4199be96f56d0cdd5f636c5dfb.tar.gz | tar -xz
+curl -fsSL https://github.com/voxgig/plugin/archive/8605cdc5e68a691130ae9b585baf8c0091a66351.tar.gz | tar -xz
+curl -fsSL https://github.com/voxgig/struct/archive/358af9d51c90b589a295a70b2165dbe4629eaf8e.tar.gz | tar -xz
+SEKRETO_HOME=$PWD/sekreto-32b83acba90a8e4199be96f56d0cdd5f636c5dfb \
+PLUGIN_HOME=$PWD/plugin-8605cdc5e68a691130ae9b585baf8c0091a66351 \
+STRUCT_HOME=$PWD/struct-358af9d51c90b589a295a70b2165dbe4629eaf8e \
+  make -C station-<commit>/java install
+```
+
+The application's pom then names it:
+
+```xml
+<dependency>
+  <groupId>com.voxgig</groupId>
+  <artifactId>station</artifactId>
+  <version>0.5.0</version>
+</dependency>
+```
+
+sekreto is at the commit station's CI checks out, plugin and struct at
+the checkpoint the generated SDKs vendor. `make install` runs Maven four
+times, and each build compiles for Java 17, as a generated SDK's pom
+does:
+
+| artifact | built by | from |
+|---|---|---|
+| `com.voxgig:struct-java` `0.1.1` | struct's own pom | `STRUCT_HOME` |
+| `com.voxgig:plugin-java` `0.2.0` | `deps/plugin/pom.xml` | `PLUGIN_HOME` |
+| `com.voxgig:sekreto-java` `0.0.0` | `deps/sekreto/pom.xml` | `SEKRETO_HOME` |
+| `com.voxgig:station` `0.5.0` | `pom.xml` | this directory |
+
+Maven Central has `struct-java` `0.1.0`, from before the `$NOF`
+validator the config shape needs. sekreto and plugin have no build file
+of their own, so `deps/` holds one for each. plugin's java tree at that
+commit is its `java/v0.2.0` tag's. sekreto's java port declares no
+version, and its jar holds the core and the plugin kinds, all of which
+station hands to sekreto. Station's pom names sekreto and struct, and
+sekreto's names plugin.
+
+From a checkout, `make -C java install` finds the three the way
+`make build` does: the `_HOME` variables, then sibling checkouts.
+
+A generated java SDK with the station feature names `com.voxgig:station`
+at this version, and Maven resolves it from the local repository. A
+kotlin SDK names it too, but its Gradle build reads Maven Central alone,
+so it resolves station only once the project adds `mavenLocal()` to its
+repositories.
+
+`make java-install-check`, from the repository's root, runs the block
+above with the tree the commit `HEAD` names (or `REV`) in station's
+place, into a fresh local repository. It then builds an application
+whose pom holds the dependency above, and runs it from a directory with
+no checkout in reach, on the classpath Maven resolved: the config shape
+loads, a misspelled key is refused, and an environment secret resolves
+and is redacted. It fails if that classpath holds anything but the four
+jars, or if station, sekreto, plugin or struct loads from anywhere but
+its own. It needs the network, and so is not part of `make test`.
 
 ## Layout
 
 | | |
 |---|---|
+| `pom.xml` | the Maven build: `com.voxgig:station`, for `make install` |
+| `deps/plugin/pom.xml`, `deps/sekreto/pom.xml` | Maven builds for plugin's and sekreto's java ports, which have none |
 | `src/com/voxgig/station/Station.java` | open/current/reset, `options()`, the binding seam (`featureBinding`), the transport middleware, the observe surface, the §6 declarative front door |
 | `src/com/voxgig/station/Shape.java` | `normalizeConfig` + `validateConfig`, over voxgig/struct (design §4.2–§4.4, §5.2) |
 | `src/com/voxgig/station/config-shape.json` | the classpath mirror of `spec/config-shape.json` |

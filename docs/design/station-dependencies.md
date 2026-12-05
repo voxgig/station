@@ -6,7 +6,8 @@ and station `0c4a2af`. The owner ruled the staged route on 2026-11-11
 it says which step the target is on, what the feature model writes, how
 the adapter loads station, and what sdkgen has to change. Station's
 first three changes in §5 land with this note; sdkgen's (§4) and the
-feature model's follow. The live state is in
+feature model's follow. W3.6 brought §1's java and kotlin row and §6 up
+to date on 2026-12-05. The live state is in
 [`docs/plan/`](../plan/README.md).
 
 The ruling's three steps, briefly:
@@ -37,7 +38,7 @@ pub.dev and Maven Central were queried and have no station package.
 | rb | `voxgig_station` `0.5.0` | no | 1 | nothing | `require` in `init` |
 | php | `voxgig/station` `0.5.0` | no | 1 | a `suggest` entry | `class_exists()` in `init` |
 | elixir | `voxgig_station` `>=0.5.0` | no | 1 | nothing | a remote call in `init`, made dynamic by §5 |
-| java, kotlin | `com.voxgig:station` `0.5.0` | no | waits for W3.6 | unchanged | imported |
+| java, kotlin | `com.voxgig:station` `0.5.0` | from the local repository, once `make install` fills it (W3.6); in kotlin only with `mavenLocal()` added | 2, since W3.6 | unchanged | imported |
 | csharp | `Voxgig.Station` `0.5.0` | no | waits for W3.8 | unchanged | imported |
 | dart | `voxgig_station` `>=0.5.0` | no | waits for W3.8 | unchanged | imported |
 | rust | `voxgig_station` `>=0.5.0` | no | waits for W3.7 | unchanged | imported |
@@ -48,7 +49,7 @@ So W3.2 fixes the three targets the fleet generates with a dependency
 that does not resolve: py, rb and php. It also makes ts and js truly
 optional, which the plan already said they were (§3), and moves elixir
 to step 1. The compiled targets keep their names until their ports have
-manifests (§4).
+manifests (§6).
 
 
 ## 2. py, rb, php and elixir take step 1
@@ -215,7 +216,7 @@ them a step:
 
 | target | what it waits for | then |
 |---|---|---|
-| java, kotlin | W3.6: a build file | a git pin through a build service, or Maven Central |
+| java, kotlin | W3.6, done: `java/pom.xml`, which `make install` puts in the local repository with sekreto, plugin and struct, each from an archive at a commit | Maven Central, or a git pin through a build service, as the owner chooses. A kotlin SDK's Gradle build reads Maven Central alone, so it needs `mavenLocal()` added until a project can declare another repository (`sdkgen-27`) |
 | rust | W3.7: dependencies that resolve without `make vendor` | a git pin for an SDK consumed from its repository; crates.io takes only crates.io dependencies |
 | csharp | W3.8 | NuGet only: it cannot take a git reference |
 | dart | W3.8, and the language pack's `Package_dart` writing a git dependency | pub resolves a git dependency with a `path`; pub.dev refuses one in a published package |
