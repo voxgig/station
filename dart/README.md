@@ -12,7 +12,53 @@ make test        # dart run test/run.dart: unit suites + the
                  # voxgig/omni checkout (../../omni - Dart imports are
                  # static, so the sibling layout is assumed)
 make build       # dart analyze
+make install-check  # resolve from git by the entries under Install, use with no checkout
 ```
+
+## Install
+
+Not on pub.dev, so an application takes the port from this repository at
+a commit, by a git dependency whose `path` is this port's directory, in
+its `pubspec.yaml`:
+
+```yaml
+dependencies:
+  voxgig_station:
+    git:
+      url: https://github.com/voxgig/station.git
+      ref: <commit>
+      path: dart
+```
+
+A generated SDK names station by the requirement the station feature
+writes into its `pubspec.yaml`, `voxgig_station: '>=0.5.0'`, which pub
+looks for on pub.dev. Beside such an SDK, the application repeats the
+entry under `dependency_overrides`, which every package in its graph
+takes:
+
+```yaml
+dependency_overrides:
+  voxgig_station:
+    git:
+      url: https://github.com/voxgig/station.git
+      ref: <commit>
+      path: dart
+```
+
+Without the override, pub stops: one package asks for station from git
+and another from pub.dev. The port declares no dependency, so neither
+entry needs a package server.
+
+`make install-check` resolves the tree the commit `HEAD` names (or
+`REV`) by these entries with a fresh `PUB_CACHE` and no package server,
+twice: alone, by the first, and beside a package standing in for a
+generated SDK, which names station as the feature does, by both. Pub
+must refuse the second without the override. It then uses station from
+a directory with no checkout in reach: a station.json that is not JSON
+is refused, the adapter binds through the ambient station, an
+environment secret is placed in the request and redacted, and station
+loads from pub's cache. It resolves the committed tree, so commit
+first. It needs git but no network, and is not part of `make test`.
 
 ## Use (inside a generated Dart SDK)
 

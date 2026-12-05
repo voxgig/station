@@ -193,6 +193,15 @@ csharp-install-check:
 elixir-install-check:
 	python3 tools/elixir-install-check.py
 
+# The dart port taken as an application's pub takes it: the README's two git
+# entries, with the committed tree in station's place, resolved with a fresh
+# PUB_CACHE and no package server, alone and beside a stand-in SDK, then used
+# with no checkout in reach. It resolves the commit HEAD names, so commit
+# first; it needs git but no network.
+.PHONY: dart-install-check
+dart-install-check:
+	python3 tools/dart-install-check.py
+
 .PHONY: pack-diff
 pack-diff:
 	@tools/pack_diff.sh $(PORTS)

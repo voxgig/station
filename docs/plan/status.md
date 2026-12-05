@@ -1,9 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W3.8's elixir
-half: an application's Mix takes the elixir port from this repository
-at a commit, with `sparse:` taking `elixir/` alone, in place of the Hex
-requirement a generated SDK writes. Before it, W3.8's csharp half had
+Snapshot, **2026-12-05**. `main`'s last code change is W3.8's dart
+part: an application's pub takes the dart port from this repository at
+a commit, by a git dependency whose `path` is `dart/`, and the same
+entry under `dependency_overrides` replaces the requirement a generated
+SDK writes. Before it, W3.8's elixir part had an application's Mix take
+the elixir port from this repository at a commit, with `sparse:` taking
+`elixir/` alone, in place of the Hex requirement a generated SDK
+writes. Before it, W3.8's csharp part had
 `make pack` build one NuGet package, `Voxgig.Station`, carrying
 sekreto's and plugin's assemblies, into a folder an application's
 `nuget.config` names as a feed, and an application restores station
@@ -240,8 +244,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    `sdkgen-30`: with no dependency, one test in every generated elixir
    SDK fails.
 2. **W3.8 and W3.9**, in order: each port installable on its own
-   terms. csharp's and elixir's halves of W3.8 are done; the dart and
-   swift manifests are next.
+   terms. csharp's, elixir's and dart's parts of W3.8 are done; the
+   swift manifest is next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -252,7 +256,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Twelve are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch` and `elixir-install-check.patch`. They apply in any order: all 479,001,600 orders were checked against `main` at `8101bce` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Thirteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch` and `dart-install-check.patch`. They apply in any order: all 6,227,020,800 orders were checked against `main` at `6228f16` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -281,6 +285,20 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.8, dart: pub takes the port from git** (2026-12-05). pub.dev has
+  no station, and the port declares no dependency. `dart/README.md`'s
+  Install section gives two entries: a git dependency on this
+  repository at a commit, with `path: dart`, and the same entry under
+  `dependency_overrides`, which replaces the requirement a generated
+  SDK writes, as pub reads overrides from the application's pubspec
+  for its whole graph. Neither needs a package server. The taskpad SDK
+  create-sdkgen 0.35.0 generated in dart passes its suite with the
+  override in a `pubspec_overrides.yaml`, which the language pack does
+  not write (`sdkgen-31`), and an application beside it opened station
+  and saw its calls. `make dart-install-check` resolves the committed
+  tree by the README's entries with no package server, alone and
+  beside a stand-in SDK, and `dart-install-check.patch` runs it in the
+  `ports` job.
 - **W3.8, elixir: Mix takes the port from git** (2026-12-05). Hex has
   no station, and the port declares no dependency, as `Voxgig.Struct`
   comes from the SDK. `elixir/README.md`'s Install section gives the

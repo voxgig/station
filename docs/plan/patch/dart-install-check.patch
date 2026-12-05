@@ -1,0 +1,46 @@
+From d7a6caaa9e4e3b9aca957fefe49dd52261117085 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 02:57:45 +0000
+Subject: [PATCH] build: install the dart port as an application does in the
+ ports job
+
+The new step runs `make -C station dart-install-check`. It takes the two
+entries in dart/README.md, the git dependency and the same entry under
+dependency_overrides, with the committed tree in station's place, in a
+fresh repository, and resolves them with a fresh PUB_CACHE and
+PUB_HOSTED_URL at a port nothing listens on, twice: by the dependency
+entry alone, and in an application beside a package standing in for a
+generated SDK, which names station by the feature model's requirement,
+by both, once pub has refused that application without the override.
+It then runs from a directory with no checkout in reach. It fails unless
+pubspec.lock holds station from that repository at the commit, on
+dart/, and station resolves from pub's cache. W3.8.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..f4f20a1 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -302,2 +302,10 @@ jobs:
+         run: make -C station/dart test
++      # The dart port as an application's pub takes it: the two entries in
++      # dart/README.md, with the committed tree in station's place, resolve
++      # with a fresh PUB_CACHE and no package server, alone and beside a
++      # stand-in SDK, and run with no checkout in reach.
++      - name: dart installs outside a checkout
++        id: dart-install
++        continue-on-error: true
++        run: make -C station dart-install-check
+       - name: elixir
+@@ -333,2 +341,3 @@ jobs:
+             dart ${{ steps.dart.outcome }}
++            dart-install ${{ steps.dart-install.outcome }}
+             elixir ${{ steps.elixir.outcome }}
+-- 
+2.43.0
+
