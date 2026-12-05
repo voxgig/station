@@ -8,8 +8,9 @@ closed with `station_no_proxy`, and `auto` degrades to solo with one
 warning event.
 
 ```sh
-make test        # vendor-links sekreto + struct + omni, then cargo test
-make sync-shape  # re-copy spec/config-shape.json into the embedded mirror
+make test           # cargo test, then the corpus suite with omni linked under vendor/
+make sync-shape     # re-copy spec/config-shape.json into the embedded mirror
+make install-check  # build an application from the block under Install, with no checkout
 ```
 
 The canonical implementation is `typescript/src/*`; each module here
@@ -18,6 +19,38 @@ panics for construction-time misconfiguration (`open` conflicts, wrap
 order, double binding — the generated Rust SDKs' own idiom for a broken
 constructor) and returns `StationError` on the operation path (secrets,
 hosts policy, `require`).
+
+## Install
+
+Not on crates.io yet, and neither are sekreto and plugin, so Cargo takes
+all three from their repositories at a commit. The application's
+`Cargo.toml` names station by version, as a generated SDK does, and
+points that name at this repository:
+
+```toml
+[dependencies]
+voxgig_station = "0.5.0"
+
+[patch.crates-io]
+voxgig_station = { git = "https://github.com/voxgig/station", rev = "<commit>" }
+
+[patch."https://github.com/voxgig/sekreto"]
+voxgig_plugin = { git = "https://github.com/voxgig/plugin", rev = "8605cdc5e68a691130ae9b585baf8c0091a66351" }
+```
+
+Cargo reads `[patch]` from the application's own manifest and from no
+dependency's, so these two tables cannot come with station:
+
+- The first sends every crate that names `voxgig_station` to this
+  repository, the application and its generated SDKs alike, so they
+  share one copy of the port and one ambient station.
+- The second supplies plugin to sekreto, whose crates name it by a path
+  to a link that only sekreto's own `make deps` creates. A git checkout
+  of sekreto has no such link.
+
+`make install-check` builds an application from this block, with the
+committed tree in this repository's place, beside a crate that names
+station as a generated SDK does, and runs it with no checkout in reach.
 
 ## Dependencies
 
@@ -28,16 +61,19 @@ grammar — and struct is a **runtime** dependency, not a test one:
 exception to "no transitive tree": sekreto takes `rustls` +
 `webpki-roots` for TLS, and that rides along. Nothing else.
 
-None of sekreto, struct or omni is published to crates.io yet, so the
-Makefile links sibling checkouts under `vendor/`: `make vendor-runtime`
-links the two the library needs and `make vendor` adds omni for the
-suite. Each is found by `$SEKRETO_HOME` / `$STRUCT_HOME` / `$OMNI_HOME`
-first, then a sibling checkout beside this one, then two fixed
-fallbacks — the same convention every other port uses, and the reason
-Cargo's literal path dependencies work on any machine. A generated SDK
-consumer resolves `voxgig_station` with a `[patch.crates-io]` entry (or
-a path dependency) pointing at this directory until the crate is
-published.
+struct comes from crates.io, from 0.2.0, the first release with `$NOF`,
+which the config shape uses. `Cargo.lock` holds 0.2.0, whose source is
+struct's at the commit the other ports take. sekreto, with
+`voxgig_sekreto_plugins` for every provider kind a profile may name,
+comes from sekreto's repository at `32b83ac`, the commit CI checks out,
+and plugin comes through the `[patch]` above, which this crate's own
+manifest carries too. So building the port needs no checkout beside
+this one.
+
+omni drives only the conformance suite, which is its own package in
+`corpus/`, so that the library's manifest never names it. `make vendor`
+links the omni checkout to the path `corpus/Cargo.toml` names, finding
+it by `$OMNI_HOME`, then a sibling directory, then two fixed fallbacks.
 
 ### The config shape is a mirror
 
@@ -61,15 +97,15 @@ the ambient instance:
 
 ```rust
 use voxgig_station::{Station, StationOptions};
-use taskpad_sdk::{jo, TaskpadSDK, Value};
+use taskpad_sdk::{jo, TaskpadEntityBase, TaskpadSDK, Value};
 
 let st = Station::open(StationOptions::default());
 let pad = TaskpadSDK::new(jo(vec![(
     "feature",
     jo(vec![("station", jo(vec![("active", Value::Bool(true))]))]),
-)]));
+)]))?;
 
-let todos = pad.todo(None).list(Value::Noval, Value::Noval)?;
+let todos = pad.todo(Value::Noval).list(Value::Noval, Value::Noval)?;
 st.close();
 ```
 
