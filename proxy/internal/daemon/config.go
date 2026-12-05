@@ -74,6 +74,9 @@ type Config struct {
 	AgentWrite        bool
 	AgentReadDisabled bool
 
+	// Testkit, when set, supplies the clock and upstream transport and serves /v1/testkit.
+	Testkit *Testkit
+
 	Now func() time.Time
 }
 
@@ -122,6 +125,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Profile == "" {
 		c.Profile = "default"
+	}
+	if c.Testkit != nil {
+		c.Now = c.Testkit.Now
 	}
 	if c.Now == nil {
 		c.Now = time.Now

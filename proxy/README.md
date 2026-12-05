@@ -86,9 +86,10 @@ $ voxgig-station replay 12            # check a capture for replay
 $ voxgig-station secrets [ref]        # where each secret resolves, never a value
 $ voxgig-station policy [ref]         # the effective policy
 $ voxgig-station mcp                  # MCP server on stdio (for `claude mcp add`)
+$ voxgig-station testkit --transcript t.json  # the daemon in deterministic mode, for tests
 ```
 
-Every verb but `run` discovers the daemon per §8.1 — `--url` flag,
+Every verb but `run` and `testkit` discovers the daemon per §8.1 — `--url` flag,
 else `VOXGIG_STATION_URL`, else `http://127.0.0.1:8299` — and reads the
 bearer token from `--token`, else the token file. A flag may follow the
 instance it names. `approve` talks only
@@ -120,6 +121,16 @@ Every bound is visible in `GET /v1/status` (§8.5). Defaults:
 ring 10k events; capture store 10k entries / 256MB; capture bodies
 truncated at 64KB; forward bodies capped at 32MB.
 
+`testkit` is the same daemon in deterministic mode
+([`station-testkit.md`](../docs/design/station-testkit.md)): a clock
+that moves only when a test advances it, and every upstream request
+answered from a transcript rather than the network. It takes every
+`run` flag, plus `--transcript` and `--clock` (the start, RFC 3339,
+default `2026-01-01T00:00:00Z`). It listens on `127.0.0.1:0` unless
+`--listen` or `VOXGIG_STATION_URL` names an address, keeps approvals in
+memory unless `--state-file` names a file, and prints one JSON line on
+stdout, `{"url", "tokenFile"}`, once it listens.
+
 ## Wire surface (protocol 1)
 
 All endpoints except `/v1/health` require `Station-Protocol: 1`
@@ -137,7 +148,10 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll (change or 25s) |
-| `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime |
+| `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime; under `testkit`, the testkit's state |
+| `GET /v1/testkit` | testkit mode only: `{clock, exchanges: [{name, used}], unmatched}` |
+| `POST /v1/testkit/clock` | testkit mode only: `{"advance": "<duration>"}` moves the clock forward |
+| `PUT /v1/testkit/transcript` | testkit mode only: replace the transcript; every exchange unused again, the clock unmoved |
 
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or body
@@ -224,7 +238,7 @@ The agent tools raise the catalog's §7 set too: `station_no_plugin` /
 payload), `station_agent_allow` (read/write gate denial), and
 `station_replay_lossy`.
 
-**Candidate catalog codes — eight wire codes awaiting owner sign-off.**
+**Candidate catalog codes — nine wire codes awaiting owner sign-off.**
 These daemon-boundary conditions have no catalog code yet; the proxy
 uses grammar-conformant strings, proposed as catalog additions. None
 surfaces as a library `err.code` — per §14, auth and proof failures
@@ -240,6 +254,7 @@ read to a library exactly like proxy absence.
 | `station_upstream` | upstream unreachable / failed before a response (502) |
 | `station_no_route` | unknown path or method (404/405) |
 | `station_no_capture` | `station_replay` id not in the store (evicted or never recorded) |
+| `station_testkit_invalid` | malformed `/v1/testkit` body or transcript (400) |
 
 ## Deferred (later phases, seams left)
 

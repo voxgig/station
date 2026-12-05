@@ -667,13 +667,13 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	env := &forwardEnvelope{URL: capURL, Method: method, Body: envelopeBody{bytes: []byte(body)}}
 	sess := Session{ID: "agent", Plugin: ref}
 
-	start := time.Now()
+	start := s.cfg.Now()
 	ures, err := s.upstream.Do(ureq)
 	if err != nil {
 		s.recordCapture(&exchange{
 			sess: sess, corr: "agent", eff: eff, injected: injected,
 			env: env, envHeaders: shown, status: 0,
-			duration: time.Since(start), upstreamErr: err.Error(),
+			duration: s.cfg.Now().Sub(start), upstreamErr: err.Error(),
 		})
 		return nil, &toolError{Code: CodeUpstream,
 			Message: s.broker.scrub("upstream request failed: " + err.Error())}
@@ -682,7 +682,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 
 	capBody := &cappedBuffer{max: s.cfg.CaptureBodyLimit}
 	_, _ = io.Copy(capBody, ures.Body)
-	duration := time.Since(start)
+	duration := s.cfg.Now().Sub(start)
 
 	s.recordCapture(&exchange{
 		sess: sess, corr: "agent", eff: eff, injected: injected,

@@ -1,7 +1,12 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W3.9: the perl
-payload sdkgen-station vendors into a generated SDK carries
+Snapshot, **2026-12-05**. `main`'s last code change is W5.3:
+`voxgig-station testkit`, the daemon in deterministic mode, whose clock
+moves only when a test moves it and whose upstreams answer from a
+transcript, so a library tests attachment, grants and their renewal
+with no network. typescript's and javascript's daemon suites each renew
+a grant its clock expires. Before it, W3.9 had the perl
+payload sdkgen-station vendors into a generated SDK carry
 voxgig/plugin beside sekreto, which loads it first, so a Perl SDK with
 station loads with no plugin checkout in reach, and where a module
 does not load, the bootstrap names it. Before it, W3.8's dart part had
@@ -149,6 +154,9 @@ wrong status file is worse than none.**
   takes sdkgen 4.60.0, `make fixtures-test` passes 118 tests in seven
   ports, none skipped, and `make traffic-test` 4 of 4, beside station-view
   `1fefee0`, station-mcp `cede44e` and sdkgen-validpack `c799ab4`.
+- **W5.3, run here on its branch.** The proxy's 98 tests pass;
+  typescript passes 252 of 272 tests and skips 20, with the daemon
+  built; javascript passes 116.
 - **The fixtures, on 2026-12-05.** On W3.9's tree, with no
   `PLUGIN_HOME`, `SEKRETO_HOME` or `STRUCT_HOME` set, `make
   fixtures-test` passes the same 118 tests, none skipped: the perl SDK
@@ -221,8 +229,8 @@ one, and on a struct from before the change each refuses it.
 | part | state |
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
-| `proxy/` | About 9,700 lines with tests. Builds against CI's sekreto pin since W5.1, and has 83 tests since W5.7, which gave each MCP tool its CLI verb. No CI lane until its patch is applied. |
-| attach | In typescript (W5.5) and javascript (W5.6), both held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's suites run against a fake proxy and the real daemon. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. go and python follow in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
+| attach | In typescript (W5.5) and javascript (W5.6), both held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's suites run against a fake proxy and the real daemon. Since W5.3 both renew a grant the testkit's clock expires. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. go and python follow in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -257,6 +265,10 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 2. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    is W3.9.
+3. **W4.8**, the small repairs its row lists, the root `make test-dart`
+   first.
+4. **W5.8**, attach in go, then python. W5.3's testkit and W5.4's
+   corpus sections hold each.
 
 W3.8's swift part waits on the owner, and elixir's step of W3.2 on
 `sdkgen-30`.
@@ -298,6 +310,19 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.3: `voxgig-station testkit`** (2026-12-05). The daemon in
+  deterministic mode, as `station.md` §13 asks
+  ([`station-testkit.md`](../design/station-testkit.md)). Its clock
+  moves only when a test advances it, through `POST
+  /v1/testkit/clock`, and each upstream request is answered by the
+  first unused exchange in a transcript that matches it, so nothing
+  leaves the machine and every exchange answers once. Session and grant
+  lifetimes, captures, approvals and durations read that clock. The
+  verb takes every `run` flag, listens on a port the kernel picks,
+  keeps approvals in memory, and prints its URL and token file as one
+  JSON line. typescript's and javascript's daemon suites each renew a
+  grant the clock expires. A malformed control request or transcript is
+  `station_testkit_invalid`, the ninth candidate wire code.
 - **W3.9: the Perl payload carries voxgig/plugin** (2026-12-05).
   sekreto's first `use` line names plugin, and the payload a generated
   Perl SDK carries had no copy of it, so the SDK loaded only where a

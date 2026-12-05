@@ -1874,7 +1874,8 @@ placed correctly.
   the proxy binary in deterministic mode (fixed clock,
   transcript-driven upstreams) used by every library's CI to test
   attachment, forward, grants, and degradation without a real
-  network.
+  network. [`station-testkit.md`](./station-testkit.md) carries the
+  transcript format, its matching rules and the control routes.
 - **Generator-side:** pre-graduation, from the package side — the
   sdkgen-station CI fixture-consumer flow of §9.5, plus `package
   check`. Post-graduation the bundled suites add coverage but do

@@ -282,6 +282,13 @@ Each is recorded, and each fails safe rather than leaking.
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It
   skips, naming the reason, when the binary is absent.
+- **The testkit.** The same suite starts the daemon as
+  `voxgig-station testkit` ([`station-testkit.md`](./station-testkit.md)),
+  whose upstream is a transcript and whose clock moves only when the
+  test moves it. An R2 operation goes; the clock passes the grant's
+  lifetime; the next send meets `station_grant_expired`, the library
+  registers again, and the operation goes once more. Both exchanges
+  are used, nothing goes unmatched, and no capture holds the secret.
 - **The corpus.** The `degrade`, `envelope` and `redact` sections pin
   the decisions above as data, so every port that attaches runs the
   same cases (`spec/README.md`). A port that does not attach yet pins

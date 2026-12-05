@@ -32,6 +32,10 @@ func main() {
 		if err := runCmd(os.Args[2:]); err != nil {
 			log.Fatalf("voxgig-station: %v", err)
 		}
+	case "testkit":
+		if err := testkitCmd(os.Args[2:]); err != nil {
+			log.Fatalf("voxgig-station: %v", err)
+		}
 	case "version":
 		fmt.Printf("voxgig-station %s (protocol %d)\n", daemon.Version, daemon.Protocol)
 	case "help", "-h", "--help":
@@ -75,6 +79,7 @@ func usage(w *os.File) {
 
 Usage:
   voxgig-station run [flags]            start the daemon (alias: serve)
+  voxgig-station testkit [flags]        the daemon in deterministic mode, for tests
   voxgig-station status [flags]         show plugins, sessions, stores, bounds
   voxgig-station approve <ref> [flags]  bless an instance's base/hosts/name triple
   voxgig-station tap [plugin] [flags]   stream live events as NDJSON
@@ -114,7 +119,17 @@ Run flags:
   --agent-write          arm the daemon half of the mutating-agent gate (default off)
   --agent-read           the agent.read knob (default true locally)
 
-Verb flags (every verb but run):
+Testkit flags (testkit takes every run flag too):
+  --transcript path      upstream exchanges to answer from (default: none)
+  --clock time           the fixed clock's start, RFC 3339 (default %s)
+  --listen addr          listen address (default %s; or VOXGIG_STATION_URL)
+  --state-file path      approval state (default: none, approvals live in memory)
+
+testkit prints {"url","tokenFile"} as one JSON line on stdout once it
+listens. Its clock moves only by POST /v1/testkit/clock, and no request
+reaches the network: each upstream exchange answers from the transcript.
+
+Verb flags (every verb but run and testkit):
   --url u                daemon URL (default: VOXGIG_STATION_URL, else http://%s)
   --token t              bearer token (default: read the token file)
   --token-file path      token file (default ~/.voxgig/station/token)
@@ -147,107 +162,161 @@ come back with a valid Station-Proof before the bearer token is sent.
 		daemon.DefaultForwardBodyLimit, daemon.DefaultEventsBodyLimit,
 		daemon.DefaultRegisterBodyLimit, daemon.DefaultEventLineLimit,
 		daemon.DefaultTapBuffer, daemon.DefaultPolicyPollTimeout,
-		daemon.DefaultUpstreamTimeout, daemon.DefaultListen)
+		daemon.DefaultUpstreamTimeout, daemon.DefaultTestkitClock, testkitListen,
+		daemon.DefaultListen)
 }
 
-func runCmd(args []string) error {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	listen := fs.String("listen", "", "listen address host:port (default "+daemon.DefaultListen+")")
-	tokenFile := fs.String("token-file", "", "token file path (default ~/.voxgig/station/token)")
-	sessionTTL := fs.Duration("session-ttl", daemon.DefaultSessionTTL, "session liveness TTL")
-	ringCap := fs.Int("ring", daemon.DefaultRingCapacity, "event ring capacity (entries)")
-	configPath := fs.String("config", "", "proxy-side station.json (default: cwd-up lookup, then ~/.voxgig/station.json)")
-	profile := fs.String("profile", "", "station.json profile (default: VOXGIG_STATION_PROFILE, else \"default\")")
-	stateFile := fs.String("state-file", "", "approval state file (default: approvals.json beside the token file)")
-	grantTTL := fs.Duration("grant-ttl", daemon.DefaultGrantTTL, "R2 grant TTL")
-	captureEntries := fs.Int("capture-entries", daemon.DefaultCaptureMaxEntries, "capture store entry bound")
-	captureBytes := fs.Int64("capture-bytes", daemon.DefaultCaptureMaxBytes, "capture store byte bound")
-	captureBody := fs.Int("capture-body", daemon.DefaultCaptureBodyLimit, "capture body truncation point (bytes)")
-	forwardBody := fs.Int64("forward-body", daemon.DefaultForwardBodyLimit, "/v1/forward request-body limit (bytes)")
-	eventsBody := fs.Int64("events-body", daemon.DefaultEventsBodyLimit, "/v1/events batch limit (bytes)")
-	upstreamTimeout := fs.Duration("upstream-timeout", daemon.DefaultUpstreamTimeout, "upstream exchange timeout")
-	registerBody := fs.Int64("register-body", daemon.DefaultRegisterBodyLimit, "/v1/register body limit (bytes)")
-	eventLine := fs.Int("event-line", daemon.DefaultEventLineLimit, "single event line limit (bytes)")
-	tapBuffer := fs.Int("tap-buffer", daemon.DefaultTapBuffer, "per-subscriber tap buffer (events)")
-	pollTimeout := fs.Duration("poll-timeout", daemon.DefaultPolicyPollTimeout, "policy long-poll hold time")
-	agentWrite := fs.Bool("agent-write", false, "arm the daemon half of the mutating-agent gate (§7; instance policy agent.write is also required)")
-	agentRead := fs.Bool("agent-read", true, "the §7 agent.read knob (default true on a local proxy)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+// daemonFlags are the flags run and testkit share: the listen address,
+// the token, the proxy's own config, and one flag per bound.
+type daemonFlags struct {
+	fs              *flag.FlagSet
+	listen          *string
+	tokenFile       *string
+	sessionTTL      *time.Duration
+	ringCap         *int
+	configPath      *string
+	profile         *string
+	stateFile       *string
+	grantTTL        *time.Duration
+	captureEntries  *int
+	captureBytes    *int64
+	captureBody     *int
+	forwardBody     *int64
+	eventsBody      *int64
+	upstreamTimeout *time.Duration
+	registerBody    *int64
+	eventLine       *int
+	tapBuffer       *int
+	pollTimeout     *time.Duration
+	agentWrite      *bool
+	agentRead       *bool
+}
 
-	// §8.1: default 127.0.0.1:8299, configurable via --listen /
-	// VOXGIG_STATION_URL. The explicit flag outranks the environment
-	// (the §3.5 precedence rule, applied to the daemon's own surface).
-	addr := daemon.DefaultListen
+func newDaemonFlags(name string, defaultListen string, stateHelp string) *daemonFlags {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	return &daemonFlags{
+		fs:              fs,
+		listen:          fs.String("listen", "", "listen address host:port (default "+defaultListen+")"),
+		tokenFile:       fs.String("token-file", "", "token file path (default ~/.voxgig/station/token)"),
+		sessionTTL:      fs.Duration("session-ttl", daemon.DefaultSessionTTL, "session liveness TTL"),
+		ringCap:         fs.Int("ring", daemon.DefaultRingCapacity, "event ring capacity (entries)"),
+		configPath:      fs.String("config", "", "proxy-side station.json (default: cwd-up lookup, then ~/.voxgig/station.json)"),
+		profile:         fs.String("profile", "", "station.json profile (default: VOXGIG_STATION_PROFILE, else \"default\")"),
+		stateFile:       fs.String("state-file", "", stateHelp),
+		grantTTL:        fs.Duration("grant-ttl", daemon.DefaultGrantTTL, "R2 grant TTL"),
+		captureEntries:  fs.Int("capture-entries", daemon.DefaultCaptureMaxEntries, "capture store entry bound"),
+		captureBytes:    fs.Int64("capture-bytes", daemon.DefaultCaptureMaxBytes, "capture store byte bound"),
+		captureBody:     fs.Int("capture-body", daemon.DefaultCaptureBodyLimit, "capture body truncation point (bytes)"),
+		forwardBody:     fs.Int64("forward-body", daemon.DefaultForwardBodyLimit, "/v1/forward request-body limit (bytes)"),
+		eventsBody:      fs.Int64("events-body", daemon.DefaultEventsBodyLimit, "/v1/events batch limit (bytes)"),
+		upstreamTimeout: fs.Duration("upstream-timeout", daemon.DefaultUpstreamTimeout, "upstream exchange timeout"),
+		registerBody:    fs.Int64("register-body", daemon.DefaultRegisterBodyLimit, "/v1/register body limit (bytes)"),
+		eventLine:       fs.Int("event-line", daemon.DefaultEventLineLimit, "single event line limit (bytes)"),
+		tapBuffer:       fs.Int("tap-buffer", daemon.DefaultTapBuffer, "per-subscriber tap buffer (events)"),
+		pollTimeout:     fs.Duration("poll-timeout", daemon.DefaultPolicyPollTimeout, "policy long-poll hold time"),
+		agentWrite:      fs.Bool("agent-write", false, "arm the daemon half of the mutating-agent gate (§7; instance policy agent.write is also required)"),
+		agentRead:       fs.Bool("agent-read", true, "the §7 agent.read knob (default true on a local proxy)"),
+	}
+}
+
+// listenAddr applies §8.1's precedence: the explicit flag outranks
+// VOXGIG_STATION_URL, which outranks the verb's default.
+func (f *daemonFlags) listenAddr(defaultListen string) (string, error) {
+	addr := defaultListen
 	if env := os.Getenv("VOXGIG_STATION_URL"); env != "" {
 		fromEnv, err := listenFromURL(env)
 		if err != nil {
-			return fmt.Errorf("VOXGIG_STATION_URL: %w", err)
+			return "", fmt.Errorf("VOXGIG_STATION_URL: %w", err)
 		}
 		addr = fromEnv
 	}
-	if *listen != "" {
-		addr = *listen
+	if *f.listen != "" {
+		addr = *f.listen
 	}
+	return addr, nil
+}
 
-	tokenPath := *tokenFile
-	if tokenPath == "" {
-		var err error
-		tokenPath, err = daemon.DefaultTokenPath()
-		if err != nil {
-			return err
-		}
+func (f *daemonFlags) tokenPath() (string, error) {
+	if *f.tokenFile != "" {
+		return *f.tokenFile, nil
 	}
+	return daemon.DefaultTokenPath()
+}
+
+func (f *daemonFlags) config(listen string, tokenPath string, statePath string) daemon.Config {
+	cfgPath := *f.configPath
+	if cfgPath == "" {
+		cfgPath = daemon.FindStationConfig("")
+	}
+	profileName := *f.profile
+	if profileName == "" {
+		profileName = os.Getenv("VOXGIG_STATION_PROFILE")
+	}
+	return daemon.Config{
+		Listen:            listen,
+		TokenPath:         tokenPath,
+		SessionTTL:        *f.sessionTTL,
+		RingCapacity:      *f.ringCap,
+		StationConfigPath: cfgPath,
+		Profile:           profileName,
+		StatePath:         statePath,
+		GrantTTL:          *f.grantTTL,
+		CaptureMaxEntries: *f.captureEntries,
+		CaptureMaxBytes:   *f.captureBytes,
+		CaptureBodyLimit:  *f.captureBody,
+		ForwardBodyLimit:  *f.forwardBody,
+		EventsBodyLimit:   *f.eventsBody,
+		UpstreamTimeout:   *f.upstreamTimeout,
+		RegisterBodyLimit: *f.registerBody,
+		EventLineLimit:    *f.eventLine,
+		TapBuffer:         *f.tapBuffer,
+		PolicyPollTimeout: *f.pollTimeout,
+		AgentWrite:        *f.agentWrite,
+		AgentReadDisabled: !*f.agentRead,
+	}
+}
+
+func runCmd(args []string) error {
+	f := newDaemonFlags("run", daemon.DefaultListen,
+		"approval state file (default: approvals.json beside the token file)")
+	if err := f.fs.Parse(args); err != nil {
+		return err
+	}
+	addr, err := f.listenAddr(daemon.DefaultListen)
+	if err != nil {
+		return err
+	}
+	tokenPath, err := f.tokenPath()
+	if err != nil {
+		return err
+	}
+	// Approval state lives beside the token file (§8.3): triples only,
+	// never values.
+	statePath := *f.stateFile
+	if statePath == "" {
+		statePath = filepath.Join(filepath.Dir(tokenPath), "approvals.json")
+	}
+	return serve(addr, tokenPath, func(listen string) daemon.Config {
+		return f.config(listen, tokenPath, statePath)
+	}, func(ln net.Listener) {
+		log.Printf("voxgig-station %s: listening on http://%s (token file %s)",
+			daemon.Version, ln.Addr(), tokenPath)
+	})
+}
+
+// serve binds addr, builds the daemon from the bound address, so a ":0"
+// bind still yields a correct Host/Origin allowlist, and serves until a
+// signal. The token value itself is never logged.
+func serve(addr string, tokenPath string, config func(listen string) daemon.Config, announce func(net.Listener)) error {
 	token, err := daemon.LoadOrCreateToken(tokenPath)
 	if err != nil {
 		return err
 	}
-
-	cfgPath := *configPath
-	if cfgPath == "" {
-		cfgPath = daemon.FindStationConfig("")
-	}
-	profileName := *profile
-	if profileName == "" {
-		profileName = os.Getenv("VOXGIG_STATION_PROFILE")
-	}
-	// Approval state lives beside the token file (§8.3): triples only,
-	// never values.
-	statePath := *stateFile
-	if statePath == "" {
-		statePath = filepath.Join(filepath.Dir(tokenPath), "approvals.json")
-	}
-
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
-
-	srv, err := daemon.NewServer(daemon.Config{
-		// The resolved address, so a ":0" bind still yields a correct
-		// Host/Origin allowlist.
-		Listen:            ln.Addr().String(),
-		TokenPath:         tokenPath,
-		SessionTTL:        *sessionTTL,
-		RingCapacity:      *ringCap,
-		StationConfigPath: cfgPath,
-		Profile:           profileName,
-		StatePath:         statePath,
-		GrantTTL:          *grantTTL,
-		CaptureMaxEntries: *captureEntries,
-		CaptureMaxBytes:   *captureBytes,
-		CaptureBodyLimit:  *captureBody,
-		ForwardBodyLimit:  *forwardBody,
-		EventsBodyLimit:   *eventsBody,
-		UpstreamTimeout:   *upstreamTimeout,
-		RegisterBodyLimit: *registerBody,
-		EventLineLimit:    *eventLine,
-		TapBuffer:         *tapBuffer,
-		PolicyPollTimeout: *pollTimeout,
-		AgentWrite:        *agentWrite,
-		AgentReadDisabled: !*agentRead,
-	}, token)
+	srv, err := daemon.NewServer(config(ln.Addr().String()), token)
 	if err != nil {
 		ln.Close()
 		return err
@@ -264,9 +333,7 @@ func runCmd(args []string) error {
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.Serve(ln) }()
 
-	// The token value itself is never logged.
-	log.Printf("voxgig-station %s: listening on http://%s (token file %s)",
-		daemon.Version, ln.Addr(), tokenPath)
+	announce(ln)
 
 	select {
 	case <-ctx.Done():
