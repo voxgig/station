@@ -1,0 +1,45 @@
+From fb8207aa63d234197dac5f7ad94ffdcd150e9681 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 02:27:10 +0000
+Subject: [PATCH] build: install the elixir port as an application does in the
+ ports job
+
+The new step runs `make -C station elixir-install-check`. It takes the
+entry in elixir/README.md with the committed tree in station's place,
+in a fresh repository, and resolves it with a fresh MIX_HOME twice:
+alone, with no Hex, and in an application beside a project standing in
+for a generated SDK, which names station by the feature model's Hex
+requirement and carries struct's elixir port, fetched from GitHub at
+the commit python/pyproject.toml pins, with Hex installed. It then runs
+from a directory with no checkout in reach. It fails unless mix.lock
+holds station alone, from that repository at the commit, and station
+loads from the application's own build. W3.8.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..cc745aa 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -306,2 +306,10 @@ jobs:
+         run: make -C station/elixir test
++      # The elixir port as an application's Mix takes it: the entry in
++      # elixir/README.md, with the committed tree in station's place,
++      # resolves with a fresh MIX_HOME, alone and beside a stand-in SDK,
++      # and runs with no checkout in reach.
++      - name: elixir installs outside a checkout
++        id: elixir-install
++        continue-on-error: true
++        run: make -C station elixir-install-check
+       - name: lua
+@@ -334,2 +342,3 @@ jobs:
+             elixir ${{ steps.elixir.outcome }}
++            elixir-install ${{ steps.elixir-install.outcome }}
+             lua ${{ steps.lua.outcome }}
+-- 
+2.43.0
+
