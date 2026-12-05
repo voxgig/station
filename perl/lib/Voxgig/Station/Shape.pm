@@ -251,12 +251,7 @@ my $RUN_BOUND = 24;
 # EVERY error at once - an eighteen-instance config that touches three
 # of them must not die because the eighteenth has a typo'd package name.
 #
-# The 4.4 workarounds are merged into the SAME throw as struct's own
-# errors: a struct new enough to reject a first-element gap itself
-# reports a DIFFERENT spelling ("to be at least 1 of ..."), and the
-# corpus pins the explicit one - so the pinned message is produced here
-# either way, and behavior is identical whatever struct version
-# resolves.
+# The budget check's faults join struct's in the same throw.
 #
 # Takes the NORMALIZED form. Handing it a raw config is the mistake 4.2
 # exists to prevent, so every caller goes through normalize_config.
@@ -394,8 +389,7 @@ sub _scan_config {
         next unless _ismap($prof);
         my $ppath = 'profiles.' . $pname;
 
-        _checkfeatures( $prof->{feature}, $ppath . '.feature',
-            \@secrets, \@reserved, \@invalid );
+        _checkfeatures( $prof->{feature}, $ppath . '.feature', \@secrets, \@reserved );
 
         for my $bkey ( 'api', 'sdk' ) {
             next unless _ismap( $prof->{$bkey} );
@@ -418,10 +412,10 @@ sub _scan_config {
                 # so it is the one place a value can hide.
                 _scan( $block->{options}, $bpath . '.options', \@secrets, \@reserved );
                 _checkfeatures( $block->{feature}, $bpath . '.feature',
-                    \@secrets, \@reserved, \@invalid );
+                    \@secrets, \@reserved );
 
-                # 4.4's explicit checks, applied where the shape cannot
-                # reach, raising the same code the shape would.
+                # Applied where the shape cannot reach, raising the same
+                # code the shape would.
                 _checkpolicy( $block->{policy}, $bpath . '.policy', \@invalid );
             }
         }
@@ -435,7 +429,7 @@ sub _scan_config {
 # the ordering rules cannot express (8.4) - a config file that can
 # switch off the component reading it is not a surface, it is a trap.
 sub _checkfeatures {
-    my ( $f, $path, $secrets, $reserved, $invalid ) = @_;
+    my ( $f, $path, $secrets, $reserved ) = @_;
     return unless _ismap($f);
 
     for my $name ( mapkeys($f) ) {
@@ -446,41 +440,22 @@ sub _checkfeatures {
               . '.station is reserved: station composes its own wrap and it '
               . 'cannot be configured from station.json';
         }
-        my $entry = $f->{$name};
-        my $order = _ismap($entry) ? $entry->{order} : undef;
-        if ( _ismap($order) ) {
-            _firstelement( $order->{before}, $fpath . '.order.before', $invalid );
-            _firstelement( $order->{after},  $fpath . '.order.after',  $invalid );
-        }
-        _scan( $entry, $fpath, $secrets, $reserved );
+        _scan( $f->{$name}, $fpath, $secrets, $reserved );
     }
     return;
 }
 
-# The policy block's 4.4 workarounds, in one place because they are one
-# class of gap: struct cannot check what its own defects hide.
-#
-#  - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists,
-#    so element 0 escapes the shape (see _firstelement below).
-#  - `budget` is a map whose keys are ALL optional scalars, and struct
-#    removes an unsatisfied optional key from the spec node - so
-#    `budget: {rp: 1}` degenerates the spec into an open map and the
-#    typo passes. `allow` does not have this problem (its `$CHILD` keys
-#    stay in the spec whether or not the data carries them), and neither
-#    does `policy` itself (`hosts` anchors it).
+# `budget` is a map whose keys are ALL optional scalars, and struct
+# removes an unsatisfied optional key from the spec node - so
+# `budget: {rp: 1}` degenerates the spec into an open map and the typo
+# passes. `allow` does not have this problem (its `$CHILD` keys stay in
+# the spec whether or not the data carries them), and neither does
+# `policy` itself (`hosts` anchors it).
 my %BUDGET_KEY = ( concurrency => 1, rps => 1 );
 
 sub _checkpolicy {
     my ( $policy, $path, $invalid ) = @_;
     return unless _ismap($policy);
-
-    _firstelement( $policy->{hosts}, $path . '.hosts', $invalid );
-
-    my $allow = $policy->{allow};
-    if ( _ismap($allow) ) {
-        _firstelement( $allow->{op},     $path . '.allow.op',     $invalid );
-        _firstelement( $allow->{method}, $path . '.allow.method', $invalid );
-    }
 
     my $budget = $policy->{budget};
     if ( _ismap($budget) ) {
@@ -489,27 +464,6 @@ sub _checkpolicy {
           'Unexpected keys at field ' . $path . '.budget: ' . join( ', ', @unknown )
           if @unknown;
     }
-    return;
-}
-
-# 4.4: `$CHILD` in LIST mode DOES NOT VALIDATE ELEMENT 0 - `["a", 1]`
-# fails at index 1, `[1]` passes, at any list length. Filed upstream as
-# voxgig/struct#113. It reaches THREE string lists in this shape:
-# `policy.hosts`, and the per-feature `order.before` / `order.after`.
-# Applied where the shape cannot reach, raising the same code the shape
-# would, and PINNED IN THE CORPUS so the workaround is removed
-# deliberately when struct is fixed rather than forgotten.
-sub _firstelement {
-    my ( $list, $path, $invalid ) = @_;
-    return unless _islist($list) && @$list;
-    my $first = $list->[0];
-    return if 'string' eq _kindof($first);
-    push @$invalid,
-        'Expected field ' 
-      . $path
-      . '.0 to be string, but found '
-      . _kindof($first) . ': '
-      . Voxgig::Station::Descriptor::canonical_serialize($first);
     return;
 }
 

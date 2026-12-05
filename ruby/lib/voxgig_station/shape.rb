@@ -213,12 +213,7 @@ module VoxgigStation
   # because the eighteenth has a typo'd package name - then the 5.2
   # scans.
   #
-  # The 4.4 workarounds are merged into the SAME throw as struct's own
-  # errors: a struct new enough to reject a first-element gap itself
-  # reports a DIFFERENT spelling ("to be at least 1 of ..."), and the
-  # corpus pins the explicit one - so the pinned message is produced here
-  # either way, and behavior is identical whatever struct version
-  # resolves.
+  # The budget check's faults join struct's in the same throw.
   #
   # Takes the NORMALIZED form. Handing it a raw config is the mistake 4.2
   # exists to prevent, so every caller goes through normalize_config
@@ -325,7 +320,7 @@ module VoxgigStation
 
       ppath = 'profiles.' + pname.to_s
 
-      scan_features(prof['feature'], ppath + '.feature', secrets, reserved, invalid)
+      scan_features(prof['feature'], ppath + '.feature', secrets, reserved)
 
       %w[api sdk].each do |bkey|
         next unless prof[bkey].is_a?(Hash)
@@ -345,12 +340,12 @@ module VoxgigStation
           # `options` is passthrough to a generated constructor, so it is
           # the one place a value can hide.
           scan_node(block['options'], bpath + '.options', secrets, reserved)
-          scan_features(block['feature'], bpath + '.feature', secrets, reserved, invalid)
+          scan_features(block['feature'], bpath + '.feature', secrets, reserved)
 
-          # design station.md 4.4's explicit checks, applied where the
-          # shape cannot reach, raising the same code the shape would -
-          # and pinned in the corpus so each workaround is removed
-          # deliberately when struct is fixed rather than forgotten.
+          # Applied where the shape cannot reach, raising the same code
+          # the shape would - and pinned in the corpus so the workaround
+          # is removed deliberately when struct is fixed rather than
+          # forgotten.
           check_policy(block['policy'], bpath + '.policy', invalid)
         end
       end
@@ -364,7 +359,7 @@ module VoxgigStation
   # the ordering rules cannot express (design station.md 8.4) - and a
   # config file that can switch off the component reading it is not a
   # surface, it is a trap.
-  def scan_features(f, path, secrets, reserved, invalid)
+  def scan_features(f, path, secrets, reserved)
     return unless f.is_a?(Hash)
 
     f.each do |name, entry|
@@ -374,39 +369,20 @@ module VoxgigStation
           'wrap and it cannot be configured from station.json')
       end
 
-      order = entry.is_a?(Hash) ? entry['order'] : nil
-      if order.is_a?(Hash)
-        first_element(order['before'], fpath + '.order.before', invalid)
-        first_element(order['after'], fpath + '.order.after', invalid)
-      end
-
       scan_node(entry, fpath, secrets, reserved)
     end
   end
 
-  # The policy block's 4.4 workarounds, in one place because they are one
-  # class of gap: struct cannot check what its own defects hide.
-  #
-  #  - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists,
-  #    so element 0 escapes the shape (see first_element below).
-  #  - `budget` is a map whose keys are ALL optional scalars, and struct
-  #    removes an unsatisfied optional key from the spec node - so
-  #    `budget: {rp: 1}` degenerates the spec into an open map and the
-  #    typo passes. `allow` does not have this problem (its `$CHILD` keys
-  #    stay in the spec whether or not the data carries them, keeping the
-  #    map closed), and neither does `policy` itself (`hosts` anchors
-  #    it); `budget` alone needs the explicit unexpected-key check,
-  #    phrased as struct would phrase it.
+  # `budget` is a map whose keys are ALL optional scalars, and struct
+  # removes an unsatisfied optional key from the spec node - so
+  # `budget: {rp: 1}` degenerates the spec into an open map and the typo
+  # passes. `allow` does not have this problem (its `$CHILD` keys stay in
+  # the spec whether or not the data carries them, keeping the map
+  # closed), and neither does `policy` itself (`hosts` anchors it);
+  # `budget` alone needs the explicit unexpected-key check, phrased as
+  # struct would phrase it.
   def check_policy(policy, path, invalid)
     return unless policy.is_a?(Hash)
-
-    first_element(policy['hosts'], path + '.hosts', invalid)
-
-    allow = policy['allow']
-    if allow.is_a?(Hash)
-      first_element(allow['op'], path + '.allow.op', invalid)
-      first_element(allow['method'], path + '.allow.method', invalid)
-    end
 
     budget = policy['budget']
     return unless budget.is_a?(Hash)
@@ -415,23 +391,6 @@ module VoxgigStation
     return if unknown.empty?
 
     invalid << ('Unexpected keys at field ' + path + '.budget: ' + unknown.join(', '))
-  end
-
-  # design station.md 4.4: `$CHILD` in list mode DOES NOT VALIDATE
-  # ELEMENT 0. Verified: `["a", 1]` fails at index 1, `[1]` passes, at
-  # any list length - filed upstream as voxgig/struct#113. It reaches
-  # THREE string lists in this shape: `policy.hosts`, and the per-feature
-  # `order.before` / `order.after`. Applied where the shape cannot reach,
-  # raising the same code the shape would, and PINNED IN THE CORPUS so
-  # the workaround is removed deliberately when struct is fixed rather
-  # than forgotten.
-  def first_element(list, path, invalid)
-    return unless list.is_a?(Array)
-    return if list.empty?
-    return if list[0].is_a?(String)
-
-    invalid << ('Expected field ' + path + '.0 to be string, but found ' +
-      shape_kindof(list[0]) + ': ' + json_of(list[0]))
   end
 
   # Recursive over EVERY nested map and list, not just the top level - a

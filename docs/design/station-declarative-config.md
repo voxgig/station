@@ -652,6 +652,11 @@ against the cases in §4.5.
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "after": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "band": ["`$NOF`", {"min": 1}, "`$NIL`", "`$INTEGER`"]
+              },
               "`$OPEN`": true
             }
           }
@@ -717,6 +722,11 @@ against the cases in §4.5.
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "after": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "band": ["`$NOF`", {"min": 1}, "`$NIL`", "`$INTEGER`"]
+              },
               "`$OPEN`": true
             }
           }
@@ -745,7 +755,9 @@ is precisely what keeps the block closed.
 **A feature's options stay `` `$OPEN` ``**, also by design rather than
 omission: which options a feature accepts is the SDK's declaration, not
 station's, and station does not hold a descriptor at `open()`. Only
-`active` is typed statically. The rest is checked — closed, against the
+`active` and the reserved `order` (§8.4) are typed statically, and
+alike at all three levels a `feature` map sits (§8.2): the profile and
+both blocks. The rest is checked — closed, against the
 SDK's own key set — at bind time (§8.5), which is the earliest moment
 the answer exists.
 
@@ -756,7 +768,7 @@ provider sekreto gains is available the day it lands and sekreto's own
 error message is the one the developer sees. Station checks that the
 chain is a list; sekreto checks what is in it.
 
-### 4.4 Two honest limits
+### 4.4 One honest limit, and one closed
 
 - **`policy` stays optional, so its errors are the generic
   `` `$NOF` `` form.** It cannot be normalized away: a default
@@ -765,51 +777,45 @@ chain is a list; sekreto checks what is in it.
   when `policy` is present), just reported as
   `policy to be at least 1 of nil, {hosts:[child,string]}` rather than by path.
   Accepted.
-- **`` `$CHILD` `` in list mode does not validate element 0.** Verified:
-  `["a", 1]` fails at index 1, `[1]` passes.
-  `validate_CHILD` installs the template across the data's indices, sets
-  `keyI = 0` and returns element 0 as the slot value, and the injection
-  loop resumes past it. This is an upstream struct defect; **filing it
-  against voxgig/struct is a deliverable of this plan** (§10.6).
+- **`` `$CHILD` `` in list mode skipped element 0, and struct now
+  checks it.** `validate_CHILD` installed the template across the
+  data's indices, set `keyI = 0` and returned element 0 as the slot
+  value, and the injection loop resumed past it, so `[1]` and
+  `[1, "b"]` both passed, at any list length. It reached every string
+  list in the shape: `policy.hosts`, `policy.allow.op` and
+  `policy.allow.method`, and §8.4's per-feature `order.before` and
+  `order.after`. So `validateConfig` carried an explicit first-element
+  check for each, raising the same `station_config_invalid` the shape
+  would, pinned in the corpus so the workaround would be removed
+  deliberately rather than forgotten.
 
-  It reaches **every** string list in the shape — `policy.hosts` and
-  `order` (§8.4) — so `order: [7]` and `hosts: [1]` both pass the shape
-  as written. Verified, not assumed. An earlier draft of this section
-  claimed the reach was `hosts[0]` alone and then added `order` without
-  revisiting it, which is exactly how a documented defect becomes two
-  defects.
+  Filed as voxgig/struct#113 and fixed there. W4.8 removed station's
+  checks once every port that runs the `config` section was shown to
+  refuse a bad element 0 through struct alone. struct now reports it
+  in the generic `` `$NOF` `` form: `order.before to be at least 1 of
+  nil, string, [child,string]` for the `order` pair, and `policy to be
+  at least 1 of nil, {allow:…` for the three policy lists, since
+  `policy` is itself optional. The corpus pins those spellings.
 
-  Until the upstream fix lands, **`validateConfig` carries an explicit
-  first-element check for every string list the shape reaches** —
-  `policy.hosts`, and §8.4's per-feature `order.before` and
-  `order.after` — applied where the shape cannot, raising the same
-  `station_config_invalid` the shape would, and pinned in the corpus so
-  the workaround is removed deliberately rather than forgotten.
+  Taking the checks out showed one more gap. The shape typed `order`
+  only in the profile's `feature` map, while the check ran at all three
+  levels a `feature` map sits (§8.2). Inside an `api` or `sdk` block,
+  element 0 had been station's to refuse, and every later element and
+  `band` nobody's. Both blocks' `feature` maps now carry the same
+  `order` (§4.3), so struct checks every element and `band` at every
+  level, and the corpus pins an entry in each block.
 
-  **An earlier draft of this paragraph said the reach was `hosts`
-  alone.** Its reasoning was that the check "used to cover a second
-  list, the profile-level `order`", and that list is indeed gone (§8.4)
-  — but ordering did not stop using string arrays when it moved to
-  constraints, it acquired two of them per feature. §4.5's own
-  `order: [7]` row assumes the check, and §4.3's shape carries
-  `before`/`after` as `` `$CHILD` `` lists. So the count went from two
-  to three while the prose recorded it going to one, which is the same
-  class of error the paragraph above already warns about: a documented
-  defect becoming two defects because a rewrite was not revisited.
-
-  The `hosts` failure is closed rather than open — a non-string host
-  matches no request, so traffic is denied — while a non-string first
-  constraint is simply ignored, so the `order` pair fails open. That
-  asymmetry is the argument for checking all three rather than the
-  loudest one.
-
-  Filed upstream as voxgig/struct#113, with the reproduction: element 0
-  is skipped at **any** list length, so `[1, "b"]` validates clean.
+  The lesson outlives the gap. An earlier draft of this section put
+  the reach at `hosts` alone, then added `order` without revisiting
+  the count: a documented defect becomes two when a rewrite is not
+  revisited. W4.8 met it once more, counting the lists `order` holds
+  but not the levels it sits at.
 
 ### 4.5 What the shape catches
 
-Verified against `@voxgig/struct@0.2.2`; these become the `config`
-section of the conformance corpus (§10.1).
+Verified against `@voxgig/struct@0.2.2`, and the element-0 and block
+rows again in W4.8 against the struct every port takes; these become
+the `config` section of the conformance corpus (§10.1).
 
 | case | verdict |
 |---|---|
@@ -835,8 +841,12 @@ section of the conformance corpus (§10.1).
 | `order: ["test", 7]` | `to be at least 1 of nil, string, [child,string]` |
 | `feature: []` | `Expected field profiles.default.feature to be object, but found list` |
 | `feature.retry.retires: 5` | **passes statically** — caught at registration by §8.5 when `retry` is `strict`, with the declared key list; a feature that is not strict takes it, as the SDK does |
-| `order: [7]` | **passes the shape** (the §4.4 element-0 gap) — caught by `validateConfig`'s explicit first-element check |
-| `policy.hosts: [1]` | same gap, same explicit check |
+| `order: [7]` | `order.before to be at least 1 of nil, string, [child,string]` (the §4.4 element-0 gap, closed upstream) |
+| `order` in an `api` and an `sdk` block | passes |
+| `sdk.solar.feature.retry.order.before: [7]` | `sdk.solar.feature.retry.order.before to be at least 1 of nil, string, [child,string]` (§4.4) |
+| `api.solar.feature.retry.order.after: ["test", 7]` | `api.solar.feature.retry.order.after to be at least 1 of nil, string, [child,string]` |
+| `sdk.solar.feature.cache.order.band: "inner"` | `sdk.solar.feature.cache.order.band to be at least 1 of nil, integer` |
+| `policy.hosts: [1]` | fails (generic `$NOF` form, §4.4) |
 | `feature.station.active: false` | `station_feature_reserved` (§8.4) |
 | `options.feature.retry` | `station_feature_reserved` (§8.6) |
 | `secret: "voxgig_solardemo.apikey"` | passes — a valid sekreto name (§5.2) |
@@ -2005,7 +2015,7 @@ library exists.**
   case is a raw config in, and either the normalized output or the
   expected error set out. **The whole of §4.5's table lives here**,
   including the three rows this section once assigned to `feature`
-  (`feature.station`, `options.feature`, and the first-element checks).
+  (`feature.station`, `options.feature`, and the element-0 rows).
   They are `validateConfig`'s behaviour, they need no feature merge to
   evaluate, and Stage 1's exit cannot be met without them; `feature`
   re-pins the feature-side halves against the three-level merge, which
@@ -2067,9 +2077,9 @@ library exists.**
   *are* pure data are pinned by the **`config`** section rather than
   here, because they are `validateConfig`'s behaviour and Stage 1's exit
   criterion binds them: `feature.station` reserved, `options.feature`
-  reserved, and the explicit first-element checks for `order` and
-  `policy.hosts` — the last pinned so the §4.4 workaround is removed
-  deliberately when struct is fixed, not forgotten.
+  reserved, and a bad element 0 in `order` and `policy.hosts`. The
+  last was station's own explicit check until struct checked element 0
+  itself, and W4.8 removed it (§4.4).
 - **`profile` (rewritten)** — `plugin` → `sdk`, and the existing cases
   restated in the new grammar.
 - **`secretname` (extended)** — instance-name derivation and the
@@ -2143,6 +2153,10 @@ File the `` `$CHILD` ``-skips-element-0 defect against voxgig/struct
 with the minimal reproduction from §4.4. When it is fixed, `hosts[0]`
 starts being checked and the corpus case flips from documented-gap to
 enforced.
+
+Done: filed as voxgig/struct#113 and fixed there, and W4.8 removed
+station's explicit checks. The corpus cases now pin struct's own
+wording.
 
 
 ## 11. sdkgen and sdkgen-station
@@ -2301,7 +2315,7 @@ construction path, and before Stage 4 because the generator work in
   without it.
 - the reserved rules: `feature.station` and `options.feature`
   (`station_feature_reserved`), and the explicit first-element checks
-  for `order` and `policy.hosts` (§4.4).
+  for `order` and `policy.hosts` (§4.4), since removed by W4.8.
 - `Station.ts` — `features(filter?)` with per-value provenance;
   `check()` runs the feature checker for every active instance.
 
@@ -2369,7 +2383,10 @@ carries a declarative-config column, updated as ports land.
   adding `order` as a second string list without revisiting it. Two
   mitigations, because the prose evidently was not one: the explicit
   first-element check is a named rule rather than a note, and both lists
-  are corpus cases that fail if the check is dropped.
+  are corpus cases that fail if the check is dropped. struct now checks
+  element 0 itself (§4.4), and those cases stayed, pinning its
+  wording. A case in each block joined them when dropping the check
+  showed the blocks' `feature` maps had no `order` in the shape.
 - **Feature order is a semantic decision wearing a mechanical hat.**
   Making `order` configurable lets a project get the retry/cache nesting
   it wants — and lets it get one it did not intend. Mitigated by keeping

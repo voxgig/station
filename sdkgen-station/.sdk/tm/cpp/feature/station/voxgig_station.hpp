@@ -1436,6 +1436,40 @@ inline const char* config_shape_json() {
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "after": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "band": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$INTEGER`"
+                ]
+              },
               "`$OPEN`": true
             }
           }
@@ -1613,6 +1647,40 @@ inline const char* config_shape_json() {
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "after": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "band": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$INTEGER`"
+                ]
+              },
               "`$OPEN`": true
             }
           }
@@ -1714,9 +1782,8 @@ inline ::voxgig::structlib::Value to_struct(const Jval& v) {
   return vsx::Value::undef();
 }
 
-// A design 4.4 workaround of the same family as firstelement below, and
-// recorded here for the same reason: the corpus pins a spelling, and
-// this port must produce it whatever struct version is vendored.
+// A design 4.4 workaround: the corpus pins a spelling, and this port
+// must produce it whatever struct version is vendored.
 //
 // Canonical struct lowers a spec term's `$NAME` to a bare `name` across
 // the WHOLE joined description (StructUtility.ts validate_ONE:
@@ -1862,9 +1929,7 @@ inline bool unbroken_run(const std::string& s) {
   return false;
 }
 
-// The SHAPE kindof: it must agree with struct's own spellings, because
-// the design 4.4 workarounds below raise the message the shape would
-// have raised. NOT the FEATURE kindof of design 8.5 (feature_kindof,
+// The SHAPE kindof, in struct's own spellings. NOT the FEATURE kindof of design 8.5 (feature_kindof,
 // further down) - "object"/"integer" here against "map"/"number" there
 // - and unifying the two would make one of the two sets of messages
 // wrong.
@@ -2041,55 +2106,20 @@ inline void scan(const Jval& node, const std::string& path,
   }
 }
 
-// Design 4.4: `$CHILD` in list mode DOES NOT VALIDATE ELEMENT 0.
-// Verified: `["a", 1]` fails at index 1, `[1]` passes, at any list
-// length. Filed upstream as voxgig/struct#113.
-//
-// It reaches THREE string lists in this shape: `policy.hosts`, and the
-// per-feature `order.before` and `order.after`. Applied where the shape
-// cannot reach, raising the same code the shape would, and PINNED IN
-// THE CORPUS so the workaround is removed deliberately when struct is
-// fixed rather than forgotten.
-inline void firstelement(const Jval& list, const std::string& path,
-                         std::vector<std::string>& invalid) {
-  if (!list.islist() || list.lval.empty()) {
-    return;
-  }
-  if (list.lval[0].isstr()) {
-    return;
-  }
-  invalid.push_back("Expected field " + path + ".0 to be string, but found " +
-                    shape_kindof(list.lval[0]) + ": " +
-                    canonical_serialize(list.lval[0]));
-}
-
-// The policy block's design 4.4 workarounds, in one place because they
-// are one class of gap: struct cannot check what its own defects hide.
-//
-// - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists,
-//   so element 0 escapes the shape (see firstelement above).
-// - `budget` is a map whose keys are ALL optional scalars, and struct
-//   removes an unsatisfied optional key from the spec node - so
-//   `budget: {rp: 1}` degenerates the spec into an open map and the
-//   typo passes. `allow` does not have this problem (its `$CHILD` keys
-//   stay in the spec whether or not the data carries them, keeping the
-//   map closed), and neither does `policy` itself (`hosts` anchors it);
-//   `budget` alone needs the explicit unexpected-key check, phrased as
-//   struct would phrase it.
+// `budget` is a map whose keys are ALL optional scalars, and struct
+// removes an unsatisfied optional key from the spec node - so
+// `budget: {rp: 1}` degenerates the spec into an open map and the typo
+// passes. `allow` does not have this problem (its `$CHILD` keys stay in
+// the spec whether or not the data carries them, keeping the map
+// closed), and neither does `policy` itself (`hosts` anchors it);
+// `budget` alone needs the explicit unexpected-key check, phrased as
+// struct would phrase it.
 inline void checkpolicy(const Jval& policy, const std::string& path,
                         std::vector<std::string>& invalid) {
   static const std::vector<std::string> BUDGET_KEYS = {"concurrency", "rps"};
 
   if (!policy.ismap()) {
     return;
-  }
-
-  firstelement(policy.get("hosts"), path + ".hosts", invalid);
-
-  Jval allow = policy.get("allow");
-  if (allow.ismap()) {
-    firstelement(allow.get("op"), path + ".allow.op", invalid);
-    firstelement(allow.get("method"), path + ".allow.method", invalid);
   }
 
   Jval budget = policy.get("budget");
@@ -2114,8 +2144,7 @@ inline void checkpolicy(const Jval& policy, const std::string& path,
 // a trap.
 inline void checkfeatures_scan(const Jval& f, const std::string& path,
                                std::vector<std::string>& secrets,
-                               std::vector<std::string>& reserved,
-                               std::vector<std::string>& invalid) {
+                               std::vector<std::string>& reserved) {
   if (!f.ismap()) {
     return;
   }
@@ -2126,11 +2155,6 @@ inline void checkfeatures_scan(const Jval& f, const std::string& path,
                          "it cannot be configured from station.json");
     }
     const std::string fpath = path + "." + kv.first;
-    Jval order = kv.second.ismap() ? kv.second.get("order") : Jval::absent();
-    if (order.ismap()) {
-      firstelement(order.get("before"), fpath + ".order.before", invalid);
-      firstelement(order.get("after"), fpath + ".order.after", invalid);
-    }
     scan(kv.second, fpath, secrets, reserved);
   }
 }
@@ -2159,8 +2183,7 @@ inline void scanconfig(const Jval& cfg, std::vector<std::string>& secrets,
     }
     const std::string ppath = "profiles." + pkv.first;
 
-    checkfeatures_scan(prof.get("feature"), ppath + ".feature", secrets, reserved,
-                       invalid);
+    checkfeatures_scan(prof.get("feature"), ppath + ".feature", secrets, reserved);
 
     for (const char* bkey : BLOCKKEYS) {
       Jval blocks = prof.get(bkey);
@@ -2186,8 +2209,7 @@ inline void scanconfig(const Jval& cfg, std::vector<std::string>& secrets,
         // `options` is passthrough to a generated constructor, so it is
         // the one place a value can hide.
         scan(block.get("options"), bpath + ".options", secrets, reserved);
-        checkfeatures_scan(block.get("feature"), bpath + ".feature", secrets, reserved,
-                           invalid);
+        checkfeatures_scan(block.get("feature"), bpath + ".feature", secrets, reserved);
         checkpolicy(block.get("policy"), bpath + ".policy", invalid);
       }
     }
@@ -2296,12 +2318,7 @@ inline std::vector<std::string> checkkeys(const Jval& cfg) {
 // three of them must not die because the eighteenth has a typo'd
 // package name.
 //
-// The design 4.4 workarounds are merged into the SAME throw as struct's
-// own errors: a struct new enough to reject a first-element gap itself
-// reports a DIFFERENT spelling ("to be at least 1 of ..."), and the
-// corpus pins the explicit one - so the pinned message is produced here
-// either way, and behaviour is identical whatever struct version is
-// vendored.
+// The budget check's faults join struct's in the same throw.
 //
 // Takes the NORMALIZED form. Handing it a raw config is the mistake
 // design 4.2 exists to prevent, so every caller goes through

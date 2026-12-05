@@ -220,12 +220,7 @@ def validate_config(normalized):
     because the eighteenth has a typo'd package name - then the 5.2
     scans.
 
-    The 4.4 workarounds are merged into the SAME throw as struct's own
-    errors: a struct new enough to reject a first-element gap itself
-    reports a DIFFERENT spelling ("to be at least 1 of ..."), and the
-    corpus pins the explicit one - so the pinned message is produced
-    here either way, and behavior is identical whatever struct version
-    resolves.
+    The budget check's faults join struct's in the same throw.
 
     Takes the NORMALIZED form. Handing it a raw config is the mistake
     4.2 exists to prevent, so callers go through open()/normalize_config."""
@@ -325,7 +320,7 @@ def _scan_config(cfg):
         ppath = 'profiles.' + pname
 
         _scanfeatures(prof.get('feature'), ppath + '.feature',
-                      secrets, reserved, invalid)
+                      secrets, reserved)
 
         for bkey in ('api', 'sdk'):
             if not _ismap(prof.get(bkey)):
@@ -349,18 +344,18 @@ def _scan_config(cfg):
                 _scan(block.get('options'), bpath + '.options',
                       secrets, reserved)
                 _scanfeatures(block.get('feature'), bpath + '.feature',
-                              secrets, reserved, invalid)
+                              secrets, reserved)
 
-                # design 4.4's explicit checks, applied where the shape
-                # cannot reach, raising the same code the shape would -
-                # and pinned in the corpus so each workaround is removed
-                # deliberately when struct is fixed rather than forgotten.
+                # Applied where the shape cannot reach, raising the same
+                # code the shape would - and pinned in the corpus so the
+                # workaround is removed deliberately when struct is fixed
+                # rather than forgotten.
                 _checkpolicy(block.get('policy'), bpath + '.policy', invalid)
 
     return secrets, reserved, invalid
 
 
-def _scanfeatures(f, path, secrets, reserved, invalid):
+def _scanfeatures(f, path, secrets, reserved):
     """A feature map at any level. `station` is reserved: station
     composes its own wrap and a config that reconfigures it is asking for
     a state the ordering rules cannot express (design 8.4)."""
@@ -372,28 +367,17 @@ def _scanfeatures(f, path, secrets, reserved, invalid):
             reserved.append(
                 path + '.station is reserved: station composes its own wrap '
                 'and it cannot be configured from station.json')
-        order = entry.get('order') if _ismap(entry) else None
-        if _ismap(order):
-            _firstelement(order.get('before'),
-                          fpath + '.order.before', invalid)
-            _firstelement(order.get('after'),
-                          fpath + '.order.after', invalid)
         _scan(entry, fpath, secrets, reserved)
 
 
-# The policy block's 4.4 workarounds, in one place because they are one
-# class of gap: struct cannot check what its own defects hide.
-#
-#  - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists, so
-#    element 0 escapes the shape (see _firstelement below).
-#  - `budget` is a map whose keys are ALL optional scalars, and struct
-#    removes an unsatisfied optional key from the spec node - so
-#    `budget: {rp: 1}` degenerates the spec into an open map and the typo
-#    passes. `allow` does not have this problem (its `$CHILD` keys stay
-#    in the spec whether or not the data carries them, keeping the map
-#    closed), and neither does `policy` itself (`hosts` anchors it);
-#    `budget` alone needs the explicit unexpected-key check, phrased as
-#    struct would phrase it.
+# `budget` is a map whose keys are ALL optional scalars, and struct
+# removes an unsatisfied optional key from the spec node - so
+# `budget: {rp: 1}` degenerates the spec into an open map and the typo
+# passes. `allow` does not have this problem (its `$CHILD` keys stay in
+# the spec whether or not the data carries them, keeping the map closed),
+# and neither does `policy` itself (`hosts` anchors it); `budget` alone
+# needs the explicit unexpected-key check, phrased as struct would
+# phrase it.
 _BUDGET_KEYS = ('concurrency', 'rps')
 
 
@@ -401,36 +385,12 @@ def _checkpolicy(policy, path, invalid):
     if not _ismap(policy):
         return
 
-    _firstelement(policy.get('hosts'), path + '.hosts', invalid)
-
-    allow = policy.get('allow')
-    if _ismap(allow):
-        _firstelement(allow.get('op'), path + '.allow.op', invalid)
-        _firstelement(allow.get('method'), path + '.allow.method', invalid)
-
     budget = policy.get('budget')
     if _ismap(budget):
         unknown = sorted(k for k in budget if k not in _BUDGET_KEYS)
         if 0 < len(unknown):
             invalid.append('Unexpected keys at field ' + path + '.budget: ' +
                            ', '.join(unknown))
-
-
-def _firstelement(value, path, invalid):
-    """design 4.4: `$CHILD` in list mode DOES NOT VALIDATE ELEMENT 0.
-    Verified: `["a", 1]` fails at index 1, `[1]` passes, at any list
-    length - filed upstream as voxgig/struct#113. It reaches THREE string
-    lists in this shape: `policy.hosts`, and the per-feature
-    `order.before` / `order.after`. Applied where the shape cannot reach,
-    raising the same code the shape would, and pinned in the corpus so
-    the workaround is removed deliberately when struct is fixed rather
-    than forgotten."""
-    if not isinstance(value, list) or 0 == len(value):
-        return
-    if isinstance(value[0], str):
-        return
-    invalid.append('Expected field ' + path + '.0 to be string, but found ' +
-                   _kindof(value[0]) + ': ' + _json(value[0]))
 
 
 def _scan(node, path, secrets, reserved):

@@ -612,72 +612,21 @@ static void scan(const vxstn_val* node, const char* path, vxstn_val* secrets,
   }
 }
 
-/* Design 4.4: `$CHILD` in list mode DOES NOT VALIDATE ELEMENT 0.
- * Verified: `["a", 1]` fails at index 1, `[1]` passes, at any list
- * length. Filed upstream as voxgig/struct#113.
- *
- * It reaches THREE string lists in this shape: `policy.hosts`, and the
- * per-feature `order.before` and `order.after`. Applied where the shape
- * cannot reach, raising the same code the shape would, and PINNED IN
- * THE CORPUS so the workaround is removed deliberately when struct is
- * fixed rather than forgotten. */
-static void firstelement(const vxstn_val* list, const char* path, vxstn_val* invalid) {
-  vxstn_sb sb;
-  char* shown;
-  if (!vxstn_is_list(list) || 0 == list->len) {
-    return;
-  }
-  if (vxstn_is_str(list->items[0])) {
-    return;
-  }
-  shown = jsonof(list->items[0]);
-  vxstn_sb_init(&sb);
-  vxstn_sb_put(&sb, "Expected field ");
-  vxstn_sb_put(&sb, path);
-  vxstn_sb_put(&sb, ".0 to be string, but found ");
-  vxstn_sb_put(&sb, shape_kindof(list->items[0]));
-  vxstn_sb_put(&sb, ": ");
-  vxstn_sb_put(&sb, shown);
-  free(shown);
-  push_str(invalid, sb.buf);
-}
-
-/* The policy block's design 4.4 workarounds, in one place because they
- * are one class of gap: struct cannot check what its own defects hide.
- *
- * - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists,
- *   so element 0 escapes the shape (see firstelement above).
- * - `budget` is a map whose keys are ALL optional scalars, and struct
- *   removes an unsatisfied optional key from the spec node - so
- *   `budget: {rp: 1}` degenerates the spec into an open map and the
- *   typo passes. `allow` does not have this problem (its `$CHILD` keys
- *   stay in the spec whether or not the data carries them, keeping the
- *   map closed), and neither does `policy` itself (`hosts` anchors it);
- *   `budget` alone needs the explicit unexpected-key check, phrased as
- *   struct would phrase it. */
+/* `budget` is a map whose keys are ALL optional scalars, and struct
+ * removes an unsatisfied optional key from the spec node - so
+ * `budget: {rp: 1}` degenerates the spec into an open map and the typo
+ * passes. `allow` does not have this problem (its `$CHILD` keys stay in
+ * the spec whether or not the data carries them, keeping the map
+ * closed), and neither does `policy` itself (`hosts` anchors it);
+ * `budget` alone needs the explicit unexpected-key check, phrased as
+ * struct would phrase it. */
 static const char* const BUDGET_KEYS[] = {"concurrency", "rps", NULL};
 
 static void checkpolicy(const vxstn_val* policy, const char* path, vxstn_val* invalid) {
-  const vxstn_val* allow;
   const vxstn_val* budget;
-  char* p;
 
   if (!vxstn_is_map(policy)) {
     return;
-  }
-
-  p = joinpath(path, "hosts");
-  firstelement(vxstn_getk(policy, "hosts"), p, invalid);
-  free(p);
-
-  allow = vxstn_getk(policy, "allow");
-  if (vxstn_is_map(allow)) {
-    p = joinpath(path, "allow.op");
-    firstelement(vxstn_getk(allow, "op"), p, invalid);
-    free(p);
-    p = joinpath(path, "allow.method");
-    firstelement(vxstn_getk(allow, "method"), p, invalid);
-    free(p);
   }
 
   budget = vxstn_getk(policy, "budget");
@@ -730,7 +679,7 @@ static void checkpolicy(const vxstn_val* policy, const char* path, vxstn_val* in
  * so the corpus's pinned substring is absent from a message that is
  * otherwise about exactly the right thing.
  *
- * Same reasoning as the design 4.4 workarounds beside it, and the same
+ * Same reasoning as the design 4.4 workaround beside it, and the same
  * remedy: produce the PINNED message here, so behaviour is identical
  * whatever struct build is vendored, and pin it in the corpus so the
  * workaround is removed deliberately rather than forgotten
@@ -761,7 +710,7 @@ static void childmap(const vxstn_val* node, const char* path, vxstn_val* invalid
  * its own wrap and a config that reconfigures it is asking for a state
  * the ordering rules cannot express (design 8.4). */
 static void checkfeatures_scan(const vxstn_val* f, const char* path, vxstn_val* secrets,
-                               vxstn_val* reserved, vxstn_val* invalid) {
+                               vxstn_val* reserved) {
   size_t i;
   if (!vxstn_is_map(f)) {
     return;
@@ -769,7 +718,6 @@ static void checkfeatures_scan(const vxstn_val* f, const char* path, vxstn_val* 
   for (i = 0; i < f->mlen; i++) {
     const char* name = f->keys[i];
     const vxstn_val* entry = f->vals[i];
-    const vxstn_val* order;
     char* fpath;
 
     if (0 == strcmp("station", name)) {
@@ -782,15 +730,6 @@ static void checkfeatures_scan(const vxstn_val* f, const char* path, vxstn_val* 
     }
 
     fpath = joinpath(path, name);
-    order = vxstn_is_map(entry) ? vxstn_getk(entry, "order") : NULL;
-    if (vxstn_is_map(order)) {
-      char* p = joinpath(fpath, "order.before");
-      firstelement(vxstn_getk(order, "before"), p, invalid);
-      free(p);
-      p = joinpath(fpath, "order.after");
-      firstelement(vxstn_getk(order, "after"), p, invalid);
-      free(p);
-    }
     scan(entry, fpath, secrets, reserved);
     free(fpath);
   }
@@ -830,7 +769,7 @@ static void scanconfig(const vxstn_val* cfg, vxstn_val* secrets, vxstn_val* rese
 
     fpath = joinpath(ppath, "feature");
     childmap(vxstn_getk(prof, "feature"), fpath, invalid);
-    checkfeatures_scan(vxstn_getk(prof, "feature"), fpath, secrets, reserved, invalid);
+    checkfeatures_scan(vxstn_getk(prof, "feature"), fpath, secrets, reserved);
     free(fpath);
 
     for (b = 0; b < sizeof(BLOCKKEYS) / sizeof(BLOCKKEYS[0]); b++) {
@@ -879,7 +818,7 @@ static void scanconfig(const vxstn_val* cfg, vxstn_val* secrets, vxstn_val* rese
 
         sub = joinpath(bpath, "feature");
         childmap(vxstn_getk(block, "feature"), sub, invalid);
-        checkfeatures_scan(vxstn_getk(block, "feature"), sub, secrets, reserved, invalid);
+        checkfeatures_scan(vxstn_getk(block, "feature"), sub, secrets, reserved);
         free(sub);
 
         sub = joinpath(bpath, "policy");
@@ -1049,11 +988,7 @@ static void checkkeys(const vxstn_val* cfg, vxstn_val* faults) {
  * touches three of them must not die because the eighteenth has a
  * typo'd package name - then the design 5.2 scans.
  *
- * The design 4.4 workarounds are merged into the SAME error as struct's
- * own: a struct new enough to reject a first-element gap itself reports
- * a DIFFERENT spelling ("to be at least 1 of ..."), and the corpus pins
- * the explicit one - so the pinned message is produced here either way,
- * and behaviour is identical whatever struct version is vendored.
+ * The budget check's faults join struct's in the same error.
  *
  * Takes the NORMALIZED form. Handing it a raw config is the mistake
  * design 4.2 exists to prevent, so every caller goes through

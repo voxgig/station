@@ -278,12 +278,7 @@ function config_shape(): array
  * touches three of them must not die because the eighteenth has a typo'd
  * package name - then the 5.2 scans.
  *
- * The 4.4 workarounds are merged into the SAME throw as struct's own
- * errors: a struct new enough to reject a first-element gap itself
- * reports a DIFFERENT spelling ("to be at least 1 of ..."), and the
- * corpus pins the explicit one - so the pinned message is produced here
- * either way, and behavior is identical whatever struct version
- * resolves.
+ * The budget check's faults join struct's in the same throw.
  *
  * Takes the NORMALIZED form. Handing it a raw config is the mistake 4.2
  * exists to prevent, so callers go through normalize_config.
@@ -425,7 +420,7 @@ function scan_config(mixed $cfg): array
         $ppath = 'profiles.' . $pname;
 
         scan_features(mval($prof, 'feature'), $ppath . '.feature',
-            $secrets, $reserved, $invalid);
+            $secrets, $reserved);
 
         foreach (['api', 'sdk'] as $bkey) {
             $blocks = mval($prof, $bkey);
@@ -454,13 +449,12 @@ function scan_config(mixed $cfg): array
                 // so it is the one place a value can hide.
                 scan(mval($block, 'options'), $bpath . '.options', $secrets, $reserved);
                 scan_features(mval($block, 'feature'), $bpath . '.feature',
-                    $secrets, $reserved, $invalid);
+                    $secrets, $reserved);
 
-                // 4.4's explicit checks, applied where the shape cannot
-                // reach, raising the same code the shape would - and
-                // pinned in the corpus so each workaround is removed
-                // deliberately when struct is fixed rather than
-                // forgotten.
+                // Applied where the shape cannot reach, raising the same
+                // code the shape would - and pinned in the corpus so the
+                // workaround is removed deliberately when struct is fixed
+                // rather than forgotten.
                 check_policy(mval($block, 'policy'), $bpath . '.policy', $invalid);
             }
         }
@@ -479,10 +473,9 @@ function scan_config(mixed $cfg): array
  *
  * @param string[] $secrets
  * @param string[] $reserved
- * @param string[] $invalid
  */
 function scan_features(mixed $f, string $path, array &$secrets,
-    array &$reserved, array &$invalid): void
+    array &$reserved): void
 {
     if (!is_map($f)) {
         return;
@@ -493,29 +486,19 @@ function scan_features(mixed $f, string $path, array &$secrets,
             $reserved[] = $path . '.station is reserved: station composes its ' .
                 'own wrap and it cannot be configured from station.json';
         }
-        $order = is_map($entry) ? mval($entry, 'order') : null;
-        if (is_map($order)) {
-            first_element(mval($order, 'before'), $fpath . '.order.before', $invalid);
-            first_element(mval($order, 'after'), $fpath . '.order.after', $invalid);
-        }
         scan($entry, $fpath, $secrets, $reserved);
     }
 }
 
 /**
- * The policy block's 4.4 workarounds, in one place because they are one
- * class of gap: struct cannot check what its own defects hide.
- *
- * - `hosts`, `allow.op` and `allow.method` are `$CHILD` string lists, so
- *   element 0 escapes the shape (see first_element below).
- * - `budget` is a map whose keys are ALL optional scalars, and struct
- *   removes an unsatisfied optional key from the spec node - so
- *   `budget: {rp: 1}` degenerates the spec into an open map and the typo
- *   passes. `allow` does not have this problem (its `$CHILD` keys stay
- *   in the spec whether or not the data carries them, keeping the map
- *   closed), and neither does `policy` itself (`hosts` anchors it);
- *   `budget` alone needs the explicit unexpected-key check, phrased as
- *   struct would phrase it.
+ * `budget` is a map whose keys are ALL optional scalars, and struct
+ * removes an unsatisfied optional key from the spec node - so
+ * `budget: {rp: 1}` degenerates the spec into an open map and the typo
+ * passes. `allow` does not have this problem (its `$CHILD` keys stay in
+ * the spec whether or not the data carries them, keeping the map
+ * closed), and neither does `policy` itself (`hosts` anchors it);
+ * `budget` alone needs the explicit unexpected-key check, phrased as
+ * struct would phrase it.
  *
  * @param string[] $invalid
  */
@@ -523,14 +506,6 @@ function check_policy(mixed $policy, string $path, array &$invalid): void
 {
     if (!is_map($policy)) {
         return;
-    }
-
-    first_element(mval($policy, 'hosts'), $path . '.hosts', $invalid);
-
-    $allow = mval($policy, 'allow');
-    if (is_map($allow)) {
-        first_element(mval($allow, 'op'), $path . '.allow.op', $invalid);
-        first_element(mval($allow, 'method'), $path . '.allow.method', $invalid);
     }
 
     $budget = mval($policy, 'budget');
@@ -547,31 +522,6 @@ function check_policy(mixed $policy, string $path, array &$invalid): void
                 implode(', ', $unknown);
         }
     }
-}
-
-/**
- * Design 4.4: `$CHILD` in LIST mode DOES NOT VALIDATE ELEMENT 0.
- * Verified: `["a", 1]` fails at index 1, `[1]` passes, at any list
- * length. An upstream struct defect, filed as voxgig/struct#113.
- *
- * It reaches THREE string lists in this shape: `policy.hosts`, and the
- * per-feature `order.before` / `order.after`. Applied where the shape
- * cannot reach, raising the same code the shape would, and PINNED IN THE
- * CORPUS so the workaround is removed deliberately when struct is fixed
- * rather than forgotten.
- *
- * @param string[] $invalid
- */
-function first_element(mixed $list, string $path, array &$invalid): void
-{
-    if (!is_listv($list) || 0 === count($list)) {
-        return;
-    }
-    if (is_string($list[0])) {
-        return;
-    }
-    $invalid[] = 'Expected field ' . $path . '.0 to be string, but found ' .
-        kindof_shape($list[0]) . ': ' . jsonify($list[0]);
 }
 
 /**

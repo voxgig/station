@@ -384,7 +384,6 @@ fn scan_config(cfg: &Json) -> Scanned {
                     &mut out,
                 );
 
-                // §4.4's explicit checks, applied where the shape cannot
                 checkpolicy(
                     jget(block, "policy"),
                     &format!("{}.policy", bpath),
@@ -415,18 +414,6 @@ fn checkconfigfeatures(f: Option<&Json>, path: &str, out: &mut Scanned) {
                 path
             ));
         }
-        if let Some(Json::Map(order)) = jget(entry, "order") {
-            firstelement(
-                order.get("before"),
-                &format!("{}.order.before", fpath),
-                &mut out.invalid,
-            );
-            firstelement(
-                order.get("after"),
-                &format!("{}.order.after", fpath),
-                &mut out.invalid,
-            );
-        }
         scan(Some(entry), &fpath, out);
     }
 }
@@ -438,17 +425,6 @@ fn checkpolicy(policy: Option<&Json>, path: &str, invalid: &mut Vec<String>) {
         Some(Json::Map(entries)) => entries,
         _ => return,
     };
-
-    firstelement(entries.get("hosts"), &format!("{}.hosts", path), invalid);
-
-    if let Some(Json::Map(allow)) = entries.get("allow") {
-        firstelement(allow.get("op"), &format!("{}.allow.op", path), invalid);
-        firstelement(
-            allow.get("method"),
-            &format!("{}.allow.method", path),
-            invalid,
-        );
-    }
 
     if let Some(Json::Map(budget)) = entries.get("budget") {
         let unknown: Vec<String> = budget
@@ -464,26 +440,6 @@ fn checkpolicy(policy: Option<&Json>, path: &str, invalid: &mut Vec<String>) {
             ));
         }
     }
-}
-
-/// §4.4: `$CHILD` in LIST mode DOES NOT VALIDATE ELEMENT 0. Verified:
-/// `["a", 1]` fails at index 1, `[1]` passes, at any list length. An
-/// per-feature `order.before` / `order.after`. Applied where the shape
-/// cannot reach, raising the same code the shape would, and pinned in the
-fn firstelement(list: Option<&Json>, path: &str, invalid: &mut Vec<String>) {
-    let items = match list {
-        Some(Json::List(items)) if !items.is_empty() => items,
-        _ => return,
-    };
-    if matches!(items[0], Json::Str(_)) {
-        return;
-    }
-    invalid.push(format!(
-        "Expected field {}.0 to be string, but found {}: {}",
-        path,
-        shapekind(&items[0]),
-        canonical_serialize(&items[0])
-    ));
 }
 
 /// Recursive over EVERY nested map and list, not just the top level - a
