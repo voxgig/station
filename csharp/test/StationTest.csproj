@@ -6,8 +6,14 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>stationtest</AssemblyName>
   </PropertyGroup>
+  <PropertyGroup>
+    <SekretoPath Condition="'$(SekretoPath)' == ''">../../../sekreto/csharp/src/Sekreto.csproj</SekretoPath>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/Station.csproj" />
+    <!-- Station's own references to sekreto are private, so the suite,
+         which calls sekreto's Names, takes it as an application would. -->
+    <ProjectReference Include="$(SekretoPath)" />
     <!-- voxgig/omni lives outside this repo; the Makefile passes its path. -->
     <ProjectReference Include="$(OmniPath)" Condition="'$(OmniPath)' != ''" />
   </ItemGroup>

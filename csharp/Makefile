@@ -1,4 +1,4 @@
-.PHONY: build test clean inspect
+.PHONY: build test pack install-check clean inspect
 
 export DOTNET_CLI_TELEMETRY_OPTOUT = 1
 export DOTNET_NOLOGO = 1
@@ -54,8 +54,20 @@ test:
 	dotnet build test -v q --nologo $(SEKPATHS) -p:OmniPath=$(OMNI)/csharp/src/Omni.csproj
 	./test/bin/Debug/net8.0/stationtest
 
+# One package, Voxgig.Station, carrying sekreto's and plugin's assemblies, into
+# a local feed an application's nuget.config names. NuGet has neither library.
+FEED ?= feed
+
+pack:
+	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
+	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }
+	dotnet pack src -c Release -v q --nologo -o $(FEED) $(SEKPATHS)
+
+install-check:
+	python3 ../tools/csharp-install-check.py
+
 clean:
-	rm -rf src/bin src/obj test/bin test/obj
+	rm -rf src/bin src/obj test/bin test/obj feed
 
 inspect:
 	@dotnet --version

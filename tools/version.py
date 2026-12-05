@@ -50,6 +50,7 @@ DECLARATIONS = [
     decl('rust/Cargo.lock', r'(name = "voxgig_station"\nversion = "){V}(")'),
     decl('rust/README.md', r'^(voxgig_station = "){V}(")'),
     decl('csharp/src/Station.csproj', r'(<Version>){V}(</Version>)'),
+    decl('csharp/README.md', r'(<PackageReference Include="Voxgig\.Station" Version="){V}(" />)'),
     decl('dart/pubspec.yaml', r'^(version: ){V}()$'),
     decl('elixir/mix.exs', r'^(\s+version: "){V}(",)$'),
     decl('lua/src/voxgig_station.lua', r"^(M\.VERSION = '){V}(')"),

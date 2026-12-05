@@ -177,6 +177,14 @@ java-install-check:
 rust-install-check:
 	python3 tools/rust-install-check.py
 
+# The csharp port taken as an application's NuGet takes it: the README's
+# block packs the committed tree into a local feed, then an application with
+# the README's nuget.config restores it and runs with no checkout in reach.
+# It packs the commit HEAD names, so commit first, and it needs the network.
+.PHONY: csharp-install-check
+csharp-install-check:
+	python3 tools/csharp-install-check.py
+
 .PHONY: pack-diff
 pack-diff:
 	@tools/pack_diff.sh $(PORTS)
