@@ -181,6 +181,40 @@ module.exports.CONFIG_SHAPE = {
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "after": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "band": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$INTEGER`"
+                ]
+              },
               "`$OPEN`": true
             }
           }
@@ -358,6 +392,40 @@ module.exports.CONFIG_SHAPE = {
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "after": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "band": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$INTEGER`"
+                ]
+              },
               "`$OPEN`": true
             }
           }

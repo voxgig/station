@@ -613,6 +613,136 @@
       }
      },
      {
+      "id": "config#order-in-blocks-passes",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "solar": {
+           "feature": {
+            "retry": {
+             "order": {
+              "before": [
+               "cache",
+               "netsim"
+              ]
+             }
+            }
+           }
+          }
+         },
+         "sdk": {
+          "solar": {
+           "feature": {
+            "cache": {
+             "active": true,
+             "order": {
+              "after": "retry",
+              "band": 2
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "match": {
+       "out": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "solar": {
+            "feature": {
+             "cache": {
+              "order": {
+               "after": "retry",
+               "band": 2
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "station": 1
+       }
+      }
+     },
+     {
+      "doc": true,
+      "err": "sdk.solar.feature.retry.order.before to be at least 1 of nil, string, [child,string]",
+      "id": "config#order-sdk-block-first-element-type",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "feature": {
+            "retry": {
+             "order": {
+              "before": [
+               7
+              ]
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "api.solar.feature.retry.order.after to be at least 1 of nil, string, [child,string]",
+      "id": "config#order-api-block-list-element-type",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "solar": {
+           "feature": {
+            "retry": {
+             "order": {
+              "after": [
+               "test",
+               7
+              ]
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "sdk.solar.feature.cache.order.band to be at least 1 of nil, integer",
+      "id": "config#order-block-band-type",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "feature": {
+            "cache": {
+             "order": {
+              "band": "inner"
+             }
+            }
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
       "err": "policy to be at least 1 of nil, {allow:",
       "id": "config#hosts-first-element-type",
       "in": {

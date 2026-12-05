@@ -652,6 +652,11 @@ against the cases in §4.5.
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "after": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "band": ["`$NOF`", {"min": 1}, "`$NIL`", "`$INTEGER`"]
+              },
               "`$OPEN`": true
             }
           }
@@ -717,6 +722,11 @@ against the cases in §4.5.
           "feature": {
             "`$CHILD`": {
               "active": "`$BOOLEAN`",
+              "order": {
+                "before": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "after": ["`$NOF`", {"min": 1}, "`$NIL`", "`$STRING`", ["`$CHILD`", "`$STRING`"]],
+                "band": ["`$NOF`", {"min": 1}, "`$NIL`", "`$INTEGER`"]
+              },
               "`$OPEN`": true
             }
           }
@@ -745,7 +755,9 @@ is precisely what keeps the block closed.
 **A feature's options stay `` `$OPEN` ``**, also by design rather than
 omission: which options a feature accepts is the SDK's declaration, not
 station's, and station does not hold a descriptor at `open()`. Only
-`active` is typed statically. The rest is checked — closed, against the
+`active` and the reserved `order` (§8.4) are typed statically, and
+alike at all three levels a `feature` map sits (§8.2): the profile and
+both blocks. The rest is checked — closed, against the
 SDK's own key set — at bind time (§8.5), which is the earliest moment
 the answer exists.
 
@@ -785,16 +797,25 @@ chain is a list; sekreto checks what is in it.
   at least 1 of nil, {allow:…` for the three policy lists, since
   `policy` is itself optional. The corpus pins those spellings.
 
+  Taking the checks out showed one more gap. The shape typed `order`
+  only in the profile's `feature` map, while the check ran at all three
+  levels a `feature` map sits (§8.2). Inside an `api` or `sdk` block,
+  element 0 had been station's to refuse, and every later element and
+  `band` nobody's. Both blocks' `feature` maps now carry the same
+  `order` (§4.3), so struct checks every element and `band` at every
+  level, and the corpus pins an entry in each block.
+
   The lesson outlives the gap. An earlier draft of this section put
   the reach at `hosts` alone, then added `order` without revisiting
   the count: a documented defect becomes two when a rewrite is not
-  revisited.
+  revisited. W4.8 met it once more, counting the lists `order` holds
+  but not the levels it sits at.
 
 ### 4.5 What the shape catches
 
-Verified against `@voxgig/struct@0.2.2`, and the two element-0 rows
-again in W4.8 against the struct every port takes; these become the
-`config` section of the conformance corpus (§10.1).
+Verified against `@voxgig/struct@0.2.2`, and the element-0 and block
+rows again in W4.8 against the struct every port takes; these become
+the `config` section of the conformance corpus (§10.1).
 
 | case | verdict |
 |---|---|
@@ -821,6 +842,10 @@ again in W4.8 against the struct every port takes; these become the
 | `feature: []` | `Expected field profiles.default.feature to be object, but found list` |
 | `feature.retry.retires: 5` | **passes statically** — caught at registration by §8.5 when `retry` is `strict`, with the declared key list; a feature that is not strict takes it, as the SDK does |
 | `order: [7]` | `order.before to be at least 1 of nil, string, [child,string]` (the §4.4 element-0 gap, closed upstream) |
+| `order` in an `api` and an `sdk` block | passes |
+| `sdk.solar.feature.retry.order.before: [7]` | `sdk.solar.feature.retry.order.before to be at least 1 of nil, string, [child,string]` (§4.4) |
+| `api.solar.feature.retry.order.after: ["test", 7]` | `api.solar.feature.retry.order.after to be at least 1 of nil, string, [child,string]` |
+| `sdk.solar.feature.cache.order.band: "inner"` | `sdk.solar.feature.cache.order.band to be at least 1 of nil, integer` |
 | `policy.hosts: [1]` | fails (generic `$NOF` form, §4.4) |
 | `feature.station.active: false` | `station_feature_reserved` (§8.4) |
 | `options.feature.retry` | `station_feature_reserved` (§8.6) |
@@ -2360,7 +2385,8 @@ carries a declarative-config column, updated as ports land.
   first-element check is a named rule rather than a note, and both lists
   are corpus cases that fail if the check is dropped. struct now checks
   element 0 itself (§4.4), and those cases stayed, pinning its
-  wording.
+  wording. A case in each block joined them when dropping the check
+  showed the blocks' `feature` maps had no `order` in the shape.
 - **Feature order is a semantic decision wearing a mechanical hat.**
   Making `order` configurable lets a project get the retry/cache nesting
   it wants — and lets it get one it did not intend. Mitigated by keeping
