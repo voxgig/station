@@ -100,8 +100,9 @@ sync-shape:
 #
 # Both need a voxgig/sekreto checkout (the perl payload carries
 # sekreto's modules as well, and c/vendor/sekreto is read out of it at
-# the commit tools/vendor.py pins); the tool finds a sibling one itself,
-# or set SEKRETO_HOME.
+# the commit tools/vendor.py pins) and a voxgig/plugin checkout (the
+# perl payload carries plugin's modules, which sekreto loads first); the
+# tool finds sibling ones itself, or set SEKRETO_HOME and PLUGIN_HOME.
 vendor-refresh:
 	python3 tools/vendor.py --write
 
@@ -218,9 +219,6 @@ fixtures:
 
 fixtures-test: export STATION_TEST_SDKS = $(SDKS)
 fixtures-test: export STATION_REQUIRE_SDKS = 1
-# The perl payload carries sekreto but not voxgig/plugin (W3.9), so the station
-# inside a generated perl SDK finds plugin only through PLUGIN_HOME.
-fixtures-test: export PLUGIN_HOME ?= $(abspath $(CURDIR)/../plugin)
 fixtures-test:
 	cd typescript && npx tsc && node --test --test-concurrency=1 dist/test/quickstart.test.js dist/test/generated.test.js dist/test/pets.test.js dist/test/retrofit.test.js
 	cd javascript && node --test --test-concurrency=1 test/quickstart.test.js test/pets.test.js test/retrofit.test.js

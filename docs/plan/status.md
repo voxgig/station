@@ -1,10 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W3.8's dart
-part: an application's pub takes the dart port from this repository at
-a commit, by a git dependency whose `path` is `dart/`, and the same
-entry under `dependency_overrides` replaces the requirement a generated
-SDK writes. Before it, W3.8's elixir part had an application's Mix take
+Snapshot, **2026-12-05**. `main`'s last code change is W3.9: the perl
+payload sdkgen-station vendors into a generated SDK carries
+voxgig/plugin beside sekreto, which loads it first, so a Perl SDK with
+station loads with no plugin checkout in reach, and where a module
+does not load, the bootstrap names it. Before it, W3.8's dart part had
+an application's pub take the dart port from this repository at a
+commit, by a git dependency whose `path` is `dart/`, with the same
+entry under `dependency_overrides` replacing the requirement a
+generated SDK writes. Before it, W3.8's elixir part had an application's Mix take
 the elixir port from this repository at a commit, with `sparse:` taking
 `elixir/` alone, in place of the Hex requirement a generated SDK
 writes. Before it, W3.8's csharp part had
@@ -145,6 +149,10 @@ wrong status file is worse than none.**
   takes sdkgen 4.60.0, `make fixtures-test` passes 118 tests in seven
   ports, none skipped, and `make traffic-test` 4 of 4, beside station-view
   `1fefee0`, station-mcp `cede44e` and sdkgen-validpack `c799ab4`.
+- **The fixtures, on 2026-12-05.** On W3.9's tree, with no
+  `PLUGIN_HOME`, `SEKRETO_HOME` or `STRUCT_HOME` set, `make
+  fixtures-test` passes the same 118 tests, none skipped: the perl SDK
+  finds plugin in its own payload.
 - **`make release-plan`** reports every port released at 0.4.0: each
   tag is on `8639364`, and npm built both packages from it.
 
@@ -212,7 +220,7 @@ one, and on a struct from before the change each refuses it.
 
 | part | state |
 |---|---|
-| `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load. |
+| `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 9,700 lines with tests. Builds against CI's sekreto pin since W5.1, and has 83 tests since W5.7, which gave each MCP tool its CLI verb. No CI lane until its patch is applied. |
 | attach | In typescript (W5.5) and javascript (W5.6), both held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's suites run against a fake proxy and the real daemon. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. go and python follow in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
@@ -222,8 +230,9 @@ one, and on a struct from before the change each refuses it.
 
 **W3.2.** Its note, [`station-dependencies.md`](../design/station-dependencies.md),
 and station's first part of it went in together. sdkgen's part,
-`sdkgen-25`, is in review as voxgig/sdkgen#605. Once it merges, the
-feature model marks the six dependencies optional, which is W3.2's exit.
+`sdkgen-25`, merged as voxgig/sdkgen#605 on 2026-12-05, and is in no
+release yet. Next the feature model marks the six dependencies
+optional, which is W3.2's exit.
 
 **W9 and W10 are complete**: W9.7, likeness
 as the live test, merged on 2026-11-30, and W10's exit holds (see
@@ -239,15 +248,18 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
-   model marks the six dependencies optional. elixir's also waits on
-   `sdkgen-30`: with no dependency, one test in every generated elixir
-   SDK fails.
-2. **W3.8 and W3.9**, in order: each port installable on its own
-   terms. csharp's, elixir's and dart's parts of W3.8 are done; the
-   swift manifest is next.
+1. **W3.2**'s last step: the feature model marks the six dependencies
+   optional. sdkgen's part has merged, so ts, js, py, rb and php wait
+   on nothing. elixir's waits on `sdkgen-30`: with no dependency, one
+   test in every generated elixir SDK fails, so `sdkgen-30` has to
+   reach sdkgen's `main` first, and ship in the release that carries
+   `sdkgen-25`.
+2. **W3.8**'s swift part, once the owner chooses where its manifest
+   lives (below). csharp's, elixir's and dart's parts are done, and so
+   is W3.9.
 
-Only W3.2's last step waits, on sdkgen's part merging.
+W3.8's swift part waits on the owner, and elixir's step of W3.2 on
+`sdkgen-30`.
 
 
 ## Blocked on a human
@@ -256,7 +268,8 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Thirteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch` and `dart-install-check.patch`. They apply in any order: all 6,227,020,800 orders were checked against `main` at `6228f16` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Thirteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch` and `dart-install-check.patch`. They apply in any order: all 6,227,020,800 orders were checked against `main` at `ff02c57` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
+| Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. | W3.8 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -285,6 +298,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.9: the Perl payload carries voxgig/plugin** (2026-12-05).
+  sekreto's first `use` line names plugin, and the payload a generated
+  Perl SDK carries had no copy of it, so the SDK loaded only where a
+  plugin checkout was on `@INC`. `tools/vendor.py` copies plugin's
+  perl modules beside sekreto's, and `make vendor-check` holds them.
+  `Station.pm` loads plugin before sekreto and names the module that
+  did not load. `perl/t/payload.t` loads a copy of the payload with no
+  checkout in reach, and `make fixtures-test` and
+  `fixtures-ci-lane.patch` no longer set `PLUGIN_HOME`. #42 is closed
+  with it.
 - **W3.8, dart: pub takes the port from git** (2026-12-05). pub.dev has
   no station, and the port declares no dependency. `dart/README.md`'s
   Install section gives two entries: a git dependency on this

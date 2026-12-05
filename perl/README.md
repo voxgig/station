@@ -126,14 +126,15 @@ Vendoring.
 ## Vendoring
 
 The canonical source lives HERE. The `sdkgen-station` package carries a
-vendored copy (plus a vendored `Voxgig::Sekreto`) inside its perl
-template overlay at `.sdk/tm/perl/feature/station/lib/`, because
-generated Perl SDKs load everything by file path — the vendored
-`Voxgig::Struct` precedent — and no Voxgig distribution exists on CPAN
-to name in `PREREQ_PM`. Edit here first, then run `make vendor-refresh`
-from the repo root; `make vendor-check` fails on drift and runs in CI.
-The module list is globbed from `lib/Voxgig`, so a new module that never
-reached the payload is drift too.
+vendored copy (plus a vendored `Voxgig::Sekreto`, and the
+`Voxgig::Plugin` sekreto loads first) inside its perl template overlay
+at `.sdk/tm/perl/feature/station/lib/`, because generated Perl SDKs load
+everything by file path — the vendored `Voxgig::Struct` precedent — and
+no Voxgig distribution exists on CPAN to name in `PREREQ_PM`. Edit here
+first, then run `make vendor-refresh` from the repo root; `make
+vendor-check` fails on drift and runs in CI. The module list is globbed
+from `lib/Voxgig`, so a new module that never reached the payload is
+drift too.
 
 `spec/config-shape.json` rides along with that refresh, copied to
 `feature/station/spec/`: the shape is data this port reads rather than
