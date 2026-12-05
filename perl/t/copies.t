@@ -23,11 +23,6 @@ my $STRUCT    = File::Spec->catfile( $STRUCTLIB, 'Voxgig', 'Struct.pm' );
 my $TM = File::Spec->catdir( dirname( dirname($HERE) ),
     'sdkgen-station', '.sdk', 'tm', 'perl', 'feature' );
 
-# The payload carries no voxgig/plugin, so its station finds the one
-# this process found.
-$ENV{PLUGIN_HOME} //=
-  dirname( dirname( dirname( dirname( $INC{'Voxgig/Plugin.pm'} ) ) ) );
-
 # A feature folder as a generated SDK has it: the adapter, a base
 # feature, and the vendored payload beside them.
 my $SDK = File::Temp->newdir;

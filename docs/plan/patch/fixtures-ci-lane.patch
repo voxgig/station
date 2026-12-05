@@ -1,6 +1,6 @@
-From 07dbf3d069d62c8bf5d07fe29da9c2b1e62254ea Mon Sep 17 00:00:00 2001
+From 956c0137ed2d7d1a347ff06a73a1a0b9e4d2685c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 12 Nov 2026 17:45:18 +0000
+Date: Sat, 5 Dec 2026 03:44:30 +0000
 Subject: [PATCH] ci: run the integration suites against generated SDKs
 
 The suites that drive a real generated SDK through station skip in the
@@ -15,8 +15,7 @@ The suites that drive a real generated SDK through station skip in the
 - runs `make fixtures`, which generates the SDKs from test/api/ with
   this checkout's sdkgen-station;
 - runs `make fixtures-test`, which sets STATION_REQUIRE_SDKS, so a
-  missing SDK fails instead of skipping. PLUGIN_HOME is set because the
-  perl payload does not carry voxgig/plugin yet (voxgig/station#42).
+  missing SDK fails instead of skipping.
 
 It is a job of its own, appended at the end of the file, so that it
 does not conflict with the patch that adds the `proxy` job.
@@ -24,14 +23,14 @@ does not conflict with the patch that adds the `proxy` job.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
 ---
- .github/workflows/build.yml | 68 +++++++++++++++++++++++++++++++++++++
- 1 file changed, 68 insertions(+)
+ .github/workflows/build.yml | 66 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 66 insertions(+)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..88e917c 100644
+index b240a16..f804101 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -346,3 +346,71 @@ jobs:
+@@ -346,3 +346,69 @@ jobs:
              exit 1
            fi
            echo "all $(printf '%s\n' "$OUTCOMES" | awk 'NF' | wc -l) ports green"
@@ -100,8 +99,6 @@ index b240a16..88e917c 100644
 +      - name: generate the SDKs
 +        run: make -C station fixtures
 +      - name: run the integration suites against them
-+        env:
-+          PLUGIN_HOME: ${{ github.workspace }}/plugin
 +        run: make -C station fixtures-test
 -- 
 2.43.0

@@ -5,8 +5,9 @@ and station `0c4a2af`. The owner ruled the staged route on 2026-11-11
 (D-2026-11-11-1). This note applies it target by target. For each target
 it says which step the target is on, what the feature model writes, how
 the adapter loads station, and what sdkgen has to change. Station's
-first three changes in §5 land with this note; sdkgen's (§4) and the
-feature model's follow. W3.6, W3.7 and W3.8's csharp, elixir and dart
+first three changes in §5 land with this note. sdkgen's (§4) merged on
+2026-12-05 as voxgig/sdkgen#605, in no release yet, and the feature
+model's follows. W3.6, W3.7 and W3.8's csharp, elixir and dart
 parts brought §1's java, kotlin, rust, csharp, elixir and dart rows, §2
 and §6 up to date on 2026-12-05. The live state is in
 [`docs/plan/`](../plan/README.md).

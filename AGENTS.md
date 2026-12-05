@@ -45,8 +45,9 @@ dependency is out of place until its turn comes. Where plugin appears
 anywhere else, it came through sekreto: `proxy/go.mod` lists it as
 indirect, `java/deps/sekreto/pom.xml` names `com.voxgig:plugin-java`,
 which `java/deps/plugin/pom.xml` builds, a `[patch]` in
-`rust/Cargo.toml` supplies `voxgig_plugin` to sekreto's crates, and
-the c port builds sekreto's core on plugin's C host.
+`rust/Cargo.toml` supplies `voxgig_plugin` to sekreto's crates, the
+c port builds sekreto's core on plugin's C host, and the perl payload
+carries plugin's modules beside sekreto's.
 
 ELEVEN of the sixteen ports take sekreto in shipped code, by seven different
 mechanisms — so a sekreto compatibility sweep has eleven places to look, not
@@ -68,7 +69,8 @@ two:
 
 The remaining five — `cpp`, `swift`, `dart`, `elixir`, `lua` — do not load
 sekreto at all; they mention it only in comments. (`perl`'s vendored SDK
-payload does carry sekreto's modules — see `vendor-check` below.)
+payload does carry sekreto's modules, and plugin's, which sekreto loads
+first — see `vendor-check` below.)
 
 The proxy daemon is a twelfth place. `proxy/go.mod` requires sekreto's Go
 module at the revision CI pins, and builds its broker the way `go/` does.
@@ -236,7 +238,7 @@ write-up of this design; sekreto's `AGENTS.md` documents the same shape.
 ```sh
 make test              # every port whose toolchain is present
 make omni-isolation    # omni is declared by no shipped library, + the guard's own mutation test
-make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto copy, + c/vendor/sekreto at its pinned commit)
+make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + c/vendor/sekreto at its pinned commit)
 make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby and php ports
 make pack-diff         # what a release would add to or remove from the package
 make version-check     # every port declares VERSION, + the gate's own mutation test
@@ -305,7 +307,8 @@ daemon or the SDKs.
 **voxgig/plugin checkout** (`PLUGIN_HOME`), as go and csharp do.
 `vendor-refresh` and `vendor-check` additionally need a **voxgig/sekreto
 checkout** (`SEKRETO_HOME`) that holds the commit `c/vendor/sekreto` is
-pinned to.
+pinned to, and the voxgig/plugin checkout, whose perl modules the perl
+payload carries.
 
 ## Source code comments
 

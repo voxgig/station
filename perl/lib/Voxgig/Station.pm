@@ -59,12 +59,12 @@ BEGIN {
 # Locate Voxgig::Plugin, which Voxgig::Sekreto is built on: sekreto's
 # provider kinds moved onto voxgig/plugin (sekreto 43eb579), so its very
 # first `use` line names it. Found by the same convention as sekreto
-# below, and BEFORE it - a sekreto on @INC with no plugin beside it dies
-# in its own BEGIN, and the eval under the sekreto search would report
-# that as "Voxgig::Sekreto not found", which is the wrong module and the
-# wrong advice.
+# below, and BEFORE it. A vendored payload carries it beside sekreto.
+my $PLUGIN_WHY;
+
 BEGIN {
     if ( !eval { require Voxgig::Plugin; 1 } ) {
+        $PLUGIN_WHY = $@;
         my @candidates = grep { defined $_ } (
             (
                 defined $ENV{PLUGIN_HOME}
@@ -80,13 +80,12 @@ BEGIN {
             next unless -e File::Spec->catfile( $cand, 'Voxgig', 'Plugin.pm' );
             unshift @INC, $cand;
             last if eval { require Voxgig::Plugin; 1 };
+            $PLUGIN_WHY = $@ unless $@ =~ /^Attempt to reload /;
         }
 
-        # DELIBERATELY NOT FATAL. A vendored payload carries sekreto's
-        # modules beside station's own, and whether plugin has to be found
-        # separately is sekreto's business; the sekreto search below is the
-        # one that reports a real absence, and its message names the module
-        # a packager actually has to supply.
+        # DELIBERATELY NOT FATAL: whether plugin is needed is sekreto's
+        # business, and the sekreto search below reports a failure that
+        # comes from plugin under plugin's name.
     }
 }
 
@@ -97,6 +96,7 @@ BEGIN {
 # checkout a voxgig workspace keeps.
 BEGIN {
     if ( !eval { require Voxgig::Sekreto; 1 } ) {
+        my $why = $@;
         my @candidates = grep { defined $_ } (
             (
                 defined $ENV{SEKRETO_HOME}
@@ -114,10 +114,22 @@ BEGIN {
             unshift @INC, $cand;
             $found = eval { require Voxgig::Sekreto; 1 };
             last if $found;
+            $why = $@ unless $@ =~ /^Attempt to reload /;
         }
-        die 'Voxgig::Station: Voxgig::Sekreto not found - vendor it beside '
-          . 'this library, install it, or set SEKRETO_HOME'
-          unless $found;
+        if ( !$found ) {
+            die 'Voxgig::Station: Voxgig::Sekreto not found - vendor it beside '
+              . 'this library, install it, or set SEKRETO_HOME'
+              if $why =~ m{^Can't locate Voxgig/Sekreto\.pm };
+            die 'Voxgig::Station: Voxgig::Plugin not found - Voxgig::Sekreto '
+              . 'needs it, so vendor it beside this library, install it, or '
+              . 'set PLUGIN_HOME'
+              if !exists $INC{'Voxgig/Plugin.pm'};
+            die 'Voxgig::Station: Voxgig::Plugin did not load: '
+              . ( split /\n/, $PLUGIN_WHY // $why )[0]
+              if !$INC{'Voxgig/Plugin.pm'};
+            die 'Voxgig::Station: Voxgig::Sekreto did not load: '
+              . ( split /\n/, $why )[0];
+        }
     }
 }
 

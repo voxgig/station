@@ -224,6 +224,16 @@ def sekreto_home():
     return None
 
 
+def plugin_home():
+    for cand in [os.environ.get('PLUGIN_HOME'),
+                 os.path.join(HERE, '..', 'plugin'),
+                 os.path.join(HERE, '..', '..', 'plugin'),
+                 '/workspace/plugin', '/home/user/plugin']:
+        if cand and os.path.isfile(os.path.join(cand, 'spec', 'plugin.json')):
+            return os.path.abspath(cand)
+    return None
+
+
 def pairs():
     """(canonical, vendored, transform) for every vendored file.
 
@@ -244,7 +254,7 @@ def pairs():
             rel = os.path.relpath(src, perlsrc)
             out.append((src, os.path.join(perldst, rel), perl_note))
 
-    # ... and its one dependency, from the sekreto checkout. sekreto keeps
+    # ... and its dependency, from the sekreto checkout. sekreto keeps
     # its plugins in a second @INC root beside lib/, and the payload keeps
     # that layout, which is where Station.pm's bootstrap looks; SecretBroker
     # passes the full plugin set, so a payload without the tree dies at load.
@@ -264,6 +274,26 @@ def pairs():
                     src = os.path.join(root, name)
                     rel = os.path.relpath(src, seksrc)
                     out.append((src, os.path.join(sekdst, rel), identity))
+
+    # ... and voxgig/plugin, which sekreto's first `use` names, from the
+    # plugin checkout into the same lib/: without it the payload loads only
+    # where a plugin checkout is on @INC.
+    home = plugin_home()
+    if home:
+        plugsrc = os.path.join(home, 'perl', 'lib', 'Voxgig')
+        if not os.path.isfile(os.path.join(plugsrc, 'Plugin.pm')):
+            raise SystemExit('vendor: %s has no Plugin.pm - the perl payload '
+                             "carries plugin's perl/lib tree." % plugsrc)
+        plugdst = os.path.join(perlfeat, 'lib', 'Voxgig')
+        out.append((os.path.join(plugsrc, 'Plugin.pm'),
+                    os.path.join(plugdst, 'Plugin.pm'), identity))
+        for root, _dirs, files in os.walk(os.path.join(plugsrc, 'Plugin')):
+            for name in sorted(files):
+                if not name.endswith('.pm'):
+                    continue
+                src = os.path.join(root, name)
+                rel = os.path.relpath(src, plugsrc)
+                out.append((src, os.path.join(plugdst, rel), identity))
 
     # ... and the config shape, which the perl port reads from DISK at
     # open() rather than mirroring into code: Shape.pm walks up from its
@@ -382,6 +412,12 @@ def main():
         print('vendor: the perl payload and c/vendor/sekreto carry sekreto, '
               'so a check without it would pass by looking at less.',
               file=sys.stderr)
+        return 1
+    if not plugin_home():
+        print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',
+              file=sys.stderr)
+        print('vendor: the perl payload carries plugin, so a check without '
+              'it would pass by looking at less.', file=sys.stderr)
         return 1
 
     drift = []
