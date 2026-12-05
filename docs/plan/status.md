@@ -1,9 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-04**. `main`'s last code change is W3.19: station's
-php port opens in a process with a php SDK generated with the `secrets`
-feature, and builds its broker from the plugin kinds that SDK's copy of
-sekreto carries. Before it, W3.5 had the php port's `composer.json`
+Snapshot, **2026-12-05**. `main`'s last code change is W3.6: station's
+java port has a Maven build: `make install` puts it in the local
+repository with sekreto, plugin and struct, each built from an archive
+of its repository at a commit, and an application's Maven finds station
+there. Before
+it, W3.19 had station's php port open in a process with a php SDK
+generated with the `secrets` feature, building its broker from the
+plugin kinds that SDK's copy of sekreto carries, and W3.5 had the php
+port's `composer.json`
 state what it requires: an application's Composer installs it from an
 archive of this repository, with sekreto, plugin and struct from
 archives of theirs, and the port carries the config shape beside its
@@ -221,8 +226,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.6 to W3.9**, in order: each port installable on its own terms,
-   Java and Kotlin next.
+2. **W3.7 to W3.9**, in order: each port installable on its own terms,
+   Rust next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -233,7 +238,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Eight are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch` and `php-install-check.patch`. They apply in any order: all 40,320 orders were checked against `main` at `1356cdb` on 2026-12-04, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4 and W3.5 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Nine are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch` and `java-install-check.patch`. They apply in any order: all 362,880 orders were checked against `main` at `4d75bba` on 2026-12-04, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5 and W3.6 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -262,6 +267,20 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.6: java has a Maven build** (2026-12-05). `java/pom.xml` builds
+  `com.voxgig:station`, the name the feature model writes for java and
+  kotlin SDKs. Maven Central has no station, sekreto or plugin, and only
+  a struct from before `$NOF` (`struct-15`). sekreto's and plugin's Java
+  ports have no build file (`sekreto-10`, `plugin-11`), so `java/deps/`
+  holds a pom for each. `make install` puts the four in the local
+  repository, and `java/README.md` gives the block that does it from an
+  archive of each repository at a commit. A java SDK create-sdkgen
+  0.35.0 generated then builds and passes its suite with station from
+  there. A kotlin SDK's Gradle build reads Maven Central alone, so a
+  project adds `mavenLocal()` (`sdkgen-27`). `make java-install-check`
+  runs the block with the committed tree and uses station with no
+  checkout in reach, and `java-install-check.patch` runs it in the
+  `ports` job.
 - **W3.19: php's station beside an SDK with `secrets`** (2026-12-04).
   Such an SDK carries a copy of sekreto with the plugins of only the
   groups its model turned on, and no `plugins/plugins.php`, and station
@@ -554,7 +573,7 @@ git push origin --delete chore/comment-policy \
 
 ## Known to be stale, and left
 
-Nothing, as of W3.5.
+Nothing, as of W3.6.
 
 [plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24

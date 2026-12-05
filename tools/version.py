@@ -71,6 +71,8 @@ DECLARATIONS = [
     decl('php/README.md', r'("name": "voxgig/station",\n\s+"version": "){V}(")'),
     decl('java/src/com/voxgig/station/Station.java',
          r'^(  public static final String VERSION = "){V}(";)'),
+    decl('java/pom.xml', r'(<artifactId>station</artifactId>\n\s+<version>){V}(</version>)'),
+    decl('java/README.md', r'(<artifactId>station</artifactId>\n\s+<version>){V}(</version>)'),
     decl('swift/Sources/VoxgigStation/Station.swift',
          r'^(  public static let version = "){V}(")'),
     decl('proxy/internal/daemon/config.go', r'^(const Version = "){V}(")'),

@@ -208,6 +208,20 @@ def read_csproj(path):
         text, re.I)]
 
 
+def read_pom(path):
+    """A pom.xml: the whole of every dependency and of the parent.
+
+    The WHOLE element, not its groupId and artifactId: a system-scoped
+    dependency names its jar by `systemPath`, under any coordinates it likes.
+    test scope is exempt: Maven never resolves a dependency's test-scoped
+    dependencies. Text-scoped for the reason read_csproj gives, with XML
+    comments removed first.
+    """
+    text = re.sub(r'<!--.*?-->', '', path.read_text(encoding='utf-8'), flags=re.S)
+    return [m.group(2) for m in re.finditer(r'<(dependency|parent)>(.*?)</\1>', text, re.S)
+            if not re.search(r'<scope>\s*test\s*</scope>', m.group(2))]
+
+
 def read_composer(path):
     """composer.json: require, and the fields that stand in for it.
 
@@ -328,6 +342,11 @@ PORTS = {
     'javascript': dict(lib=[('javascript/package.json', read_package_json)]),
     'python':     dict(lib=[('python/pyproject.toml', read_pyproject)]),
     'php':        dict(lib=[('php/composer.json', read_composer)]),
+    # The two in deps/ are installed beside station's: a consumer resolves
+    # sekreto-java's, which names plugin-java.
+    'java':       dict(lib=[('java/pom.xml', read_pom),
+                            ('java/deps/sekreto/pom.xml', read_pom),
+                            ('java/deps/plugin/pom.xml', read_pom)]),
     'ruby':       dict(lib=[('ruby/voxgig_station.gemspec',
                              lambda p: read_scoped(p, r'Gem::Specification\.new'))]),
     # `dependency_overrides` too: a path override is how omni would be wired
@@ -355,7 +374,6 @@ PORTS = {
     # No manifest a consumer resolves - reported, never silently passed.
     'c':          dict(lib=[], why='header/source tree, no manifest a consumer resolves'),
     'cpp':        dict(lib=[], why='header-only, no manifest a consumer resolves'),
-    'java':       dict(lib=[], why='no manifest a consumer resolves'),
     'lua':        dict(lib=[], why='no manifest a consumer resolves'),
     'perl':       dict(lib=[], why='no manifest a consumer resolves'),
 }

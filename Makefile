@@ -161,6 +161,14 @@ ruby-install-check:
 php-install-check:
 	python3 tools/php-install-check.py
 
+# The java port installed as an application's Maven takes it: the README's
+# install block, with the committed tree in station's place, into a fresh
+# local repository, then used with no checkout in reach. It installs the
+# commit HEAD names, so commit first, and it needs the network.
+.PHONY: java-install-check
+java-install-check:
+	python3 tools/java-install-check.py
+
 .PHONY: pack-diff
 pack-diff:
 	@tools/pack_diff.sh $(PORTS)
