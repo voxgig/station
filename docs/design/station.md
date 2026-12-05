@@ -1399,10 +1399,17 @@ stands is in the register: [`upstream.md`](../plan/upstream.md)'s
    `github.com/voxgig/sekreto/go`, `voxgig_sekreto`, …) and never
    named in a generated manifest — one edge per language, not two,
    and sdkgen learns nothing about secret stores. The feature model's
-   `deps.<lang>` blocks flow the dependency into generated manifests
-   (peer for ts/js — the `log` feature's pino precedent — prod
-   elsewhere): twelve targets' `Package_<lang>` components read them
-   through `collectDeps`, and ts and js read them inline. Targets
+   `deps.<lang>` blocks flow the dependency into generated manifests:
+   twelve targets' `Package_<lang>` components read them through
+   `collectDeps`, and ts and js read them inline. Where the SDK
+   compiles without station, the application installs it, so the ts,
+   js, py, rb, php and elixir entries say `optional: true`: ts and js
+   write an optional peer (the `log` feature's pino precedent), php a
+   `suggest` entry, and py, rb and elixir nothing. go, java, kotlin,
+   csharp, dart, rust and swift import station when the SDK compiles,
+   so theirs stay required ([`station-dependencies.md`](station-dependencies.md)
+   §6). An sdkgen that does not read the mark writes each entry as it
+   did before: a peer for ts and js, a requirement elsewhere. Targets
    whose manifests still ignore them (clojure, ocaml and scala, and
    haskell and lean in the language pack; `sdkgen-10`) need their
    Package components taught first — a listed prerequisite, not a

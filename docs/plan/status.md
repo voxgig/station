@@ -1,24 +1,29 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W4.8's second
-part: every port's struct now refuses a bad first element in a string
-list itself, so the explicit first-element checks are gone from eleven
-ports and three payloads, and three corpus entries pin struct's own
-wording. Before it, W4.8's first part had the root `make test-ruby`,
-`test-php`, `test-dart`, `test-elixir` and `test-lua` run each port's
-own `make test`, as the other ports' targets do, so the root `make
-test-dart` passes where it failed, and elixir's suite holds that
-`connect` and `adopt` keep `as` and `instance` out of an SDK's options.
-Before it, W5.3 added
+Snapshot, **2026-12-05**. `main`'s last code change is W3.2's last
+step: the feature model marks station's dependency optional for the
+six targets whose SDKs compile without it, so an SDK generated on the
+sdkgen release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614
+names station as an optional peer in ts and js, a `suggest` entry in
+php, and nothing in py, rb and elixir, where the application installs
+it. Before it, W4.8's second part removed the explicit first-element
+checks from eleven ports and three payloads, since every port's struct
+now refuses a bad first element in a string list itself, and three
+corpus entries pin struct's own wording. Before it, W4.8's first part
+had the root `make test-ruby`, `test-php`, `test-dart`, `test-elixir`
+and `test-lua` run each port's own `make test`, as the other ports'
+targets do, so the root `make test-dart` passes where it failed, and
+elixir's suite holds that `connect` and `adopt` keep `as` and
+`instance` out of an SDK's options. Before it, W5.3 added
 `voxgig-station testkit`, the daemon in deterministic mode, whose clock
 moves only when a test moves it and whose upstreams answer from a
 transcript, so a library tests attachment, grants and their renewal
 with no network. typescript's and javascript's daemon suites each renew
-a grant its clock expires. Before it, W3.9 had the perl
-payload sdkgen-station vendors into a generated SDK carry
-voxgig/plugin beside sekreto, which loads it first, so a Perl SDK with
-station loads with no plugin checkout in reach, and where a module
-does not load, the bootstrap names it. Before it, W3.8's dart part had
+a grant its clock expires. Before it, W3.9 had the perl payload
+sdkgen-station vendors into a generated SDK carry voxgig/plugin beside
+sekreto, which loads it first, so a Perl SDK with station loads with no
+plugin checkout in reach, and where a module does not load, the
+bootstrap names it. Before it, W3.8's dart part had
 an application's pub take the dart port from this repository at a
 commit, by a git dependency whose `path` is `dart/`, with the same
 entry under `dependency_overrides` replacing the requirement a
@@ -188,7 +193,9 @@ wrong status file is worse than none.**
 - **The fixtures, on 2026-12-05.** On W3.9's tree, with no
   `PLUGIN_HOME`, `SEKRETO_HOME` or `STRUCT_HOME` set, `make
   fixtures-test` passes the same 118 tests, none skipped: the perl SDK
-  finds plugin in its own payload.
+  finds plugin in its own payload. On W3.2's tree it passes the same
+  118: sdkgen 4.60.0 does not read the `optional` mark, and writes
+  each dependency as it did before.
 - **`make release-plan`** reports every port released at 0.4.0: each
   tag is on `8639364`, and npm built both packages from it.
 
@@ -264,11 +271,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W3.2.** Its note, [`station-dependencies.md`](../design/station-dependencies.md),
-and station's first part of it went in together. sdkgen's part,
-`sdkgen-25`, merged as voxgig/sdkgen#605 on 2026-12-05, and is in no
-release yet. Next the feature model marks the six dependencies
-optional, which is W3.2's exit.
+**W3.2 is done**, and takes effect in SDKs generated on the sdkgen
+release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
+latest, 4.60.0, carries neither, and writes each dependency as it did
+before. That release is the owner's.
 
 **W9 and W10 are complete**: W9.7, likeness
 as the live test, merged on 2026-11-30, and W10's exit holds (see
@@ -284,20 +290,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W3.2**'s last step: the feature model marks the six dependencies
-   optional. sdkgen's part has merged, so ts, js, py, rb and php wait
-   on nothing. elixir's waits on `sdkgen-30`: with no dependency, one
-   test in every generated elixir SDK fails, so `sdkgen-30` has to
-   reach sdkgen's `main` first, and ship in the release that carries
-   `sdkgen-25`.
-2. **W3.8**'s swift part, once the owner chooses where its manifest
+1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
-   is W3.9.
-3. **W5.8**, attach in go, then python. W5.3's testkit and W5.4's
+   are W3.9, W3.2 and W4.8.
+2. **W5.8**, attach in go, then python. W5.3's testkit and W5.4's
    corpus sections hold each.
 
-W3.8's swift part waits on the owner, and elixir's step of W3.2 on
-`sdkgen-30`.
+W3.8's swift part waits on the owner.
 
 
 ## Blocked on a human
@@ -336,6 +335,21 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.2: a dependency that resolves, and an optional one where the
+  language allows** (2026-12-05). The feature model writes station
+  into each generated SDK's manifest. Where the SDK compiles without
+  station, the application installs it, so the ts, js, py, rb, php and
+  elixir entries say `optional: true`: an sdkgen that reads the mark
+  (voxgig/sdkgen#605) writes an optional peer in ts and js, a
+  `suggest` entry in php, and nothing in py, rb and elixir, and
+  voxgig/sdkgen#614 runs a generated elixir SDK's station test only
+  where station loads. go, java, kotlin, csharp, dart, rust and swift
+  import station when the SDK compiles, so theirs stay required. On
+  sdkgen packed at #614's head, the taskpad SDK in ts, js, py, rb and
+  elixir passes its suite with no station installed, and php loads
+  and runs in a smoke test, as Composer could not fetch phpunit here.
+  On the published 4.60.0, which ignores the mark, `make
+  fixtures-test` passes the same 118 tests, none skipped.
 - **W4.8's second part: struct checks element 0 itself** (2026-12-05).
   `station-declarative-config.md` §4.4 recorded that struct's `$CHILD`
   skipped element 0 of a list, so `validateConfig` checked the first
@@ -403,8 +417,9 @@ git push origin --delete chore/comment-policy \
   station. The taskpad SDK create-sdkgen 0.35.0 generated in elixir
   passes its suite with the entry and no Hex, and an application
   beside it opened station and saw its calls. With no dependency at
-  all, as W3.2's last step will leave it, one of the SDK's tests
-  fails (`sdkgen-30`). `make elixir-install-check` resolves the
+  all, as W3.2's last step leaves it, one of the SDK's tests
+  failed, until voxgig/sdkgen#614 ran it only where station loads
+  (`sdkgen-30`). `make elixir-install-check` resolves the
   committed tree by the README's entry, alone and beside a stand-in
   SDK, and `elixir-install-check.patch` runs it in the `ports` job.
 - **W3.8, csharp: one NuGet package from a local feed** (2026-12-05).

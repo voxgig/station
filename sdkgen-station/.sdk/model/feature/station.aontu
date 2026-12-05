@@ -36,14 +36,13 @@ main: kit: feature: station: {
     PreUnexpected: active: true
   }
 
-  # One dep per target: the station library only; sekreto is the
-  # library's own dependency, never named here (design station.md 9.2).
-  # perl/lua/c/cpp vendor the library through the tm overlay (no dep).
+  # The station library only, never sekreto (design station.md 9, item 2);
+  # perl/lua/c/cpp vendor it. `optional`: the application installs it.
   deps: ts: {
-    '@voxgig/station': { active: true, version: '>=0.5.0', kind: peer }
+    '@voxgig/station': { active: true, version: '>=0.5.0', kind: peer, optional: true }
   }
   deps: js: {
-    '@voxgig/station-js': { active: true, version: '>=0.5.0', kind: peer }
+    '@voxgig/station-js': { active: true, version: '>=0.5.0', kind: peer, optional: true }
   }
 
   deps: go: {
@@ -51,13 +50,13 @@ main: kit: feature: station: {
   }
 
   deps: py: {
-    'voxgig-station': { active: true, version: '0.5.0', kind: prod }
+    'voxgig-station': { active: true, version: '0.5.0', kind: prod, optional: true }
   }
   deps: rb: {
-    'voxgig_station': { active: true, version: '0.5.0', kind: prod }
+    'voxgig_station': { active: true, version: '0.5.0', kind: prod, optional: true }
   }
   deps: php: {
-    'voxgig/station': { active: true, version: '0.5.0', kind: prod }
+    'voxgig/station': { active: true, version: '0.5.0', kind: prod, optional: true }
   }
 
   deps: java: {
@@ -73,7 +72,7 @@ main: kit: feature: station: {
     'voxgig_station': { active: true, version: '>=0.5.0', kind: prod }
   }
   deps: elixir: {
-    'voxgig_station': { active: true, version: '>=0.5.0', kind: prod }
+    'voxgig_station': { active: true, version: '>=0.5.0', kind: prod, optional: true }
   }
   deps: rust: {
     'voxgig_station': { active: true, version: '>=0.5.0', kind: prod }

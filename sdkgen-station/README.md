@@ -10,7 +10,9 @@ options, captures, and logs.
 The package ships the feature model (`.sdk/model/feature/station.aontu`)
 plus per-target adapter source under `.sdk/tm/<target>/`. The adapters
 are thin: everything they call lives in the per-language station
-library, which the generated manifest depends on.
+library. The generated manifest requires it where the SDK imports it,
+and where the application installs it, names it as optional or not at
+all.
 
 ## Install (in an SDK project)
 
@@ -25,7 +27,7 @@ The npm install comes first because `package add` resolves from
 `.sdk/node_modules` and deliberately does not fetch. The add installs
 the feature and copies its adapter into every target already present;
 `generate` then emits the feature, its config entry, and the station
-library dependency.
+library dependency, where the target's manifest names one.
 
 The feature is generated **inactive**. Binding is opt-in at runtime:
 `station.connect(SDK)` / `station.adopt(SDK)`, or the inverted form
