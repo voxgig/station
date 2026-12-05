@@ -23,10 +23,10 @@ test-python:
 	cd python && $(MAKE) test
 
 test-ruby:
-	cd ruby && ruby test/station_test.rb && ruby test/conform_test.rb && ruby test/quickstart_test.rb
+	cd ruby && $(MAKE) test
 
 test-php:
-	cd php && php test/run.php
+	cd php && $(MAKE) test
 
 test-perl:
 	cd perl && $(MAKE) test
@@ -56,13 +56,13 @@ test-swift:
 	cd swift && $(MAKE) test
 
 test-dart:
-	cd dart && dart test
+	cd dart && $(MAKE) test
 
 test-elixir:
-	cd elixir && mix test
+	cd elixir && $(MAKE) test
 
 test-lua:
-	cd lua && lua5.4 test/station.lua && lua5.4 test/conform.lua
+	cd lua && $(MAKE) test
 
 build-typescript:
 	cd typescript && npm run build

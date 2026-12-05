@@ -4,9 +4,8 @@
 # Focused unit tests for the contracts the JSON corpus cannot express
 # (design station.md 13): the ambient instance, the event ring + tap,
 # the env-only broker's hit/miss/refusal semantics, and the profile
-# lookup walk. The struct-facing adapter half is exercised by the
-# generated-SDK integration flow, not here - no SDK (and so no
-# Voxgig.Struct) is present in a standalone library checkout.
+# lookup walk. A test that drives the carried adapter loads
+# Voxgig.Struct from its sibling checkout first (test_helper.exs).
 
 defmodule Voxgig.StationTest do
   use ExUnit.Case, async: false
@@ -533,6 +532,30 @@ defmodule Voxgig.StationTest do
       assert nil == err
       assert called
     end
+  end
+
+  defmodule CaptureSDK do
+    def new(options) do
+      send(self(), {:captured, options})
+      :client
+    end
+  end
+
+  test "connect and adopt keep as and instance out of the SDK options" do
+    Voxgig.Station.TestStruct.load()
+    st = Station.new(%{"config" => nil, "proxy" => "off"})
+
+    Station.connect(st, CaptureSDK, %{"as" => "spare", "base" => "http://x"})
+    assert_received {:captured, options}
+    seen = Adapter.plain(options)
+    assert ["base", "extend", "feature"] == Enum.sort(Map.keys(seen))
+    assert "spare" == seen["feature"]["station"]["as"]
+
+    Station.adopt(st, CaptureSDK, %{"instance" => "solar$spare"})
+    assert_received {:captured, options}
+    seen = Adapter.plain(options)
+    assert ["extend", "feature"] == Enum.sort(Map.keys(seen))
+    assert "solar$spare" == seen["feature"]["station"]["instance"]
   end
 
   test "one failed operation emits one op event" do
