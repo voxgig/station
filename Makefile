@@ -185,6 +185,14 @@ rust-install-check:
 csharp-install-check:
 	python3 tools/csharp-install-check.py
 
+# The elixir port taken as an application's Mix takes it: the README's entry,
+# with the committed tree in station's place, resolved with a fresh MIX_HOME
+# alone and beside a stand-in SDK, then used with no checkout in reach. It
+# resolves the commit HEAD names, so commit first, and it needs the network.
+.PHONY: elixir-install-check
+elixir-install-check:
+	python3 tools/elixir-install-check.py
+
 .PHONY: pack-diff
 pack-diff:
 	@tools/pack_diff.sh $(PORTS)

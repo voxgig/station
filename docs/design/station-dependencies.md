@@ -6,9 +6,10 @@ and station `0c4a2af`. The owner ruled the staged route on 2026-11-11
 it says which step the target is on, what the feature model writes, how
 the adapter loads station, and what sdkgen has to change. Station's
 first three changes in §5 land with this note; sdkgen's (§4) and the
-feature model's follow. W3.6, W3.7 and W3.8's csharp half brought §1's
-java, kotlin, rust and csharp rows and §6 up to date on 2026-12-05. The
-live state is in [`docs/plan/`](../plan/README.md).
+feature model's follow. W3.6, W3.7 and W3.8's csharp and elixir halves
+brought §1's java, kotlin, rust, csharp and elixir rows, §2 and §6 up
+to date on 2026-12-05. The live state is in
+[`docs/plan/`](../plan/README.md).
 
 The ruling's three steps, briefly:
 
@@ -37,7 +38,7 @@ pub.dev and Maven Central were queried and have no station package.
 | py | `voxgig-station` `0.5.0` | no | 1 | nothing | `import` in `init` |
 | rb | `voxgig_station` `0.5.0` | no | 1 | nothing | `require` in `init` |
 | php | `voxgig/station` `0.5.0` | no | 1 | a `suggest` entry | `class_exists()` in `init` |
-| elixir | `voxgig_station` `>=0.5.0` | no | 1 | nothing | a remote call in `init`, made dynamic by §5 |
+| elixir | `voxgig_station` `>=0.5.0` | where an application's `mix.exs` overrides it with this repository at a commit, with Hex installed to read the requirement it overrides (W3.8) | 1 | nothing | a remote call in `init`, made dynamic by §5 |
 | java, kotlin | `com.voxgig:station` `0.5.0` | from the local repository, once `make install` fills it (W3.6); in kotlin only with `mavenLocal()` added | 2, since W3.6 | unchanged | imported |
 | csharp | `Voxgig.Station` `0.5.0` | from a local feed, once `make pack` fills it and a `nuget.config` names it (W3.8); sdkgen writes none for an SDK (`sdkgen-29`) | 2, since W3.8 | unchanged | imported |
 | dart | `voxgig_station` `>=0.5.0` | no | waits for W3.8 | unchanged | imported |
@@ -88,12 +89,13 @@ What step 1 means when the SDK runs:
 
 An application that binds the SDK installs station itself. In python
 pip installs it from this repository at a commit, since W3.3, in ruby
-Bundler does, since W3.4, with sekreto and plugin from checkouts, and
-in php Composer does, since W3.5, from an archive of this repository,
-with sekreto, plugin and struct from archives of theirs. Outside
-typescript, javascript, go, python, ruby, php, java, rust and csharp
-it is still a checkout of this repository; for elixir, the last of the
-four, until W3.8 gives it a manifest. The generated README says so (§4.3).
+Bundler does, since W3.4, with sekreto and plugin from checkouts, in
+php Composer does, since W3.5, from an archive of this repository,
+with sekreto, plugin and struct from archives of theirs, and in elixir
+Mix does, since W3.8, from this repository at a commit, taking
+`elixir/` alone. Outside typescript, javascript, go, python, ruby, php,
+java, rust, csharp and elixir it is still a checkout of this
+repository. The generated README says so (§4.3).
 
 
 ## 3. ts and js become optional peers

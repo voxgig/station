@@ -1,7 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W3.8's csharp
-half: `make pack` builds one NuGet package, `Voxgig.Station`, carrying
+Snapshot, **2026-12-05**. `main`'s last code change is W3.8's elixir
+half: an application's Mix takes the elixir port from this repository
+at a commit, with `sparse:` taking `elixir/` alone, in place of the Hex
+requirement a generated SDK writes. Before it, W3.8's csharp half had
+`make pack` build one NuGet package, `Voxgig.Station`, carrying
 sekreto's and plugin's assemblies, into a folder an application's
 `nuget.config` names as a feed, and an application restores station
 from there with no checkout. Before it, W3.7 had station's rust port
@@ -233,10 +236,12 @@ on sdkgen's side.
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
-   model marks the six dependencies optional.
+   model marks the six dependencies optional. elixir's also waits on
+   `sdkgen-30`: with no dependency, one test in every generated elixir
+   SDK fails.
 2. **W3.8 and W3.9**, in order: each port installable on its own
-   terms. csharp's half of W3.8 is done; the elixir, dart and swift
-   manifests are next.
+   terms. csharp's and elixir's halves of W3.8 are done; the dart and
+   swift manifests are next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -247,7 +252,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Eleven are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch` and `csharp-install-check.patch`. They apply in any order: all 39,916,800 orders were checked against `main` at `215a847` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Twelve are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch` and `elixir-install-check.patch`. They apply in any order: all 479,001,600 orders were checked against `main` at `8101bce` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7 and W3.8 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -276,6 +281,20 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.8, elixir: Mix takes the port from git** (2026-12-05). Hex has
+  no station, and the port declares no dependency, as `Voxgig.Struct`
+  comes from the SDK. `elixir/README.md`'s Install section gives the
+  entry: this repository at a commit, `sparse: "elixir"` and
+  `override: true`, which replaces the Hex requirement a generated SDK
+  writes. Mix reads that requirement through Hex, so an application
+  whose SDK names one needs Hex installed, though Hex never fetches
+  station. The taskpad SDK create-sdkgen 0.35.0 generated in elixir
+  passes its suite with the entry and no Hex, and an application
+  beside it opened station and saw its calls. With no dependency at
+  all, as W3.2's last step will leave it, one of the SDK's tests
+  fails (`sdkgen-30`). `make elixir-install-check` resolves the
+  committed tree by the README's entry, alone and beside a stand-in
+  SDK, and `elixir-install-check.patch` runs it in the `ports` job.
 - **W3.8, csharp: one NuGet package from a local feed** (2026-12-05).
   NuGet has no station, sekreto or plugin, and sekreto's and plugin's
   C# projects declare no package id (`sekreto-12`, `plugin-13`), so
