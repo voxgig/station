@@ -1,4 +1,4 @@
-.PHONY: build test clean inspect
+.PHONY: build test install-check clean inspect
 
 # Dependency-free: the library uses only dart:io/dart:convert, and the
 # test harness is a plain `dart run` runner (no package:test). The
@@ -15,6 +15,9 @@ test:
 	STATIONTEST_FIRST_APIKEY=hit \
 	GNARLY_PETS_APIKEY=gnarly-key-101 \
 	dart run test/run.dart
+
+install-check:
+	python3 ../tools/dart-install-check.py
 
 clean:
 	rm -rf build

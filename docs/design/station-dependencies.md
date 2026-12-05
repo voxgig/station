@@ -6,9 +6,9 @@ and station `0c4a2af`. The owner ruled the staged route on 2026-11-11
 it says which step the target is on, what the feature model writes, how
 the adapter loads station, and what sdkgen has to change. Station's
 first three changes in §5 land with this note; sdkgen's (§4) and the
-feature model's follow. W3.6, W3.7 and W3.8's csharp and elixir halves
-brought §1's java, kotlin, rust, csharp and elixir rows, §2 and §6 up
-to date on 2026-12-05. The live state is in
+feature model's follow. W3.6, W3.7 and W3.8's csharp, elixir and dart
+parts brought §1's java, kotlin, rust, csharp, elixir and dart rows, §2
+and §6 up to date on 2026-12-05. The live state is in
 [`docs/plan/`](../plan/README.md).
 
 The ruling's three steps, briefly:
@@ -41,7 +41,7 @@ pub.dev and Maven Central were queried and have no station package.
 | elixir | `voxgig_station` `>=0.5.0` | where an application's `mix.exs` overrides it with this repository at a commit, with Hex installed to read the requirement it overrides (W3.8) | 1 | nothing | a remote call in `init`, made dynamic by §5 |
 | java, kotlin | `com.voxgig:station` `0.5.0` | from the local repository, once `make install` fills it (W3.6); in kotlin only with `mavenLocal()` added | 2, since W3.6 | unchanged | imported |
 | csharp | `Voxgig.Station` `0.5.0` | from a local feed, once `make pack` fills it and a `nuget.config` names it (W3.8); sdkgen writes none for an SDK (`sdkgen-29`) | 2, since W3.8 | unchanged | imported |
-| dart | `voxgig_station` `>=0.5.0` | no | waits for W3.8 | unchanged | imported |
+| dart | `voxgig_station` `>=0.5.0` | where `dependency_overrides` sends it to this repository at a commit (W3.8): in an application's pubspec, or in a `pubspec_overrides.yaml` in the SDK's own repository (`sdkgen-31`) | 2, since W3.8 | unchanged | imported |
 | rust | `voxgig_station` `>=0.5.0` | where a `[patch.crates-io]` sends it to this repository at a commit (W3.7): in an application's manifest, or in a `.cargo/config.toml` in the SDK's own repository (`sdkgen-28`) | 2, since W3.7 | unchanged | imported |
 | swift | `VoxgigStation`, from `github.com/voxgig/station-swift` | no | waits for W3.8 | unchanged | imported |
 | perl, lua, c, cpp | nothing: the library is vendored | — | — | unchanged | vendored in the SDK |
@@ -94,7 +94,7 @@ php Composer does, since W3.5, from an archive of this repository,
 with sekreto, plugin and struct from archives of theirs, and in elixir
 Mix does, since W3.8, from this repository at a commit, taking
 `elixir/` alone. Outside typescript, javascript, go, python, ruby, php,
-java, rust, csharp and elixir it is still a checkout of this
+java, rust, csharp, elixir and dart it is still a checkout of this
 repository. The generated README says so (§4.3).
 
 
@@ -221,7 +221,7 @@ them a step:
 | java, kotlin | W3.6, done: `java/pom.xml`, which `make install` puts in the local repository with sekreto, plugin and struct, each from an archive at a commit | Maven Central, or a git pin through a build service, as the owner chooses. A kotlin SDK's Gradle build reads Maven Central alone, so it needs `mavenLocal()` added until a project can declare another repository (`sdkgen-27`) |
 | rust | W3.7, done: sekreto from git and struct from crates.io, with a `[patch]` that supplies plugin to sekreto's crates. `rust/README.md` gives an application that `[patch]` and the `[patch.crates-io]` that sends `voxgig_station` to this repository at a commit | crates.io, which takes only crates.io dependencies, so not before sekreto and plugin are there (`plugin-12`). Until sdkgen can write the tables (`sdkgen-28`), an SDK's own repository builds with them in a `.cargo/config.toml` |
 | csharp | W3.8, done: `make pack` builds `Voxgig.Station` from archives at a commit, with sekreto's and plugin's assemblies inside, into a folder an application's `nuget.config` names as a feed | nuget.org, which takes no git reference. The package needs no other feed, as it carries sekreto and plugin, but a package of each (`sekreto-12`, `plugin-13`) would let it name them instead. Until sdkgen writes a `nuget.config` (`sdkgen-29`), an SDK's own repository builds with one added by hand |
-| dart | W3.8, and the language pack's `Package_dart` writing a git dependency | pub resolves a git dependency with a `path`; pub.dev refuses one in a published package |
+| dart | W3.8, done: `dart/README.md` gives an application a git dependency on this repository at a commit, with `path: dart`, and the same entry under `dependency_overrides`, which replaces the SDK's requirement | pub.dev, which refuses a package with a git dependency, so a published SDK cannot carry the entry. Until the language pack writes a `pubspec_overrides.yaml` (`sdkgen-31`), an SDK's own repository resolves with one added by hand |
 | swift | W3.8 | SwiftPM needs a package at a repository's root, so a repository of its own or a registry |
 
 Java and C# could load station by reflection and so take step 1. That
