@@ -1,0 +1,45 @@
+From 123108264143f234dbc243f88fb4782ca33a0609 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 01:40:47 +0000
+Subject: [PATCH] build: install the csharp port as an application does in the
+ ports job
+
+The new step runs `make -C station csharp-install-check`. It runs the
+block in csharp/README.md with the committed tree in station's place:
+the block fetches sekreto and plugin from GitHub at the commits it
+names, and `make pack` writes one package, Voxgig.Station, into a fresh
+feed. The check then builds an application with the README's
+nuget.config and package reference and a global packages folder of its
+own, and runs it from a directory with no checkout in reach. It fails
+unless the application resolves Voxgig.Station alone, from the feed,
+and station, sekreto and plugin each load from the application's own
+output. W3.8.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..96c091d 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -285,2 +285,10 @@ jobs:
+         run: make -C station/csharp test
++      # The csharp port as an application's NuGet takes it: the block in
++      # csharp/README.md packs the committed tree, with sekreto and plugin
++      # from GitHub, into a fresh feed, and an application restores it from
++      # there alone and runs with no checkout in reach.
++      - name: csharp installs outside a checkout
++        id: csharp-install
++        continue-on-error: true
++        run: make -C station csharp-install-check
+       # Register 4.13, the same proof the go and rust lanes carry: the
+@@ -330,2 +338,3 @@ jobs:
+             csharp ${{ steps.csharp.outcome }}
++            csharp-install ${{ steps.csharp-install.outcome }}
+             swift ${{ steps.swift.outcome }}
+-- 
+2.43.0
+
