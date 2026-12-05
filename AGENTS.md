@@ -248,6 +248,7 @@ make php-install-check     # install php/ from the committed tree with Composer,
 make java-install-check    # install java/ from the committed tree into a fresh local Maven repository; use it with no checkout
 make rust-install-check    # build an application from rust/README.md's manifest with the committed tree and a fresh CARGO_HOME; use it with no checkout
 make csharp-install-check  # pack csharp/ from the committed tree into a local feed; an application restores it from there alone and uses it with no checkout
+make elixir-install-check  # resolve elixir/ from the committed tree by elixir/README.md's git entry with a fresh MIX_HOME, alone and beside a stand-in SDK; use it with no checkout
 make fixtures          # generate the SDKs the integration suites need, into test/sdk
 make fixtures-test     # run those suites against them; a missing SDK fails, not skips
 make e2e-test          # the §11 quickstarts and the §12 transcript, typescript against those SDKs and the daemon
@@ -283,7 +284,10 @@ others depend on, but no sibling checkout; it builds the committed tree
 too. `make csharp-install-check` needs GitHub as well, from which the
 install block in `csharp/README.md` fetches sekreto and plugin at the
 commits it names, but no sibling checkout; it packs the committed tree
-too. `make traffic` needs
+too. `make elixir-install-check` needs GitHub as well, from which it
+fetches struct's elixir port at the commit `python/pyproject.toml`
+pins, and Hex's builds, from which Mix installs Hex, but no sibling
+checkout; it resolves the committed tree too. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,
 `STATION_VIEW_HOME` and `STATION_MCP_HOME`, or siblings). It links both

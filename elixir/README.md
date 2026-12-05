@@ -11,6 +11,40 @@ make test        # mix test: unit suites + the spec/station.json corpus
                  # through the sibling voxgig/omni checkout (OMNI_HOME)
 ```
 
+## Install
+
+Not on Hex, so an application takes the port from this repository at a
+commit, beside the generated SDK it binds, by this entry in its
+`mix.exs` dependencies:
+
+```elixir
+{:voxgig_station,
+ git: "https://github.com/voxgig/station.git",
+ ref: "<commit>",
+ sparse: "elixir",
+ override: true}
+```
+
+`sparse:` makes `elixir/` the dependency's project. The port declares
+no dependency: `Voxgig.Struct`, which its adapter calls, comes from the
+SDK, which carries its own copy.
+
+An SDK's own `mix.exs` may name station as a Hex requirement, and
+`override: true` replaces it with this entry. Mix reads that requirement
+through Hex first, so an application whose SDK names one needs Hex
+installed (`mix local.hex`), though Hex never fetches station. With no
+such SDK, the entry resolves with no Hex at all.
+
+`make install-check` resolves the tree the commit `HEAD` names (or
+`REV`) by this entry with a fresh `MIX_HOME`, twice: alone, with no Hex,
+and beside a project standing in for a generated SDK, which names
+station as the feature model does and carries struct's elixir port. It
+then uses it from a directory with no checkout in reach: a station.json
+that is not JSON is refused, the adapter binds through the ambient
+station, an environment secret is placed in the request and redacted,
+and station loads from the application's own build. It needs the
+network, and so is not part of `make test`.
+
 ## Use (inside a generated Elixir SDK)
 
 Inverted binding is the primary form for Elixir's functional SDKs
