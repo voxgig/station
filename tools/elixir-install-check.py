@@ -6,12 +6,13 @@ The application names station by the entry under "## Install" in
 elixir/README.md, with station's repository swapped for a fresh one that
 holds the tree the commit HEAD names, or REV, so commit first: Mix cannot
 clone this checkout, which is shallow. A project beside it stands in for a
-generated SDK. It names station by the requirement the sdkgen-station feature
-model writes, which the entry's `override: true` replaces, and carries
-struct's elixir port as a generated SDK carries its own copy, fetched from
-GitHub at the commit python/pyproject.toml pins. Mix reads that requirement
-through Hex, so Hex goes into a fresh MIX_HOME; a second application, with
-the entry alone, resolves station with no Hex at all.
+generated SDK. It names station by the requirement an sdkgen that does not
+read the feature model's `optional` mark writes, which the entry's
+`override: true` replaces, and carries struct's elixir port as a generated
+SDK carries its own copy, fetched from GitHub at the commit
+python/pyproject.toml pins. Mix reads that requirement through Hex, so Hex
+goes into a fresh MIX_HOME; a second application, with the entry alone,
+resolves station with no Hex at all.
 """
 import io
 import os

@@ -6,8 +6,10 @@ and station `0c4a2af`. The owner ruled the staged route on 2026-11-11
 it says which step the target is on, what the feature model writes, how
 the adapter loads station, and what sdkgen has to change. Station's
 first three changes in §5 land with this note. sdkgen's (§4) merged on
-2026-12-05 as voxgig/sdkgen#605, in no release yet, and the feature
-model's follows. W3.6, W3.7 and W3.8's csharp, elixir and dart
+2026-12-05 as voxgig/sdkgen#605, with voxgig/sdkgen#614 for the elixir
+test it generates, neither in a release yet. The feature model marks
+the six dependencies optional since the same day, which is W3.2's exit
+(§7). W3.6, W3.7 and W3.8's csharp, elixir and dart
 parts brought §1's java, kotlin, rust, csharp, elixir and dart rows, §2
 and §6 up to date on 2026-12-05. The live state is in
 [`docs/plan/`](../plan/README.md).
@@ -31,7 +33,7 @@ On 2026-12-04 station is on npm (0.5.0, and `-js` 0.5.0) and has the
 `go/v0.5.0` tag. PyPI, RubyGems, Packagist, crates.io, NuGet, Hex,
 pub.dev and Maven Central were queried and have no station package.
 
-| target | the feature model writes today | resolves | step after W3.2 | what it writes after W3.2 | how the adapter loads station |
+| target | what the feature model wrote before W3.2 | resolves | step after W3.2 | what it writes after W3.2 | how the adapter loads station |
 |---|---|---|---|---|---|
 | ts | `@voxgig/station` `>=0.5.0`, peer | yes | 3 | the same, as an optional peer | `require` in `init` (§3 fixes its types) |
 | js | `@voxgig/station-js` `>=0.5.0`, peer | yes | 3 | the same, as an optional peer | `require` in `init` |
@@ -202,10 +204,10 @@ and elixir). Two sentences change with it:
 - The php port registers what the pending list holds (§4.2).
 - Once sdkgen has §4, the feature model marks the ts, js, py, rb, php
   and elixir dependencies `optional: true`. The compiled targets keep
-  theirs.
-- `station.md` §9.2 item 2 says the feature model writes a peer
-  dependency for ts and js and a prod one elsewhere. It is revised with
-  that commit.
+  theirs. Done on 2026-12-05.
+- `station.md` §9 item 2 said the feature model writes a peer
+  dependency for ts and js and a prod one elsewhere. It was revised
+  with that commit.
 
 
 ## 6. The compiled targets wait for their manifests
@@ -237,11 +239,14 @@ would be a new decision, outside the ruling, and is not taken here.
    elixir's dynamic call and php's pending list. Each is safe with
    every sdkgen in use.
 3. sdkgen: §4.1 to §4.3, in one pull request with its tests. It reaches
-   generated SDKs in sdkgen's next release.
+   generated SDKs in sdkgen's next release. Merged on 2026-12-05 as
+   voxgig/sdkgen#605. An elixir SDK then names no station, and the
+   station test sdkgen generates for it called the adapter all the
+   same, so voxgig/sdkgen#614 runs that test only where station loads.
 4. Station's feature model marks the six dependencies optional. An
-   sdkgen without §4 writes them as it does today, so this waits only
+   sdkgen without §4 writes them as it did before, so this waits only
    for §4's merge, and takes effect in each SDK generated on the release
-   that carries it.
+   that carries it. Done on 2026-12-05.
 5. The fleet's SDKs take it when W3.13 regenerates them.
 
 The exit of W3.2 is step 4: no target the fleet generates writes a

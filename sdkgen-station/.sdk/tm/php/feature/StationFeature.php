@@ -13,11 +13,11 @@ require_once __DIR__ . '/BaseFeature.php';
 // registers, and wraps the transport. No station open -> null binding,
 // and the feature is an inert no-op (station design §3.1).
 //
-// The voxgig/station library is this SDK's composer dependency
-// (voxgig/station); class_exists() lets composer's autoloader load it on
-// first use. When the library is not loadable at all no station can have
-// been opened either, so the inert no-op is exact - nothing is emitted
-// and nothing fails.
+// The application installs the voxgig/station library, which this SDK's
+// composer.json only suggests; class_exists() lets composer's autoloader
+// load it on first use. When the library is not loadable at all no station
+// can have been opened either, so the inert no-op is exact - nothing is
+// emitted and nothing fails.
 class ProjectNameStationFeature extends ProjectNameBaseFeature
 {
     public mixed $_binding = null;
