@@ -34,9 +34,9 @@ test-perl:
 test-java:
 	cd java && $(MAKE) test
 
-# via the port Makefile: rust's `test` depends on `vendor`, which links
-# vendor/sekreto and vendor/omni to the sibling checkouts that Cargo.toml
-# names as path dependencies. A bare `cargo test` cannot resolve them.
+# via the port Makefile: the suite in rust/corpus names omni by a path that
+# `vendor` links to the omni checkout. A bare `cargo test` there cannot
+# resolve it.
 test-rust:
 	cd rust && $(MAKE) test
 
@@ -168,6 +168,14 @@ php-install-check:
 .PHONY: java-install-check
 java-install-check:
 	python3 tools/java-install-check.py
+
+# The rust port taken as an application's Cargo takes it: the README's
+# manifest, with the committed tree in station's place, built with a fresh
+# CARGO_HOME, then used with no checkout in reach. It builds the commit HEAD
+# names, so commit first, and it needs the network.
+.PHONY: rust-install-check
+rust-install-check:
+	python3 tools/rust-install-check.py
 
 .PHONY: pack-diff
 pack-diff:

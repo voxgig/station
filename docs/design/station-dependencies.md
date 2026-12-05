@@ -6,8 +6,8 @@ and station `0c4a2af`. The owner ruled the staged route on 2026-11-11
 it says which step the target is on, what the feature model writes, how
 the adapter loads station, and what sdkgen has to change. Station's
 first three changes in §5 land with this note; sdkgen's (§4) and the
-feature model's follow. W3.6 brought §1's java and kotlin row and §6 up
-to date on 2026-12-05. The live state is in
+feature model's follow. W3.6 and W3.7 brought §1's java, kotlin and
+rust rows and §6 up to date on 2026-12-05. The live state is in
 [`docs/plan/`](../plan/README.md).
 
 The ruling's three steps, briefly:
@@ -41,7 +41,7 @@ pub.dev and Maven Central were queried and have no station package.
 | java, kotlin | `com.voxgig:station` `0.5.0` | from the local repository, once `make install` fills it (W3.6); in kotlin only with `mavenLocal()` added | 2, since W3.6 | unchanged | imported |
 | csharp | `Voxgig.Station` `0.5.0` | no | waits for W3.8 | unchanged | imported |
 | dart | `voxgig_station` `>=0.5.0` | no | waits for W3.8 | unchanged | imported |
-| rust | `voxgig_station` `>=0.5.0` | no | waits for W3.7 | unchanged | imported |
+| rust | `voxgig_station` `>=0.5.0` | where a `[patch.crates-io]` sends it to this repository at a commit (W3.7): in an application's manifest, or in a `.cargo/config.toml` in the SDK's own repository (`sdkgen-28`) | 2, since W3.7 | unchanged | imported |
 | swift | `VoxgigStation`, from `github.com/voxgig/station-swift` | no | waits for W3.8 | unchanged | imported |
 | perl, lua, c, cpp | nothing: the library is vendored | — | — | unchanged | vendored in the SDK |
 
@@ -217,7 +217,7 @@ them a step:
 | target | what it waits for | then |
 |---|---|---|
 | java, kotlin | W3.6, done: `java/pom.xml`, which `make install` puts in the local repository with sekreto, plugin and struct, each from an archive at a commit | Maven Central, or a git pin through a build service, as the owner chooses. A kotlin SDK's Gradle build reads Maven Central alone, so it needs `mavenLocal()` added until a project can declare another repository (`sdkgen-27`) |
-| rust | W3.7: dependencies that resolve without `make vendor` | a git pin for an SDK consumed from its repository; crates.io takes only crates.io dependencies |
+| rust | W3.7, done: sekreto from git and struct from crates.io, with a `[patch]` that supplies plugin to sekreto's crates. `rust/README.md` gives an application that `[patch]` and the `[patch.crates-io]` that sends `voxgig_station` to this repository at a commit | crates.io, which takes only crates.io dependencies, so not before sekreto and plugin are there (`plugin-12`). Until sdkgen can write the tables (`sdkgen-28`), an SDK's own repository builds with them in a `.cargo/config.toml` |
 | csharp | W3.8 | NuGet only: it cannot take a git reference |
 | dart | W3.8, and the language pack's `Package_dart` writing a git dependency | pub resolves a git dependency with a `path`; pub.dev refuses one in a published package |
 | swift | W3.8 | SwiftPM needs a package at a repository's root, so a repository of its own or a registry |

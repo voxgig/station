@@ -1,7 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-05**. `main`'s last code change is W3.6: station's
-java port has a Maven build: `make install` puts it in the local
+Snapshot, **2026-12-05**. `main`'s last code change is W3.7: station's
+rust port takes sekreto from git and struct from crates.io, with plugin
+supplied to sekreto's crates by a `[patch]`, so it builds with no
+sibling checkout, and an application's Cargo takes station from this
+repository under the name a generated SDK writes. Before it, W3.6 gave
+station's java port a Maven build: `make install` puts it in the local
 repository with sekreto, plugin and struct, each built from an archive
 of its repository at a commit, and an application's Maven finds station
 there. Before
@@ -146,7 +150,7 @@ wrong status file is worse than none.**
 | php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
 | perl | sekreto | 11, 3 pending | yes | yes | 89 pass | vendored into SDKs |
 | java (kotlin rides it) | sekreto | 11, 3 pending | yes | yes | 75 pass | — |
-| rust | sekreto | 11, 3 pending | yes | yes | 61 and 2 pass | — |
+| rust | sekreto | 11, 3 pending | yes | yes | 62 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | **9** | **no** | **no** | 44 pass | — |
@@ -226,8 +230,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.2**'s last step, once voxgig/sdkgen#605 merges: the feature
    model marks the six dependencies optional.
-2. **W3.7 to W3.9**, in order: each port installable on its own terms,
-   Rust next.
+2. **W3.8 and W3.9**, in order: each port installable on its own
+   terms, the csharp, swift, dart and elixir manifests next.
 
 Only W3.2's last step waits, on sdkgen's part merging.
 
@@ -238,7 +242,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Nine are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch` and `java-install-check.patch`. They apply in any order: all 362,880 orders were checked against `main` at `4d75bba` on 2026-12-04, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5 and W3.6 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Ten are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch` and `rust-install-check.patch`. They apply in any order: all 3,628,800 orders were checked against `main` at `9742d53` on 2026-12-05, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6 and W3.7 now; W3.11 and W4.4 when theirs are written |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -267,6 +271,22 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.7: rust resolves its own dependencies** (2026-12-05).
+  `rust/Cargo.toml` takes sekreto from git at the commit CI checks out
+  and struct 0.2.0 from crates.io, so the port builds with no sibling
+  checkout, and `make vendor` links omni alone, for `corpus/`. sekreto's
+  crates name plugin by a path to a link its own `make deps` creates
+  (`sekreto-11`), so a `[patch]` supplies plugin from git, and Cargo
+  reads that only from the root manifest. `rust/README.md` gives an
+  application's manifest: station by version, as a generated SDK names
+  it, sent to this repository by a `[patch.crates-io]`, which leaves
+  one station crate and one ambient station. A rust SDK create-sdkgen
+  0.35.0 generated passes its suite with the two tables in a
+  `.cargo/config.toml`, which sdkgen cannot write (`sdkgen-28`), and an
+  application beside it opened station and saw its calls. `make
+  rust-install-check` builds that manifest with the committed tree and
+  a fresh `CARGO_HOME`, and `rust-install-check.patch` runs it in the
+  `ports` job.
 - **W3.6: java has a Maven build** (2026-12-05). `java/pom.xml` builds
   `com.voxgig:station`, the name the feature model writes for java and
   kotlin SDKs. Maven Central has no station, sekreto or plugin, and only
@@ -573,7 +593,11 @@ git push origin --delete chore/comment-policy \
 
 ## Known to be stale, and left
 
-Nothing, as of W3.6.
+- `rust/README.md`'s factory example, under "The declarative front
+  door", calls `taskpad_sdk::config_json()` and a `to_sdk_value` it
+  never defines, and a generated rust SDK has neither. W3.7 corrected
+  the Binding example above it, which the hand run compiled, and left
+  this one.
 
 [plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24

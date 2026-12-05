@@ -115,15 +115,19 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "voxgig-struct"
-version = "0.1.7"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "147403ca8ddd925ea097ed493906f7e3a9339628a26b2310475c4fff47efdf42"
 
 [[package]]
 name = "voxgig_plugin"
 version = "0.2.0"
+source = "git+https://github.com/voxgig/plugin?rev=8605cdc5e68a691130ae9b585baf8c0091a66351#8605cdc5e68a691130ae9b585baf8c0091a66351"
 
 [[package]]
 name = "voxgig_sekreto"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
 ]
@@ -131,6 +135,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_aws"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -140,6 +145,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_azuresecrets"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -149,6 +155,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_boru"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -158,6 +165,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_doppler"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -167,6 +175,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_gcpsecrets"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -176,6 +185,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_hashicorp"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -185,6 +195,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_httpjson"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "rustls",
  "voxgig_sekreto",
@@ -194,6 +205,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_infisical"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -203,6 +215,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_minivault"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "ring",
  "voxgig_plugin",
@@ -212,6 +225,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_onepassword"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -221,6 +235,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_plugins"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",
@@ -240,6 +255,7 @@ dependencies = [
 [[package]]
 name = "voxgig_sekreto_secretspec"
 version = "0.1.0"
+source = "git+https://github.com/voxgig/sekreto?rev=32b83acba90a8e4199be96f56d0cdd5f636c5dfb#32b83acba90a8e4199be96f56d0cdd5f636c5dfb"
 dependencies = [
  "voxgig_plugin",
  "voxgig_sekreto",

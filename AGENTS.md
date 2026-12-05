@@ -25,7 +25,8 @@ take. The second is **voxgig/struct**, which validates `station.json` at
 `typescript/package.json` `dependencies`, in `javascript/package.json` as
 `@voxgig/struct-js`, in the library `go/go.mod`, as a git pin in
 `python/pyproject.toml`, in `ruby/voxgig_station.gemspec`, in
-`php/composer.json`, and in `java/pom.xml` as `com.voxgig:struct-java`.
+`php/composer.json`, in `java/pom.xml` as `com.voxgig:struct-java`, and
+in `rust/Cargo.toml` as `voxgig-struct` from crates.io.
 `docs/design/station.md` names the pair. Do not "clean up" either one.
 
 The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
@@ -43,8 +44,9 @@ the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears
 anywhere else, it came through sekreto: `proxy/go.mod` lists it as
 indirect, `java/deps/sekreto/pom.xml` names `com.voxgig:plugin-java`,
-which `java/deps/plugin/pom.xml` builds, and the c port builds sekreto's
-core on plugin's C host.
+which `java/deps/plugin/pom.xml` builds, a `[patch]` in
+`rust/Cargo.toml` supplies `voxgig_plugin` to sekreto's crates, and
+the c port builds sekreto's core on plugin's C host.
 
 ELEVEN of the sixteen ports take sekreto in shipped code, by seven different
 mechanisms — so a sekreto compatibility sweep has eleven places to look, not
@@ -56,7 +58,7 @@ two:
 | `javascript` | npm `@voxgig/sekreto-js` `^0.2.0` |
 | `python` | `voxgig-sekreto` by a git pin in `pyproject.toml`, at the commit CI checks out |
 | `go` | `github.com/voxgig/sekreto/go` — in the LIBRARY `go.mod`, not just `testutil/` |
-| `rust` | path dep on `vendor/sekreto`, linked by `make vendor` |
+| `rust` | `voxgig_sekreto` and `voxgig_sekreto_plugins` by a git pin in `rust/Cargo.toml`, at the commit CI checks out; a `[patch]` there, which an application repeats, supplies plugin, as sekreto's crates name it by a path to a link only its own `make deps` creates |
 | `csharp` | `SekretoPath` project reference |
 | `ruby` | `voxgig_sekreto` in `voxgig_station.gemspec`; the application's Gemfile takes it from a checkout by path, as sekreto has no gemspec |
 | `java` | `com.voxgig:sekreto-java` in `java/pom.xml`, which `java/deps/sekreto/pom.xml` builds from a tree of the repository, as sekreto has no build file; `java/Makefile` finds a checkout |
@@ -244,6 +246,7 @@ make python-install-check  # install python/ from the committed tree into a fres
 make ruby-install-check    # install ruby/ from the committed tree with Bundler, as a gem and from git; use it with no checkout
 make php-install-check     # install php/ from the committed tree with Composer, from an archive and as php/ alone; use it with no checkout
 make java-install-check    # install java/ from the committed tree into a fresh local Maven repository; use it with no checkout
+make rust-install-check    # build an application from rust/README.md's manifest with the committed tree and a fresh CARGO_HOME; use it with no checkout
 make fixtures          # generate the SDKs the integration suites need, into test/sdk
 make fixtures-test     # run those suites against them; a missing SDK fails, not skips
 make e2e-test          # the §11 quickstarts and the §12 transcript, typescript against those SDKs and the daemon
@@ -272,7 +275,11 @@ committed tree too. `make java-install-check` needs GitHub as well,
 from which the install block in `java/README.md` fetches sekreto,
 plugin and struct at the commits it names, and Maven Central, for
 Maven's own plugins, but no sibling checkout; it installs the committed
-tree too. `make traffic` needs
+tree too. `make rust-install-check` needs GitHub as well, from which
+Cargo fetches sekreto and plugin at the commits `rust/Cargo.toml` and
+`rust/README.md` name, and crates.io, for struct and the crates the
+others depend on, but no sibling checkout; it builds the committed tree
+too. `make traffic` needs
 the typescript port, and checkouts of voxgig/sdkgen-validpack,
 voxgig/station-view and voxgig/station-mcp (`VALIDPACK_HOME`,
 `STATION_VIEW_HOME` and `STATION_MCP_HOME`, or siblings). It links both
