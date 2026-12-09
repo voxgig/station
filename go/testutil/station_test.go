@@ -1,6 +1,7 @@
 package station_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -290,7 +291,205 @@ var (
 		code, _ := args[0].(string)
 		return station.IsKnownCode(code), nil
 	})
+
+	DEGRADE = omni.Subject(func(args ...any) (any, error) {
+		return plain(degrade(denullmap(args[0]))), nil
+	})
+
+	ENVELOPE = omni.Subject(func(args ...any) (any, error) {
+		out, err := envelope(denullmap(args[0]))
+		if nil != err {
+			return nil, err
+		}
+		return plain(out), nil
+	})
+
+	REDACT = omni.Subject(func(args ...any) (any, error) {
+		in := denullmap(args[0])
+		put := station.Placed(textat(in, "rung"), textat(in, "url"),
+			entrymap(in["headers"]), textat(in, "placeholder"), textat(in, "value"),
+			in["carries"])
+		if "" != put.Gap {
+			return map[string]any{"gap": put.Gap}, nil
+		}
+		out := map[string]any{"headers": put.Headers, "redact": put.Redact}
+		if nil != put.Credential {
+			out["credential"] = *put.Credential
+		}
+		return plain(out), nil
+	})
 )
+
+// omni compares maps, lists and numbers only in the types JSON decodes to.
+func plain(value any) any {
+	text, err := json.Marshal(value)
+	if nil != err {
+		return value
+	}
+	var out any
+	if nil != json.Unmarshal(text, &out) {
+		return value
+	}
+	return out
+}
+
+func textat(node map[string]any, key string) string {
+	text, _ := node[key].(string)
+	return text
+}
+
+func numat(node map[string]any, key string) int {
+	num, _ := node[key].(float64)
+	return int(num)
+}
+
+func texts(value any) []string {
+	list, _ := value.([]any)
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		text, _ := item.(string)
+		out = append(out, text)
+	}
+	return out
+}
+
+func decision(next station.Decision) map[string]any {
+	out := map[string]any{}
+	if "" != next.Then {
+		out["then"] = next.Then
+	}
+	if "" != next.Raise {
+		out["raise"] = next.Raise
+	}
+	if next.Warn {
+		out["warn"] = true
+	}
+	if next.Detach {
+		out["detach"] = true
+	}
+	return out
+}
+
+func degrade(entry map[string]any) any {
+	if raw, has := entry["open"]; has {
+		in := entrymap(raw)
+		token, _ := in["token"].(bool)
+		opened := station.Opening(textat(in, "proxy"), textat(in, "env"), token)
+		out := map[string]any{"link": opened.Link}
+		if "off" != opened.Link {
+			out["url"] = opened.URL
+		}
+		if "solo" == opened.Link {
+			out["cause"] = opened.Cause
+		}
+		return out
+	}
+	if raw, has := entry["probe"]; has {
+		in := entrymap(raw)
+		call := station.ProbeRequest(textat(in, "token"), textat(in, "nonce"))
+		return map[string]any{"method": call.Method, "path": call.Path, "headers": call.Headers}
+	}
+	if raw, has := entry["handshake"]; has {
+		in := entrymap(raw)
+		var health *station.Health
+		if got := entrymap(in["health"]); nil != got {
+			health = &station.Health{Status: numat(got, "status"),
+				Proof: textat(got, "proof"), Body: textat(got, "body")}
+		}
+		judged := station.Verdict(textat(in, "token"), textat(in, "nonce"), health)
+		out := map[string]any{"link": judged.Link}
+		if "solo" == judged.Link {
+			out["cause"] = judged.Cause
+		}
+		return out
+	}
+	if raw, has := entry["route"]; has {
+		in := entrymap(raw)
+		live, _ := in["live"].(bool)
+		return decision(station.Route(textat(in, "proxy"), textat(in, "link"),
+			textat(in, "rung"), live))
+	}
+	if raw, has := entry["aside"]; has {
+		in := entrymap(raw)
+		return decision(station.Aside(textat(in, "proxy"), textat(in, "rung")))
+	}
+	if raw, has := entry["after"]; has {
+		in := entrymap(raw)
+		outcome := station.Outcome{Refused: textat(in, "refused")}
+		if lost := entrymap(in["lost"]); nil != lost {
+			delivered, _ := lost["delivered"].(bool)
+			outcome = station.Outcome{Lost: true, Delivered: delivered}
+		}
+		return decision(station.After(textat(in, "proxy"), textat(in, "rung"),
+			numat(in, "attempt"), outcome))
+	}
+	if raw, has := entry["reprobe"]; has {
+		in := entrymap(raw)
+		ever, _ := in["ever"].(bool)
+		return station.Reprobes(textat(in, "proxy"), ever)
+	}
+	waits := []int{}
+	for wait := station.BackoffMin; len(waits) < numat(entry, "backoff"); wait = station.NextBackoff(wait) {
+		waits = append(waits, wait)
+	}
+	return waits
+}
+
+func envelope(entry map[string]any) (any, error) {
+	if raw, has := entry["answer"]; has {
+		in := entrymap(raw)
+		flat := []string{}
+		pairs, _ := in["headers"].([]any)
+		for _, pair := range pairs {
+			flat = append(flat, texts(pair)...)
+		}
+		var body []byte
+		if text, is := in["body"].(string); is {
+			body = []byte(text)
+		}
+		answer := station.AnswerOf(flat, body)
+		switch answer.Kind {
+		case "response":
+			headers := [][]string{}
+			for _, pair := range answer.Headers {
+				headers = append(headers, []string{pair[0], pair[1]})
+			}
+			return map[string]any{"response": map[string]any{
+				"status": answer.Status, "headers": headers, "empty": answer.Empty}}, nil
+		case "refused":
+			return map[string]any{"refused": answer.Code, "message": answer.Message}, nil
+		}
+		return map[string]any{"lost": map[string]any{"delivered": true}}, nil
+	}
+
+	in := entrymap(entry["request"])
+	body := in["body"]
+	if coded, is := entrymap(body)["hex"].(string); is {
+		bytes, err := hex.DecodeString(coded)
+		if nil != err {
+			return nil, err
+		}
+		body = bytes
+	}
+	sent := station.EnvelopeOf(textat(in, "url"), textat(in, "method"),
+		entrymap(in["headers"]), body, in["carries"])
+	if nil == sent {
+		return map[string]any{"gap": "body"}, nil
+	}
+	var grant, credential *string
+	if text, is := in["grant"].(string); is {
+		grant = &text
+	}
+	if text, is := in["credential"].(string); is {
+		credential = &text
+	}
+	forward := station.ForwardHeaders(textat(in, "session"), textat(in, "instance"),
+		textat(in, "corr"), grant, texts(in["redact"]), credential)
+	return map[string]any{
+		"headers":  station.WireHeaders(textat(in, "token"), "/v1/forward", forward),
+		"envelope": sent,
+	}, nil
+}
 
 var DRIVERS = []struct {
 	name    string
@@ -307,18 +506,15 @@ var DRIVERS = []struct {
 	{"instanceref", INSTANCEREF},
 	{"feature", FEATURE},
 	{"errors", ERRORS},
+	{"degrade", DEGRADE},
+	{"envelope", ENVELOPE},
+	{"redact", REDACT},
 }
-
-const noWire = "no wire client yet: W5.8 attaches go and python first"
 
 var PENDING = []struct {
 	name   string
 	reason string
-}{
-	{"degrade", noWire},
-	{"envelope", noWire},
-	{"redact", noWire},
-}
+}{}
 
 func TestSectionsCovered(t *testing.T) {
 	text, err := os.ReadFile(specfile(t, "station.json"))

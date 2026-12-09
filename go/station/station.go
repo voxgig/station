@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -16,8 +17,8 @@ type Options struct {
 	// Profile selects the station.json profile ('' = VOXGIG_STATION_PROFILE,
 	// else 'default').
 	Profile string
-	// Proxy is 'auto' (default), 'off', 'require', or a URL. The proxy
-	// itself is deferred; 'require' fails operations closed (§2.1).
+	// Proxy is 'auto' (default), 'off', 'require', or a URL. 'require'
+	// fails each operation closed until a proxy is attached (§2.1).
 	Proxy  string
 	Folder string
 	// Config, when non-nil, is used instead of loading station.json.
@@ -110,6 +111,7 @@ type Status struct {
 	Profile string            `json:"profile"`
 	Plugins []PluginStatus    `json:"plugins"`
 	Events  EventBufferStatus `json:"events"`
+	Proxy   *ProxyStatus      `json:"proxy,omitempty"`
 }
 
 type PluginStatus struct {
@@ -128,8 +130,9 @@ type describedSDK struct {
 // hook to the transport middleware and the PreDone/PreUnexpected hooks
 // (design §3 item 3). Keyed by the SDK's own per-op context value.
 type opState struct {
-	corr  string
-	start int64
+	corr    string
+	start   int64
+	pending []*countedBody
 }
 
 type Station struct {
@@ -155,6 +158,10 @@ type Station struct {
 	aliasOf         map[string]string
 	descriptorCache map[string]*describedSDK
 	requireProxy    bool
+	proxyMode       string
+	link            *proxyLink
+	warned          map[string]bool
+	waiting         []*countedBody
 	closed          bool
 	ops             map[any]*opState
 	evicted         map[any]*opState
@@ -305,16 +312,32 @@ func New(opts *Options) (*Station, error) {
 		aliasOf:         map[string]string{},
 		descriptorCache: map[string]*describedSDK{},
 		requireProxy:    "require" == proxy,
+		proxyMode:       "auto",
+		warned:          map[string]bool{},
 		ops:             map[any]*opState{},
 	}
+	if "off" == proxy || "require" == proxy {
+		st.proxyMode = proxy
+	}
 
-	if "auto" == proxy {
-		// The probe is deferred with the proxy itself; absence degrades
-		// to solo with a single warning event naming the cause (§14).
-		st.emit(Event{
-			T: nowMs(), Kind: "station",
-			Meta: map[string]any{"warn": "proxy absent (not found); running solo"},
-		})
+	// The probe runs in the background (§2.1); absence degrades to solo
+	// with a warning naming the cause (§14), and `require` fails each
+	// operation instead.
+	if "off" != proxy {
+		require := st.requireProxy
+		root := opts.Folder
+		if "" == root {
+			root = "."
+		}
+		st.link = newProxyLink(proxy, func(cause string) {
+			warn := "proxy absent (" + cause + "); running solo"
+			if require {
+				warn = "proxy not attached (" + cause +
+					"); every operation fails station_no_proxy until it is"
+			}
+			st.emit(Event{T: nowMs(), Kind: "station", Meta: map[string]any{"warn": warn}})
+		}, AppName(root, os.Args[0]))
+		st.buffer.tap(func(ev Event) { st.link.queueEvent(ev, ev.Plugin) })
 	}
 
 	// §5.4 item 2: `package` stays in the grammar - one config file
@@ -509,6 +532,9 @@ func (st *Station) register(client any, config map[string]any,
 	rung := "none"
 	if authActive {
 		rung = "R1"
+		if "proxy" == asString(block["resolve"]) {
+			rung = "R2"
+		}
 	}
 	if !authActive {
 		secretname = ""
@@ -528,6 +554,9 @@ func (st *Station) register(client any, config map[string]any,
 	}
 	st.registry[name] = entry
 	st.mu.Unlock()
+	if nil != st.link {
+		st.link.bind(name, descriptor, st.DeclaredRef(name))
+	}
 
 	for _, warning := range warnings {
 		st.emit(Event{T: nowMs(), Kind: "station", Plugin: name, API: api,
@@ -584,32 +613,33 @@ func (st *Station) hoist(name string, value string) {
 }
 
 func (st *Station) transport(entry *PluginEntry, mode func() string,
-	inner TransportFunc, opctx any, fullurl string,
+	inner TransportFunc, streams func(any) bool, opctx any, fullurl string,
 	fetchdef map[string]any) (any, error) {
 
+	st.settle(opctx)
 	name := entry.Name
-
-	// Fail-closed means traffic (§2.1): with the proxy deferred,
-	// `require` can never attach, so every operation fails here - the
-	// operation path, never the constructor.
-	if st.requireProxy {
-		err := fail("station_no_proxy",
-			"proxy: \"require\" is set and no proxy is attached")
-		st.emitErr(name, opctx, err)
-		return nil, err
-	}
-
-	placeholder := PlaceholderFor(name)
+	rung := entry.Rung
 	live := "live" == mode()
+
+	// Fail-closed means traffic (§2.1): under `require` every operation
+	// waits, bounded, for attachment - the operation path, never the
+	// constructor.
+	if st.requireProxy && "" != st.routed(rung, live).Raise {
+		return nil, st.noProxyRequire(name, opctx)
+	}
 
 	block := st.BlockFor(name)
 
-	// `block` is §16's kill switch; record, replay and mock need the proxy
-	// solo mode lacks, so each fails closed here as `require` does.
+	// `block` is §16's kill switch; record, replay and mock need a proxy
+	// that serves them, so each fails closed here.
 	policyMode, hasMode := asMap(block["policy"])["mode"]
 	if hasMode && nil != policyMode && "live" != policyMode && live {
+		needs := "an attached proxy, and none is attached"
+		if nil != st.link && st.link.isAttached() {
+			needs = "a proxy that serves it, and the attached one does not"
+		}
 		err := fail("station_no_proxy", "policy mode \""+fmt.Sprint(policyMode)+
-			"\" for plugin \""+name+"\" needs an attached proxy, and none is attached")
+			"\" for plugin \""+name+"\" needs "+needs)
 		if "block" == policyMode {
 			err = fail("station_blocked", "egress denied: plugin \""+name+
 				"\" is policy mode \"block\", the kill switch (§16)")
@@ -638,58 +668,22 @@ func (st *Station) transport(entry *PluginEntry, mode func() string,
 	}
 
 	senddef := fetchdef
-	sendurl := fullurl
-	placed := false
 	if hasHosts && live {
 		senddef = cloneFetchdef(senddef)
 		senddef["redirect"] = "manual"
 	}
 
-	// Injection: at the last boundary, below every recording feature,
-	// and never into mock transports (§3.3) - in test/mock modes the
-	// placeholder rides through untouched, so real credentials never
-	// enter in-memory mock stores. Copy-on-inject: the object graph
-	// reachable from ctx/spec/ctrl keeps the placeholder, ever (§5.3).
-	if live && "R1" == entry.Rung {
-		value, err := st.broker.value(name, entry.Secretname)
-		if nil != err {
-			st.emitErr(name, opctx, err)
-			return nil, err
+	next := st.routed(rung, live)
+	if "" != next.Raise {
+		if st.requireProxy {
+			return nil, st.noProxyRequire(name, opctx)
 		}
-
-		var headers map[string]any
-		sendurl, headers = Substitute(fullurl, asMap(senddef["headers"]), placeholder, value)
-		senddef = cloneFetchdef(senddef)
-		senddef["headers"] = headers
-		placed = sendurl != fullurl
-		if defurl, is := senddef["url"].(string); is {
-			sentdef, _ := Substitute(defurl, nil, placeholder, value)
-			senddef["url"] = sentdef
-			placed = placed || sentdef != defurl
-		}
+		return nil, st.noProxyR2(name, opctx)
 	}
-
-	corr := st.corrOf(opctx)
-	started := nowMs()
-
-	res, err := inner(opctx, sendurl, senddef)
-	if nil != err {
-		st.emitHTTP(name, corr, fullurl, senddef, 0, started, 0)
-		st.emitErr(name, opctx, err)
-		return res, st.scrubbed(err, placed)
+	if "forward" == next.Then && nil != st.link {
+		return st.viaProxy(entry, inner, streams, opctx, fullurl, senddef)
 	}
-
-	status := 0
-	var bytes int64
-	if rm, is := res.(map[string]any); is {
-		status = toInt(rm["status"])
-		if cl, has := asMap(rm["headers"])["content-length"]; has {
-			bytes = int64(toInt(cl))
-		}
-	}
-	st.emitHTTP(name, corr, fullurl, senddef, status, started, bytes)
-
-	return res, nil
+	return st.direct(entry, inner, live, opctx, fullurl, senddef)
 }
 
 // A transport error, or any error it wraps, may quote the placed URL. Only a
@@ -759,7 +753,7 @@ func hostsPolicy(block map[string]any) ([]string, bool) {
 }
 
 func (st *Station) emitHTTP(name string, corr string, fullurl string,
-	fetchdef map[string]any, status int, started int64, bytes int64) {
+	fetchdef map[string]any, status int, started int64, bytes int64, at int64) {
 
 	// A relative reference parses here but not in the canonical port, so it
 	// is reported whole. EscapedPath keeps the escapes that Path decodes.
@@ -779,7 +773,7 @@ func (st *Station) emitHTTP(name string, corr string, fullurl string,
 		T: started, Kind: "http", Plugin: name, API: RefApi(name), Corr: corr,
 		HTTP: &HTTPEvent{
 			Method: method, Host: host, Path: path, Status: status,
-			DurationMs: nowMs() - started, Bytes: bytes,
+			DurationMs: at - started, Bytes: bytes,
 		},
 	})
 }
@@ -903,6 +897,7 @@ func (st *Station) sweepOpsLocked(now int64) {
 }
 
 func (st *Station) opEvent(name string, opctx any, info OpInfo, outcome string) {
+	st.settle(opctx)
 	corr, start, opened := st.opEnd(opctx)
 	if !opened {
 		return
@@ -1370,6 +1365,20 @@ func (st *Station) Warm(names []string) WarmResult {
 			continue
 		}
 
+		// R2 runs no chain here: warm means the proxy holds a grant for it.
+		if (live && "R2" == entry.Rung) || "proxy" == asString(st.BlockFor(name)["resolve"]) {
+			var session *proxySession
+			if nil != st.link && live && st.link.attached(AttachWait) {
+				session = st.link.session(name, AttachWait)
+			}
+			if nil != session && nil != session.binding.grant {
+				warmed = append(warmed, name)
+			} else {
+				missed = append(missed, name)
+			}
+			continue
+		}
+
 		secretname := ""
 		if live {
 			secretname = entry.Secretname
@@ -1525,12 +1534,19 @@ func (st *Station) Status() Status {
 	name := st.profile.Name
 	st.mu.Unlock()
 
-	return Status{
+	out := Status{
 		Mode:    "solo",
 		Profile: name,
 		Plugins: plugins,
 		Events:  st.buffer.status(),
 	}
+	if nil != st.link {
+		if st.link.isAttached() {
+			out.Mode = "attached"
+		}
+		out.Proxy = st.link.status()
+	}
+	return out
 }
 
 // Redact scrubs every credential this station has held from the text -
@@ -1551,10 +1567,14 @@ func (st *Station) Close() {
 		st.mu.Unlock()
 		return
 	}
+	waiting := append([]*countedBody(nil), st.waiting...)
 	warns := st.unused()
 	st.closed = true
 	st.mu.Unlock()
 
+	for _, body := range waiting {
+		body.finish()
+	}
 	for _, warn := range warns {
 		st.emit(Event{T: nowMs(), Kind: "station", Meta: map[string]any{"warn": warn}})
 	}
@@ -1565,6 +1585,10 @@ func (st *Station) Close() {
 		ambientOpts = ""
 	}
 	ambientMu.Unlock()
+
+	if nil != st.link {
+		st.link.close()
+	}
 }
 
 // unused names what validation cannot see: a declared instance nothing
