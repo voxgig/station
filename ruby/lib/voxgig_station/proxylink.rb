@@ -39,8 +39,13 @@ module VoxgigStation
         nil
       end
 
+      # Closing an IO ends a read another thread is waiting in.
       def cut
-        @io.cut if @io.is_a?(StreamBody)
+        if @io.is_a?(StreamBody)
+          @io.cut
+        elsif @io.respond_to?(:close)
+          @io.close
+        end
       end
 
       def close

@@ -5,8 +5,14 @@
 
 package com.voxgig.station;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 final class StrictJson {
   private static final int MAX_DEPTH = 512;
+  private static final String HEX = "0123456789abcdefABCDEF";
 
   private final String text;
   private int at;
@@ -18,13 +24,22 @@ final class StrictJson {
 
   /** Returns when the text is a JSON value with nothing after it; else throws, saying where. */
   static void check(String text) {
+    parse(text);
+  }
+
+  /**
+   * The value, as the SDKs' own reader gives one: a whole number as a Long
+   * where it fits, else a Double. Throws as check() does.
+   */
+  static Object parse(String text) {
     StrictJson json = new StrictJson(text);
     json.space();
-    json.value();
+    Object out = json.value();
     json.space();
     if (json.at < text.length()) {
       throw json.fail("unexpected text after the value");
     }
+    return out;
   }
 
   private IllegalArgumentException fail(String what) {
@@ -52,7 +67,7 @@ final class StrictJson {
     }
   }
 
-  private void value() {
+  private Object value() {
     if (at >= text.length()) {
       throw fail("unexpected end of text");
     }
@@ -61,23 +76,26 @@ final class StrictJson {
       if (MAX_DEPTH < ++depth) {
         throw fail("nested too deeply");
       }
-      if ('{' == c) {
-        object();
-      } else {
-        array();
-      }
+      Object out = '{' == c ? object() : array();
       depth--;
-    } else if ('"' == c) {
-      string();
-    } else if ('-' == c || ('0' <= c && '9' >= c)) {
-      number();
-    } else if ('t' == c) {
-      word("true");
-    } else if ('f' == c) {
-      word("false");
-    } else {
-      word("null");
+      return out;
     }
+    if ('"' == c) {
+      return string();
+    }
+    if ('-' == c || ('0' <= c && '9' >= c)) {
+      return number();
+    }
+    if ('t' == c) {
+      word("true");
+      return Boolean.TRUE;
+    }
+    if ('f' == c) {
+      word("false");
+      return Boolean.FALSE;
+    }
+    word("null");
+    return null;
   }
 
   private void word(String word) {
@@ -87,86 +105,95 @@ final class StrictJson {
     at += word.length();
   }
 
-  private void object() {
+  private Map<String, Object> object() {
+    Map<String, Object> out = new LinkedHashMap<>();
     at++;
     space();
     if (next('}')) {
       at++;
-      return;
+      return out;
     }
     while (true) {
       space();
       if (!next('"')) {
         throw fail(at < text.length() ? "expected a string key" : "unexpected end of text");
       }
-      string();
+      String key = string();
       space();
       expect(':');
       space();
-      value();
+      out.put(key, value());
       space();
       if (!next(',')) {
         expect('}');
-        return;
+        return out;
       }
       at++;
     }
   }
 
-  private void array() {
+  private List<Object> array() {
+    List<Object> out = new ArrayList<>();
     at++;
     space();
     if (next(']')) {
       at++;
-      return;
+      return out;
     }
     while (true) {
       space();
-      value();
+      out.add(value());
       space();
       if (!next(',')) {
         expect(']');
-        return;
+        return out;
       }
       at++;
     }
   }
 
-  private void string() {
+  private String string() {
+    StringBuilder out = new StringBuilder();
     at++;
     while (at < text.length()) {
       char c = text.charAt(at++);
       if ('"' == c) {
-        return;
+        return out.toString();
       }
       if (0x20 > c) {
         throw fail("unescaped control character in a string");
       }
-      if ('\\' == c) {
-        escape();
-      }
+      out.append('\\' == c ? escape() : c);
     }
     throw fail("unterminated string");
   }
 
-  private void escape() {
+  private char escape() {
     if (at >= text.length()) {
       throw fail("unterminated string");
     }
     char e = text.charAt(at++);
     if ('u' == e) {
+      int code = 0;
       for (int i = 0; i < 4; i++) {
-        if (at >= text.length() || 0 > "0123456789abcdefABCDEF".indexOf(text.charAt(at))) {
+        int digit = at < text.length() ? HEX.indexOf(text.charAt(at)) : -1;
+        if (0 > digit) {
           throw fail("bad \\u escape");
         }
+        code = code * 16 + (15 < digit ? digit - 6 : digit);
         at++;
       }
-    } else if (0 > "\"\\/bfnrt".indexOf(e)) {
+      return (char) code;
+    }
+    int known = "\"\\/bfnrt".indexOf(e);
+    if (0 > known) {
       throw fail("bad escape");
     }
+    return "\"\\/\b\f\n\r\t".charAt(known);
   }
 
-  private void number() {
+  private Number number() {
+    int start = at;
     if (next('-')) {
       at++;
     }
@@ -179,17 +206,29 @@ final class StrictJson {
     } else {
       throw fail("expected a digit");
     }
+    boolean whole = true;
     if (next('.')) {
+      whole = false;
       at++;
       digits();
     }
     if (next('e') || next('E')) {
+      whole = false;
       at++;
       if (next('+') || next('-')) {
         at++;
       }
       digits();
     }
+    String token = text.substring(start, at);
+    if (whole) {
+      try {
+        return Long.parseLong(token);
+      } catch (NumberFormatException err) {
+        return Double.parseDouble(token);
+      }
+    }
+    return Double.parseDouble(token);
   }
 
   private void digits() {
