@@ -2,6 +2,11 @@
 
 The Python port of [station](../README.md): one control surface for
 outbound integrations. A port of `typescript/src/`, which is canonical.
+It attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails
+operations closed with `station_no_proxy`.
 
 ```sh
 make test                     # conformance corpus + unit suite
@@ -47,11 +52,11 @@ eu = station.sdk('taskpad$eu')      # a second instance of one api
 report = station.check()            # every active instance, in CI
 ```
 
-Solo mode only (the proxy client is deferred with the proxy itself):
-`proxy: "require"` fails operations with `station_no_proxy`, and `auto`
-degrades to solo with one warning event. Synchronous throughout — the
-generated py SDKs are synchronous and their transport seam returns
-`(response, err)` tuples, so the middleware does too.
+Synchronous throughout — the generated py SDKs are synchronous and
+their transport seam returns `(response, err)` tuples, so the
+middleware does too. The link to the proxy speaks through the standard
+library's `http.client`, and keeps its heartbeats, event batches and
+reprobes on threads of its own, so attaching adds no dependency.
 
 Secrets resolve through [voxgig/sekreto](https://github.com/voxgig/sekreto)'s
 Python port (`voxgig-sekreto`); the SDK's `options["apikey"]` holds only
@@ -71,7 +76,9 @@ under test. sekreto and struct are the two this port declares.
 
 | | |
 |---|---|
-| `voxgig_station/station.py` | `Station` — open/connect/adopt/options, `sdk`/`create`/`check`/`warm`, the registry, the transport middleware, ref canonicalization |
+| `voxgig_station/station.py` | `Station` — open/connect/adopt/options, `sdk`/`create`/`check`/`warm`, the registry, the transport middleware, ref canonicalization, each operation's route, directly or through the proxy, and the bytes an `http` event counts |
+| `voxgig_station/attach.py` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names (`docs/design/station-attach.md`) |
+| `voxgig_station/proxylink.py` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward` |
 | `voxgig_station/ref.py` | the ref grammar, and the wording of its two rules |
 | `voxgig_station/adapter.py` | `feature_binding` (both entry paths) + the carried adapter for `connect`/`adopt` |
 | `voxgig_station/shape.py` | `normalize_config`/`validate_config`: the §4 grammar, the §4.4 workarounds, the §5.2 credential scans, and each `api` and `sdk` key held to what its map is keyed by |
@@ -85,7 +92,11 @@ under test. sekreto and struct are the two this port declares.
 | `voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as package data; `make sync-shape` writes it |
 | `voxgig_station/events.py` | the bounded ring + tap |
 | `voxgig_station/error.py` | the pinned error-code catalog |
-| `tests/test_conform.py` | the 10-section corpus (`spec/station.json`) through the Python voxgig/omni runner |
+| `tests/test_conform.py` | the corpus (`spec/station.json`), all fourteen sections, through the Python voxgig/omni runner |
+| `tests/test_attach.py` | attaching, against a fake proxy that speaks the wire (`tests/attachkit.py`) |
+| `tests/test_attach_daemon.py` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
+| `tests/test_bytes.py` | the bytes an `http` event counts |
+| `tests/isolate.py` | a home of each suite's own, so no proxy, token file or user-level `station.json` on the machine takes part |
 | `tests/test_station.py` | focused unit tests against a miniature of the py SDK's seams |
 | `tests/test_quickstart.py` | the quickstarts against a generated py SDK and the taskpad test server |
 | `tests/test_retrofit.py` | `connect()` and `adopt()` on a py SDK generated without the station feature |
@@ -126,6 +137,27 @@ under test. sekreto and struct are the two this port declares.
   needs no checkout beside it. `make sync-shape` writes the copy, and a
   test fails when it drifts. Every `config_shape()` call returns a fresh
   deep copy, because struct's validator consumes the spec it walks.
+- **An `http` event's bytes.** A py SDK's fetcher reads a body whole
+  into text, except the success body of a `raw` response, which it
+  hands on unread. So `http.bytes` is a declared `Content-Length`, else
+  a text body's length in UTF-8 bytes, else a stream counted as the SDK
+  reads it (design §6). Through the proxy, a `raw` answer reaches the
+  SDK as such a stream. The `test` feature's mock answers with a body
+  no response carries, and counts none.
+- **No inferred content type.** A py SDK sends through `http.client`,
+  which infers no `Content-Type` from a body, so the envelope carries
+  the request's own headers and adds none, where the fetch ports add
+  the type fetch would.
+- **A cancellation interrupts nothing.** The SDK's `signal`, a
+  `threading.Event` or anything with `is_set()`, stops none of its own
+  requests in flight: its transport runs to its end, and the pipeline
+  reads the signal after it. A forward does the same, and one the
+  signal outlived reads as aborted rather than as a lost proxy, so the
+  link stays attached.
+- **A connection per call.** Each call to the proxy opens a connection
+  and closes it once its answer is read, a relayed `raw` answer once
+  the SDK reads it to its end or closes it. A proxy that stops refuses
+  the next call, which goes directly under `auto` and R1.
 
 ## Testing
 
@@ -139,11 +171,22 @@ The suite carries a **completeness guard**: `test_sections_covered`
 asserts that the sections it runs (the `DRIVERS` table, from which the
 per-section tests are registered) plus its explicit `PENDING` list
 exactly cover the sections in the spec file, read as raw JSON. A corpus
-section silently not running is a failure, not a gap. Eleven of the
-corpus's fourteen sections run. `PENDING` holds the wire's three,
-`degrade`, `envelope` and `redact`, which pin what a library decides
-when it attaches to the proxy, until W5.8 gives this port its wire
-client.
+section silently not running is a failure, not a gap. All fourteen
+sections run, the wire's three, `degrade`, `envelope` and `redact`,
+among them, since this port attaches to the proxy, so `PENDING` is
+empty.
+
+Every suite imports `tests/isolate.py` first, which gives the process a
+`HOME` of its own and clears `VOXGIG_STATION_URL`. A Station opened with
+the default `proxy: "auto"` reads the token file under `HOME`, so
+without it a suite would attach to a daemon the developer runs.
+
+`tests/test_attach.py` holds attaching against a fake proxy that speaks
+protocol 1 and records what it receives. `tests/test_attach_daemon.py`
+runs the daemon `make -C ../proxy build` builds, or the binary
+`STATION_PROXY_BIN` names, with `HOME` in a folder of its own, so the
+token it reads is the one that daemon wrote. It skips, naming why,
+without the binary.
 
 `tests/test_quickstart.py` and `tests/test_retrofit.py` run against
 the SDKs `make fixtures` generates, found through `STATION_TEST_SDKS`,

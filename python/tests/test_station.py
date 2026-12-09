@@ -19,6 +19,8 @@ import traceback
 import types
 import unittest
 
+import isolate  # noqa: F401
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, '..'))
 

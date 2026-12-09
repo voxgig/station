@@ -1,10 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-09**. `main`'s last code change is W5.8's go part:
-go attaches to the proxy, as typescript and javascript do, runs the
-wire's three corpus sections and so all fourteen, and holds attach
-against a fake proxy and against the real daemon, where it renews a
-grant the testkit's clock expires. Before it, W3.2's last step had the
+Snapshot, **2026-12-09**. `main`'s last code change is W5.8's python
+part: python attaches to the proxy, as typescript, javascript and go
+do, runs the wire's three corpus sections and so all fourteen, and
+holds attach against a fake proxy and against the real daemon, where
+it renews a grant the testkit's clock expires. Before it, W5.8's go
+part had go attach the same way. Before it, W3.2's last step had the
 feature model mark station's dependency optional for the six targets
 whose SDKs compile without it, so an SDK generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614 names
@@ -211,6 +212,16 @@ wrong status file is worse than none.**
   failed a wire section, and 17 of the code the new tests hold each
   failed one of them. `make comments comments-test`, `go vet` and
   `gofmt` are clean.
+- **W5.8's python part, run here on its branch.** With the daemon
+  built and the SDKs `make fixtures` generated, python's suite passes
+  198 tests, the conformance suite's fourteen sections among them;
+  without the SDKs 182 pass and its two fixture suites skip 16. The
+  new tests passed 20 runs in a row, and the attach, bytes and daemon
+  suites five more once the raw-relay tests joined them. 3 mutations
+  of `attach.py`'s decisions each failed a wire section, and 23 of 24
+  of the code the new tests hold each failed one of them; the one
+  that survives is equivalent ("Recently settled" says why). `make
+  comments comments-test` passes.
 - **`make release-plan`** reports every port released at 0.4.0: each
   tag is on `8639364`, and npm built both packages from it.
 
@@ -222,7 +233,7 @@ wrong status file is worse than none.**
 | typescript (canonical) | sekreto | 14 | yes | yes | 246 tests: 224 pass, 22 skipped | npm `@voxgig/station` 0.5.0 |
 | javascript | sekreto | 14 | yes | yes | 58 pass | npm `@voxgig/station-js` 0.5.0 |
 | go | sekreto | 14 | yes | yes | three packages pass | tag `go/v0.5.0` |
-| python | sekreto | 11, 3 pending | yes | yes | 126 pass | — |
+| python | sekreto | 14 | yes | yes | 126 pass | — |
 | ruby | sekreto | 11, 3 pending | yes | yes | 93 and 12 pass | — |
 | php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
 | perl | sekreto | 11, 3 pending | yes | yes | 89 pass | vendored into SDKs |
@@ -249,6 +260,10 @@ failed reprobe, and a token file written after construction. W5.8
 gives go the wire's three sections and 41 tests: 31 against a fake
 proxy, one for a registration's `app`, six for an `http` event's bytes,
 and three against the daemon, which CI skips until it builds one.
+W5.8 gives python the wire's three sections and 46 tests: 33 against
+a fake proxy, two that read a raw answer the proxy relays, one for a
+registration's `app`, seven for an `http` event's bytes, and three
+against the daemon, which CI skips likewise.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -256,9 +271,9 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `config`, `feature` and `instanceref`. csharp and swift lack `config`
 and `feature`: they took `instanceref` with W1.1. All sixteen read the
 `sdk` grammar. The corpus has three more, the wire's: `degrade`,
-`envelope` and `redact` (W5.4). typescript, javascript and go run
-them, and the other eight ports with a guard pin them as pending until
-each has a wire client, c and cpp for all of v1.
+`envelope` and `redact` (W5.4). typescript, javascript, go and python
+run them, and the other seven ports with a guard pin them as pending
+until each has a wire client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -283,14 +298,14 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6) and go (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's and go's suites run against a fake proxy and the real daemon. Since W5.3 all three renew a grant the testkit's clock expires. Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. python follows in W5.8. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go and python (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's and python's suites run against a fake proxy and the real daemon. All four renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. The rest of tier A follows in W5.8, ruby first. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
 ## In flight
 
-**W5.8 is under way**: go attaches, and python is next, in a pull
-request of its own.
+**W5.8 is under way**: go and python attach, and the rest of tier A
+is next, ruby first, a pull request each.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -314,8 +329,9 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W5.8**'s python part: go's is done. W5.3's testkit and W5.4's
-   corpus sections hold it, as they hold go's.
+2. **W5.8**'s ruby part, then the rest of tier A in `station.md`
+   §2.2's order: go's and python's are done. W5.3's testkit and
+   W5.4's corpus sections hold each, as they hold theirs.
 
 W3.8's swift part waits on the owner.
 
@@ -356,6 +372,24 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, python: python attaches to the proxy** (2026-12-09).
+  `python/voxgig_station/attach.py` holds the decisions the corpus
+  runs, `proxylink.py` the link, over the standard library's
+  `http.client`, and `station.py` the routing, so python runs all
+  fourteen corpus sections with no new dependency. Station reads
+  whether an operation takes its body raw from the operation's
+  `point`, as the py SDK's own fetcher does, so the py adapter needs
+  no change, and a relayed raw answer reaches the SDK as a stream it
+  reads in parts. A py SDK's `signal` interrupts nothing in flight,
+  so a forward the signal outlived reads as aborted and the link
+  stays attached. Every python suite gives itself a `HOME` of its own
+  (`tests/isolate.py`), so none reads the developer's token file, the
+  exposure go's part found and left in typescript and go. One of 24
+  mutations survives, and it is equivalent: it drops the registry's
+  half of `warm`'s R2 check, and an instance registers at R2 only when
+  its block says `resolve: proxy`, which the other half reads. Found
+  and left: go has no test of a raw answer the proxy relays, and
+  python's two would port to it.
 - **W5.8, go: go attaches to the proxy** (2026-12-09).
   `go/station/attach.go` holds the decisions the corpus runs,
   `proxylink.go` the link and `route.go` the routing, porting the
