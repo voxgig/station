@@ -404,9 +404,9 @@ class TestAttach(AttachCase):
         self.assertEqual(204, res['status'])
         self.assertEqual('', body_text(res))
 
-    def raw_operation(self):
+    def raw_operation(self, **opts):
         self.with_token(ATTACH_TOKEN)
-        fake = self.start_fake()
+        fake = self.start_fake(**opts)
         st = self.attach_station(proxy=fake.url)
         self.until('attached', 3000, attached_of(st))
         h, direct = bound_acme(st)
@@ -448,6 +448,54 @@ class TestAttach(AttachCase):
         self.until('the relayed connection closed', 3000,
                    lambda: 0 == fake.open_connections())
         self.assertEqual(0, len(direct))
+
+    def test_a_raw_answer_is_counted_however_the_sdk_reads_it(self):
+        lines = b'one\ntwo\nthree\nfour\nfive\n'
+        fake, st, h, direct, opctx = self.raw_operation(
+            forward=lambda env, headers, n: (200, [('Station-Status', '200')], lines))
+        body = self.must(h, 'http://api.test/x', None, opctx)['body']
+        got = body.readline()
+        into = bytearray(4)
+        got += into[:body.readinto(into)]
+        got += body.read1(3)
+        got += b''.join(body.readlines(1))
+        self.assertEqual([], http_events(st), 'not before the end')
+        for line in body:
+            got += line
+        self.assertEqual(lines, got)
+        self.assertEqual([len(lines)], [e['http']['bytes'] for e in http_events(st)])
+        self.assertEqual(b'', body.readline(), 'the end stays the end')
+        self.until('the relayed connection closed', 3000,
+                   lambda: 0 == fake.open_connections())
+        self.assertEqual(0, len(direct))
+
+    def test_a_raw_answer_that_ends_its_connection_ends_it_when_closed_part_read(self):
+        fake, st, h, direct, opctx = self.raw_operation(
+            stall=['/v1/forward'], closes=True)
+        body = self.must(h, 'http://api.test/x', None, opctx)['body']
+        self.assertEqual(b'{"ec', body.read(4))
+        body.close()
+        self.until('the relayed connection cut', 3000,
+                   lambda: fake.was_cut('/v1/forward'))
+        self.assertEqual([4], [e['http']['bytes'] for e in http_events(st)])
+        self.assertEqual(-1, body._inner._exchange.sock.fileno(),
+                         'the socket the answer took is closed, not left to the collector')
+
+    def test_closing_a_raw_answer_ends_a_read_waiting_on_it(self):
+        fake, st, h, direct, opctx = self.raw_operation(stall=['/v1/forward'])
+        body = self.must(h, 'http://api.test/x', None, opctx)['body']
+        self.assertEqual(b'{"ec', body.read(4))
+        reader = threading.Thread(target=lambda: body.read(10), daemon=True)
+        reader.start()
+        time.sleep(0.2)
+        closer = threading.Thread(target=body.close, daemon=True)
+        closer.start()
+        closer.join(3)
+        reader.join(3)
+        self.assertFalse(closer.is_alive(), 'the close returns')
+        self.assertFalse(reader.is_alive(), 'the read ends')
+        self.until('the relayed connection cut', 3000,
+                   lambda: fake.was_cut('/v1/forward'))
 
     def test_warm_never_resolves_an_r2_secret_in_process(self):
         self.with_token('')
@@ -550,6 +598,16 @@ class TestAttach(AttachCase):
     def test_a_probe_that_stalls_after_its_headers_fails_at_its_deadline(self):
         self.with_token(ATTACH_TOKEN)
         fake = self.start_fake(stall=['/v1/health'])
+        st = self.attach_station(proxy=fake.url)
+        self.until('solo', 3000, solo_of(st))
+        self.assertEqual(['proxy absent (not found: timed out); running solo'], warns(st))
+        self.until('the probe cut', 3000, lambda: fake.was_cut('/v1/health'))
+
+    def test_a_probe_answered_on_a_closing_connection_fails_at_its_deadline(self):
+        # A byte comes sooner than the socket's own timeout, so only the
+        # deadline ends the read, on the socket the answer took.
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(trickle=['/v1/health'], closes=True)
         st = self.attach_station(proxy=fake.url)
         self.until('solo', 3000, solo_of(st))
         self.assertEqual(['proxy absent (not found: timed out); running solo'], warns(st))

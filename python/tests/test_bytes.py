@@ -4,6 +4,7 @@
 # py SDK's fetcher returns: text it has read in full, or a raw reader it
 # has not. go/bytes_test.go is the suite this one ports.
 
+import io
 import time
 import unittest
 
@@ -119,6 +120,33 @@ class TestHttpEventBytes(unittest.TestCase):
             self.assertIsNone(err)
         self.assertEqual([(200, 5), (200, 0)], self.sizes(st),
                          "bytes, not characters; and the mock's body is no response's")
+
+    def test_bytes_are_counted_however_the_sdk_reads_the_body(self):
+        st = self.off_station()
+        text = b'one\ntwo\nthree\nfour\nfive\n'
+        h = Harness(st, 'vault', answering(lambda n: {
+            'status': 200, 'headers': {}, 'body': io.BytesIO(text)}))
+
+        body = self.body_of(h)
+        got = body.readline()
+        into = bytearray(4)
+        got += into[:body.readinto(into)]
+        got += body.read1(3)
+        got += b''.join(body.readlines(1))
+        self.assertEqual([], self.sizes(st), 'not before the end')
+        for line in body:
+            got += line
+        self.assertEqual(text, got)
+        self.assertEqual([(200, len(text))], self.sizes(st))
+
+    def test_a_body_a_with_block_leaves_is_counted_at_its_close(self):
+        st = self.off_station()
+        h = Harness(st, 'vault', answering(numbered))
+
+        with self.body_of(h) as body:
+            read_once(body)
+        self.assertEqual([(501, 1)], self.sizes(st))
+        self.assertTrue(body._inner.closed, 'the close reaches the body')
 
     def test_a_whole_read_ends_the_body_and_an_empty_one_does_not(self):
         st = self.off_station()
