@@ -4,6 +4,8 @@
 #
 # A port of typescript/test/exposure.test.ts, which is canonical.
 
+require_relative 'isolate'
+
 require 'json'
 require 'pp'
 

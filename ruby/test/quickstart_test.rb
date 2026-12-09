@@ -14,6 +14,8 @@
 # one (STATION_TEST_RB_SDK, or the default locations below) it skips
 # rather than fails.
 
+require_relative 'isolate'
+
 require 'minitest/autorun'
 require 'open3'
 require 'pp'

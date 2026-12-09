@@ -53,6 +53,7 @@ from .profile import (
     select_profile,
 )
 from .proxylink import ProxyLink
+from .readable import Readable
 from .secrets import SecretBroker, placeholder_for, substitute
 from .shape import normalize_config, validate_config
 
@@ -184,10 +185,6 @@ def _declared_length(value):
         return 0
 
 
-def _whole(size):
-    return size is None or (isinstance(size, int) and 0 > size)
-
-
 def _utf8_length(data):
     if isinstance(data, str):
         return len(data.encode('utf-8', 'surrogatepass'))
@@ -196,9 +193,20 @@ def _utf8_length(data):
     return 0
 
 
-class _CountedBody:
-    """The body as the SDK reads it, counted; its event goes at the end, an
-    error, close(), or whichever settles it first. Nothing is read ahead."""
+def _read_length(got):
+    """The bytes a read returned, the lines readlines() did, or the count
+    readinto() wrote."""
+    if isinstance(got, int) and not isinstance(got, bool):
+        return got
+    if isinstance(got, list):
+        return sum(_utf8_length(line) for line in got)
+    return _utf8_length(got)
+
+
+class _CountedBody(Readable):
+    """The body as the SDK reads it, by whichever method, counted; its event
+    goes at the end, an error, close(), or whichever settles it first.
+    Nothing is read ahead."""
 
     def __init__(self, inner, send):
         self._inner = inner
@@ -207,17 +215,18 @@ class _CountedBody:
         self._bytes = 0
         self._done = False
 
-    def read(self, size=-1):
+    def _take(self, name, arg, ended):
+        take = getattr(self._inner, name)
         try:
-            data = self._inner.read(size)
+            got = take(arg)
         except BaseException:
             self.finish()
             raise
         with self._mu:
-            self._bytes += _utf8_length(data)
-        if _whole(size) or (not data and 0 != size):
+            self._bytes += _read_length(got)
+        if ended(got):
             self.finish()
-        return data
+        return got
 
     def close(self):
         self.finish()

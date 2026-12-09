@@ -1,24 +1,15 @@
 # frozen_string_literal: true
 
-# The station library core, solo mode (design D1): fully functional
-# in-process with no other component running. The proxy (D2) is a
-# deferred amplifier - `require` therefore fails on the operation path
-# (design station.md 2.1/14), and `auto` degrades to solo with one
-# warning event.
-#
-# A port of typescript/src/Station.ts, which is canonical. SDK-facing
-# seams follow the generated Ruby SDKs' conventions: the transport is a
-# lambda returning a [response, err] tuple; client mode is the public
-# `mode` accessor; per-op state rides an instance variable on the SDK's
-# own ctx object. One rb-specific mapping, pinned by the target notes:
-# the base transport converts network-level failures into a synthesized
-# status-0 response with NO err, so a status-0 response is treated as a
-# transport failure (http event at status 0 plus an error event), the
-# same observable outcome the ts library produces when its fetch throws.
+# The station library core, a port of typescript/src/Station.ts. It runs
+# solo with nothing else running, and sends through the local proxy once
+# one attaches (design station.md 8, proxylink.rb). The SDK seams are the
+# generated Ruby SDKs': a transport lambda answering [response, err], the
+# client's `mode`, and per-op state in an instance variable on its ctx.
 
 require 'json'
 require 'uri'
 
+require_relative 'attach'
 require_relative 'descriptor'
 require_relative 'error'
 require_relative 'events'
@@ -26,6 +17,7 @@ require_relative 'factory'
 require_relative 'feature'
 require_relative 'loader'
 require_relative 'profile'
+require_relative 'proxylink'
 require_relative 'secrets'
 require_relative 'shape'
 
@@ -283,13 +275,22 @@ module VoxgigStation
 
       proxy = opt('proxy') || 'auto'
       @require_proxy = 'require' == proxy
+      @proxy_mode = %w[off require].include?(proxy) ? proxy : 'auto'
+      @link = nil
+      @warned = {}
+      @waiting = []
+      @lock = Mutex.new
+      return if 'off' == proxy
 
-      return unless 'auto' == proxy
-
-      # The probe is deferred with the proxy itself; absence degrades
-      # to solo with a single warning event naming the cause (14).
-      emit('t' => now_ms, 'kind' => 'station',
-           'meta' => { 'warn' => 'proxy absent (not found); running solo' })
+      # The probe runs in the background (2.1): absence warns once, naming
+      # the cause (14).
+      require_mode = @require_proxy
+      warn = lambda do |cause|
+        emit('t' => now_ms, 'kind' => 'station', 'meta' => { 'warn' => absent(require_mode, cause) })
+      end
+      link = ProxyLink.new(proxy, warn, Attach.app_name(first_non_empty(opt('folder'), Dir.pwd)))
+      @link = link
+      @buffer.tap { |ev| link.queue_event(ev, ev['plugin']) }
     end
 
     # --- binding forms (design station.md 3.1) ---
@@ -430,7 +431,12 @@ module VoxgigStation
           VoxgigStation.secretname_default(declared_ref(name))
 
         auth_active = true == descriptor['auth']['active']
-        rung = auth_active ? 'R1' : 'none'
+        via_proxy = profile_plugin.is_a?(Hash) && 'proxy' == profile_plugin['resolve']
+        rung = if auth_active
+                 via_proxy ? 'R2' : 'R1'
+               else
+                 'none'
+               end
         binding = {
           'plugin' => name,
           'api' => api,
@@ -447,6 +453,7 @@ module VoxgigStation
           client: client, warnings: warnings,
           secretname: auth_active ? secretname : nil,
         }
+        @link&.bind(name, descriptor, declared_ref(name))
 
         warnings.each do |w|
           emit('t' => now_ms, 'kind' => 'station', 'plugin' => name,
@@ -505,24 +512,22 @@ module VoxgigStation
     # Called by the adapter's wrap lambda; `inner` is the transport that
     # was current at init time. Returns the SDK's [response, err] tuple.
     def _transport(name, inner, fctx, fullurl, fetchdef)
-      # Fail-closed means traffic (2.1): with the proxy deferred,
-      # `require` can never attach, so every operation fails here - the
-      # operation path, never the constructor.
-      if @require_proxy
-        err = StationError.new('station_no_proxy',
-          'proxy: "require" is set and no proxy is attached')
-        emit_err(name, fctx, err)
-        return nil, err
-      end
-
+      settle(fctx)
+      link = @link
       entry = @registry_mutex.synchronize { @registry[name] }
-      placeholder = VoxgigStation.placeholder_for(name)
+      rung = entry.nil? ? 'none' : entry[:rung]
       live = 'live' == fctx.client.mode
+
+      # Fail-closed means traffic (2.1): under `require` every operation
+      # waits, bounded, for attachment - the operation path, never the
+      # constructor.
+      return nil, no_proxy_require(name, fctx) if @require_proxy && routed(rung, live).key?('raise')
+
       profile_plugin = block_for(name)
       policy = profile_plugin.is_a?(Hash) ? profile_plugin['policy'] : nil
 
       # Policy mode (design station.md 16): `block` is the kill switch,
-      # and record, replay and mock need the proxy solo mode lacks, so
+      # and record, replay and mock need a proxy that serves them, so
       # each fails closed here as `require` does.
       mode = policy.is_a?(Hash) && !policy['mode'].nil? ? policy['mode'] : 'live'
       if 'live' != mode && live
@@ -532,22 +537,20 @@ module VoxgigStation
                   'the kill switch (§16)')
               else
                 StationError.new('station_no_proxy',
-                  'policy mode "' + mode.to_s + '" for plugin "' + name + '" needs ' \
-                  'an attached proxy, and none is attached')
+                  'policy mode "' + mode.to_s + '" for plugin "' + name + '" needs ' +
+                  (!link.nil? && link.attached? ?
+                    'a proxy that serves it, and the attached one does not' :
+                    'an attached proxy, and none is attached'))
               end
         emit_err(name, fctx, err)
         return nil, err
       end
 
       # Egress policy (design station.md 16), solo half: the hosts
-      # allowlist is enforced at the seam every request crosses. The
-      # generated Ruby transport (Net::HTTP) never follows redirects, so
-      # 8.2's manual-redirect rule - a 3xx rides back like any other
-      # response, and a Location off the allowlist cannot pull an
-      # automatic credentialed follow-up - holds by construction; no
-      # per-request redirect override is needed here.
-      hosts = profile_plugin.is_a?(Hash) &&
-        profile_plugin['policy'].is_a?(Hash) ? profile_plugin['policy']['hosts'] : nil
+      # allowlist is enforced at the seam every request crosses, and a
+      # 3xx comes back as the answer, so a Location off the allowlist
+      # cannot pull a credentialed follow-up (8.2).
+      hosts = policy.is_a?(Hash) ? policy['hosts'] : nil
       if hosts.is_a?(Array) && live
         hostname = VoxgigStation.policy_hostname(fullurl)
         unless hosts.include?(hostname)
@@ -559,90 +562,16 @@ module VoxgigStation
         end
       end
 
-      senddef = fetchdef
-      sendurl = fullurl
-      placed = false
+      senddef = fetchdef.is_a?(Hash) ? fetchdef : {}
+      senddef = senddef.merge('redirect' => 'manual') if hosts.is_a?(Array) && live
 
-      # Injection: at the last boundary, below every recording feature,
-      # and never into mock transports (3.3) - in test/mock modes the
-      # placeholder rides through untouched, so real credentials never
-      # enter in-memory mock stores. Copy-on-inject: fetchdef["headers"]
-      # IS spec.headers and ctrl.explain holds the fetchdef by reference,
-      # so the headers hash is duplicated before the swap - the object
-      # graph reachable from ctx/spec/ctrl keeps the placeholder, ever
-      # (5.3).
-      if live && !entry.nil? && 'R1' == entry[:rung]
-        # 7.4: THE EFFECTIVE NAME, resolved once at registration and
-        # stored on the entry. Re-deriving it here gets the precedence
-        # right and the FALLBACK wrong: `descriptor.auth.secretname` is
-        # the API-level default and one descriptor is shared by every
-        # instance of an api - so a tagged instance with no explicit
-        # `secret` would read `stripe.apikey` where registration recorded
-        # `stripe_test.apikey`. NO FALLBACK: this branch is guarded by
-        # 'R1' == entry[:rung], the same condition under which
-        # entry[:secretname] is populated.
-        secretname = entry[:secretname]
-
-        begin
-          value = @broker.value(name, secretname)
-        rescue StandardError => e
-          emit_err(name, fctx, e)
-          return nil, e
-        end
-
-        sent = VoxgigStation.substitute(fullurl, senddef['headers'], placeholder, value)
-        sendurl = sent['url']
-        senddef = senddef.merge('headers' => sent['headers'])
-        defurl = senddef['url']
-        if defurl.is_a?(String)
-          senddef['url'] = VoxgigStation.substitute(defurl, nil, placeholder, value)['url']
-        end
-        placed = sendurl != fullurl || senddef['url'] != defurl
+      nxt = routed(rung, live)
+      if nxt.key?('raise')
+        return nil, (@require_proxy ? no_proxy_require(name, fctx) : no_proxy_r2(name, fctx))
       end
+      return via_proxy(link, name, entry, inner, fctx, fullurl, senddef) if 'forward' == nxt['then'] && !link.nil?
 
-      st = fctx.instance_variable_get(:@_station)
-      corr = st.is_a?(Hash) ? st['corr'] : nil
-      started = now_ms
-
-      begin
-        res, err = inner.call(fctx, sendurl, senddef)
-      rescue StandardError => e
-        emit_http(name, corr, fullurl, senddef, 0, started, 0)
-        emit_err(name, fctx, e)
-        out = scrubbed(e, placed)
-        # An implicit cause would chain the unscrubbed original.
-        raise out, cause: out.cause
-      end
-
-      unless err.nil?
-        emit_http(name, corr, fullurl, senddef, 0, started, 0)
-        emit_err(name, fctx, err)
-        return res, scrubbed(err, placed)
-      end
-
-      status = res.is_a?(Hash) && res['status'].is_a?(Numeric) ? res['status'].to_i : 0
-
-      if 0 == status
-        # The rb base transport synthesizes a status-0 response (no err)
-        # for network-level failures; map it to the same events the ts
-        # library emits when its transport throws.
-        emit_http(name, corr, fullurl, senddef, 0, started, 0)
-        if res.is_a?(Hash)
-          message = (res['statusText'] || 'transport failure').to_s
-          emit('t' => now_ms, 'kind' => 'error', 'plugin' => name,
-               'api' => VoxgigStation.refapi(name), 'corr' => corr,
-               'err' => { 'message' => redact(message) })
-        end
-        return scrubbed_response(res, placed), err
-      end
-
-      bytes = 0
-      rheaders = res.is_a?(Hash) && res['headers'].is_a?(Hash) ? res['headers'] : {}
-      cl = rheaders['content-length']
-      bytes = cl.to_i unless cl.nil?
-      emit_http(name, corr, fullurl, senddef, status, started, bytes)
-
-      [res, err]
+      direct(name, entry, inner, fctx, fullurl, senddef)
     end
 
     # Op events from the hook bridge (design station.md 3 item 3).
@@ -652,6 +581,7 @@ module VoxgigStation
       return if !st.is_a?(Hash) || st['closed']
 
       st['closed'] = true
+      settle(ctx)
 
       # ctx.op is the SDK's resolved Operation: name + entity, with '_'
       # as the generated Ruby SDKs' absence sentinel.
@@ -1102,9 +1032,15 @@ module VoxgigStation
           next
         end
 
+        block = block_for(name)
+        # R2 runs no chain here: warm means the proxy holds a grant for it.
+        if (!entry.nil? && 'R2' == entry[:rung]) || (block.is_a?(Hash) && 'proxy' == block['resolve'])
+          (granted?(name, entry) ? warmed : missed) << name
+          next
+        end
+
         secretname = entry.nil? ? nil : entry[:secretname]
         if secretname.nil?
-          block = block_for(name)
           secretname = first_non_empty(block.is_a?(Hash) ? block['secret'] : nil) ||
             VoxgigStation.secretname_default(declared_ref(name))
         end
@@ -1210,8 +1146,9 @@ module VoxgigStation
     end
 
     def status
-      {
-        'mode' => 'solo',
+      link = @link
+      out = {
+        'mode' => !link.nil? && link.attached? ? 'attached' : 'solo',
         'profile' => @profile['name'],
         # 7.1: the registry is keyed by INSTANCE, so a status page that
         # projects only `slug` shows two indistinguishable rows for
@@ -1225,6 +1162,8 @@ module VoxgigStation
         },
         'events' => @buffer.status,
       }
+      out['proxy'] = link.status unless link.nil?
+      out
     end
 
     def redact(text)
@@ -1235,16 +1174,18 @@ module VoxgigStation
       @broker.refresh
     end
 
-    # close: flush (solo: nothing in flight), then warn of what no
-    # instance used.
+    # The events of bodies still unread, a warning for what no instance
+    # used, then the proxy's sessions end, bounded.
     def close
       return if @closed
 
+      @lock.synchronize { @waiting.dup }.each(&:finish)
       unused.each do |warn|
         emit('t' => now_ms, 'kind' => 'station', 'meta' => { 'warn' => warn })
       end
       @closed = true
       Station._reset_if(self)
+      @link&.close
       nil
     end
 
@@ -1392,11 +1333,360 @@ module VoxgigStation
       res.transform_values { |v| scrubbed(v, placed) }
     end
 
+    # A lost proxy is probed again first (station-attach.md 6), and an
+    # operation that must wait for the probe waits once.
+    def routed(rung, live)
+      link = @link
+      return Attach.route(@proxy_mode, 'off', rung, live) if link.nil?
+
+      link.poke
+      first = Attach.route(@proxy_mode, link.link_state, rung, live)
+      return first unless 'wait' == first['then']
+
+      link.attached(Attach::ATTACH_WAIT)
+      Attach.route(@proxy_mode, link.link_state(true), rung, live)
+    end
+
+    def no_proxy_require(name, fctx)
+      err = StationError.new('station_no_proxy',
+        'proxy: "require" is set and no proxy is attached' + cause_of)
+      emit_err(name, fctx, err)
+      err
+    end
+
+    # 14: an R2 instance never falls back to the library's own chain.
+    def no_proxy_r2(name, fctx)
+      err = StationError.new('station_no_proxy',
+        'instance "' + name + '" resolves its secret through the proxy ' \
+        '(resolve: proxy), and no proxy is attached' + cause_of)
+      emit_err(name, fctx, err)
+      err
+    end
+
+    def cause_of
+      cause = @link.nil? ? '' : @link.current_cause
+      '' == cause ? '' : ' (' + cause + ')'
+    end
+
+    def direct(name, entry, inner, fctx, fullurl, senddef)
+      live = 'live' == fctx.client.mode
+      return nil, no_proxy_r2(name, fctx) if live && !entry.nil? && 'R2' == entry[:rung]
+
+      placeholder = VoxgigStation.placeholder_for(name)
+      sendurl = fullurl
+      placed = false
+
+      # Injection: at the last boundary, below every recording feature,
+      # and never into mock transports (3.3). Copy-on-inject: the headers
+      # hash IS spec.headers, and ctrl.explain holds the fetchdef, so the
+      # object graph reachable from ctx keeps the placeholder (5.3).
+      if live && !entry.nil? && 'R1' == entry[:rung]
+        # 7.4: the name resolved once at registration, never re-derived
+        # from the api-level descriptor, which every instance shares.
+        secretname = entry[:secretname]
+
+        begin
+          value = @broker.value(name, secretname)
+        rescue StandardError => e
+          emit_err(name, fctx, e)
+          return nil, e
+        end
+
+        sent = VoxgigStation.substitute(fullurl, senddef['headers'], placeholder, value)
+        sendurl = sent['url']
+        senddef = senddef.merge('headers' => sent['headers'])
+        defurl = senddef['url']
+        if defurl.is_a?(String)
+          senddef['url'] = VoxgigStation.substitute(defurl, nil, placeholder, value)['url']
+        end
+        placed = sendurl != fullurl || senddef['url'] != defurl
+      end
+
+      corr = corr_of(fctx)
+      started = now_ms
+
+      begin
+        res, err = inner.call(fctx, sendurl, senddef)
+      rescue StandardError => e
+        emit_http(name, corr, fullurl, senddef, 0, started, 0)
+        emit_err(name, fctx, e)
+        out = scrubbed(e, placed)
+        # An implicit cause would chain the unscrubbed original.
+        raise out, cause: out.cause
+      end
+
+      unless err.nil?
+        emit_http(name, corr, fullurl, senddef, 0, started, 0)
+        emit_err(name, fctx, err)
+        return res, scrubbed(err, placed)
+      end
+
+      [responded(name, fctx, corr, fullurl, senddef, res, started, placed), nil]
+    end
+
+    # Without a Content-Length, a body the SDK reads as it goes is counted
+    # as it is read, and its event waits for its end, the operation's next
+    # request or end, or close() (design 6).
+    def responded(name, fctx, corr, fullurl, senddef, res, started, placed = false)
+      at = now_ms
+      status = res.is_a?(Hash) && res['status'].is_a?(Numeric) ? res['status'].to_i : 0
+      return failed_response(name, corr, fullurl, senddef, res, started, placed) if 0 == status
+
+      declared = header_value(res['headers'], 'content-length')
+      body = res['body']
+      if !declared.nil? || body.is_a?(String) || !body.respond_to?(:read)
+        # The test feature's mock answers with a body no response carried.
+        bytes = if !declared.nil? then declared.to_s.to_i
+                elsif body.is_a?(String) then body.bytesize
+                else 0
+                end
+        emit_http(name, corr, fullurl, senddef, status, started, bytes, at)
+        return res
+      end
+
+      counted = StreamBody.new(StreamBody::Inner.new(body)) do |count|
+        @lock.synchronize { @waiting.delete(counted) }
+        emit_http(name, corr, fullurl, senddef, status, started, count, at)
+      end
+      st = station_state(fctx)
+      @lock.synchronize do
+        @waiting << counted
+        (st['pending'] ||= []) << counted if st.is_a?(Hash)
+      end
+      res.merge('body' => counted)
+    end
+
+    # A transport may answer a network failure with a status-0 response
+    # and no err: it gets the events a raised failure gets.
+    def failed_response(name, corr, fullurl, senddef, res, started, placed)
+      emit_http(name, corr, fullurl, senddef, 0, started, 0)
+      if res.is_a?(Hash)
+        message = (res['statusText'] || 'transport failure').to_s
+        emit('t' => now_ms, 'kind' => 'error', 'plugin' => name,
+             'api' => VoxgigStation.refapi(name), 'corr' => corr,
+             'err' => { 'message' => redact(message) })
+      end
+      scrubbed_response(res, placed)
+    end
+
+    # The envelope (design 8.2, station-attach.md 4). A gap the wire
+    # cannot carry goes direct with a warning, or refuses where that
+    # would leak.
+    def via_proxy(link, name, entry, inner, fctx, fullurl, senddef)
+      rung = entry.nil? ? 'none' : entry[:rung]
+      r2 = 'R2' == rung
+
+      sideways = lambda do |why|
+        if Attach.aside(@proxy_mode, rung).key?('raise')
+          err = StationError.new('station_no_proxy', why)
+          emit_err(name, fctx, err)
+          return [nil, err]
+        end
+        warn_once(name, why + '; it goes directly instead')
+        direct(name, entry, inner, fctx, fullurl, senddef)
+      end
+
+      session = link.session(name)
+      return sideways.call('instance "' + name + '" is not registered with the proxy' + cause_of) if session.nil?
+
+      value = ''
+      if 'R1' == rung
+        begin
+          value = @broker.value(name, entry[:secretname])
+        rescue StandardError => e
+          emit_err(name, fctx, e)
+          return nil, e
+        end
+      end
+
+      body = senddef['body']
+      # The type Net::HTTP gives a body sent without one, and the empty
+      # body it gives a POST, PUT or PATCH that has none.
+      emptied = body.nil? && %w[POST PUT PATCH].include?(senddef['method'].to_s.upcase)
+      implicit = body.is_a?(String) || emptied ? 'application/x-www-form-urlencoded' : nil
+      corr = corr_of(fctx)
+      started = now_ms
+
+      # A grant comes only with a registration, so an approval given since
+      # the last one shows up only on the next.
+      session = link.renew(name) || session if r2 && session.binding['grant'].nil?
+
+      attempt = 0
+      loop do
+        session = link.renew(name) || session if r2 && link.ageing(session)
+
+        # What a forward can carry is the binding's to say, and a renewal
+        # may change it.
+        carries = session.binding['carries']
+        headers = senddef['headers'].is_a?(Hash) ? senddef['headers'].dup : {}
+        put = Attach.placed(rung, fullurl, headers, VoxgigStation.placeholder_for(name), value, carries)
+        if put.key?('gap')
+          return sideways.call('the credential of "' + name + '" goes in the URL, where the proxy ' +
+                               (r2 ? 'cannot place it' : 'would capture it') + ' (station-attach.md §7)')
+        end
+        headers = put['headers']
+        if !implicit.nil? && headers.keys.none? { |key| 'content-type' == key.to_s.downcase }
+          headers = headers.merge('content-type' => implicit)
+        end
+        env = Attach.envelope_of(fullurl, senddef['method'], headers, body, carries)
+        if env.nil?
+          return sideways.call('the request body of "' + name + '" is ' +
+                               (Attach.carried(carries, 'body') ? 'neither text nor bytes' : 'not text') +
+                               ', which the proxy cannot carry (station-attach.md §7)')
+        end
+        secret = !put['redact'].empty? || put.key?('credential')
+
+        if r2 && session.binding['grant'].nil?
+          state = session.binding['state']
+          err = StationError.new('station_no_proxy',
+            'the proxy holds no grant for "' + name + '": it reports state "' + state +
+            '" and resolve "' + session.binding['resolve'] + '"' +
+            ('pending' == state ? '; approve it with `voxgig-station approve ' + name + '`' : ''))
+          emit_err(name, fctx, err)
+          return nil, err
+        end
+
+        out = link.forward(session, corr, env,
+                           grant: r2 ? session.binding['grant'] : nil,
+                           redact: put['redact'], credential: put['credential'],
+                           signal: senddef['signal'], streams: streams?(fctx))
+
+        if out.key?('response')
+          return [responded(name, fctx, corr, fullurl, senddef, out['response'], started), nil]
+        end
+        # Cancelled as a direct send would be, and the link stays as it is.
+        if out.key?('aborted')
+          err = RuntimeError.new('request aborted')
+          emit_http(name, corr, fullurl, senddef, 0, started, 0)
+          emit_err(name, fctx, err)
+          return nil, err
+        end
+        # The upstream answered, and its body was cut short, as a direct
+        # read may be.
+        if out.key?('failed')
+          emit_http(name, corr, fullurl, senddef, 0, started, 0)
+          emit_err(name, fctx, out['failed'])
+          return nil, scrubbed(out['failed'], secret)
+        end
+
+        nxt = Attach.after(@proxy_mode, rung, attempt, out)
+        if 'renew' == nxt['then']
+          fresh = link.renew(name)
+          unless fresh.nil?
+            session = fresh
+            attempt += 1
+            next
+          end
+          nxt = Attach.after(@proxy_mode, rung, attempt + 1, out)
+        end
+        link.lose(out.key?('lost') ? 'lost: ' + out['message'] : 'refused: ' + out['refused']) if nxt['detach']
+        return direct(name, entry, inner, fctx, fullurl, senddef) if 'direct' == nxt['then']
+
+        return lost(name, fctx, corr, fullurl, senddef, started, out, nxt, secret) if out.key?('lost')
+
+        return refused(name, fctx, corr, fullurl, senddef, started, out, nxt)
+      end
+    end
+
+    def lost(name, fctx, corr, fullurl, senddef, started, out, nxt, secret)
+      emit_http(name, corr, fullurl, senddef, 0, started, 0)
+      if nxt.key?('raise')
+        err = StationError.new('station_no_proxy',
+          'the proxy was lost during the operation (' + out['message'] + ')')
+        emit_err(name, fctx, err)
+        return nil, err
+      end
+      err = IOError.new('proxy lost during the operation: ' + out['message'])
+      emit_err(name, fctx, err)
+      [nil, scrubbed(err, secret)]
+    end
+
+    def refused(name, fctx, corr, fullurl, senddef, started, out, nxt)
+      message = redact(out['message'])
+      unless nxt.key?('raise')
+        emit_http(name, corr, fullurl, senddef, 0, started, 0)
+        err = RuntimeError.new(message)
+        emit_err(name, fctx, err)
+        return nil, err
+      end
+      text = if nxt['detach']
+               'the proxy refused the operation (' + out['refused'] + ': ' + message + ')'
+             elsif nxt['raise'] == out['refused']
+               message
+             else
+               'the proxy refused a request this library built: ' + message
+             end
+      err = StationError.new(nxt['raise'], text)
+      emit_err(name, fctx, err)
+      [nil, err]
+    end
+
+    def warn_once(name, warn)
+      first = @lock.synchronize do
+        next false if @warned[[name, warn]]
+
+        @warned[[name, warn]] = true
+      end
+      return unless first
+
+      emit('t' => now_ms, 'kind' => 'station', 'plugin' => name,
+           'api' => VoxgigStation.refapi(name), 'meta' => { 'warn' => warn })
+    end
+
+    # The events of responses an operation has not read to the end.
+    def settle(fctx)
+      st = station_state(fctx)
+      return unless st.is_a?(Hash)
+
+      pending = @lock.synchronize { st.delete('pending') || [] }
+      pending.each(&:finish)
+    end
+
+    def station_state(fctx)
+      fctx.instance_variable_get(:@_station)
+    rescue StandardError
+      nil
+    end
+
+    def corr_of(fctx)
+      st = station_state(fctx)
+      st.is_a?(Hash) ? st['corr'] : nil
+    end
+
+    # Whether the SDK's own transport would hand this body over to be read
+    # as it goes: a raw response, as its fetcher decides.
+    def streams?(fctx)
+      point = fctx.respond_to?(:point) ? fctx.point : nil
+      response = point.is_a?(Hash) ? point['response'] : nil
+      response.is_a?(Hash) && 'raw' == response['kind']
+    end
+
+    def header_value(headers, name)
+      return nil unless headers.is_a?(Hash)
+
+      headers.each { |key, value| return value if key.is_a?(String) && name == key.downcase }
+      nil
+    end
+
     def emit(ev)
       @buffer.emit(ev)
     end
 
-    def emit_http(name, corr, fullurl, fetchdef, status, started, bytes)
+    def granted?(name, entry)
+      link = @link
+      return false if link.nil? || entry.nil? || !link.attached(Attach::ATTACH_WAIT)
+
+      sess = link.session(name)
+      !sess.nil? && !sess.binding['grant'].nil?
+    end
+
+    def absent(require_mode, cause)
+      return 'proxy absent (' + cause + '); running solo' unless require_mode
+
+      'proxy not attached (' + cause + '); every operation fails station_no_proxy until it is'
+    end
+
+    def emit_http(name, corr, fullurl, fetchdef, status, started, bytes, at = nil)
       host = ''
       path = VoxgigStation.without_userinfo(fullurl.to_s)
       begin
@@ -1418,7 +1708,7 @@ module VoxgigStation
            'http' => {
              'method' => fetchdef.is_a?(Hash) && fetchdef['method'] ? fetchdef['method'] : 'GET',
              'host' => host, 'path' => path, 'status' => status,
-             'durationMs' => now_ms - started, 'bytes' => bytes,
+             'durationMs' => (at.nil? ? now_ms : at) - started, 'bytes' => bytes,
            })
     end
 

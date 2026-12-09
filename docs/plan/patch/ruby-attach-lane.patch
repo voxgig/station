@@ -1,0 +1,35 @@
+From b3354e48a9e165a1303bd8560c65d341aee5d870 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 19:48:22 +0000
+Subject: [PATCH] ci: the ruby lane runs ruby's attach suites (W5.8)
+
+W5.8 gives ruby three suites: attaching against a fake proxy
+(attach_test.rb), the bytes rule (bytes_test.rb), and attaching against
+the real daemon (attach_daemon_test.rb), which skips, naming why, where
+no daemon is built, as in this lane. The lane named none of them, though
+ruby/Makefile's test target runs all three. The lane now runs them,
+between conform_test.rb and quickstart_test.rb.
+
+The lane's last line is unchanged, so this applies before or after
+ruby-install-check.patch, which anchors on it, and before or after
+ruby-ci-lane.patch, whose two lines go in above conform_test.rb.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+---
+ .github/workflows/build.yml | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..e82edbf 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -234,2 +234,5 @@ jobs:
+           ruby test/conform_test.rb
++          ruby test/attach_test.rb
++          ruby test/bytes_test.rb
++          ruby test/attach_daemon_test.rb
+           ruby test/quickstart_test.rb
+-- 
+2.43.0
+

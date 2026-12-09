@@ -1128,6 +1128,18 @@ func TestAttachAProbeThatStallsAfterItsHeadersFailsAtItsDeadline(t *testing.T) {
 	until(t, "the probe cut", 3000, func() bool { return fake.wasCut("/v1/health") })
 }
 
+func TestAttachAProbeStalledOnAClosingConnectionFailsAtItsDeadline(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{stall: []string{"/v1/health"}, closes: true}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "solo", 3000, soloOf(st))
+	if got := warns(st); !reflect.DeepEqual(
+		[]string{"proxy absent (not found: timed out); running solo"}, got) {
+		t.Fatalf("warns %v", got)
+	}
+	until(t, "the probe cut", 3000, func() bool { return fake.wasCut("/v1/health") })
+}
+
 func TestAttachARegistrationThatStallsDetachesAtItsDeadline(t *testing.T) {
 	withToken(t, attachToken)
 	fake := startFake(t, fakeOpts{stall: []string{"/v1/register"}}, 0)

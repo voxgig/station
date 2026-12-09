@@ -11,11 +11,11 @@ Sections here are the pure-contract half: `secretname`, `placeholder`,
 attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
 **Coverage is not uniform, and this is the honest count.**
-`typescript`, `javascript`, `go` and `python` run all fourteen
-sections. Seven more run the eleven that need no wire client, and pin
-the wire's three as pending, each with its reason: `java`, `ruby`,
-`php`, `perl` and `rust` until W5.8 gives each a wire client; and `c`
-and `cpp` for all of v1, since tier C has no wire client (§8). All eleven carry a
+`typescript`, `javascript`, `go`, `python` and `ruby` run all fourteen
+sections. Six more run the eleven that need no wire client, and pin the
+wire's three as pending, each with its reason: `java`, `php`, `perl`
+and `rust` until W5.8 gives each a wire client; and `c` and `cpp` for
+all of v1, since tier C has no wire client (§8). All eleven carry a
 COMPLETENESS GUARD - a test asserting that the sections it runs, plus any
 it explicitly pins as pending, are exactly the sections this file
 carries, so a section added here cannot silently go untested. In

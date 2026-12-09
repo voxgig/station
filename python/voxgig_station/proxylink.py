@@ -35,6 +35,7 @@ from .attach import (
     verdict,
     wire_headers,
 )
+from .readable import Readable, whole
 
 # Refused before a byte left the process, so a direct send cannot repeat it.
 _UNDELIVERED = (errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH,
@@ -582,7 +583,7 @@ class ProxyLink:
         else:
             conn = http.client.HTTPConnection(base.hostname, base.port,
                                               timeout=seconds)
-        exchange = _Exchange(conn, _Deadline(timeout, conn))
+        exchange = _Exchange(conn, timeout)
         try:
             conn.putrequest(method, base.path.rstrip('/') + path,
                             skip_accept_encoding=True)
@@ -591,6 +592,7 @@ class ProxyLink:
             if body is not None:
                 conn.putheader('content-length', str(len(body)))
             conn.endheaders(body)
+            exchange.sock = conn.sock
             exchange.resp = conn.getresponse()
         except Exception as e:
             exchange.close()
@@ -618,32 +620,37 @@ class _Pending:
 
 
 class _Deadline:
-    # Shutting the socket down is what ends a read already blocked on it.
-    def __init__(self, timeout, conn):
+    def __init__(self, timeout, cut):
         self.fired = False
-        self._conn = conn
+        self._cut = cut
         self._timer = threading.Timer(timeout / 1000, self._fire)
         self._timer.daemon = True
         self._timer.start()
 
     def _fire(self):
         self.fired = True
-        sock = self._conn.sock
-        if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        self._cut()
 
     def stop(self):
         self._timer.cancel()
 
 
 class _Exchange:
-    def __init__(self, conn, deadline):
+    def __init__(self, conn, timeout):
         self.conn = conn
-        self.deadline = deadline
+        self.sock = None
         self.resp = None
+        self.deadline = _Deadline(timeout, self.cut)
+
+    def cut(self):
+        # Shutting the socket down is what ends a read already blocked on
+        # it. An answer that ends its connection takes the socket from conn.
+        for sock in (self.conn.sock, self.sock):
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
     def read_whole(self):
         try:
@@ -660,34 +667,49 @@ class _Exchange:
 
     def close(self):
         self.deadline.stop()
-        try:
-            self.conn.close()
-        except Exception:
-            pass
+        for part in (self.resp, self.conn):
+            if part is not None:
+                try:
+                    part.close()
+                except Exception:
+                    pass
 
 
-class _RelayedBody:
+class _RelayedBody(Readable):
     """A relayed answer the SDK reads as it goes, the way its own transport
     hands over a raw body."""
 
     def __init__(self, exchange):
         self._exchange = exchange
         self._open = True
+        self._reading = threading.Lock()
 
     def read(self, size=-1):
-        if not self._open:
-            return b''
-        try:
-            whole = size is None or (isinstance(size, int) and 0 > size)
-            data = self._exchange.resp.read(None if whole else size)
-        except BaseException:
-            self.close()
-            raise
-        if whole or (not data and 0 != size):
-            self.close()
-        return data
+        # Before 3.13, http.client reads a negative size past the body's end.
+        return super().read(None if whole(size) else size)
+
+    def _take(self, name, arg, ended):
+        with self._reading:
+            if not self._open:
+                return [] if 'readlines' == name else \
+                    0 if 'readinto' in name else b''
+            try:
+                got = getattr(self._exchange.resp, name)(arg)
+            except BaseException:
+                self._end()
+                raise
+            if ended(got):
+                self._end()
+            return got
 
     def close(self):
+        # The response is not safe to close under a read, so a read waiting
+        # on the socket is ended first.
+        self._exchange.cut()
+        with self._reading:
+            self._end()
+
+    def _end(self):
         if self._open:
             self._open = False
             self._exchange.close()

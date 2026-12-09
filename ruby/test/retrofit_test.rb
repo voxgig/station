@@ -6,6 +6,8 @@
 # generated without the station feature, as connect() and adopt()
 # retrofit it, against a server whose first answer is a 503.
 
+require_relative 'isolate'
+
 require 'minitest/autorun'
 require 'open3'
 

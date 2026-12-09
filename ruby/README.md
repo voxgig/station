@@ -1,7 +1,13 @@
 # station - Ruby
 
-Ruby port of the canonical TypeScript implementation. Solo mode only in
-v1 (the proxy client is deferred with the proxy itself).
+Ruby port of the canonical TypeScript implementation. It attaches to the
+local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails operations
+closed with `station_no_proxy`. The link speaks HTTP over the standard
+library's sockets, and keeps its heartbeats, event batches and reprobes
+on threads of its own, so attaching adds no dependency.
 
 ```sh
 make test
@@ -139,7 +145,9 @@ drifts.
 
 | File | Contents |
 |---|---|
-| `lib/voxgig_station/station.rb` | Station core: registry, transport middleware, the declarative front door, events, close |
+| `lib/voxgig_station/station.rb` | Station core: registry, transport middleware, the declarative front door, events, close, each operation's route, directly or through the proxy, and the bytes an `http` event counts |
+| `lib/voxgig_station/attach.rb` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `lib/voxgig_station/proxylink.rb` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, and the body read as it goes |
 | `lib/voxgig_station/adapter.rb` | feature_binding + the carried adapter (adopt/connect retrofit) |
 | `lib/voxgig_station/descriptor.rb` | envtoken, secretname default, normalizer, canonical serializer |
 | `lib/voxgig_station/shape.rb` | normalize_config, validate_config, the defaults tables |
@@ -153,13 +161,17 @@ drifts.
 | `lib/voxgig_station/events.rb` | bounded ring buffer + tap |
 | `lib/voxgig_station/error.rb` | the error-code catalog (design station.md 14) |
 | `voxgig_station.gemspec` | the gem: its files, and the two dependencies it declares |
-| `test/conform_test.rb` | the shared spec/station.json corpus, via voxgig/omni |
+| `test/conform_test.rb` | the shared spec/station.json corpus, all fourteen sections, via voxgig/omni |
 | `test/station_test.rb` | binding/middleware/event and declarative-surface unit tests |
+| `test/attach_test.rb` | attaching, against a fake proxy that speaks the wire (`test/attachkit.rb`) |
+| `test/attach_daemon_test.rb` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
+| `test/bytes_test.rb` | the bytes an `http` event counts |
+| `test/isolate.rb` | a home of each suite's own, so no proxy, token file or user-level `station.json` on the machine takes part |
 
 ## Conformance
 
-The suite runs eleven of the corpus's fourteen sections. Which ones is
-not a matter of what happens to be written out by hand:
+The suite runs the corpus's fourteen sections. Which ones is not a
+matter of what happens to be written out by hand:
 `test/conform_test.rb` declares a `DRIVERS` table (section name ->
 subject) and a `PENDING` table (section name -> the reason it is not
 run),
@@ -172,19 +184,66 @@ instead of silently not running, and a section dropped from `DRIVERS` to
 make a red test go away must be moved to `PENDING` with a written
 reason.
 
-`PENDING` holds the wire's three sections, `degrade`, `envelope` and
-`redact`, which pin what a library decides when it attaches to the proxy,
-until W5.8 gives this port its wire client.
+All fourteen sections run, the wire's three, `degrade`, `envelope` and
+`redact`, among them, since this port attaches to the proxy, so
+`PENDING` is empty.
+
+Every suite requires `test/isolate.rb` first, which gives the process a
+`HOME` of its own and clears `VOXGIG_STATION_URL`. A Station opened with
+the default `proxy: "auto"` reads the token file under `HOME`, so
+without it a suite would attach to a daemon the developer runs.
+
+`test/attach_test.rb` holds attaching against a fake proxy that speaks
+protocol 1 and records what it receives. `test/attach_daemon_test.rb`
+runs the daemon `make -C ../proxy build` builds, or the binary
+`STATION_PROXY_BIN` names, with `HOME` in a folder of its own, so the
+token it reads is the one that daemon wrote. It skips, naming why,
+without the binary.
 
 ## Notes
 
 - Standard library only, plus `voxgig_sekreto` and `voxgig_struct` - the
   two dependencies the modem principle allows (design station.md 10, 9).
 - SDK-facing seams follow the generated Ruby SDKs: the transport is a
-  lambda returning a `[response, err]` tuple, and a network-level
-  failure is a synthesized status-0 response - the middleware maps it to
-  the same status-0 http event plus error event the ts library emits
-  when its transport throws.
+  lambda returning a `[response, err]` tuple, and a request that got no
+  answer comes back as `[nil, err]`. A transport that instead answers
+  with a status-0 response and no error gets the same status-0 http
+  event plus error event, which the ts library emits when its transport
+  throws.
+- **An `http` event's bytes.** An rb SDK's transport reads a body whole
+  into text. So `http.bytes` is a declared `Content-Length`, else a text
+  body's length in bytes, else, for a body a transport hands on unread,
+  a count of what the SDK reads, through any of `read`, `readpartial`,
+  `gets`, `each_line`, `getbyte`, `read_body` and their kin, settled at
+  its end, an error, its close, the operation's next request or end, or
+  `close()` (design §6). Through the proxy, a `raw` answer, which the
+  SDK reads with `read` as it decides from the operation's point,
+  reaches it as such a body. The `test` feature's mock answers with a
+  list no response carries, and counts none.
+- **The type Net::HTTP infers.** An rb SDK sends through Net::HTTP,
+  which gives a body sent without a `Content-Type`
+  `application/x-www-form-urlencoded`, and gives a POST, PUT or PATCH
+  that has no body an empty one. So the envelope adds that type in
+  those cases, and never overrides a type the request already has.
+- **A cancellation cuts a forward short.** The SDK's `signal` is a
+  callable that answers `true` once cancelled. Its own transport never
+  reads it and runs to its end; the pipeline reads it afterwards and
+  fails the operation `request_aborted`. A forward reads it until the
+  answer's headers and ends the call once it is set. The operation
+  fails as it would directly, and the link stays attached rather than
+  reading the call as a lost proxy.
+- **A connection per call.** Each call to the proxy opens a connection,
+  asks it to close, and closes it once its answer is read, a relayed
+  `raw` answer once the SDK reads it to its end or closes it. The
+  deadline holds that one socket from the moment it connects, and
+  shutting it down ends a read already waiting on it. A proxy that
+  stops refuses the next call, which goes directly under `auto` and R1.
+- **The `app` a registration names** is the literal `name` of the
+  nearest `*.gemspec` up from the application root, the folder `open()`
+  searches for `station.json`, without leaving its repository; else the
+  main script's file name. A gemspec is Ruby, so it is read for a
+  `<spec>.name = "..."` line and never evaluated: an interpolated name
+  is skipped.
 - Data is string-keyed (the generated SDKs' convention); construction
   options accept string or symbol keys, and `repo_scoped` is also
   accepted as `repoScoped`.

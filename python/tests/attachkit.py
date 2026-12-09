@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import select
 import shutil
 import socket
 import socketserver
@@ -114,16 +115,18 @@ class _Handler(BaseHTTPRequestHandler):
 
 class FakeProxy:
     """proof is good (the default), none, wrong or latin1. stall names paths
-    answered with headers and a body that never ends; hold, forwards counted
-    from 1 that are never answered; closes, an answer that closes its
-    connection."""
+    answered with headers and a body that never ends; trickle, paths whose
+    body comes a byte at a time, each sooner than a socket timeout; hold,
+    forwards counted from 1 that are never answered; closes, an answer that
+    closes its connection."""
 
     def __init__(self, proof='good', binding=None, forward=None, stall=(),
-                 hold=(), closes=False, port=0):
+                 trickle=(), hold=(), closes=False, port=0):
         self.proof = proof
         self.binding = binding
         self.forward = forward
         self.stall = tuple(stall)
+        self.trickle = tuple(trickle)
         self.hold = tuple(hold)
         self.closes = closes
         self._mu = threading.Lock()
@@ -202,7 +205,35 @@ class FakeProxy:
             req.send_header('Connection', 'close')
             req.close_connection = True
         req.end_headers()
-        req.wfile.write(data)
+        path = urlsplit(req.path).path
+        if path in self.stall:
+            req.wfile.write(data[:4])
+            req.wfile.flush()
+            self._gone(req)
+        elif path in self.trickle:
+            if self._dribbled(req, data):
+                return
+        else:
+            req.wfile.write(data)
+            return
+        with self._mu:
+            self._cut.append(path)
+
+    def _dribbled(self, req, data):
+        # Whether every byte went before the client hung up.
+        for at in range(len(data)):
+            try:
+                req.wfile.write(data[at:at + 1])
+                req.wfile.flush()
+                ready, _, _ = select.select([req.connection], [], [], 0.3)
+                if ready and not req.connection.recv(4096):
+                    break
+            except OSError:
+                break
+        else:
+            return True
+        req.close_connection = True
+        return False
 
     def _handle(self, req):
         length = int(req.headers.get('Content-Length') or 0)
@@ -212,24 +243,11 @@ class FakeProxy:
         with self._mu:
             self._seen.append(Seen(req.command, path, list(req.headers.items()),
                                    raw.decode('utf-8', 'replace')))
-            stalls = path in self.stall
 
         def answer(status, value, extra=()):
             data = json.dumps(value, separators=(',', ':')).encode('utf-8')
             pairs = [('Content-Type', 'application/json')] + list(extra)
-            if not stalls:
-                self._send(req, status, pairs, data)
-                return
-            req.send_response(status)
-            for name, one in pairs:
-                req.send_header(name, one)
-            req.send_header('Content-Length', str(len(data)))
-            req.end_headers()
-            req.wfile.write(data[:4])
-            req.wfile.flush()
-            self._gone(req)
-            with self._mu:
-                self._cut.append(path)
+            self._send(req, status, pairs, data)
 
         if '/v1/health' == path:
             nonce = (parse_qs(parts.query).get('nonce') or [''])[0]

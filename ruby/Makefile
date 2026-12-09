@@ -9,6 +9,9 @@ test:
 	ruby test/conform_test.rb
 	ruby test/quickstart_test.rb
 	ruby test/retrofit_test.rb
+	ruby test/attach_test.rb
+	ruby test/bytes_test.rb
+	ruby test/attach_daemon_test.rb
 
 clean:
 
