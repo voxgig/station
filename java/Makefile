@@ -46,13 +46,21 @@ build:
 	javac -cp build/struct:$(SEKRETO)/java/build/classes -d build/classes src/com/voxgig/station/*.java
 	cp src/com/voxgig/station/config-shape.json build/classes/com/voxgig/station/
 
+# The attach suites sit in the library's package, for what it keeps
+# package-private. The daemon suite skips, naming why, without proxy/'s
+# build (STATION_PROXY_BIN, or ../proxy/voxgig-station).
+TESTCP = build/classes:build/test:build/struct:$(SEKRETO)/java/build/classes:$(OMNI)/java/build
+
 test: build
 	@test -n "$(OMNI)" || { echo "station: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
 	$(MAKE) -C $(OMNI)/java build
 	mkdir -p build/test
-	javac -cp build/classes:build/struct:$(SEKRETO)/java/build/classes:$(OMNI)/java/build -d build/test test/StationTest.java
+	javac -cp build/classes:build/struct:$(SEKRETO)/java/build/classes:$(OMNI)/java/build -d build/test test/StationTest.java test/com/voxgig/station/*.java
 	cp -r test/resources/. build/test/
-	java -cp build/classes:build/test:build/struct:$(SEKRETO)/java/build/classes:$(OMNI)/java/build StationTest
+	java -cp $(TESTCP) StationTest
+	java -cp $(TESTCP) com.voxgig.station.AttachTest
+	java -cp $(TESTCP) com.voxgig.station.BytesTest
+	java -cp $(TESTCP) com.voxgig.station.AttachDaemonTest
 
 # Into the local Maven repository, for an SDK whose pom names
 # com.voxgig:station: struct by its own pom, plugin and sekreto by the

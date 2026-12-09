@@ -3,7 +3,7 @@
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
 against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
-to go, python and ruby. The wire is [`station.md`](./station.md)
+to go, python, ruby and java. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -179,15 +179,15 @@ carries only headers. So the library adds the type fetch would:
 `application/x-www-form-urlencoded;charset=UTF-8` for `URLSearchParams`,
 and a `Blob`'s own type where it has one.
 It never overrides a type the request already has. Go's `net/http`,
-and the `http.client` a py SDK sends through, infer no type, so go and
-python add none. The `Net::HTTP` an rb SDK sends through gives a body
+the `http.client` a py SDK sends through, and the `HttpClient` a java
+SDK sends through infer no type, so go, python and java add none. The `Net::HTTP` an rb SDK sends through gives a body
 sent without a type `application/x-www-form-urlencoded`, and a POST,
 PUT or PATCH with no body an empty one, so ruby adds that type to
 both.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
-the proxy's body, streamed. python and ruby stream only a `raw`
+the proxy's body, streamed. python, ruby and java stream only a `raw`
 answer, the one body their SDKs hand on unread, and read any other
 whole. The SDK sees a response that looks as though it had come
 straight from the API. A status that carries no
@@ -263,13 +263,14 @@ Each is recorded, and each fails safe rather than leaking.
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
-   javascript, go, python and ruby probe TCP only.
+   javascript, go, python, ruby and java probe TCP only.
 
 ## 8. What the tests hold
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
-  go's, python's and ruby's ports of it, start an in-process proxy that
-  speaks protocol 1 and records what it receives. The suites pin:
+  go's, python's, ruby's and java's ports of it, start an in-process
+  proxy that speaks protocol 1 and records what it receives. The
+  suites pin:
   - the handshake and every degrade cause;
   - `require`'s wait;
   - registration, the heartbeat and the event batches;
@@ -284,7 +285,7 @@ Each is recorded, and each fails safe rather than leaking.
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all five ports, runs against the daemon in
+- **The real daemon.** A second suite, in all six ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It

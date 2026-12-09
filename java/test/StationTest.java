@@ -23,6 +23,7 @@ import com.voxgig.omni.Runner.Subject;
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Sekreto;
 
+import com.voxgig.station.Attach;
 import com.voxgig.station.Descriptor;
 import com.voxgig.station.EventBuffer;
 import com.voxgig.station.Factory;
@@ -206,6 +207,185 @@ public final class StationTest {
 
   static final Subject ERRORS = args -> StationError.isKnownCode(args[0]);
 
+  // The wire's pure half (station-attach.md): one driver per section, each
+  // entry naming the decision it runs by its one key.
+  static final Subject DEGRADE = args -> degrade(denullmap(args[0]));
+
+  static final Subject ENVELOPE = args -> envelope(denullmap(args[0]));
+
+  static final Subject REDACT = args -> {
+    Map<String, Object> vin = denullmap(args[0]);
+    Attach.Placement put = Attach.placed(textat(vin, "rung"), textat(vin, "url"),
+        mapat(vin, "headers"), textat(vin, "placeholder"), textat(vin, "value"),
+        vin.get("carries"));
+    if (null != put.gap) {
+      return map("gap", put.gap);
+    }
+    Map<String, Object> out = map("headers", put.headers, "redact", put.redact);
+    if (null != put.credential) {
+      out.put("credential", put.credential);
+    }
+    return out;
+  };
+
+  static String textat(Map<String, Object> node, String key) {
+    Object val = null == node ? null : node.get(key);
+    return val instanceof String ? (String) val : "";
+  }
+
+  static int numat(Map<String, Object> node, String key) {
+    Object val = null == node ? null : node.get(key);
+    return val instanceof Number ? ((Number) val).intValue() : 0;
+  }
+
+  static boolean flagat(Map<String, Object> node, String key) {
+    return null != node && Boolean.TRUE.equals(node.get(key));
+  }
+
+  static Map<String, Object> mapat(Map<String, Object> node, String key) {
+    Object val = null == node ? null : node.get(key);
+    return val instanceof Map ? (Map<String, Object>) val : null;
+  }
+
+  static List<String> textsof(Object val) {
+    List<String> out = new ArrayList<>();
+    if (val instanceof List) {
+      for (Object item : (List<Object>) val) {
+        out.add(item instanceof String ? (String) item : "");
+      }
+    }
+    return out;
+  }
+
+  static Map<String, Object> decision(Attach.Decision next) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    if (null != next.then) {
+      out.put("then", next.then);
+    }
+    if (null != next.raise) {
+      out.put("raise", next.raise);
+    }
+    if (next.warn) {
+      out.put("warn", true);
+    }
+    if (next.detach) {
+      out.put("detach", true);
+    }
+    return out;
+  }
+
+  static Object degrade(Map<String, Object> entry) {
+    if (entry.containsKey("open")) {
+      Map<String, Object> vin = mapat(entry, "open");
+      Attach.Opening opened = Attach.opening(textat(vin, "proxy"), textat(vin, "env"),
+          flagat(vin, "token"));
+      Map<String, Object> out = map("link", opened.link);
+      if (!"off".equals(opened.link)) {
+        out.put("url", opened.url);
+      }
+      if ("solo".equals(opened.link)) {
+        out.put("cause", opened.cause);
+      }
+      return out;
+    }
+    if (entry.containsKey("probe")) {
+      Map<String, Object> vin = mapat(entry, "probe");
+      Attach.ProbeCall call = Attach.probeRequest(textat(vin, "token"), textat(vin, "nonce"));
+      return map("method", call.method, "path", call.path, "headers", call.headers);
+    }
+    if (entry.containsKey("handshake")) {
+      Map<String, Object> vin = mapat(entry, "handshake");
+      Map<String, Object> got = mapat(vin, "health");
+      Attach.Health health = null == got ? null : new Attach.Health(numat(got, "status"),
+          text(got.get("proof")), textat(got, "body"));
+      Attach.Verdict judged = Attach.verdict(textat(vin, "token"), textat(vin, "nonce"), health);
+      Map<String, Object> out = map("link", judged.link);
+      if ("solo".equals(judged.link)) {
+        out.put("cause", judged.cause);
+      }
+      return out;
+    }
+    if (entry.containsKey("route")) {
+      Map<String, Object> vin = mapat(entry, "route");
+      return decision(Attach.route(textat(vin, "proxy"), textat(vin, "link"),
+          textat(vin, "rung"), flagat(vin, "live")));
+    }
+    if (entry.containsKey("aside")) {
+      Map<String, Object> vin = mapat(entry, "aside");
+      return decision(Attach.aside(textat(vin, "proxy"), textat(vin, "rung")));
+    }
+    if (entry.containsKey("after")) {
+      Map<String, Object> vin = mapat(entry, "after");
+      Map<String, Object> lost = mapat(vin, "lost");
+      Attach.Outcome outcome = null == lost
+          ? Attach.Outcome.refused(textat(vin, "refused"))
+          : Attach.Outcome.lost(flagat(lost, "delivered"));
+      return decision(Attach.after(textat(vin, "proxy"), textat(vin, "rung"),
+          numat(vin, "attempt"), outcome));
+    }
+    if (entry.containsKey("reprobe")) {
+      Map<String, Object> vin = mapat(entry, "reprobe");
+      return Attach.reprobes(textat(vin, "proxy"), flagat(vin, "ever"));
+    }
+    List<Object> waits = new ArrayList<>();
+    for (int wait = Attach.BACKOFF_MIN; waits.size() < numat(entry, "backoff");
+        wait = Attach.nextBackoff(wait)) {
+      waits.add(wait);
+    }
+    return waits;
+  }
+
+  static Object envelope(Map<String, Object> entry) {
+    if (entry.containsKey("answer")) {
+      Map<String, Object> vin = mapat(entry, "answer");
+      List<String> flat = new ArrayList<>();
+      if (vin.get("headers") instanceof List) {
+        for (Object pair : (List<Object>) vin.get("headers")) {
+          flat.addAll(textsof(pair));
+        }
+      }
+      byte[] body = vin.get("body") instanceof String
+          ? ((String) vin.get("body")).getBytes(StandardCharsets.UTF_8) : null;
+      Attach.Answer answer = Attach.answerOf(flat, body);
+      if ("response".equals(answer.kind)) {
+        List<Object> headers = new ArrayList<>();
+        for (String[] pair : answer.headers) {
+          headers.add(new ArrayList<>(Arrays.asList(pair)));
+        }
+        return map("response",
+            map("status", answer.status, "headers", headers, "empty", answer.empty));
+      }
+      if ("refused".equals(answer.kind)) {
+        return map("refused", answer.code, "message", answer.message);
+      }
+      return map("lost", map("delivered", true));
+    }
+
+    Map<String, Object> vin = mapat(entry, "request");
+    Object body = vin.get("body");
+    if (body instanceof Map && ((Map<String, Object>) body).get("hex") instanceof String) {
+      body = unhex((String) ((Map<String, Object>) body).get("hex"));
+    }
+    Map<String, Object> sent = Attach.envelopeOf(textat(vin, "url"), textat(vin, "method"),
+        mapat(vin, "headers"), body, vin.get("carries"));
+    if (null == sent) {
+      return map("gap", "body");
+    }
+    Map<String, String> forward = Attach.forwardHeaders(textat(vin, "session"),
+        textat(vin, "instance"), textat(vin, "corr"), text(vin.get("grant")),
+        textsof(vin.get("redact")), text(vin.get("credential")));
+    return map("headers", Attach.wireHeaders(textat(vin, "token"), "/v1/forward", forward),
+        "envelope", sent);
+  }
+
+  static byte[] unhex(String coded) {
+    byte[] out = new byte[coded.length() / 2];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = (byte) Integer.parseInt(coded.substring(2 * i, 2 * i + 2), 16);
+    }
+    return out;
+  }
+
   // --- the opt-in surface, and the completeness guard ---
 
   static final class Driver {
@@ -233,18 +413,14 @@ public final class StationTest {
       new Driver("instance", INSTANCE),
       new Driver("instanceref", INSTANCEREF),
       new Driver("feature", FEATURE),
-      new Driver("errors", ERRORS));
+      new Driver("errors", ERRORS),
+      new Driver("degrade", DEGRADE),
+      new Driver("envelope", ENVELOPE),
+      new Driver("redact", REDACT));
 
   // PENDING is the sections this port deliberately does NOT run, with the
   // reason - an entry here is a RECORDED DECISION, not an omission.
-  static final String NO_WIRE =
-      "no wire client yet: W5.8 attaches tier A after go and python";
-
-  static final List<String[]> PENDING =
-      List.<String[]>of(
-          new String[] {"degrade", NO_WIRE},
-          new String[] {"envelope", NO_WIRE},
-          new String[] {"redact", NO_WIRE});
+  static final List<String[]> PENDING = List.<String[]>of();
 
   // --- harness ---
 
@@ -424,10 +600,15 @@ public final class StationTest {
     }
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws Exception {
     if (0 < args.length) {
       only = args[0];
     }
+    // A Station opens in auto mode: a token in the real home would attach
+    // the suite to a running daemon.
+    File home = Files.createTempDirectory("station-test-home-").toFile();
+    home.deleteOnExit();
+    System.setProperty("user.home", home.getPath());
 
     RunPack R = Runner.makeRunner(specfile("station.json"), null).runner("station");
 

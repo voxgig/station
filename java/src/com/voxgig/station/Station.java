@@ -1,8 +1,8 @@
-// The station library core, solo mode (station design D1): fully
-// functional in-process with no other component running. The proxy (D2)
-// is a deferred amplifier - `require` therefore fails on the operation
-// path (design 2.1/14), and `auto` degrades to solo with one warning
-// event.
+// The station library core (station design D1): fully functional
+// in-process with no other component running, and attached to the local
+// proxy (D2) when one answers. `require` fails on the operation path while
+// none is attached (design 2.1/14), and `auto` degrades to solo with one
+// warning event.
 //
 // A port of typescript/src/Station.ts + adapter.ts, which are canonical.
 // Java is an inverted-binding target (design 3.1): the app constructs the
@@ -21,9 +21,12 @@
 
 package com.voxgig.station;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -33,9 +36,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.WeakHashMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -109,6 +115,12 @@ public class Station {
       new LinkedHashMap<>();
 
   private final boolean requireProxy;
+  private final String proxyMode;
+  private final ProxyLink link;
+  private final Set<String> warned = ConcurrentHashMap.newKeySet();
+  // Bodies counted as the SDK reads them; each one's event waits for its end.
+  private final List<CountedBody> waiting = new ArrayList<>();
+  private final Map<String, List<CountedBody>> pendingOf = new HashMap<>();
   /** Design 6.3: which side of the repo review boundary the config is on. */
   public final boolean repoScoped;
   private boolean closed = false;
@@ -222,16 +234,26 @@ public class Station {
     this.broker = new SecretBroker(this.profile.get("providers"));
     this.buffer = new EventBuffer();
 
-    Object proxy = this.opts.get("proxy");
+    String proxy = text(this.opts.get("proxy"));
     if (null == proxy) {
       proxy = "auto";
     }
     this.requireProxy = "require".equals(proxy);
+    this.proxyMode = "off".equals(proxy) || "require".equals(proxy) ? proxy : "auto";
 
-    if ("auto".equals(proxy)) {
-      // The probe is deferred with the proxy itself; absence degrades to
-      // solo with a single warning event naming the cause (design 14).
-      warn(null, null, "proxy absent (not found); running solo");
+    // The probe runs in the background (design 2.1); absence degrades to
+    // solo with a warning naming the cause (design 14), and `require` fails
+    // each operation instead.
+    if ("off".equals(proxy)) {
+      this.link = null;
+    } else {
+      boolean require = this.requireProxy;
+      String root = text(this.opts.get("folder"));
+      this.link = new ProxyLink(proxy, cause -> warn(null, null, require
+          ? "proxy not attached (" + cause + "); every operation fails station_no_proxy until it is"
+          : "proxy absent (" + cause + "); running solo"),
+          Attach.appName(null == root ? "." : root, Attach.mainName()));
+      buffer.tap(event -> link.queueEvent(event, text(event.get("plugin"))));
     }
 
     warnPackages();
@@ -546,7 +568,7 @@ public class Station {
 
     Map<String, Object> auth = Descriptor.asmap(descriptor.get("auth"));
     boolean authActive = Boolean.TRUE.equals(auth.get("active"));
-    String rung = authActive ? "R1" : "none";
+    String rung = !authActive ? "none" : "proxy".equals(block.get("resolve")) ? "R2" : "R1";
 
     Map<String, Object> binding = new LinkedHashMap<>();
     binding.put("plugin", name);
@@ -562,6 +584,9 @@ public class Station {
 
     registry.put(name, new PluginEntry(name, api, descriptor, rung, client,
         normalized.warnings, authActive ? secretname : null));
+    if (null != link) {
+      link.bind(name, descriptor, declaredRef(name));
+    }
 
     for (String warning : normalized.warnings) {
       warn(name, api, warning);
@@ -736,11 +761,12 @@ public class Station {
 
   /**
    * The station middleware body, called by the generated wrap on every
-   * request: policy, injection with copy-on-inject, and the http event.
-   * `live` is whether the base transport is the real one (mock modes ride
-   * through untouched, so real credentials never enter in-memory mock
-   * stores, design 3.3); `corr` is the per-operation id the hook bridge
-   * planted, null on the direct()/graphql() path.
+   * request: policy, then solo or the proxy's envelope (design 8.2), with
+   * injection by copy-on-inject and the http event either way. `live` is
+   * whether the base transport is the real one (mock modes ride through
+   * untouched, so real credentials never enter in-memory mock stores,
+   * design 3.3); `corr` is the per-operation id the hook bridge planted,
+   * null on the direct()/graphql() path.
    *
    * <p>`name` is the INSTANCE name (design 7.1), which for an untagged
    * instance is the api slug.
@@ -748,34 +774,45 @@ public class Station {
   public Object transport(String name, String fullurl,
       Map<String, Object> fetchdef, boolean live, String corr,
       Transport inner) {
+    return transport(name, fullurl, fetchdef, live, corr, false, inner);
+  }
 
-    // Fail-closed means traffic (design 2.1): with the proxy deferred,
-    // `require` can never attach, so every operation fails here - the
-    // operation path, never the constructor.
-    if (requireProxy) {
-      StationError err = new StationError("station_no_proxy",
-          "proxy: \"require\" is set and no proxy is attached");
-      emitErr(name, corr, err);
-      throw err;
-    }
+  /**
+   * As above, for an SDK that reads a success body as a stream when
+   * `streams` is set: an answer relayed by the proxy comes back as one too.
+   */
+  public Object transport(String name, String fullurl,
+      Map<String, Object> fetchdef, boolean live, String corr,
+      boolean streams, Transport inner) {
 
+    settle(corr);
     PluginEntry entry;
     synchronized (this) {
       entry = registry.get(name);
     }
-    String placeholder = SecretBroker.placeholderFor(name);
+    String rung = null == entry ? "none" : entry.rung;
+
+    // Fail-closed means traffic (design 2.1): under `require` every
+    // operation waits, bounded, for attachment - the operation path, never
+    // the constructor.
+    if (requireProxy && null != routed(rung, live).raise) {
+      throw noProxyRequire(name, corr);
+    }
+
     Map<String, Object> block = blockFor(name);
 
     // Policy mode (design 16): `block` is the kill switch, and record,
-    // replay and mock need the proxy solo mode lacks, so each fails closed
-    // here as `require` does.
+    // replay and mock need a proxy that serves them, so each fails closed
+    // here.
     Object mode = Descriptor.getprop(block.get("policy"), "mode");
     if (null != mode && !"live".equals(mode) && live) {
       StationError err = "block".equals(mode)
           ? new StationError("station_blocked", "egress denied: plugin \"" + name
               + "\" is policy mode \"block\", the kill switch (§16)")
           : new StationError("station_no_proxy", "policy mode \"" + mode + "\" for plugin \""
-              + name + "\" needs an attached proxy, and none is attached");
+              + name + "\" needs " + (null != link && link.isAttached()
+                  ? "a proxy that serves it, and the attached one does not"
+                  : "an attached proxy, and none is attached"));
       emitErr(name, corr, err);
       throw err;
     }
@@ -799,12 +836,65 @@ public class Station {
     }
 
     Map<String, Object> senddef = fetchdef;
-    String sendurl = fullurl;
-    boolean placed = false;
     if (hosts instanceof List && live) {
       senddef = new LinkedHashMap<>(senddef);
       senddef.put("redirect", "manual");
     }
+
+    Attach.Decision next = routed(rung, live);
+    if (null != next.raise) {
+      throw requireProxy ? noProxyRequire(name, corr) : noProxyR2(name, corr);
+    }
+    if ("forward".equals(next.then) && null != link) {
+      return viaProxy(name, entry, inner, streams, corr, fullurl, senddef);
+    }
+    return direct(name, entry, inner, live, corr, fullurl, senddef);
+  }
+
+  // A lost proxy is probed again first (station-attach.md §6), and an
+  // operation that must wait for the probe waits once.
+  private Attach.Decision routed(String rung, boolean live) {
+    if (null == link) {
+      return Attach.route(proxyMode, "off", rung, live);
+    }
+    link.poke();
+    Attach.Decision first = Attach.route(proxyMode, link.linkState(false), rung, live);
+    if (!"wait".equals(first.then)) {
+      return first;
+    }
+    link.attached(Attach.ATTACH_WAIT);
+    return Attach.route(proxyMode, link.linkState(true), rung, live);
+  }
+
+  private StationError noProxyRequire(String name, String corr) {
+    StationError err = new StationError("station_no_proxy",
+        "proxy: \"require\" is set and no proxy is attached" + causeOf());
+    emitErr(name, corr, err);
+    return err;
+  }
+
+  // Design 14: an R2 instance never falls back to the library's own chain.
+  private StationError noProxyR2(String name, String corr) {
+    StationError err = new StationError("station_no_proxy",
+        "instance \"" + name + "\" resolves its secret through the proxy "
+            + "(resolve: proxy), and no proxy is attached" + causeOf());
+    emitErr(name, corr, err);
+    return err;
+  }
+
+  private String causeOf() {
+    String cause = null == link ? "" : link.currentCause();
+    return cause.isEmpty() ? "" : " (" + cause + ")";
+  }
+
+  private Object direct(String name, PluginEntry entry, Transport inner, boolean live,
+      String corr, String fullurl, Map<String, Object> senddef) {
+    if (live && null != entry && "R2".equals(entry.rung)) {
+      throw noProxyR2(name, corr);
+    }
+    String placeholder = SecretBroker.placeholderFor(name);
+    String sendurl = fullurl;
+    boolean placed = false;
 
     // Injection: at the last boundary, below every recording feature, and
     // never into mock transports (design 3.3). Copy-on-inject: the object
@@ -853,27 +943,300 @@ public class Station {
       emitErr(name, corr, err);
       throw scrubbed(err, placed);
     }
+    return responded(name, corr, fullurl, senddef, res, started);
+  }
 
-    int status = 0;
-    long bytes = 0;
-    if (res instanceof Map) {
-      Object s = ((Map<String, Object>) res).get("status");
-      if (s instanceof Number) {
-        status = ((Number) s).intValue();
-      }
-      Object cl = Descriptor.getprop(
-          ((Map<String, Object>) res).get("headers"), "content-length");
-      if (null != cl) {
-        try {
-          bytes = Long.parseLong(String.valueOf(cl).trim());
-        } catch (NumberFormatException ignored) {
-          bytes = 0;
-        }
+  // Without a Content-Length a body the SDK reads as it goes is counted as
+  // it is read, and the event waits for its end, the operation's next
+  // request or end, or close().
+  private Object responded(String name, String corr, String fullurl,
+      Map<String, Object> senddef, Object res, long started) {
+    long at = System.currentTimeMillis();
+    if (!(res instanceof Map)) {
+      emitHttp(name, corr, fullurl, senddef, 0, started, 0, at);
+      return res;
+    }
+    Map<String, Object> answer = (Map<String, Object>) res;
+    Object given = answer.get("status");
+    int status = given instanceof Number ? ((Number) given).intValue() : 0;
+    Object headers = answer.get("headers");
+    Object declared = Descriptor.getprop(headers, "content-length");
+    Object body = answer.get("body");
+    if (null != declared || !(body instanceof InputStream)) {
+      // A body the SDK's fetcher read whole is the text it decoded.
+      Object type = Descriptor.getprop(headers, "content-type");
+      long bytes = null != declared ? declaredBytes(declared)
+          : body instanceof String
+              ? ((String) body).getBytes(ProxyLink.charsetOf(
+                  type instanceof String ? (String) type : "")).length
+              : 0;
+      emitHttp(name, corr, fullurl, senddef, status, started, bytes, at);
+      return res;
+    }
+
+    CountedBody counted = new CountedBody((InputStream) body, corr,
+        bytes -> emitHttp(name, corr, fullurl, senddef, status, started, bytes, at));
+    synchronized (this) {
+      waiting.add(counted);
+      if (null != corr) {
+        pendingOf.computeIfAbsent(corr, k -> new ArrayList<>()).add(counted);
       }
     }
-    emitHttp(name, corr, fullurl, senddef, status, started, bytes);
+    Map<String, Object> out = new LinkedHashMap<>(answer);
+    out.put("body", counted);
+    return out;
+  }
 
-    return res;
+  private static long declaredBytes(Object declared) {
+    try {
+      return Long.parseLong(String.valueOf(declared).trim());
+    } catch (NumberFormatException ignored) {
+      return 0;
+    }
+  }
+
+  // The envelope (design 8.2, station-attach.md §4). A gap the wire cannot
+  // carry goes direct with a warning, or refuses where that would leak.
+  private Object viaProxy(String name, PluginEntry entry, Transport inner, boolean streams,
+      String corr, String fullurl, Map<String, Object> senddef) {
+    String rung = null == entry ? "none" : entry.rung;
+    boolean r2 = "R2".equals(rung);
+
+    ProxyLink.Session session = link.session(name, Attach.ATTACH_WAIT);
+    if (null == session) {
+      return sideways(name, entry, inner, corr, fullurl, senddef,
+          "instance \"" + name + "\" is not registered with the proxy" + causeOf());
+    }
+
+    String value = "";
+    if ("R1".equals(rung)) {
+      try {
+        value = broker.value(name, entry.secretname);
+      } catch (StationError err) {
+        emitErr(name, corr, err);
+        throw err;
+      }
+    }
+    Object body = senddef.get("body");
+    Object signal = senddef.get("signal");
+    Future<?> abort = signal instanceof Future ? (Future<?>) signal : null;
+    long started = System.currentTimeMillis();
+
+    // A grant comes only with a registration, so an approval given since
+    // the last one shows up only on the next.
+    if (r2 && null == session.binding.grant) {
+      session = renewed(name, session);
+    }
+
+    for (int attempt = 0; ; attempt++) {
+      if (r2 && link.ageing(session)) {
+        session = renewed(name, session);
+      }
+
+      // What a forward can carry is the binding's to say, and a renewal may change it.
+      Object carries = session.binding.carries;
+      Attach.Placement put = Attach.placed(rung, fullurl, Descriptor.asmap(senddef.get("headers")),
+          SecretBroker.placeholderFor(name), value, carries);
+      if (null != put.gap) {
+        return sideways(name, entry, inner, corr, fullurl, senddef, "the credential of \""
+            + name + "\" goes in the URL, where the proxy "
+            + (r2 ? "cannot place it" : "would capture it") + " (station-attach.md §7)");
+      }
+      Map<String, Object> env = Attach.envelopeOf(fullurl, text(senddef.get("method")),
+          put.headers, body, carries);
+      if (null == env) {
+        return sideways(name, entry, inner, corr, fullurl, senddef, "the request body of \""
+            + name + "\" is " + (Attach.carried(carries, "body") ? "neither text nor bytes"
+                : "not text") + ", which the proxy cannot carry (station-attach.md §7)");
+      }
+      boolean secret = !put.redact.isEmpty() || null != put.credential;
+
+      if (r2 && null == session.binding.grant) {
+        StationError err = new StationError("station_no_proxy", "the proxy holds no grant for \""
+            + name + "\": it reports state \"" + session.binding.state + "\" and resolve \""
+            + session.binding.resolve + "\"" + ("pending".equals(session.binding.state)
+                ? "; approve it with `voxgig-station approve " + name + "`" : ""));
+        emitErr(name, corr, err);
+        throw err;
+      }
+
+      ProxyLink.Forwarded out = link.forward(session, corr, env,
+          r2 ? session.binding.grant : null, put.redact, put.credential, abort, streams);
+
+      if ("response".equals(out.kind)) {
+        return responded(name, corr, fullurl, senddef, out.response, started);
+      }
+      // Cancelled as a direct send would be, and the link stays as it is.
+      if ("aborted".equals(out.kind)) {
+        RuntimeException err = new RuntimeException("fetch: request aborted",
+            new CancellationException("request aborted"));
+        emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        emitErr(name, corr, err);
+        throw err;
+      }
+      // The upstream answered, and its body was cut short, as a direct read may be.
+      if ("failed".equals(out.kind)) {
+        RuntimeException err = new RuntimeException("fetch: " + out.err.getMessage(), out.err);
+        emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        emitErr(name, corr, err);
+        throw scrubbed(err, secret);
+      }
+
+      Attach.Decision next = Attach.after(proxyMode, rung, attempt, out.outcome());
+      if ("renew".equals(next.then)) {
+        ProxyLink.Session fresh = link.renew(name);
+        if (null != fresh) {
+          session = fresh;
+          continue;
+        }
+        next = Attach.after(proxyMode, rung, attempt + 1, out.outcome());
+      }
+      if (next.detach) {
+        link.lose("lost".equals(out.kind) ? "lost: " + out.message : "refused: " + out.refused);
+      }
+      if ("direct".equals(next.then)) {
+        return direct(name, entry, inner, true, corr, fullurl, senddef);
+      }
+
+      if ("lost".equals(out.kind)) {
+        emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        if (null != next.raise) {
+          StationError err = new StationError("station_no_proxy",
+              "the proxy was lost during the operation (" + out.message + ")");
+          emitErr(name, corr, err);
+          throw err;
+        }
+        RuntimeException err =
+            new RuntimeException("proxy lost during the operation: " + out.message);
+        emitErr(name, corr, err);
+        throw scrubbed(err, secret);
+      }
+
+      String message = redact(out.message);
+      if (null == next.raise) {
+        emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        RuntimeException err = new RuntimeException(message);
+        emitErr(name, corr, err);
+        throw err;
+      }
+      StationError err = new StationError(next.raise, next.detach
+          ? "the proxy refused the operation (" + out.refused + ": " + message + ")"
+          : next.raise.equals(out.refused)
+              ? message
+              : "the proxy refused a request this library built: " + message);
+      emitErr(name, corr, err);
+      throw err;
+    }
+  }
+
+  private Object sideways(String name, PluginEntry entry, Transport inner, String corr,
+      String fullurl, Map<String, Object> senddef, String why) {
+    if (null != Attach.aside(proxyMode, null == entry ? "none" : entry.rung).raise) {
+      StationError err = new StationError("station_no_proxy", why);
+      emitErr(name, corr, err);
+      throw err;
+    }
+    warnOnce(name, why + "; it goes directly instead");
+    return direct(name, entry, inner, true, corr, fullurl, senddef);
+  }
+
+  private ProxyLink.Session renewed(String name, ProxyLink.Session session) {
+    ProxyLink.Session fresh = link.renew(name);
+    return null == fresh ? session : fresh;
+  }
+
+  private void warnOnce(String name, String message) {
+    if (warned.add(name + "\u0000" + message)) {
+      warn(name, Profile.refapi(name), message);
+    }
+  }
+
+  // The events of responses an operation has not read to the end.
+  private void settle(String corr) {
+    if (null == corr) {
+      return;
+    }
+    List<CountedBody> pending;
+    synchronized (this) {
+      pending = pendingOf.remove(corr);
+    }
+    if (null != pending) {
+      for (CountedBody body : pending) {
+        body.finish();
+      }
+    }
+  }
+
+  // The body as the SDK reads it, counted; its event goes at the end, an
+  // error, close, or whichever settles it first. Nothing is read ahead.
+  private final class CountedBody extends InputStream {
+    private final InputStream inner;
+    private final String corr;
+    private final LongConsumer send;
+    private long bytes;
+    private boolean done;
+
+    CountedBody(InputStream inner, String corr, LongConsumer send) {
+      this.inner = inner;
+      this.corr = corr;
+      this.send = send;
+    }
+
+    @Override
+    public int read() throws IOException {
+      byte[] one = new byte[1];
+      int got = read(one, 0, 1);
+      return 0 > got ? -1 : one[0] & 0xff;
+    }
+
+    @Override
+    public int read(byte[] into, int off, int len) throws IOException {
+      int got;
+      try {
+        got = inner.read(into, off, len);
+      } catch (IOException | RuntimeException err) {
+        finish();
+        throw err;
+      }
+      if (0 > got) {
+        finish();
+      } else {
+        synchronized (this) {
+          bytes += got;
+        }
+      }
+      return got;
+    }
+
+    @Override
+    public int available() throws IOException {
+      return inner.available();
+    }
+
+    @Override
+    public void close() throws IOException {
+      finish();
+      inner.close();
+    }
+
+    void finish() {
+      long total;
+      synchronized (this) {
+        if (done) {
+          return;
+        }
+        done = true;
+        total = bytes;
+      }
+      synchronized (Station.this) {
+        waiting.remove(this);
+        List<CountedBody> pending = null == corr ? null : pendingOf.get(corr);
+        if (null != pending && pending.remove(this) && pending.isEmpty()) {
+          pendingOf.remove(corr);
+        }
+      }
+      send.accept(total);
+    }
   }
 
   // A transport error may quote its URL, which carries a query-placed value,
@@ -912,6 +1275,7 @@ public class Station {
    */
   public void opEvent(String name, String corr, Long start,
       String entity, String opname, String outcome) {
+    settle(corr);
     if (null == corr || !openOps.remove(corr)) {
       return;
     }
@@ -963,6 +1327,13 @@ public class Station {
 
   private void emitHttp(String name, String corr, String fullurl,
       Map<String, Object> fetchdef, int status, long started, long bytes) {
+    emitHttp(name, corr, fullurl, fetchdef, status, started, bytes,
+        System.currentTimeMillis());
+  }
+
+  // `at` is when the response arrived, which a body read later must not move.
+  private void emitHttp(String name, String corr, String fullurl,
+      Map<String, Object> fetchdef, int status, long started, long bytes, long at) {
     String host = "";
     String path = withoutUserinfo(fullurl);
     try {
@@ -988,7 +1359,7 @@ public class Station {
     http.put("host", host);
     http.put("path", path);
     http.put("status", status);
-    http.put("durationMs", System.currentTimeMillis() - started);
+    http.put("durationMs", at - started);
     http.put("bytes", bytes);
 
     Map<String, Object> event = new LinkedHashMap<>();
@@ -1579,6 +1950,15 @@ public class Station {
         continue;
       }
 
+      // R2 runs no chain here: warm means the proxy holds a grant for it.
+      if ((null != entry && "R2".equals(entry.rung))
+          || "proxy".equals(blockFor(name).get("resolve"))) {
+        ProxyLink.Session session = null != link && null != entry
+            && link.attached(Attach.ATTACH_WAIT) ? link.session(name, Attach.ATTACH_WAIT) : null;
+        (null != session && null != session.binding.grant ? warmed : missed).add(name);
+        continue;
+      }
+
       String secretname = null == entry ? null : entry.secretname;
       if (null == secretname) {
         secretname = text(blockFor(name).get("secret"));
@@ -1702,10 +2082,13 @@ public class Station {
     }
 
     Map<String, Object> out = new LinkedHashMap<>();
-    out.put("mode", "solo");
+    out.put("mode", null != link && link.isAttached() ? "attached" : "solo");
     out.put("profile", profile.get("name"));
     out.put("plugins", plugins);
     out.put("events", buffer.status());
+    if (null != link) {
+      out.put("proxy", link.status());
+    }
     return out;
   }
 
@@ -1717,19 +2100,36 @@ public class Station {
     broker.refresh();
   }
 
-  /** close(): flush (solo: nothing in flight), then warn of what no instance used. */
-  public synchronized void close() {
-    if (closed) {
-      return;
+  /**
+   * close(): the events of bodies still being read, a warning for each
+   * thing no instance used, then the proxy's queue flushed and its
+   * sessions ended. The link is closed outside this station's monitor,
+   * since its last flush waits on calls that emit through it.
+   */
+  public void close() {
+    List<String> warnings;
+    List<CountedBody> unread;
+    synchronized (this) {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      warnings = unused();
+      unread = new ArrayList<>(waiting);
     }
-    for (String warning : unused()) {
+    for (CountedBody body : unread) {
+      body.finish();
+    }
+    for (String warning : warnings) {
       warn(null, null, warning);
     }
-    closed = true;
     synchronized (Station.class) {
       if (ambient == this) {
         reset();
       }
+    }
+    if (null != link) {
+      link.close();
     }
   }
 

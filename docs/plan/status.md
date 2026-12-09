@@ -1,15 +1,17 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-09**. `main`'s last code change is W5.8's ruby
-part: ruby attaches to the proxy, as typescript, javascript, go and
-python do, runs the wire's three corpus sections and so all
+Snapshot, **2026-12-09**. `main`'s last code change is W5.8's java
+part: java attaches to the proxy, as typescript, javascript, go,
+python and ruby do, runs the wire's three corpus sections and so all
 fourteen, and holds attach against a fake proxy and against the real
 daemon, where it renews a grant the testkit's clock expires. It
-carries the two fixes the review of python's part found, a deadline
-that reached no socket once an answer closed its connection and
-reads that went uncounted, and a check that go has neither. Before
-it, W5.8's python and go parts had python and go attach the same
-way. Before it, W3.2's last step had the
+carries the fix the review of ruby's part found: in ruby, closing a
+body from the SDK's own transport while a read waited on it waited
+for that read. php's part waits on the owner's choice of how php
+attaches between requests. Before it, W5.8's ruby part had ruby
+attach the same way, with the two fixes the review of python's part
+found, and W5.8's python and go parts had python and go attach.
+Before it, W3.2's last step had the
 feature model mark station's dependency optional for the six targets
 whose SDKs compile without it, so an SDK generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614 names
@@ -240,6 +242,21 @@ wrong status file is worse than none.**
   fixes, on the same branch: its suite passes 204 tests on Python
   3.11, 3.12 and 3.13, and 10 of 10 mutations of the fixes each
   failed a test.
+- **W5.8's java part, run here on its branch**, on OpenJDK 21. With
+  the daemon built, java's four suites pass 79, 62, 9 and 3 tests,
+  the conformance suite's fourteen sections among the 79; without it
+  the daemon suite's three skip. The attach, bytes and daemon suites
+  passed 20 runs in a row. The library compiles at the pom's
+  `--release 17` with every lint on and no warning, and so does the
+  adapter template, against sdkgen's java core with stand-ins for the
+  four classes sdkgen generates per API. 6 mutations of
+  `Attach.java`'s decisions each failed a wire section, and 23 of 24
+  of the code the new tests hold each failed one of them; the one
+  that survives is equivalent ("Recently settled" says why). `make
+  java-install-check`, `version-check`, `omni-isolation` and
+  `comments comments-test` pass. ruby's fix, on the same branch:
+  ruby's nine suites pass 196 tests, and the old cut fails the new
+  test.
 - **`make release-plan`** reports every port released at 0.4.0: each
   tag is on `8639364`, and npm built both packages from it.
 
@@ -255,7 +272,7 @@ wrong status file is worse than none.**
 | ruby | sekreto | 14 | yes | yes | 93 and 12 pass | — |
 | php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
 | perl | sekreto | 11, 3 pending | yes | yes | 89 pass | vendored into SDKs |
-| java (kotlin rides it) | sekreto | 11, 3 pending | yes | yes | 75 pass | — |
+| java (kotlin rides it) | sekreto | 14 | yes | yes | 75 pass | — |
 | rust | sekreto | 11, 3 pending | yes | yes | 62 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
@@ -282,14 +299,20 @@ W5.8 gives python the wire's three sections and 52 tests: 34 against
 a fake proxy, five that read a raw answer the proxy relays, one for a
 registration's `app`, nine for an `http` event's bytes, and three
 against the daemon, which CI skips likewise. W5.8 gives ruby the
-wire's three sections and 57 tests: 37 of the link, all but one
+wire's three sections and 58 tests: 37 of the link, all but one
 against a fake proxy, six that read a raw answer the proxy relays,
 one for a registration's `app`, one for the hosts policy's
-redirects, nine for an `http` event's bytes, and three against the
+redirects, ten for an `http` event's bytes, and three against the
 daemon. CI's ruby lane names its suites one by one: it runs the
 three sections, in `conform_test.rb`, and the redirects' test now,
-and the other 56 once `ruby-attach-lane.patch` is applied, where the
-daemon's three skip likewise.
+and the other 57 once `ruby-attach-lane.patch` is applied, where the
+daemon's three skip likewise. W5.8 gives java the wire's three
+sections and 74 tests: 43 against a fake proxy, five of them reading
+a raw answer the proxy relays, 18 of the link's own parts, its HTTP
+framing against fixed bytes among them, one for a registration's
+`app`, nine for an `http` event's bytes, and three against the
+daemon. CI's java lane runs all four of its suites, and the daemon's
+three skip likewise.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -297,9 +320,10 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `config`, `feature` and `instanceref`. csharp and swift lack `config`
 and `feature`: they took `instanceref` with W1.1. All sixteen read the
 `sdk` grammar. The corpus has three more, the wire's: `degrade`,
-`envelope` and `redact` (W5.4). typescript, javascript, go, python
-and ruby run them, and the other six ports with a guard pin them as
-pending until each has a wire client, c and cpp for all of v1.
+`envelope` and `redact` (W5.4). typescript, javascript, go, python,
+ruby and java run them, and the other five ports with a guard pin
+them as pending until each has a wire client, c and cpp for all of
+v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -324,14 +348,15 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python and ruby (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's and ruby's suites run against a fake proxy and the real daemon. All five renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. The rest of tier A follows in W5.8, php first. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby and java (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's and java's suites run against a fake proxy and the real daemon. All six renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, swift next. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
 ## In flight
 
-**W5.8 is under way**: go, python and ruby attach, and the rest of
-tier A is next, php first, a pull request each.
+**W5.8 is under way**: go, python, ruby and java attach, php's part
+waits on the owner, and the rest of tier A is next, swift first, a
+pull request each.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -355,11 +380,14 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W5.8**'s php part, then the rest of tier A in `station.md`
-   §2.2's order: go's, python's and ruby's are done. W5.3's testkit
-   and W5.4's corpus sections hold each, as they hold theirs.
+2. **W5.8**'s swift part, then the rest of tier A in `station.md`
+   §2.2's order: dart, csharp, elixir and perl. go's, python's,
+   ruby's and java's are done. W5.3's testkit and W5.4's corpus
+   sections hold each, as they hold theirs.
+3. **W5.8**'s php part, once the owner chooses how php attaches
+   between requests (below).
 
-W3.8's swift part waits on the owner.
+W3.8's swift part and W5.8's php part wait on the owner.
 
 
 ## Blocked on a human
@@ -370,6 +398,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 |---|---|---|
 | Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Fifteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch` and `ruby-attach-lane.patch`. They apply in any order: all 1,307,674,368,000 orders were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8 and W5.8 now; W3.11 and W4.4 when theirs are written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. | W3.8 |
+| Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -398,6 +427,29 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, java: java attaches to the proxy** (2026-12-09).
+  `java/src/com/voxgig/station/Attach.java` holds the decisions the
+  corpus runs, `ProxyLink.java` the link, and `Station.java` the
+  routing, so java runs all fourteen corpus sections with no new
+  dependency. The link speaks HTTP/1.1 itself, over a socket and an
+  `SSLSocket` that verifies the hostname, rather than through the
+  JDK's HTTP clients, which keep connections for reuse: each call
+  has a connection of its own, and its deadline closes the one
+  socket the answer is read from. It refuses an answer whose framing
+  is ambiguous, as Node's parser does. The java adapter tells the
+  library which operations take their body raw, read from the
+  context's `point`, and a relayed raw answer reaches the SDK as a
+  stream counted however it is read. A registration's `app` is the
+  `artifactId` of the nearest `pom.xml`, read as XML with no
+  DOCTYPE. One of 24 mutations survives, and it is equivalent: it
+  drops the R2 guard in `direct()`, as in ruby. The same pull request
+  fixes the close the review of ruby's part found: closing a raw body
+  from the rb SDK's own transport while a read waited on it waited
+  for that read. php's part, which comes before java's, waits on the
+  owner ("Blocked on a human"). Found and left: no other port's suite
+  holds the batch a timer flushes while the station is open, nothing
+  in CI compiles the java adapter template, and `Factory`'s service
+  sweep lets an `Error` from a broken registrar escape.
 - **W5.8, ruby: ruby attaches to the proxy** (2026-12-09).
   `ruby/lib/voxgig_station/attach.rb` holds the decisions the corpus
   runs, `proxylink.rb` the link, and `station.rb` the routing, so

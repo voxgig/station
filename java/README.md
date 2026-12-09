@@ -1,8 +1,14 @@
 # station — Java
 
 The Java port of [station](../README.md): one control surface for
-outbound integrations. Solo mode only — the proxy is deferred, so there
-is no wire client (design §2.1); everything runs in-process.
+outbound integrations. It attaches to the local proxy as the canonical
+library does ([`station-attach.md`](../docs/design/station-attach.md)):
+with the daemon running, a live operation goes through it, and without
+one `auto` stays solo with one warning event and `require` fails
+operations closed with `station_no_proxy`. The link speaks HTTP/1.1 over
+the standard library's sockets, and keeps its heartbeats, event batches
+and reprobes on daemon threads of its own, so attaching adds no
+dependency.
 
 ```sh
 make test                     # the conformance suite + focused unit cases
@@ -208,7 +214,10 @@ its own. It needs the network, and so is not part of `make test`.
 |---|---|
 | `pom.xml` | the Maven build: `com.voxgig:station`, for `make install` |
 | `deps/plugin/pom.xml`, `deps/sekreto/pom.xml` | Maven builds for plugin's and sekreto's java ports, which have none |
-| `src/com/voxgig/station/Station.java` | open/current/reset, `options()`, the binding seam (`featureBinding`), the transport middleware, the observe surface, the §6 declarative front door |
+| `src/com/voxgig/station/Station.java` | open/current/reset, `options()`, the binding seam (`featureBinding`), the transport middleware, the observe surface, the §6 declarative front door, each operation's route, directly or through the proxy, and the bytes an `http` event counts |
+| `src/com/voxgig/station/Attach.java` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `src/com/voxgig/station/ProxyLink.java` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, and the body read as it goes |
+| `src/com/voxgig/station/StrictJson.java` | JSON read as `JSON.parse` reads it: `station.json` is refused where it would be, and the proxy's answers are read with it |
 | `src/com/voxgig/station/Shape.java` | `normalizeConfig` + `validateConfig`, over voxgig/struct (design §4.2–§4.4, §5.2) |
 | `src/com/voxgig/station/config-shape.json` | the classpath mirror of `spec/config-shape.json` |
 | `src/com/voxgig/station/Feature.java` | the three-level merge, the constraint-and-band order, the §8.5 checker |
@@ -219,7 +228,10 @@ its own. It needs the network, and so is not part of `make test`.
 | `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge (wholesale `secrets.providers` replacement) |
 | `src/com/voxgig/station/EventBuffer.java` | the bounded ring, tap, drop counts |
 | `src/com/voxgig/station/StationError.java` | the §14 error-code catalog |
-| `test/StationTest.java` | the shared conformance suite + focused unit cases |
+| `test/StationTest.java` | the shared conformance suite, all fourteen sections, + focused unit cases |
+| `test/com/voxgig/station/AttachTest.java` | attaching, against a fake proxy that speaks the wire (`AttachKit.java`) |
+| `test/com/voxgig/station/AttachDaemonTest.java` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
+| `test/com/voxgig/station/BytesTest.java` | the bytes an `http` event counts |
 | `test/resources/META-INF/services/` | the `Factory.Registrar` entry the self-registration test proves |
 
 ## Testing
@@ -228,8 +240,9 @@ The conformance suite runs [`spec/station.json`](../spec/station.json)
 — the same file every port runs — through the Java
 [voxgig/omni](https://github.com/voxgig/omni) runner: `secretname`,
 `placeholder`, `substitute`, `descriptor`, `descriptorwarnings`,
-`canonical`, `config`, `instance`, `instanceref`, `feature`, and
-`errors`. The sections that need live SDK machinery (inject, order, event
+`canonical`, `config`, `instance`, `instanceref`, `feature`, `errors`,
+and the wire's three, `degrade`, `envelope` and `redact`. The sections
+that need live SDK machinery (inject, order, event
 correlation) are covered by the focused unit cases here against the
 library's own seam, and end-to-end by the generated-SDK consumer suites.
 
@@ -241,10 +254,20 @@ with a written reason. The `sections-covered` case reads
 would hide a section it never resolved — and asserts that DRIVERS +
 PENDING exactly equals the sections the corpus carries, so a section
 added upstream fails loudly here instead of silently not running, and a
-driver left behind by a rename fails the other way. Eleven of the corpus's
-fourteen sections run. `PENDING` holds the wire's three, `degrade`,
-`envelope` and `redact`, which pin what a library decides when it attaches
-to the proxy, until W5.8 gives this port its wire client.
+driver left behind by a rename fails the other way. All fourteen
+sections run, since this port attaches to the proxy, so `PENDING` is
+empty.
+
+`StationTest` gives the process a home of its own before anything else
+runs: a Station opened with the default `proxy: "auto"` reads the token
+file under `user.home`, so without it the suite would attach to a daemon
+the developer runs. `AttachTest` holds attaching against a fake proxy
+that speaks protocol 1 and records what it receives, and `BytesTest` the
+bytes an `http` event counts. `AttachDaemonTest` runs the daemon
+`make -C ../proxy build` builds, or the binary `STATION_PROXY_BIN`
+names, with `user.home` in a folder of its own, so the token it reads is
+the one that daemon wrote. It skips, naming why, without the binary. The
+three sit in the library's package, for what it keeps package-private.
 
 ## Where Java differs from the canonical library
 
@@ -288,3 +311,38 @@ disagree.
   collected messages. It rewrites nothing but a backticked `$NAME`
   marker, which is struct's own vocabulary; it goes when struct's Java
   port lands the global replace.
+- **An `http` event's bytes.** A Java SDK's fetcher reads a body whole
+  into text, except a raw success body, which it leaves unread as an
+  `InputStream` for its bounded reader. So `http.bytes` is a declared
+  `Content-Length`, else a text body's length in the bytes of the
+  charset its `Content-Type` names (UTF-8 when it names none), else, for
+  an `InputStream`, a count of what the SDK reads, through any of its
+  read methods, settled at its end, an error, its close, the operation's
+  next request or end, or `close()` (design §6). Through the proxy, a
+  `raw` answer reaches the SDK as such a stream. Any other body counts
+  none.
+- **A connection per call, read by hand.** The JDK's HTTP clients keep
+  connections for reuse, so the link opens a socket of its own for each
+  call to the proxy, asks it to close, and closes it once the answer is
+  read, a relayed `raw` answer once the SDK reads it to its end or
+  closes it. The deadline holds that one socket from the moment it
+  connects, and closing it ends a read already waiting on it. Reading
+  HTTP/1.1 itself, the link refuses what Node's parser refuses: a
+  repeated `Content-Length`, even one that agrees, and a
+  `Content-Length` beside a `Transfer-Encoding`. A body whose final
+  coding is not `chunked` runs to the connection's end.
+- **A cancellation cuts a forward short.** The SDK's `signal` is a
+  `Future`, done once the caller cancels. A forward watches it until the
+  answer is whole, a relayed `raw` answer for as long as the SDK reads
+  it, and ends the call once it is done. The operation fails as it would
+  directly, and the link stays attached rather than reading the call as
+  a lost proxy.
+- **The `app` a registration names** is the `artifactId` of the nearest
+  `pom.xml` up from the application root, the `folder` that `open()`
+  searches for `station.json`, else the working directory, without
+  leaving its repository; else the jar or main class the JVM was asked
+  to run. A pom is read as XML, never built.
+- **A warning can trail the state it explains.** One lock stands in for
+  the canonical's single thread, and a warning is emitted once the link
+  has released it, so a thread reading `status()` can see `solo` a
+  moment before the warning event that says why.

@@ -65,6 +65,7 @@ public class StationFeature extends BaseFeature {
         plug, fullurl, fetchdef,
         "live".equals(fctx.client.mode),
         corrOf(fctx),
+        streams(fctx),
         (url, def) -> inner.fetch(fctx, url, def));
     stn.markTransport(wrap);
     ctx.utility.fetcher = wrap;
@@ -111,6 +112,13 @@ public class StationFeature extends BaseFeature {
       }
     }
     return null;
+  }
+
+  // A raw response's body is read as a stream, so one relayed by the proxy is too.
+  private static boolean streams(Context ctx) {
+    Object response = null == ctx.point ? null : ctx.point.get("response");
+    return response instanceof Map
+        && "raw".equals(((Map<String, Object>) response).get("kind"));
   }
 
   private static Long startOf(Context ctx) {
