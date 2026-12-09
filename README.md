@@ -36,7 +36,7 @@ orientation; that directory is the authority.
 | TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (14 sections), plugin conformance | full declarative front door |
 | JavaScript | `javascript/` | sekreto-js | unit, corpus (14 sections) | full declarative front door |
 | Go | `go/` | sekreto go | unit, corpus (14 sections) | full declarative front door |
-| Python | `python/` | sekreto py | unit, corpus (11) | full declarative front door |
+| Python | `python/` | sekreto py | unit, corpus (14 sections) | full declarative front door |
 | Ruby | `ruby/` | sekreto rb | unit, corpus (11) | full declarative front door |
 | PHP | `php/` | sekreto php | unit, corpus (11) | full declarative front door |
 | Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (11) | full declarative front door |
@@ -55,9 +55,9 @@ The declarative-config column is the status the design's §12 promises
 this table. Eleven ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
 feature management) and run the eleven sections of the conformance
-corpus that need no wire client. TypeScript, JavaScript and Go, which
-attach to the proxy, also run the wire's three; the other eight pin
-them as pending until each has a wire client. C#, Swift, Dart, Elixir and Lua read the
+corpus that need no wire client. TypeScript, JavaScript, Go and Python,
+which attach to the proxy, also run the wire's three; the other seven
+pin them as pending until each has a wire client. C#, Swift, Dart, Elixir and Lua read the
 `sdk`/`api` instance grammar. Dart, Elixir and Lua run eight sections,
 and C# and Swift nine; the front door is their remaining tranche (see
 `spec/README.md`).
@@ -72,9 +72,9 @@ generates neither, so there both skip.
 
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference
-points). TypeScript, JavaScript and Go attach to the proxy, and Python
-is next. Not built yet: attaching any other port, and the proxy
-features `proxy/README.md` lists as deferred.
+points). TypeScript, JavaScript, Go and Python attach to the proxy. Not
+built yet: attaching any other port, and the proxy features
+`proxy/README.md` lists as deferred.
 
 - [`docs/plan/`](./docs/plan/README.md) — the plan and its registers:
   the workstreams in order, one row per item with its evidence, what

@@ -13,6 +13,8 @@ import os
 import sys
 import unittest
 
+import isolate  # noqa: F401
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -71,6 +73,22 @@ from voxgig_station import (  # noqa: E402
     resolve_profile,
     secretname_default,
     validate_config,
+)
+from voxgig_station.attach import (  # noqa: E402
+    BACKOFF_MIN,
+    after,
+    answer_of,
+    aside,
+    envelope_of,
+    forward_headers,
+    next_backoff,
+    opening,
+    placed,
+    probe_request,
+    reprobes,
+    route,
+    verdict,
+    wire_headers,
 )
 from voxgig_station.secrets import substitute  # noqa: E402
 # omnihome lives beside the tests, NOT in voxgig_station: `[tool.setuptools]
@@ -132,6 +150,62 @@ def _instance(vin):
                             denull(vin.get('opts')))
 
 
+def _degrade(vin):
+    d = denull(vin)
+    if 'open' in d:
+        o = d['open']
+        return opening(o['proxy'], o.get('env'), o['token'])
+    if 'probe' in d:
+        return probe_request(d['probe']['token'], d['probe']['nonce'])
+    if 'handshake' in d:
+        h = d['handshake']
+        return verdict(h['token'], h['nonce'], h.get('health'))
+    if 'route' in d:
+        r = d['route']
+        return route(r['proxy'], r['link'], r['rung'], r['live'])
+    if 'aside' in d:
+        return aside(d['aside']['proxy'], d['aside']['rung'])
+    if 'after' in d:
+        a = d['after']
+        return after(a['proxy'], a['rung'], a['attempt'], a)
+    if 'reprobe' in d:
+        return reprobes(d['reprobe']['proxy'], d['reprobe']['ever'])
+    waits = []
+    wait = BACKOFF_MIN
+    while len(waits) < d['backoff']:
+        waits.append(wait)
+        wait = next_backoff(wait)
+    return waits
+
+
+def _envelope(vin):
+    d = denull(vin)
+    if 'answer' in d:
+        a = d['answer']
+        return answer_of([text for pair in a['headers'] for text in pair],
+                         a.get('body'))
+    r = d['request']
+    body = r.get('body')
+    if isinstance(body, dict):
+        body = bytes.fromhex(body['hex'])
+    sent = envelope_of(r['url'], r.get('method'), r['headers'], body,
+                       r.get('carries'))
+    if sent is None:
+        return {'gap': 'body'}
+    forward = forward_headers(r['session'], r['instance'], r.get('corr'),
+                              r.get('grant'), r.get('redact'),
+                              r.get('credential'))
+    return {'headers': wire_headers(r['token'], '/v1/forward', forward),
+            'envelope': sent}
+
+
+def _redact(vin):
+    d = denull(vin)
+    value = d.get('value')
+    return placed(d['rung'], d['url'], d['headers'], d['placeholder'],
+                  '' if value is None else value, d.get('carries'))
+
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and the completeness guard closes
@@ -170,16 +244,17 @@ DRIVERS = {
     'instanceref': lambda vin: instance_ref(vin['api'], vin['opts']),
 
     'errors': is_known_code,
+
+    'degrade': _degrade,
+
+    'envelope': _envelope,
+
+    'redact': _redact,
 }
 
 # The sections this port deliberately does NOT run, with the reason - an
 # entry here is a decision, not an omission.
-NO_WIRE = 'no wire client yet: W5.8 attaches go and python first'
-PENDING = {
-    'degrade': NO_WIRE,
-    'envelope': NO_WIRE,
-    'redact': NO_WIRE,
-}
+PENDING = {}
 
 
 runner = makeRunner(specfile())

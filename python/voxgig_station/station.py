@@ -1,8 +1,6 @@
-# The station library core, solo mode (design D1): fully functional
-# in-process with no other component running. The proxy (D2) is a
-# deferred amplifier - `require` therefore fails on the operation path
-# (design station.md 2.1/14), and `auto` degrades to solo with one
-# warning event.
+# The station library core (design D1): fully functional in-process with
+# no other component running, and attached to the local proxy (D2) when
+# one answers (design station.md 8, docs/design/station-attach.md).
 #
 # A port of typescript/src/Station.ts, which is canonical. Synchronous
 # throughout: the py SDK pipeline is synchronous and its transport seam
@@ -10,11 +8,22 @@
 # `load()` and `warm()`, which are async in ts/js (see the README).
 
 import json
+import os
 import re
 import threading
 import time
 from urllib.parse import urlsplit
 
+from .attach import (
+    ATTACH_WAIT,
+    after,
+    app_name,
+    aside,
+    carried,
+    envelope_of,
+    placed,
+    route,
+)
 from .descriptor import (
     canonical_serialize,
     normalize_descriptor,
@@ -43,6 +52,7 @@ from .profile import (
     resolve_profile,
     select_profile,
 )
+from .proxylink import ProxyLink
 from .secrets import SecretBroker, placeholder_for, substitute
 from .shape import normalize_config, validate_config
 
@@ -139,6 +149,94 @@ def _url_host(u):
     if u.port is not None and u.port != _DEFAULT_PORTS.get(u.scheme):
         host += ':' + str(u.port)
     return host
+
+
+def _live(fctx):
+    return 'live' == getattr(getattr(fctx, 'client', None), 'mode', None)
+
+
+def _corr_of(fctx):
+    st = getattr(fctx, '_station', None)
+    return st.get('corr') if isinstance(st, dict) else None
+
+
+def _streams(fctx):
+    """Whether the SDK's own transport hands this body over unread, as its
+    fetcher decides: a raw response."""
+    point = getattr(fctx, 'point', None)
+    response = point.get('response') if isinstance(point, dict) else None
+    return isinstance(response, dict) and 'raw' == response.get('kind')
+
+
+def _header_value(headers, name):
+    if not isinstance(headers, dict):
+        return None
+    for key, value in headers.items():
+        if isinstance(key, str) and name == key.lower():
+            return value
+    return None
+
+
+def _declared_length(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _whole(size):
+    return size is None or (isinstance(size, int) and 0 > size)
+
+
+def _utf8_length(data):
+    if isinstance(data, str):
+        return len(data.encode('utf-8', 'surrogatepass'))
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        return len(data)
+    return 0
+
+
+class _CountedBody:
+    """The body as the SDK reads it, counted; its event goes at the end, an
+    error, close(), or whichever settles it first. Nothing is read ahead."""
+
+    def __init__(self, inner, send):
+        self._inner = inner
+        self._send = send
+        self._mu = threading.Lock()
+        self._bytes = 0
+        self._done = False
+
+    def read(self, size=-1):
+        try:
+            data = self._inner.read(size)
+        except BaseException:
+            self.finish()
+            raise
+        with self._mu:
+            self._bytes += _utf8_length(data)
+        if _whole(size) or (not data and 0 != size):
+            self.finish()
+        return data
+
+    def close(self):
+        self.finish()
+        close = getattr(self._inner, 'close', None)
+        if callable(close):
+            close()
+
+    def finish(self):
+        with self._mu:
+            if self._done:
+                return
+            self._done = True
+            count = self._bytes
+        self._send(count)
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return getattr(self._inner, name)
 
 
 def _checkref(ref):
@@ -330,15 +428,31 @@ class Station:
         proxy = self._opts.get('proxy')
         proxy = 'auto' if proxy is None else proxy
         self._require_proxy = 'require' == proxy
+        self._proxy_mode = proxy if proxy in ('off', 'require') else 'auto'
+        self._link = None
+        self._warned = set()
+        # Counted bodies whose event waits for their end (design 6).
+        self._waiting = []
 
-        if 'auto' == proxy:
-            # The probe is deferred with the proxy itself; absence
-            # degrades to solo with a single warning event naming the
-            # cause (design station.md 14).
-            self._emit({
-                't': _now_ms(), 'kind': 'station',
-                'meta': {'warn': 'proxy absent (not found); running solo'},
-            })
+        # The probe runs in the background (2.1); absence degrades to solo
+        # with a warning naming the cause (14), and `require` fails each
+        # operation instead.
+        if 'off' != proxy:
+            require = self._require_proxy
+
+            def warn(cause):
+                self._emit({
+                    't': _now_ms(), 'kind': 'station',
+                    'meta': {'warn': 'proxy not attached (' + cause + '); '
+                             'every operation fails station_no_proxy until it is'
+                             if require else
+                             'proxy absent (' + cause + '); running solo'},
+                })
+
+            root = self._opts.get('folder') or os.getcwd()
+            link = ProxyLink(proxy, warn, app_name(root))
+            self._link = link
+            self._buffer.tap(lambda ev: link.queue_event(ev, ev.get('plugin')))
 
     # --- binding forms (design station.md 3.1) ---
 
@@ -544,7 +658,9 @@ class Station:
                 (profile_plugin or {}).get('secret'),
             ) or secretname_default(self.declared_ref(name))
 
-            rung = 'R1' if descriptor['auth']['active'] else 'none'
+            via_proxy = 'proxy' == (profile_plugin or {}).get('resolve')
+            rung = ('R2' if via_proxy else 'R1') \
+                if descriptor['auth']['active'] else 'none'
             binding = {
                 'plugin': name,
                 'api': api,
@@ -564,6 +680,8 @@ class Station:
                 'secretname': secretname
                 if descriptor['auth']['active'] else None,
             }
+        if self._link is not None:
+            self._link.bind(name, descriptor, self.declared_ref(name))
 
         for w in warnings:
             self._emit({'t': _now_ms(), 'kind': 'station', 'plugin': name,
@@ -617,26 +735,25 @@ class Station:
         """The wrap installed by the adapter, keyed by INSTANCE. py
         transport contract: a (response, err) tuple, and features may
         also see raised exceptions - both shapes are preserved."""
-        # Fail-closed means traffic (design station.md 2.1): with the
-        # proxy deferred, `require` can never attach, so every operation
-        # fails here - the operation path, never the constructor.
-        if self._require_proxy:
-            err = StationError('station_no_proxy',
-                               'proxy: "require" is set and no proxy is attached')
-            self._emit_err(name, fctx, err)
-            return None, err
-
+        self._settle(fctx)
+        link = self._link
         with self._lock:
             entry = self._registry.get(name)
-        placeholder = placeholder_for(name)
+        rung = 'none' if entry is None else entry['rung']
         # Mock detection: the py SDK's public mode attribute
         # (design station.md 3.3 - never inject into mock transports).
-        client = getattr(fctx, 'client', None)
-        live = 'live' == getattr(client, 'mode', None)
+        live = _live(fctx)
+
+        # Fail-closed means traffic (design station.md 2.1): under
+        # `require` every operation waits, bounded, for attachment - the
+        # operation path, never the constructor.
+        if self._require_proxy and 'raise' in self._routed(rung, live):
+            return None, self._no_proxy_require(name, fctx)
+
         profile_plugin = self.block_for(name) or {}
 
         # Policy mode (design station.md 16): `block` is the kill switch,
-        # and record, replay and mock need the proxy solo mode lacks, so
+        # and record, replay and mock need a proxy that serves them, so
         # each fails closed here as `require` does.
         mode = (profile_plugin.get('policy') or {}).get('mode')
         mode = 'live' if mode is None else mode
@@ -650,7 +767,10 @@ class Station:
                 err = StationError(
                     'station_no_proxy',
                     'policy mode "' + str(mode) + '" for plugin "' + name +
-                    '" needs an attached proxy, and none is attached')
+                    '" needs ' + (
+                        'a proxy that serves it, and the attached one does not'
+                        if link is not None and link.is_attached() else
+                        'an attached proxy, and none is attached'))
             self._emit_err(name, fctx, err)
             return None, err
 
@@ -672,11 +792,61 @@ class Station:
                 return None, err
 
         senddef = fetchdef
-        sendurl = fullurl
-        placed = False
         if hosts is not None and live:
             senddef = dict(senddef or {})
             senddef['redirect'] = 'manual'
+
+        nxt = self._routed(rung, live)
+        if 'raise' in nxt:
+            return None, (self._no_proxy_require(name, fctx)
+                          if self._require_proxy
+                          else self._no_proxy_r2(name, fctx))
+        if 'forward' == nxt.get('then') and link is not None:
+            return self._via_proxy(link, name, entry, inner, fctx, fullurl,
+                                   senddef)
+        return self._direct(name, entry, inner, fctx, fullurl, senddef)
+
+    def _routed(self, rung, live):
+        """A lost proxy is probed again first (station-attach.md 6), and an
+        operation that must wait for the probe waits once."""
+        link = self._link
+        if link is None:
+            return route(self._proxy_mode, 'off', rung, live)
+        link.poke()
+        first = route(self._proxy_mode, link.link_state(), rung, live)
+        if 'wait' != first.get('then'):
+            return first
+        link.attached(ATTACH_WAIT)
+        return route(self._proxy_mode, link.link_state(True), rung, live)
+
+    def _no_proxy_require(self, name, fctx):
+        err = StationError(
+            'station_no_proxy',
+            'proxy: "require" is set and no proxy is attached' +
+            self._cause_of())
+        self._emit_err(name, fctx, err)
+        return err
+
+    def _no_proxy_r2(self, name, fctx):
+        # 14: an R2 instance never falls back to the library's own chain.
+        err = StationError(
+            'station_no_proxy',
+            'instance "' + name + '" resolves its secret through the proxy '
+            '(resolve: proxy), and no proxy is attached' + self._cause_of())
+        self._emit_err(name, fctx, err)
+        return err
+
+    def _cause_of(self):
+        cause = '' if self._link is None else self._link.current_cause()
+        return '' if '' == cause else ' (' + cause + ')'
+
+    def _direct(self, name, entry, inner, fctx, fullurl, senddef):
+        live = _live(fctx)
+        if live and entry is not None and 'R2' == entry['rung']:
+            return None, self._no_proxy_r2(name, fctx)
+        placeholder = placeholder_for(name)
+        sendurl = fullurl
+        injected = False
 
         # Injection: at the last boundary, below every recording feature,
         # and never into mock transports (3.3) - in test/mock modes the
@@ -710,10 +880,9 @@ class Station:
             if isinstance(defurl, str):
                 senddef['url'] = substitute(
                     defurl, None, placeholder, value)['url']
-            placed = sendurl != fullurl or senddef.get('url') != defurl
+            injected = sendurl != fullurl or senddef.get('url') != defurl
 
-        st = getattr(fctx, '_station', None) or {}
-        corr = st.get('corr')
+        corr = _corr_of(fctx)
         started = _now_ms()
 
         failure = None
@@ -722,7 +891,7 @@ class Station:
         except Exception as e:
             self._emit_http(name, corr, fullurl, senddef, 0, started, 0)
             self._emit_err(name, fctx, e)
-            failure = self._scrubbed(e, placed)
+            failure = self._scrubbed(e, injected)
         if failure is not None:
             # Raised in the handler, an equivalent would chain the original.
             raise failure
@@ -730,25 +899,211 @@ class Station:
         if err is not None:
             self._emit_http(name, corr, fullurl, senddef, 0, started, 0)
             self._emit_err(name, fctx, err)
-            return res, self._scrubbed(err, placed)
+            return res, self._scrubbed(err, injected)
 
-        status = 0
-        nbytes = 0
-        if isinstance(res, dict):
-            s = res.get('status')
-            if isinstance(s, (int, float)) and not isinstance(s, bool):
-                status = int(s)
-            headers = res.get('headers')
-            if isinstance(headers, dict):
-                cl = headers.get('content-length')
-                if cl is not None:
-                    try:
-                        nbytes = int(cl)
-                    except (TypeError, ValueError):
-                        nbytes = 0
-        self._emit_http(name, corr, fullurl, senddef, status, started, nbytes)
+        return self._responded(name, fctx, corr, fullurl, senddef, res,
+                               started), None
 
-        return res, err
+    def _responded(self, name, fctx, corr, fullurl, senddef, res, started):
+        """Without a Content-Length a body the SDK reads as it goes is
+        counted as it is read, and the event waits for its end, the
+        operation's next request or end, or close() (design 6)."""
+        at = _now_ms()
+        if not isinstance(res, dict):
+            self._emit_http(name, corr, fullurl, senddef, 0, started, 0, at)
+            return res
+        status = res.get('status')
+        status = int(status) if isinstance(status, (int, float)) and \
+            not isinstance(status, bool) else 0
+        declared = _header_value(res.get('headers'), 'content-length')
+        body = res.get('body')
+        if declared is not None or not callable(getattr(body, 'read', None)):
+            # Text is a body the SDK has read in full; the mocks answer with
+            # bytes no response carried.
+            nbytes = _declared_length(declared) if declared is not None \
+                else _utf8_length(body) if isinstance(body, str) else 0
+            self._emit_http(name, corr, fullurl, senddef, status, started,
+                            nbytes, at)
+            return res
+
+        def send(count):
+            with self._lock:
+                if counted in self._waiting:
+                    self._waiting.remove(counted)
+            self._emit_http(name, corr, fullurl, senddef, status, started,
+                            count, at)
+
+        counted = _CountedBody(body, send)
+        st = getattr(fctx, '_station', None)
+        with self._lock:
+            self._waiting.append(counted)
+            if isinstance(st, dict):
+                st.setdefault('pending', []).append(counted)
+        out = dict(res)
+        out['body'] = counted
+        return out
+
+    def _via_proxy(self, link, name, entry, inner, fctx, fullurl, senddef):
+        """The envelope (design 8.2, station-attach.md 4). A gap the wire
+        cannot carry goes direct with a warning, or refuses where that
+        would leak."""
+        rung = 'none' if entry is None else entry['rung']
+        r2 = 'R2' == rung
+        senddef = senddef or {}
+
+        def sideways(why):
+            if 'raise' in aside(self._proxy_mode, rung):
+                err = StationError('station_no_proxy', why)
+                self._emit_err(name, fctx, err)
+                return None, err
+            self._warn_once(name, why + '; it goes directly instead')
+            return self._direct(name, entry, inner, fctx, fullurl, senddef)
+
+        session = link.session(name)
+        if session is None:
+            return sideways('instance "' + name + '" is not registered with '
+                            'the proxy' + self._cause_of())
+
+        value = ''
+        if 'R1' == rung:
+            try:
+                value = self._broker.value(name, entry['secretname'])
+            except Exception as e:
+                self._emit_err(name, fctx, e)
+                return None, e
+
+        body = senddef.get('body')
+        corr = _corr_of(fctx)
+        started = _now_ms()
+
+        # A grant comes only with a registration, so an approval given
+        # since the last one shows up only on the next.
+        if r2 and session.binding['grant'] is None:
+            session = link.renew(name) or session
+
+        attempt = 0
+        while True:
+            if r2 and link.ageing(session):
+                session = link.renew(name) or session
+
+            # What a forward can carry is the binding's to say, and a
+            # renewal may change it.
+            carries = session.binding['carries']
+            put = placed(rung, fullurl, dict(senddef.get('headers') or {}),
+                         placeholder_for(name), value, carries)
+            if 'gap' in put:
+                return sideways(
+                    'the credential of "' + name + '" goes in the URL, where '
+                    'the proxy ' + ('cannot place it' if r2 else
+                                    'would capture it') +
+                    ' (station-attach.md §7)')
+            env = envelope_of(fullurl, senddef.get('method'), put['headers'],
+                              body, carries)
+            if env is None:
+                return sideways(
+                    'the request body of "' + name + '" is ' +
+                    ('neither text nor bytes' if carried(carries, 'body')
+                     else 'not text') +
+                    ', which the proxy cannot carry (station-attach.md §7)')
+            secret = 0 < len(put['redact']) or 'credential' in put
+
+            if r2 and session.binding['grant'] is None:
+                state = session.binding['state']
+                err = StationError(
+                    'station_no_proxy',
+                    'the proxy holds no grant for "' + name + '": it reports '
+                    'state "' + state + '" and resolve "' +
+                    session.binding['resolve'] + '"' +
+                    ('; approve it with `voxgig-station approve ' + name + '`'
+                     if 'pending' == state else ''))
+                self._emit_err(name, fctx, err)
+                return None, err
+
+            out = link.forward(
+                session, corr, env,
+                grant=session.binding['grant'] if r2 else None,
+                redact=put['redact'], credential=put.get('credential'),
+                signal=senddef.get('signal'), streams=_streams(fctx))
+
+            if 'response' in out:
+                return self._responded(name, fctx, corr, fullurl, senddef,
+                                       out['response'], started), None
+            # Cancelled as a direct send would be, and the link stays as it is.
+            if 'aborted' in out:
+                err = RuntimeError('request aborted')
+                self._emit_http(name, corr, fullurl, senddef, 0, started, 0)
+                self._emit_err(name, fctx, err)
+                return None, err
+            # The upstream answered, and its body was cut short, as a direct
+            # read may be.
+            if 'failed' in out:
+                self._emit_http(name, corr, fullurl, senddef, 0, started, 0)
+                self._emit_err(name, fctx, out['failed'])
+                return None, self._scrubbed(out['failed'], secret)
+
+            nxt = after(self._proxy_mode, rung, attempt, out)
+            if 'renew' == nxt.get('then'):
+                fresh = link.renew(name)
+                if fresh is not None:
+                    session = fresh
+                    attempt += 1
+                    continue
+                nxt = after(self._proxy_mode, rung, attempt + 1, out)
+            if nxt.get('detach'):
+                link.lose('lost: ' + out['message'] if 'lost' in out
+                          else 'refused: ' + out['refused'])
+            if 'direct' == nxt.get('then'):
+                return self._direct(name, entry, inner, fctx, fullurl, senddef)
+
+            if 'lost' in out:
+                self._emit_http(name, corr, fullurl, senddef, 0, started, 0)
+                if 'raise' in nxt:
+                    err = StationError(
+                        'station_no_proxy',
+                        'the proxy was lost during the operation (' +
+                        out['message'] + ')')
+                    self._emit_err(name, fctx, err)
+                    return None, err
+                err = ConnectionError('proxy lost during the operation: ' +
+                                      out['message'])
+                self._emit_err(name, fctx, err)
+                return None, self._scrubbed(err, secret)
+
+            message = self.redact(out['message'])
+            if 'raise' not in nxt:
+                self._emit_http(name, corr, fullurl, senddef, 0, started, 0)
+                err = RuntimeError(message)
+                self._emit_err(name, fctx, err)
+                return None, err
+            if nxt.get('detach'):
+                text = 'the proxy refused the operation (' + out['refused'] + \
+                    ': ' + message + ')'
+            elif nxt['raise'] == out['refused']:
+                text = message
+            else:
+                text = 'the proxy refused a request this library built: ' + \
+                    message
+            err = StationError(nxt['raise'], text)
+            self._emit_err(name, fctx, err)
+            return None, err
+
+    def _warn_once(self, name, warn):
+        with self._lock:
+            if (name, warn) in self._warned:
+                return
+            self._warned.add((name, warn))
+        self._emit({'t': _now_ms(), 'kind': 'station', 'plugin': name,
+                    'api': refapi(name), 'meta': {'warn': warn}})
+
+    def _settle(self, fctx):
+        """The events of responses an operation has not read to the end."""
+        st = getattr(fctx, '_station', None)
+        if not isinstance(st, dict):
+            return
+        with self._lock:
+            pending = st.pop('pending', [])
+        for body in pending:
+            body.finish()
 
     def _scrubbed(self, err, placed):
         """A transport error may quote its URL, which carries a
@@ -796,7 +1151,8 @@ class Station:
             return self.redact(_exc_text(val))
         return val
 
-    def _emit_http(self, name, corr, fullurl, fetchdef, status, started, nbytes):
+    def _emit_http(self, name, corr, fullurl, fetchdef, status, started, nbytes,
+                   at=None):
         host = ''
         path = without_userinfo(fullurl)
         try:
@@ -813,7 +1169,8 @@ class Station:
             'http': {
                 'method': (fetchdef or {}).get('method') or 'GET',
                 'host': host, 'path': path, 'status': status,
-                'durationMs': _now_ms() - started, 'bytes': nbytes,
+                'durationMs': (_now_ms() if at is None else at) - started,
+                'bytes': nbytes,
             },
         }
         if corr is not None:
@@ -848,6 +1205,7 @@ class Station:
         if not isinstance(st, dict) or st.get('closed'):
             return
         st['closed'] = True
+        self._settle(ctx)
         op = getattr(ctx, 'op', None)
         # The py SDK's Operation uses '_' as its no-entity/no-op sentinel;
         # the descriptor's spelling is the entity's own name.
@@ -1324,6 +1682,16 @@ class Station:
             if entry is None and self._profile['sdk'].get(name) is None:
                 missed.append(name)
                 continue
+            # R2 runs no chain here: warm means the proxy holds a grant
+            # for it.
+            if (entry is not None and 'R2' == entry['rung']) or \
+                    'proxy' == (self.block_for(name) or {}).get('resolve'):
+                link = self._link
+                s = link.session(name) if link is not None and \
+                    entry is not None and link.attached(ATTACH_WAIT) else None
+                (warmed if s is not None and s.binding['grant'] is not None
+                 else missed).append(name)
+                continue
             secretname = (entry or {}).get('secretname')
             if secretname is None:
                 secretname = (self.block_for(name) or {}).get('secret') or \
@@ -1391,8 +1759,10 @@ class Station:
         return self._buffer.tap(fn)
 
     def status(self):
-        return {
-            'mode': 'solo',
+        link = self._link
+        out = {
+            'mode': 'attached' if link is not None and link.is_attached()
+            else 'solo',
             'profile': self._profile['name'],
             # 7.1: the registry is keyed by INSTANCE, so a status page
             # that projects only `slug` shows two indistinguishable rows
@@ -1405,6 +1775,9 @@ class Station:
                         for p in self.plugins()],
             'events': self._buffer.status(),
         }
+        if link is not None:
+            out['proxy'] = link.status()
+        return out
 
     def redact(self, text):
         return self._broker.scrub(text)
@@ -1413,15 +1786,21 @@ class Station:
         self._broker.refresh()
 
     def close(self):
-        """Flush (solo: nothing in flight), then warn of what no instance
-        used."""
+        """The events of bodies still unread, a warning for what no instance
+        used, then the proxy's sessions end, bounded."""
         if self._closed:
             return
+        with self._lock:
+            waiting = list(self._waiting)
+        for body in waiting:
+            body.finish()
         for warn in self._unused():
             self._emit({'t': _now_ms(), 'kind': 'station', 'meta': {'warn': warn}})
         self._closed = True
         if Station._ambient is self:
             Station.reset()
+        if self._link is not None:
+            self._link.close()
 
     def _unused(self):
         """What validation cannot see: a declared instance nothing built,
