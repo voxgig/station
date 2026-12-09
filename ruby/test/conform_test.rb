@@ -10,6 +10,8 @@
 # against real generated SDKs; the corpus carries what a port can prove
 # with no SDK present.
 
+require_relative 'isolate'
+
 require 'json'
 
 require 'minitest/autorun'
@@ -33,6 +35,52 @@ def denull(val)
   end
 
   val
+end
+
+# The `after` entry is its own outcome: `lost` or `refused` beside the rest.
+def degrade(d)
+  a = VoxgigStation::Attach
+  if d.key?('open')
+    o = d['open']
+    return a.opening(o['proxy'], o['env'], o['token'])
+  end
+  return a.probe_request(d['probe']['token'], d['probe']['nonce']) if d.key?('probe')
+  if d.key?('handshake')
+    h = d['handshake']
+    return a.verdict(h['token'], h['nonce'], h['health'])
+  end
+  if d.key?('route')
+    r = d['route']
+    return a.route(r['proxy'], r['link'], r['rung'], r['live'])
+  end
+  return a.aside(d['aside']['proxy'], d['aside']['rung']) if d.key?('aside')
+  return a.after(d['after']['proxy'], d['after']['rung'], d['after']['attempt'], d['after']) if d.key?('after')
+  return a.reprobes(d['reprobe']['proxy'], d['reprobe']['ever']) if d.key?('reprobe')
+
+  waits = []
+  wait = a::BACKOFF_MIN
+  while waits.length < d['backoff']
+    waits << wait
+    wait = a.next_backoff(wait)
+  end
+  waits
+end
+
+def envelope(d)
+  a = VoxgigStation::Attach
+  if d.key?('answer')
+    ans = d['answer']
+    return a.answer_of(ans['headers'].flatten, ans['body'])
+  end
+  r = d['request']
+  body = r['body']
+  body = [body['hex']].pack('H*') if body.is_a?(Hash)
+  sent = a.envelope_of(r['url'], r['method'], r['headers'], body, r['carries'])
+  return { 'gap' => 'body' } if sent.nil?
+
+  forward = a.forward_headers(r['session'], r['instance'], r['corr'], r['grant'],
+                              r['redact'], r['credential'])
+  { 'headers' => a.wire_headers(r['token'], '/v1/forward', forward), 'envelope' => sent }
 end
 
 # One driver per section this port RUNS, keyed by the corpus section
@@ -112,16 +160,22 @@ DRIVERS = {
   'instanceref' => ->(vin) { VoxgigStation.instance_ref(vin['api'], vin['opts']) },
 
   'errors' => ->(code) { VoxgigStation.known_code?(code) },
+
+  'degrade' => ->(vin) { degrade(denull(vin)) },
+
+  'envelope' => ->(vin) { envelope(denull(vin)) },
+
+  'redact' => lambda { |vin|
+    d = denull(vin)
+    value = d['value']
+    VoxgigStation::Attach.placed(d['rung'], d['url'], d['headers'], d['placeholder'],
+                                 value.nil? ? '' : value, d['carries'])
+  },
 }.freeze
 
 # The sections this port deliberately does NOT run, with the reason - an
 # entry here is a recorded decision, not an omission.
-NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python'
-PENDING = {
-  'degrade' => NO_WIRE,
-  'envelope' => NO_WIRE,
-  'redact' => NO_WIRE,
-}.freeze
+PENDING = {}.freeze
 
 class TestStationConform < Minitest::Test
   # Section completeness: the sections run plus the explicit PENDING list

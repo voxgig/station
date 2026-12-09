@@ -4,6 +4,8 @@
 #
 # A port of typescript/test/placement.test.ts, which is canonical.
 
+require_relative 'isolate'
+
 require 'minitest/autorun'
 
 require_relative 'helper'

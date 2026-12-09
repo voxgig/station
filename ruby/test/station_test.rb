@@ -10,6 +10,8 @@
 # surface. A miniature duck-typed SDK stands in for a generated one,
 # mirroring the generated rb feature-test harness idiom.
 
+require_relative 'isolate'
+
 require 'fileutils'
 require 'json'
 require 'open3'
@@ -837,6 +839,24 @@ class TestStation < Minitest::Test
         assert_equal 'station_host_allow', err&.code, host + ' against ' + url
       end
     end
+  end
+
+  # The rb SDK follows a GET's redirect itself unless told otherwise.
+  def test_hosts_policy_sends_manual_redirects
+    ENV['GNARLY_PETS_APIKEY'] = 'k'
+    st = VoxgigStation::Station.new('config' => {
+      'station' => 1,
+      'profiles' => { 'default' => { 'sdk' => {
+        'gnarly-pets' => { 'policy' => { 'hosts' => ['localhost'] } },
+      } } },
+    })
+    log = []
+    b = bind(st, ->(_c, _u, d) { log << d; [okres, nil] })
+    fetchdef = { 'method' => 'GET', 'headers' => {} }
+    b[:utility].fetcher.call(b[:ctx], 'http://localhost:8903/api/pet', fetchdef)
+    assert_equal 'manual', log[0]['redirect']
+    refute fetchdef.key?('redirect'), "the SDK's own fetchdef is left as it was"
+    st.close
   end
 
   def test_require_proxy_fails_on_the_operation_path
