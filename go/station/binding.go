@@ -22,6 +22,7 @@ type BindSpec struct {
 	Mode         func() string
 	Fetch        TransportFunc
 	SetFetch     func(TransportFunc)
+	Streams      func(opctx any) bool
 }
 
 type FeatureBinding struct {
@@ -119,7 +120,7 @@ func Bind(spec *BindSpec) *FeatureBinding {
 		mode = func() string { return "live" }
 	}
 	spec.SetFetch(func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
-		return st.transport(entry, mode, inner, opctx, fullurl, fetchdef)
+		return st.transport(entry, mode, inner, spec.Streams, opctx, fullurl, fetchdef)
 	})
 
 	return &FeatureBinding{Name: name, st: st}

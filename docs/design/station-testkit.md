@@ -2,11 +2,11 @@
 
 **Status:** W5.3. `voxgig-station testkit` serves the daemon in
 [`proxy/`](../../proxy/README.md) with a clock that moves only when a
-test moves it, and upstreams answered from a transcript. typescript's
-and javascript's daemon suites run against it. go and python take it in
-W5.8. The design is [`station.md`](./station.md) §13, which makes the
-testkit the way every library tests attachment, forward, grants and
-degradation without a real network.
+test moves it, and upstreams answered from a transcript. typescript's,
+javascript's and go's daemon suites run against it, go's since W5.8,
+and python takes it next. The design is [`station.md`](./station.md)
+§13, which makes the testkit the way every library tests attachment,
+forward, grants and degradation without a real network.
 
 ## 1. What it is
 

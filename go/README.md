@@ -1,10 +1,12 @@
 # station — Go
 
 The Go port of [station](../README.md): one control surface for outbound
-integrations. Hand-written and modem-principle small (design §10); solo
-mode only in v1 — the proxy is a deferred amplifier, so there is no wire
-client here, `proxy: "require"` fails operations closed with
-`station_no_proxy`, and `auto` degrades to solo with one warning event.
+integrations. Hand-written and modem-principle small (design §10). It
+attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails
+operations closed with `station_no_proxy`.
 
 ```sh
 make test                     # conformance + unit suites
@@ -117,6 +119,12 @@ translated for the library. Registration, the §3.3 wrap-position guard
 placeholder placement, copy-on-inject, and the hook bridge all live in
 `Bind`, never in the generated adapter.
 
+`BindSpec.Streams` says whether an operation takes its success body
+raw, which the SDK's fetcher hands on unread. Through the proxy, such
+an answer reaches the SDK as a stream, and any other is read whole, as
+that fetcher reads it. An adapter without `Streams` has every answer
+read whole.
+
 There is no `connect`/`adopt` here: a hand-written library cannot
 implement every generated SDK's own `Feature` interface, so the
 retrofit path for a pre-station Go SDK is regeneration with the feature
@@ -137,6 +145,9 @@ installed.
 | `station/loader.go` | `CheckPackage`, and why §6.3's loader is not here |
 | `station/order.go` | JSON key-declaration order, which a Go map discards |
 | `station/secrets.go` | the broker over [sekreto](https://github.com/voxgig/sekreto) (design §5) |
+| `station/attach.go` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, and the envelope's headers and body (`docs/design/station-attach.md`) |
+| `station/proxylink.go` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward` |
+| `station/route.go` | each operation's route, directly or through the proxy, and the bytes an `http` event counts |
 | `station/profile.go` | station.json lookup + profile resolution (design §3.5) |
 | `station/events.go` | the bounded ring + tap (design §6) |
 | `station/error.go` | the §14 catalog codes |
@@ -144,6 +155,9 @@ installed.
 | `testutil/shape_test.go` | the shape mirror's drift guard, and the shape's own invariants |
 | `unit_test.go` | the contracts the JSON corpus cannot express: binding, events, the scrub |
 | `declarative_test.go` | the same, for the factory table and the §6 front door |
+| `attach_test.go` | attaching, against a fake proxy that speaks the wire |
+| `attach_daemon_test.go` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
+| `bytes_test.go` | the bytes an `http` event counts |
 | `fixture_test.go` | the quickstarts against a generated go SDK, each run by `testdata/fixture/` in a process of its own |
 
 ## Testing
@@ -178,11 +192,15 @@ not, each with a written reason. `TestSectionsCovered` reads
 `spec/station.json` as raw JSON and asserts that DRIVERS + PENDING
 exactly equals the sections the corpus carries — so a section added
 upstream fails loudly here instead of silently not running, and a
-driver left behind by a rename fails the other way. Eleven of the
-corpus's fourteen sections run. `PENDING` holds the wire's three,
-`degrade`, `envelope` and `redact`, which pin what a library decides
-when it attaches to the proxy, until W5.8 gives this port its wire
-client.
+driver left behind by a rename fails the other way. All fourteen
+sections run, the wire's three, `degrade`, `envelope` and `redact`,
+among them, since this port attaches to the proxy, so `PENDING` is
+empty.
+
+`attach_daemon_test.go` runs the daemon `make -C ../proxy build`
+builds, or the binary `STATION_PROXY_BIN` names, with `HOME` in a
+folder of its own, so the token it reads is the one that daemon wrote.
+It skips, naming why, without the binary.
 
 ## Where Go differs from the canonical library
 
@@ -220,6 +238,26 @@ Each of these is a language limit, not a decision to disagree.
   generated SDK's own `Feature` interface, so §3.1's retrofit path for a
   pre-station Go SDK is regeneration with the feature installed; there
   is no `connect`/`adopt` and nothing rides `extend`.
+- **An `http` event's bytes.** A go SDK's fetcher reads a body whole
+  into a string, except the success body of a `raw` response, which it
+  hands on unread. So `http.bytes` is a declared `Content-Length`, else
+  a string body's length in bytes, else a stream counted as the SDK
+  reads it (design §6). The `test` feature's mock answers with a body
+  no response carries, and counts none.
+- **No inferred content type.** `net/http` infers no `Content-Type`
+  from a body, so the envelope carries the request's own headers and
+  adds none, where the fetch ports add the type fetch would. A
+  `url.Values` body travels encoded.
+- **No agent of its own.** The link's requests to the proxy carry no
+  `User-Agent`, as Node's carry none, where `net/http` would send its
+  own.
+- **A kept-alive connection the proxy closed.** `net/http` keeps its
+  connections to the proxy open between requests. When the proxy
+  stops, a forward written onto one it closed can fail with an end of
+  file that cannot say whether the proxy read it. That reads as lost
+  and possibly delivered, so the operation fails rather than going
+  directly (`station-attach.md` §6), where a refused connection would
+  have gone directly.
 - **`$EXACT` and Go's numbers.** JSON has one number type and Go has
   fifteen, and struct's `$EXACT` compares with `reflect.DeepEqual` — so
   the value handed to the validator is number-normalized to the kind

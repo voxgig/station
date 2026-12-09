@@ -1,0 +1,1257 @@
+package station_test
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/voxgig/station/go/station"
+)
+
+// station-attach.md §8: a fake proxy that speaks the wire and records what
+// it is sent, so each test can read the wire back. typescript/test/attach.test.ts
+// is the suite this one ports.
+
+const (
+	attachToken = "token-attach-5f1e2d3c4b5a6978"
+	attachValue = "sk_live_attach_1"
+)
+
+type seenCall struct {
+	method  string
+	path    string
+	headers http.Header
+	body    string
+}
+
+type proxyAnswer struct {
+	status  int
+	headers [][2]string
+	body    string
+}
+
+type fakeOpts struct {
+	// good (the default), none, wrong or latin1.
+	proof   string
+	binding func(n int) map[string]any
+	forward func(env map[string]any, headers http.Header, n int) proxyAnswer
+	// Paths answered with headers and a body that never ends.
+	stall []string
+	// Forwards, counted from 1, never answered at all.
+	hold []int
+	// Each answer closes its connection, so the library holds none when the
+	// proxy stops and its next request dials, as it would long after.
+	closes bool
+}
+
+type fakeProxy struct {
+	url    string
+	server *httptest.Server
+	opts   fakeOpts
+
+	mu       sync.Mutex
+	seen     []seenCall
+	cut      []string
+	sessions int
+	forwards int
+}
+
+func startFake(t *testing.T, opts fakeOpts, port int) *fakeProxy {
+	t.Helper()
+	fake := &fakeProxy{opts: opts}
+	fake.server = httptest.NewUnstartedServer(http.HandlerFunc(fake.handle))
+	fake.server.Config.SetKeepAlivesEnabled(!opts.closes)
+	if 0 != port {
+		listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if nil != err {
+			t.Fatalf("fake proxy: %v", err)
+		}
+		fake.server.Listener.Close()
+		fake.server.Listener = listener
+	}
+	fake.server.Start()
+	fake.url = fake.server.URL
+	t.Cleanup(fake.stop)
+	return fake
+}
+
+func (fake *fakeProxy) stop() {
+	fake.server.CloseClientConnections()
+	fake.server.Close()
+}
+
+func (fake *fakeProxy) port() int {
+	at, _ := url.Parse(fake.url)
+	port, _ := strconv.Atoi(at.Port())
+	return port
+}
+
+func (fake *fakeProxy) calls(path string) []seenCall {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	out := []seenCall{}
+	for _, call := range fake.seen {
+		if path == call.path {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+func (fake *fakeProxy) all() []seenCall {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return append([]seenCall(nil), fake.seen...)
+}
+
+func (fake *fakeProxy) wasCut(path string) bool {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	for _, one := range fake.cut {
+		if path == one {
+			return true
+		}
+	}
+	return false
+}
+
+func hmacHex(key string, text string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(text))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func wireFailure(code string, message string) map[string]any {
+	return map[string]any{"error": map[string]any{"code": code, "message": message}}
+}
+
+func (fake *fakeProxy) handle(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	path := r.URL.Path
+	fake.mu.Lock()
+	fake.seen = append(fake.seen, seenCall{
+		method: r.Method, path: path, headers: r.Header.Clone(), body: string(raw)})
+	stalls := false
+	for _, one := range fake.opts.stall {
+		stalls = stalls || path == one
+	}
+	fake.mu.Unlock()
+
+	answer := func(status int, value any, extra ...[2]string) {
+		w.Header().Set("Content-Type", "application/json")
+		for _, pair := range extra {
+			w.Header().Add(pair[0], pair[1])
+		}
+		text, _ := json.Marshal(value)
+		w.WriteHeader(status)
+		if stalls {
+			_, _ = w.Write(text[:4])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			fake.mu.Lock()
+			fake.cut = append(fake.cut, path)
+			fake.mu.Unlock()
+			return
+		}
+		_, _ = w.Write(text)
+	}
+
+	if "/v1/health" == path {
+		nonce := r.URL.Query().Get("nonce")
+		extra := [][2]string{}
+		switch fake.opts.proof {
+		case "none":
+		case "latin1":
+			extra = append(extra, [2]string{"Station-Proof", strings.Repeat("é", 64)})
+		case "wrong":
+			extra = append(extra, [2]string{"Station-Proof", hmacHex("not-the-token", nonce)})
+		default:
+			extra = append(extra, [2]string{"Station-Proof", hmacHex(attachToken, nonce)})
+		}
+		answer(200, map[string]any{"ok": true, "protocol": 1}, extra...)
+		return
+	}
+	if "Bearer "+attachToken != r.Header.Get("Authorization") || "1" != r.Header.Get("Station-Protocol") {
+		answer(401, wireFailure("station_token_allow", "no"))
+		return
+	}
+
+	switch path {
+	case "/v1/register":
+		fake.mu.Lock()
+		fake.sessions++
+		n := fake.sessions
+		fake.mu.Unlock()
+		binding := map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300}
+		if nil != fake.opts.binding {
+			binding = fake.opts.binding(n)
+		}
+		answer(200, map[string]any{"session": "s" + strconv.Itoa(n), "binding": binding})
+	case "/v1/events":
+		lines := 0
+		for _, line := range strings.Split(string(raw), "\n") {
+			if "" != line {
+				lines++
+			}
+		}
+		answer(200, map[string]any{"accepted": lines})
+	case "/v1/session":
+		answer(200, map[string]any{"ok": true, "removed": true})
+	case "/v1/forward":
+		fake.mu.Lock()
+		fake.forwards++
+		n := fake.forwards
+		fake.mu.Unlock()
+		for _, held := range fake.opts.hold {
+			if n == held {
+				<-r.Context().Done()
+				return
+			}
+		}
+		var env map[string]any
+		_ = json.Unmarshal(raw, &env)
+		sent := proxyAnswer{
+			status: 200,
+			headers: [][2]string{{"Station-Status", "201"}, {"Station-Up-Content-Type", "application/json"},
+				{"Station-Up-X-Rep", "a"}, {"Station-Up-X-Rep", "b"}},
+		}
+		echo, _ := json.Marshal(map[string]any{"echo": env["url"]})
+		sent.body = string(echo)
+		if nil != fake.opts.forward {
+			sent = fake.opts.forward(env, r.Header, n)
+		}
+		for _, pair := range sent.headers {
+			w.Header().Add(pair[0], pair[1])
+		}
+		w.WriteHeader(sent.status)
+		_, _ = io.WriteString(w, sent.body)
+	default:
+		answer(404, wireFailure("station_no_route", path))
+	}
+}
+
+// --- the library side ---
+
+type directCall struct {
+	url string
+	def map[string]any
+}
+
+type directLog struct {
+	mu    sync.Mutex
+	calls []directCall
+}
+
+func (log *directLog) count() int {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	return len(log.calls)
+}
+
+func (log *directLog) at(i int) directCall {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	return log.calls[i]
+}
+
+// One SDK named acme bound to the station, as the generated adapter binds it;
+// what goes around the proxy answers "direct".
+func boundAcme(t *testing.T, st *station.Station) (*harness, *directLog) {
+	t.Helper()
+	log := &directLog{}
+	base := func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+		log.mu.Lock()
+		log.calls = append(log.calls, directCall{url: fullurl, def: fetchdef})
+		log.mu.Unlock()
+		return map[string]any{"status": 200, "headers": map[string]any{}, "body": "direct"}, nil
+	}
+	return bindOne(t, st, "acme", []string{"station"}, base, ""), log
+}
+
+func (h *harness) send(opctx any, fullurl string, def map[string]any) (any, error) {
+	headers := map[string]any{"authorization": "Bearer " + h.options["apikey"].(string)}
+	fetchdef := map[string]any{"method": "GET"}
+	for key, value := range def {
+		if "headers" == key {
+			for name, one := range value.(map[string]any) {
+				headers[name] = one
+			}
+			continue
+		}
+		fetchdef[key] = value
+	}
+	fetchdef["headers"] = headers
+	return h.client.fetcher(opctx, fullurl, fetchdef)
+}
+
+func mustSend(t *testing.T, h *harness, fullurl string, def map[string]any) map[string]any {
+	t.Helper()
+	res, err := h.send(nil, fullurl, def)
+	if nil != err {
+		t.Fatalf("send %s: %v", fullurl, err)
+	}
+	return res.(map[string]any)
+}
+
+func sendCode(t *testing.T, h *harness, fullurl string, def map[string]any) *station.Error {
+	t.Helper()
+	_, err := h.send(nil, fullurl, def)
+	serr, is := err.(*station.Error)
+	if !is {
+		t.Fatalf("send %s: expected a station error, got %v", fullurl, err)
+	}
+	return serr
+}
+
+func bodyText(t *testing.T, res map[string]any) string {
+	t.Helper()
+	switch body := res["body"].(type) {
+	case string:
+		return body
+	case io.Reader:
+		text, err := io.ReadAll(body)
+		if nil != err {
+			t.Fatalf("body: %v", err)
+		}
+		return string(text)
+	}
+	t.Fatalf("body: %T", res["body"])
+	return ""
+}
+
+func until(t *testing.T, what string, ms int, check func() bool) {
+	t.Helper()
+	end := time.Now().Add(time.Duration(ms) * time.Millisecond)
+	for !check() {
+		if time.Now().After(end) {
+			t.Fatalf("%s: not met in %dms", what, ms)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func warns(st *station.Station) []string {
+	out := []string{}
+	for _, ev := range filterEvents(st.Events(), "station") {
+		if warn, is := ev.Meta["warn"].(string); is {
+			out = append(out, warn)
+		}
+	}
+	return out
+}
+
+func warnsWith(st *station.Station, part string) int {
+	n := 0
+	for _, warn := range warns(st) {
+		if strings.Contains(warn, part) {
+			n++
+		}
+	}
+	return n
+}
+
+// A home of the test's own, holding the token when one is given, so no proxy
+// on this machine takes part.
+func withToken(t *testing.T, token string) string {
+	t.Helper()
+	home := t.TempDir()
+	if "" != token {
+		dir := filepath.Join(home, ".voxgig", "station")
+		if err := os.MkdirAll(dir, 0o700); nil != err {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "token"), []byte(token+"\n"), 0o600); nil != err {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("VOXGIG_STATION_URL", "")
+	return home
+}
+
+func writeToken(t *testing.T, home string) {
+	t.Helper()
+	dir := filepath.Join(home, ".voxgig", "station")
+	if err := os.MkdirAll(dir, 0o700); nil != err {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "token"), []byte(attachToken+"\n"), 0o600); nil != err {
+		t.Fatal(err)
+	}
+}
+
+type attachSetup struct {
+	proxy  string
+	folder string
+	value  string
+	sdk    map[string]any
+}
+
+func attachStation(t *testing.T, setup attachSetup) *station.Station {
+	t.Helper()
+	value := setup.value
+	if "" == value {
+		value = attachValue
+	}
+	profile := map[string]any{
+		"secrets": map[string]any{"providers": []any{
+			map[string]any{"kind": "memory", "values": map[string]string{"ACME_APIKEY": value}},
+		}},
+	}
+	if nil != setup.sdk {
+		profile["sdk"] = setup.sdk
+	}
+	st, err := station.New(&station.Options{
+		NoConfig: true,
+		Proxy:    setup.proxy,
+		Folder:   setup.folder,
+		Config: map[string]any{
+			"station":  1,
+			"profiles": map[string]any{"default": profile},
+		},
+	})
+	if nil != err {
+		t.Fatalf("station: %v", err)
+	}
+	t.Cleanup(st.Close)
+	return st
+}
+
+var viaProxy = map[string]any{"acme": map[string]any{"resolve": "proxy"}}
+
+func carriesBinding() map[string]any {
+	return map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300,
+		"carries": []any{"body", "url"}}
+}
+
+func always(binding map[string]any) func(int) map[string]any {
+	return func(int) map[string]any { return binding }
+}
+
+func attachedOf(st *station.Station) func() bool {
+	return func() bool { return "attached" == st.Status().Mode }
+}
+
+func soloOf(st *station.Station) func() bool {
+	return func() bool { return "solo" == st.Status().Proxy.State }
+}
+
+func sessionsOf(st *station.Station) func() bool {
+	return func() bool { return 0 < len(st.Status().Proxy.Sessions) }
+}
+
+func envOf(t *testing.T, call seenCall) map[string]any {
+	t.Helper()
+	var env map[string]any
+	if err := json.Unmarshal([]byte(call.body), &env); nil != err {
+		t.Fatalf("envelope: %v", err)
+	}
+	return env
+}
+
+func eventsHold(st *station.Station, text string) bool {
+	dump, _ := json.Marshal(st.Events())
+	return strings.Contains(string(dump), text)
+}
+
+func TestAttachCarriesTheOperationAsAnEnvelope(t *testing.T) {
+	home := withToken(t, attachToken)
+	app := filepath.Join(home, "app")
+	if err := os.MkdirAll(app, 0o755); nil != err {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "go.mod"), []byte("module example.com/attach-app\n"), 0o644); nil != err {
+		t.Fatal(err)
+	}
+	fake := startFake(t, fakeOpts{}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, folder: app})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+
+	type opKey struct{ n int }
+	opctx := &opKey{1}
+	h.binding.PrePoint(opctx)
+	got, err := h.send(opctx, "http://api.test/notes?q=1", nil)
+	if nil != err {
+		t.Fatal(err)
+	}
+	res := got.(map[string]any)
+	if 201 != res["status"] {
+		t.Fatalf("status %v", res["status"])
+	}
+	headers := res["headers"].(map[string]any)
+	if "a, b" != headers["x-rep"] || "application/json" != headers["content-type"] {
+		t.Fatalf("headers %v", headers)
+	}
+	if `{"echo":"http://api.test/notes?q=1"}` != bodyText(t, res) {
+		t.Fatalf("body %q", res["body"])
+	}
+	if echo := res["json"].(func() any)(); !reflect.DeepEqual(
+		map[string]any{"echo": "http://api.test/notes?q=1"}, echo) {
+		t.Fatalf("json %v", echo)
+	}
+	if 0 != direct.count() {
+		t.Fatal("nothing goes direct")
+	}
+	h.binding.PreDone(opctx, station.OpInfo{Entity: "note", Op: "list", Outcome: "ok"})
+
+	var reg map[string]any
+	_ = json.Unmarshal([]byte(fake.calls("/v1/register")[0].body), &reg)
+	process := reg["process"].(map[string]any)
+	if "acme" != reg["instance"] || "go" != process["lang"] ||
+		"example.com/attach-app" != process["app"] ||
+		"acme" != reg["descriptor"].(map[string]any)["slug"] {
+		t.Fatalf("registration %v", reg)
+	}
+
+	fwd := fake.calls("/v1/forward")[0]
+	https := filterEvents(st.Events(), "http")
+	if 1 != len(https) || 201 != https[0].HTTP.Status {
+		t.Fatalf("http events %+v", https)
+	}
+	if "s1" != fwd.headers.Get("Station-Session") || "acme" != fwd.headers.Get("Station-Plugin") ||
+		"" == https[0].Corr || https[0].Corr != fwd.headers.Get("Station-Corr") ||
+		"authorization" != fwd.headers.Get("Station-Redact") ||
+		nil != fwd.headers.Values("Station-Grant") {
+		t.Fatalf("forward headers %v", fwd.headers)
+	}
+	if !reflect.DeepEqual(map[string]any{
+		"url": "http://api.test/notes?q=1", "method": "GET",
+		"headers": map[string]any{"authorization": "Bearer " + attachValue}, "body": "",
+	}, envOf(t, fwd)) {
+		t.Fatalf("envelope %s", fwd.body)
+	}
+	for _, call := range fake.all() {
+		if nil != call.headers.Values("User-Agent") {
+			t.Fatalf("the wire carries no agent of its own: %s %v", call.path, call.headers.Values("User-Agent"))
+		}
+	}
+	if eventsHold(st, attachValue) {
+		t.Fatal("no event carries the value")
+	}
+
+	st.Close()
+	ended := fake.calls("/v1/session")
+	if 1 != len(ended) || "DELETE" != ended[0].method || "s1" != ended[0].headers.Get("Station-Session") {
+		t.Fatalf("sessions ended %v", ended)
+	}
+	reached := false
+	for _, call := range fake.calls("/v1/events") {
+		for _, line := range strings.Split(call.body, "\n") {
+			var ev map[string]any
+			if nil == json.Unmarshal([]byte(line), &ev) && "http" == ev["kind"] && "acme" == ev["plugin"] {
+				reached = true
+			}
+		}
+	}
+	if !reached {
+		t.Fatal("the events reached the proxy")
+	}
+	for _, call := range fake.all() {
+		if strings.Contains(call.body, attachValue) && "/v1/forward" != call.path {
+			t.Fatalf("only the envelope carries the value, and Station-Redact names it: %s", call.path)
+		}
+	}
+}
+
+func TestAttachWithoutATokenIsSoloAtOnce(t *testing.T) {
+	withToken(t, "")
+	st := attachStation(t, attachSetup{})
+	if got := warns(st); !reflect.DeepEqual([]string{"proxy absent (not found); running solo"}, got) {
+		t.Fatalf("warns %v", got)
+	}
+	if "solo" != st.Status().Mode || "solo" != st.Status().Proxy.State {
+		t.Fatalf("status %+v", st.Status())
+	}
+}
+
+func TestAttachAProxyThatCannotProveTheTokenReadsAsAbsence(t *testing.T) {
+	for _, proof := range []string{"wrong", "none", "latin1"} {
+		t.Run(proof, func(t *testing.T) {
+			withToken(t, attachToken)
+			fake := startFake(t, fakeOpts{proof: proof}, 0)
+			st := attachStation(t, attachSetup{proxy: fake.url})
+			until(t, "solo", 3000, soloOf(st))
+			if got := warns(st); !reflect.DeepEqual(
+				[]string{"proxy absent (proof-of-token failed); running solo"}, got) {
+				t.Fatalf("warns %v", got)
+			}
+			h, direct := boundAcme(t, st)
+			if "direct" != bodyText(t, mustSend(t, h, "http://api.test/x", nil)) || 1 != direct.count() {
+				t.Fatal("expected one direct send")
+			}
+			sent := direct.at(0).def["headers"].(map[string]any)
+			if "Bearer "+attachValue != sent["authorization"] {
+				t.Fatalf("direct headers %v", sent)
+			}
+			for _, call := range fake.all() {
+				if "/v1/health" != call.path {
+					t.Fatalf("nothing but the probe reaches it: %s", call.path)
+				}
+			}
+		})
+	}
+}
+
+func TestAttachRequireFailsEachOperationNamingTheCause(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{}, 0)
+	fake.stop()
+	t.Setenv("VOXGIG_STATION_URL", fake.url)
+	st := attachStation(t, attachSetup{proxy: "require"})
+	h, direct := boundAcme(t, st)
+	serr := sendCode(t, h, "http://api.test/x", nil)
+	if "station_no_proxy" != serr.Code || !strings.Contains(serr.Message, "(not found)") {
+		t.Fatalf("error %v", serr)
+	}
+	if 0 != direct.count() {
+		t.Fatal("no request leaves the process unproxied")
+	}
+}
+
+func TestAttachRequireWaitsForTheProbeThenSendsThroughTheProxy(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{}, 0)
+	t.Setenv("VOXGIG_STATION_URL", fake.url)
+	st := attachStation(t, attachSetup{proxy: "require"})
+	h, direct := boundAcme(t, st)
+	if 201 != mustSend(t, h, "http://api.test/x", nil)["status"] || 0 != direct.count() {
+		t.Fatal("expected the operation through the proxy")
+	}
+}
+
+func TestAttachR2NeverResolvesInProcess(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(map[string]any{
+		"state": "approved", "resolve": "proxy", "ttlSeconds": 300, "grant": "g1", "grantTtlSeconds": 900,
+	})}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
+	h, _ := boundAcme(t, st)
+	if 201 != mustSend(t, h, "http://api.test/x", nil)["status"] {
+		t.Fatal("expected 201")
+	}
+	fwd := fake.calls("/v1/forward")[0]
+	if "g1" != fwd.headers.Get("Station-Grant") || nil != fwd.headers.Values("Station-Redact") {
+		t.Fatalf("forward headers %v", fwd.headers)
+	}
+	if "Bearer [station:acme]" != envOf(t, fwd)["headers"].(map[string]any)["authorization"] {
+		t.Fatalf("envelope %s", fwd.body)
+	}
+	if "R2" != st.Plugins()[0].Rung {
+		t.Fatalf("rung %s", st.Plugins()[0].Rung)
+	}
+}
+
+func TestAttachR2WithoutAProxyFailsClosed(t *testing.T) {
+	withToken(t, "")
+	st := attachStation(t, attachSetup{sdk: viaProxy})
+	h, direct := boundAcme(t, st)
+	serr := sendCode(t, h, "http://api.test/x", nil)
+	if "station_no_proxy" != serr.Code || !strings.Contains(serr.Message, "resolve: proxy") {
+		t.Fatalf("error %v", serr)
+	}
+	if 0 != direct.count() {
+		t.Fatal("never falls back to the chain")
+	}
+}
+
+func TestAttachR2PendingApprovalFailsClosedNamingTheApproval(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(map[string]any{
+		"state": "pending", "resolve": "library", "ttlSeconds": 300,
+	})}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
+	h, _ := boundAcme(t, st)
+	serr := sendCode(t, h, "http://api.test/x", nil)
+	if "station_no_proxy" != serr.Code || !strings.Contains(serr.Message, "voxgig-station approve acme") {
+		t.Fatalf("error %v", serr)
+	}
+	if 0 != len(fake.calls("/v1/forward")) {
+		t.Fatal("nothing is forwarded")
+	}
+}
+
+func TestAttachTheProxysRefusalsMapOntoTheCatalog(t *testing.T) {
+	withToken(t, attachToken)
+	answers := map[string]proxyAnswer{
+		"host":     {status: 403, body: `{"error":{"code":"station_host_allow","message":"egress denied"}}`},
+		"invalid":  {status: 400, body: `{"error":{"code":"station_forward_invalid","message":"bad envelope"}}`},
+		"upstream": {status: 502, body: `{"error":{"code":"station_upstream","message":"upstream request failed: refused"}}`},
+	}
+	var mu sync.Mutex
+	next := "host"
+	fake := startFake(t, fakeOpts{forward: func(map[string]any, http.Header, int) proxyAnswer {
+		mu.Lock()
+		defer mu.Unlock()
+		return answers[next]
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundAcme(t, st)
+
+	host := sendCode(t, h, "http://api.test/x", nil)
+	if "station_host_allow" != host.Code || "station_host_allow: egress denied" != host.Error() {
+		t.Fatalf("host %v", host)
+	}
+
+	mu.Lock()
+	next = "invalid"
+	mu.Unlock()
+	if invalid := sendCode(t, h, "http://api.test/x", nil); "station_protocol" != invalid.Code {
+		t.Fatalf("invalid %v", invalid)
+	}
+
+	mu.Lock()
+	next = "upstream"
+	mu.Unlock()
+	_, err := h.send(nil, "http://api.test/x", nil)
+	var serr *station.Error
+	if nil == err || errors.As(err, &serr) || !strings.Contains(err.Error(), "upstream request failed") {
+		t.Fatalf("upstream %v", err)
+	}
+	if "attached" != st.Status().Mode {
+		t.Fatal("a refusal is not a lost proxy")
+	}
+}
+
+func TestAttachAnExpiredGrantReRegistersOnce(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{
+		binding: always(map[string]any{
+			"state": "approved", "resolve": "proxy", "ttlSeconds": 300, "grant": "g", "grantTtlSeconds": 900,
+		}),
+		forward: func(_ map[string]any, _ http.Header, n int) proxyAnswer {
+			if 1 == n {
+				return proxyAnswer{status: 403, body: `{"error":{"code":"station_grant_expired","message":"expired"}}`}
+			}
+			return proxyAnswer{status: 200, headers: [][2]string{{"Station-Status", "200"}}, body: "ok"}
+		},
+	}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
+	h, _ := boundAcme(t, st)
+	if "ok" != bodyText(t, mustSend(t, h, "http://api.test/x", nil)) {
+		t.Fatal("expected ok")
+	}
+	used := []string{}
+	for _, call := range fake.calls("/v1/forward") {
+		used = append(used, call.headers.Get("Station-Session"))
+	}
+	if !reflect.DeepEqual([]string{"s1", "s2"}, used) {
+		t.Fatalf("sessions %v", used)
+	}
+	until(t, "the old session is ended", 3000, func() bool {
+		for _, call := range fake.calls("/v1/session") {
+			if "DELETE" == call.method && "s1" == call.headers.Get("Station-Session") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestAttachALostProxyDegradesR1ToDirect(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{closes: true}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	fake.stop()
+
+	if "direct" != bodyText(t, mustSend(t, h, "http://api.test/x", nil)) || 1 != direct.count() {
+		t.Fatal("expected one direct send")
+	}
+	if "solo" != st.Status().Mode {
+		t.Fatal("expected solo")
+	}
+	lost := false
+	for _, warn := range warns(st) {
+		lost = lost || strings.HasPrefix(warn, "proxy absent (lost: ECONNREFUSED)")
+	}
+	if !lost {
+		t.Fatalf("warns %v", warns(st))
+	}
+}
+
+func TestAttachACredentialInTheURLGoesDirectlyWithOneWarning(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	fullurl := "http://api.test/x?key=" + url.QueryEscape(h.options["apikey"].(string))
+	mustSend(t, h, fullurl, nil)
+	mustSend(t, h, fullurl, nil)
+	if 2 != direct.count() || 0 != len(fake.calls("/v1/forward")) {
+		t.Fatal("the proxy never sees it")
+	}
+	if 1 != warnsWith(st, "goes in the URL") {
+		t.Fatalf("warns %v", warns(st))
+	}
+}
+
+func TestAttachAnR2PlaceholderInTheURLFailsClosed(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(map[string]any{
+		"state": "approved", "resolve": "proxy", "ttlSeconds": 300, "grant": "g1", "grantTtlSeconds": 900,
+	})}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
+	h, direct := boundAcme(t, st)
+	serr := sendCode(t, h, "http://api.test/x?key="+url.QueryEscape(h.options["apikey"].(string)), nil)
+	if "station_no_proxy" != serr.Code || !strings.Contains(serr.Message, "goes in the URL") {
+		t.Fatalf("error %v", serr)
+	}
+	if 0 != direct.count() || 0 != len(fake.calls("/v1/forward")) {
+		t.Fatal("nothing is sent")
+	}
+}
+
+func TestAttachACredentialInTheURLRidesAsStationCredential(t *testing.T) {
+	withToken(t, attachToken)
+	value := "sk live/1&é"
+	fake := startFake(t, fakeOpts{binding: always(carriesBinding())}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, value: value})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	fullurl := "http://api.test/x?key=" + url.QueryEscape(h.options["apikey"].(string)) + "&q=1"
+	if 201 != mustSend(t, h, fullurl, nil)["status"] || 0 != direct.count() {
+		t.Fatal("expected the operation through the proxy")
+	}
+	fwd := fake.calls("/v1/forward")[0]
+	if "sk%20live%2F1%26%C3%A9" != fwd.headers.Get("Station-Credential") ||
+		"authorization" != fwd.headers.Get("Station-Redact") {
+		t.Fatalf("forward headers %v", fwd.headers)
+	}
+	env := envOf(t, fwd)
+	if fullurl != env["url"] || "Bearer "+value != env["headers"].(map[string]any)["authorization"] {
+		t.Fatalf("envelope %s", fwd.body)
+	}
+	if 0 != warnsWith(st, "goes in the URL") || eventsHold(st, "sk%20live") {
+		t.Fatal("no warning, and no event carries the value")
+	}
+}
+
+func TestAttachAnR2PlaceholderInTheURLGoesToAProxyThatCarriesURL(t *testing.T) {
+	withToken(t, attachToken)
+	binding := carriesBinding()
+	binding["resolve"], binding["grant"], binding["grantTtlSeconds"] = "proxy", "g1", 900
+	fake := startFake(t, fakeOpts{binding: always(binding)}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
+	h, direct := boundAcme(t, st)
+	fullurl := "http://api.test/x?key=" + url.QueryEscape(h.options["apikey"].(string))
+	if 201 != mustSend(t, h, fullurl, nil)["status"] || 0 != direct.count() {
+		t.Fatal("expected the operation through the proxy")
+	}
+	fwd := fake.calls("/v1/forward")[0]
+	if "g1" != fwd.headers.Get("Station-Grant") || nil != fwd.headers.Values("Station-Credential") {
+		t.Fatalf("the library holds no value to send: %v", fwd.headers)
+	}
+	if fullurl != envOf(t, fwd)["url"] {
+		t.Fatalf("envelope %s", fwd.body)
+	}
+}
+
+func TestAttachBytesGoAsBase64ToAProxyThatCarriesBody(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(carriesBinding())}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	sent := func(def map[string]any) map[string]any {
+		before := len(fake.calls("/v1/forward"))
+		def["method"] = "PUT"
+		if 201 != mustSend(t, h, "http://api.test/up", def)["status"] {
+			t.Fatal("expected 201")
+		}
+		return envOf(t, fake.calls("/v1/forward")[before])
+	}
+
+	bytes := sent(map[string]any{"body": []byte{0, 1, 0xfe, 0xff},
+		"headers": map[string]any{"content-type": "application/octet-stream"}})
+	if !reflect.DeepEqual(map[string]any{"base64": "AAH+/w=="}, bytes["body"]) ||
+		"application/octet-stream" != bytes["headers"].(map[string]any)["content-type"] {
+		t.Fatalf("bytes %v", bytes)
+	}
+	if text := sent(map[string]any{"body": []byte(`{"a":1}`)}); `{"a":1}` != text["body"] {
+		t.Fatalf("bytes that are UTF-8 stay text: %v", text)
+	}
+	if 0 != direct.count() {
+		t.Fatal("nothing goes direct")
+	}
+}
+
+func TestAttachBytesGoDirectlyPastAProxyThatDoesNotCarryBody(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	body := []byte{0xff, 0xfe}
+	mustSend(t, h, "http://api.test/up", map[string]any{"method": "PUT", "body": body})
+	mustSend(t, h, "http://api.test/up", map[string]any{"method": "PUT", "body": body})
+	if 2 != direct.count() || 0 != len(fake.calls("/v1/forward")) {
+		t.Fatal("the proxy never sees it")
+	}
+	if sent, _ := direct.at(0).def["body"].([]byte); 2 != len(sent) || &sent[0] != &body[0] {
+		t.Fatal("the SDK's body goes as it was")
+	}
+	if 1 != warnsWith(st, "is not text") {
+		t.Fatalf("warns %v", warns(st))
+	}
+}
+
+func TestAttachAStreamIsCarriedByNoProxy(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(carriesBinding())}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	body := strings.NewReader("\x01")
+	mustSend(t, h, "http://api.test/up", map[string]any{"method": "PUT", "body": body})
+	if 1 != direct.count() || 0 != len(fake.calls("/v1/forward")) {
+		t.Fatal("expected one direct send")
+	}
+	if 1 != body.Len() {
+		t.Fatal("the stream goes unread")
+	}
+	if 1 != warnsWith(st, "neither text nor bytes") {
+		t.Fatalf("warns %v", warns(st))
+	}
+}
+
+func TestAttachWhatAForwardCarriesFollowsTheRenewedBinding(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{
+		binding: func(n int) map[string]any {
+			if 1 == n {
+				return carriesBinding()
+			}
+			return map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300}
+		},
+		forward: func(map[string]any, http.Header, int) proxyAnswer {
+			return proxyAnswer{status: 404, body: `{"error":{"code":"station_no_session","message":"gone"}}`}
+		},
+	}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	res := mustSend(t, h, "http://api.test/x?key="+url.QueryEscape(h.options["apikey"].(string)), nil)
+	if "direct" != bodyText(t, res) {
+		t.Fatal("expected direct")
+	}
+	if 1 != len(fake.calls("/v1/forward")) {
+		t.Fatal("the renewed proxy does not carry url, so the second attempt never reaches it")
+	}
+	if 1 != direct.count() || "http://api.test/x?key="+attachValue != direct.at(0).url {
+		t.Fatalf("direct %v", direct.calls)
+	}
+	if 1 != warnsWith(st, "goes in the URL") {
+		t.Fatalf("warns %v", warns(st))
+	}
+}
+
+func TestAttachAStatusWithNoBodyGetsAnEmptyOne(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{forward: func(map[string]any, http.Header, int) proxyAnswer {
+		return proxyAnswer{status: 200, headers: [][2]string{{"Station-Status", "204"}}}
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundAcme(t, st)
+	res := mustSend(t, h, "http://api.test/x", map[string]any{"method": "DELETE"})
+	if 204 != res["status"] || "" != bodyText(t, res) {
+		t.Fatalf("response %v", res)
+	}
+}
+
+func TestAttachWarmNeverResolvesAnR2SecretInProcess(t *testing.T) {
+	withToken(t, "")
+	st := attachStation(t, attachSetup{sdk: map[string]any{
+		"acme": map[string]any{"resolve": "proxy"}, "acme$later": map[string]any{"resolve": "proxy"},
+	}})
+	boundAcme(t, st)
+	got := st.Warm([]string{"acme", "acme$later"})
+	if 0 != len(got.Warmed) || !reflect.DeepEqual([]string{"acme", "acme$later"}, got.Missed) {
+		t.Fatalf("the memory store holds ACME_APIKEY, so a local resolution would have warmed it: %+v", got)
+	}
+}
+
+func TestAttachAnAutoStationReattachesOnceTheProxyIsBack(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{closes: true}, 0)
+	port := fake.port()
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	fake.stop()
+	mustSend(t, h, "http://api.test/x", nil)
+	if "solo" != st.Status().Mode {
+		t.Fatal("expected solo")
+	}
+
+	back := startFake(t, fakeOpts{}, port)
+	time.Sleep(1100 * time.Millisecond)
+	mustSend(t, h, "http://api.test/x", nil)
+	until(t, "attached again", 3000, attachedOf(st))
+	until(t, "a session again", 3000, sessionsOf(st))
+	if 201 != mustSend(t, h, "http://api.test/x", nil)["status"] {
+		t.Fatal("expected 201")
+	}
+	if 2 != direct.count() || 0 == len(back.calls("/v1/forward")) {
+		t.Fatal("only the operations before reattaching go direct")
+	}
+}
+
+func TestAttachAFailedReprobeWaitsOutTheNextBackoff(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{closes: true}, 0)
+	port := fake.port()
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	fake.stop()
+	mustSend(t, h, "http://api.test/x", nil)
+	if "solo" != st.Status().Mode {
+		t.Fatal("expected solo")
+	}
+
+	back := startFake(t, fakeOpts{proof: "wrong"}, port)
+	probes := func() int { return len(back.calls("/v1/health")) }
+	time.Sleep(1100 * time.Millisecond)
+	mustSend(t, h, "http://api.test/x", nil)
+	until(t, "one failed reprobe", 3000, func() bool {
+		return 1 == probes() && "solo" == st.Status().Proxy.State
+	})
+	for i := 0; i < 5; i++ {
+		mustSend(t, h, "http://api.test/x", nil)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if 1 != probes() {
+		t.Fatalf("the next probe waits for the doubled backoff: %d probes", probes())
+	}
+}
+
+func TestAttachRequireReadsTheTokenFileAgainBeforeEachReprobe(t *testing.T) {
+	home := withToken(t, "")
+	fake := startFake(t, fakeOpts{}, 0)
+	t.Setenv("VOXGIG_STATION_URL", fake.url)
+	st := attachStation(t, attachSetup{proxy: "require"})
+	h, direct := boundAcme(t, st)
+	if serr := sendCode(t, h, "http://api.test/x", nil); "station_no_proxy" != serr.Code {
+		t.Fatalf("error %v", serr)
+	}
+
+	writeToken(t, home)
+	time.Sleep(1100 * time.Millisecond)
+	if 201 != mustSend(t, h, "http://api.test/x", nil)["status"] || 0 != direct.count() {
+		t.Fatal("expected the operation through the proxy")
+	}
+}
+
+func TestAttachHeartbeatsKeepAnIdleSessionInsideAShortTTL(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(map[string]any{
+		"state": "approved", "resolve": "library", "ttlSeconds": 0.3,
+	})}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	until(t, "two heartbeats", 2000, func() bool {
+		beats := 0
+		for _, call := range fake.calls("/v1/events") {
+			if "" == call.body && "s1" == call.headers.Get("Station-Session") {
+				beats++
+			}
+		}
+		return 2 <= beats
+	})
+}
+
+func TestAttachACreateCloneRegistersAsTheDeclaredInstance(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: always(map[string]any{
+		"state": "approved", "resolve": "proxy", "ttlSeconds": 300, "grant": "g1", "grantTtlSeconds": 900,
+	})}, 0)
+	provideFake(t, "acme", nil)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: map[string]any{
+		"acme$prod": map[string]any{"resolve": "proxy"},
+	}})
+	built, err := st.Create("acme$prod", nil)
+	if nil != err {
+		t.Fatal(err)
+	}
+	client := built.(*fakeClient)
+	res, err := client.fetcher(nil, "http://api.test/x", map[string]any{"method": "GET",
+		"headers": map[string]any{"authorization": "Bearer " + client.options["apikey"].(string)}})
+	if nil != err || 201 != res.(map[string]any)["status"] {
+		t.Fatalf("send: %v %v", res, err)
+	}
+	var reg map[string]any
+	_ = json.Unmarshal([]byte(fake.calls("/v1/register")[0].body), &reg)
+	if "acme$prod" != reg["instance"] ||
+		"acme$prod" != fake.calls("/v1/forward")[0].headers.Get("Station-Plugin") {
+		t.Fatalf("registration %v", reg)
+	}
+	if 1 != len(st.Plugins()) || "acme$1" != st.Plugins()[0].Name {
+		t.Fatalf("plugins %v", st.Plugins())
+	}
+}
+
+func TestAttachAProbeThatStallsAfterItsHeadersFailsAtItsDeadline(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{stall: []string{"/v1/health"}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "solo", 3000, soloOf(st))
+	if got := warns(st); !reflect.DeepEqual(
+		[]string{"proxy absent (not found: timed out); running solo"}, got) {
+		t.Fatalf("warns %v", got)
+	}
+	until(t, "the probe cut", 3000, func() bool { return fake.wasCut("/v1/health") })
+}
+
+func TestAttachARegistrationThatStallsDetachesAtItsDeadline(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{stall: []string{"/v1/register"}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	boundAcme(t, st)
+	until(t, "solo", 7000, soloOf(st))
+	lost := false
+	for _, warn := range warns(st) {
+		lost = lost || "proxy absent (lost: timed out); running solo" == warn
+	}
+	if !lost {
+		t.Fatalf("warns %v", warns(st))
+	}
+	until(t, "the registration cut", 3000, func() bool { return fake.wasCut("/v1/register") })
+}
+
+func TestAttachACallersCancellationLeavesTheLinkAttached(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{hold: []int{1}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	reason := errors.New("the caller stopped")
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.send(nil, "http://api.test/x", map[string]any{"signal": ctx})
+		done <- err
+	}()
+	until(t, "the forward", 3000, func() bool { return 0 < len(fake.calls("/v1/forward")) })
+	cancel(reason)
+	if err := <-done; err != reason {
+		t.Fatalf("expected the caller's reason, got %v", err)
+	}
+	if "attached" != st.Status().Mode || 1 != len(st.Status().Proxy.Sessions) {
+		t.Fatalf("status %+v", st.Status())
+	}
+	if 201 != mustSend(t, h, "http://api.test/x", nil)["status"] || 0 != direct.count() {
+		t.Fatal("nothing goes around the proxy")
+	}
+	for _, warn := range warns(st) {
+		if strings.HasPrefix(warn, "proxy absent") {
+			t.Fatalf("warns %v", warns(st))
+		}
+	}
+}
+
+// A form body travels as a direct send by go's own client would: encoded,
+// with no content type it did not name.
+func TestAttachAFormBodyTravelsEncoded(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundAcme(t, st)
+	mustSend(t, h, "http://api.test/form", map[string]any{"method": "POST", "body": url.Values{"a": {"1"}}})
+	env := envOf(t, fake.calls("/v1/forward")[0])
+	if "a=1" != env["body"] {
+		t.Fatalf("envelope %v", env)
+	}
+	if _, has := env["headers"].(map[string]any)["content-type"]; has {
+		t.Fatalf("envelope %v", env)
+	}
+}
+
+func TestAttachAnApprovalGivenAfterRegisteringTakesEffectAtTheNextOperation(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{binding: func(n int) map[string]any {
+		if 1 == n {
+			return map[string]any{"state": "pending", "resolve": "library", "ttlSeconds": 300}
+		}
+		return map[string]any{"state": "approved", "resolve": "proxy", "ttlSeconds": 300,
+			"grant": "g2", "grantTtlSeconds": 900}
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
+	h, _ := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	if 201 != mustSend(t, h, "http://api.test/x", nil)["status"] {
+		t.Fatal("expected 201")
+	}
+	if "g2" != fake.calls("/v1/forward")[0].headers.Get("Station-Grant") {
+		t.Fatalf("forward headers %v", fake.calls("/v1/forward")[0].headers)
+	}
+}
+
+// --- AppName: the go.mod the canonical's package.json stands for ---
+
+func TestAppName(t *testing.T) {
+	top := t.TempDir()
+	put := func(rel string, text string) {
+		file := filepath.Join(top, rel)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); nil != err {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); nil != err {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{"repo/.git", "repo/a/b/c", "bare/.git", "bare/src"} {
+		if err := os.MkdirAll(filepath.Join(top, dir), 0o755); nil != err {
+			t.Fatal(err)
+		}
+	}
+	put("repo/go.mod", "module example.com/outer\n\ngo 1.22\n")
+	put("repo/a/go.mod", "// module example.com/commented\ngo 1.22\n")
+	put("repo/a/b/go.mod", "go 1.22\n")
+	put("repo/inner/go.mod", "module example.com/inner // the application\n")
+	put("repo/quoted/go.mod", "module \"example.com/quoted\"\n")
+	put("go.mod", "module beyond-the-repository\n")
+
+	for _, c := range []struct {
+		root, main, want string
+	}{
+		{"repo/inner", "/srv/main", "example.com/inner"},
+		{"repo/quoted", "/srv/main", "example.com/quoted"},
+		{"repo/a/b/c", "/srv/main", "example.com/outer"},
+		{"bare/src", "/srv/main", "main"},
+		{"bare/src", "", ""},
+	} {
+		if got := station.AppName(filepath.Join(top, c.root), c.main); c.want != got {
+			t.Errorf("AppName(%s, %q) = %q, want %q", c.root, c.main, got, c.want)
+		}
+	}
+}

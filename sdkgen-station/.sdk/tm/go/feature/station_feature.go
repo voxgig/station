@@ -54,6 +54,14 @@ func (f *StationFeature) Init(ctx *core.Context, options map[string]any) {
 				return next(fctx, fullurl, fetchdef)
 			}
 		},
+		Streams: func(opctx any) bool {
+			fctx, _ := opctx.(*core.Context)
+			if nil == fctx {
+				return false
+			}
+			response, _ := fctx.Point["response"].(map[string]any)
+			return "raw" == response["kind"]
+		},
 	})
 }
 
