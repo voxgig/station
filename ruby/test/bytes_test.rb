@@ -6,6 +6,7 @@
 # rb SDK's transport returns: text it has read in full, or an IO-like body
 # it has not. python/tests/test_bytes.py is the suite this one ports.
 
+require 'socket'
 require 'stringio'
 
 require_relative 'attachkit'
@@ -207,6 +208,36 @@ class BytesTest < Minitest::Test
     assert body.instance_variable_get(:@source).instance_variable_get(:@io).closed, 'the close reaches the body'
     h.done(opctx, 'note', 'load')
     assert_equal [[501, 1]], sizes(st), 'once'
+  end
+
+  def test_a_close_ends_a_read_waiting_on_a_socket_body
+    st = off_station
+    mine, peer = UNIXSocket.pair
+    h = Harness.new(st, 'vault', answering(->(_n) { { 'status' => 200, 'headers' => {}, 'body' => mine } }))
+    opctx = h.op
+    h.start(opctx)
+
+    body = body_of(h, opctx)
+    peer.write('abc')
+    assert_equal 'abc', read_once(body)
+    ended = Queue.new
+    reader = Thread.new do
+      read_once(body)
+      ended << :read
+    rescue IOError
+      ended << :closed
+    end
+    waited = Time.now
+    Thread.pass until 'sleep' == reader.status || Time.now - waited > 5
+    sleep(0.05)
+    closer = Thread.new { body.close }
+    assert closer.join(5), 'the close waits for no peer'
+    assert_equal :closed, ended.pop, 'the waiting read ends'
+    assert_equal [[200, 3]], sizes(st), 'what was read by then'
+    assert mine.closed?, 'the close reaches the socket'
+  ensure
+    peer&.close
+    reader&.join(5)
   end
 
   def test_close_reports_every_body_still_unread_inside_an_operation_or_outside
