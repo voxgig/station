@@ -6,7 +6,8 @@ part: dart validates `station.json` against the config shape at
 `feature` and `instanceref` corpus sections and so eleven, pins the
 wire's three as pending behind a completeness guard, and has the
 declarative front door. It is the second of W4.2's five ports, and
-attaches next, in W5.8's dart part. Before it, W5.8's swift part had
+attaches in W5.8's dart part, after W2.17, which its review found.
+Before it, W5.8's swift part had
 swift attach to the proxy, as typescript, javascript, go, python,
 ruby, java and perl do, run the wire's three corpus sections and so
 all fourteen, and hold attach against a fake proxy and against the
@@ -437,7 +438,12 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W5.8** for dart, whose part of W4.2 is done, then **W4.2** and
+2. **W2.17**, which the review of W4.2's dart part found: `warm()`
+   reads every instance that shares a secret name as warmed when the
+   first of them holds a hoisted credential. The canonical does the
+   same, so every port with the front door is fixed at once, before
+   dart attaches.
+3. **W5.8** for dart, whose part of W4.2 is done, then **W4.2** and
    **W5.8** for csharp and elixir, in `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
@@ -446,7 +452,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    parts are done. W5.3's testkit and W5.4's corpus sections hold each, as they
    hold theirs. Tier B follows: rust, which needs no part of W4.2,
    then lua, after its part.
-3. **W5.8**'s php part, once the owner chooses how php attaches
+4. **W5.8**'s php part, once the owner chooses how php attaches
    between requests (below).
 
 W3.8's swift part and W5.8's php part wait on the owner.
@@ -510,7 +516,9 @@ git push origin --delete chore/comment-policy \
   `open()`, as in rust and swift: Dart has no import by name. The
   front door is synchronous, as dart reads secrets from the process
   environment alone, and a Dart map keeps insertion order, so equal
-  bands keep their declared order, as in typescript.
+  bands keep their declared order, as in typescript. Its review
+  found W2.17, which the canonical shares, and the struct pins of
+  dart and swift missing from the upstream register, now added.
 - **W5.8, swift: swift attaches to the proxy** (2026-12-10).
   `swift/Sources/VoxgigStation/Attach.swift` holds the decisions the
   corpus runs, `ProxyLink.swift` the link, and `Station.swift` and
