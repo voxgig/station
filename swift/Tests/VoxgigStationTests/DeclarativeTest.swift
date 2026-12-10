@@ -390,6 +390,32 @@ final class DeclarativeTest: XCTestCase {
     XCTAssertEqual(["taskpad$prodd"], strings(undeclared.get("missed")))
   }
 
+  // A hoisted credential answers for its own instance alone, so the
+  // instance sharing its secret name warms only off the store.
+  func testWarmAnswersAHoistedCredentialForItsOwnInstanceAlone() throws {
+    let blocks =
+      #", "api": { "taskpad": { "secret": "shared.apikey" } },"#
+      + #" "sdk": { "taskpad$a": {}, "taskpad$b": {} }"#
+    func warm(_ names: [String]) throws -> SJson {
+      let st = try profileStation(blocks)
+      _ = try st.featureBinding(
+        FakeClient([:]), ["station"], sdkConfig("Taskpad", "taskpad"), .map([:]),
+        .map(["instance": .str("taskpad$a")]), "sk-resident-a")
+      return st.warm(names)
+    }
+
+    unsetenv("SHARED_APIKEY")
+    for names in [["taskpad$a", "taskpad$b"], ["taskpad$b", "taskpad$a"]] {
+      let out = try warm(names)
+      XCTAssertEqual(["taskpad$a"], strings(out.get("warmed")), "\(names)")
+      XCTAssertEqual(["taskpad$b"], strings(out.get("missed")), "\(names)")
+    }
+
+    setenv("SHARED_APIKEY", "sk-shared", 1)
+    let both = try warm(["taskpad$a", "taskpad$b"])
+    XCTAssertEqual(["taskpad$a", "taskpad$b"], strings(both.get("warmed")))
+  }
+
   // Warm resolves one secret once, for every instance that reads it.
   func testWarmFillsTheValueEveryInstanceSharingTheSecretReads() throws {
     let blocks =

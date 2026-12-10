@@ -453,6 +453,34 @@ void declarativeCases(
     eq(strings(undeclared['missed']), r'taskpad$prodd', 'missed');
   });
 
+  // A hoisted credential answers for its own instance alone, so the
+  // instance sharing its secret name warms only off the store.
+  front('warm answers a hoisted credential for its own instance alone', () {
+    if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
+      print('     (skipped: STATIONTEST_ONE_APIKEY not set - use make test)');
+      return;
+    }
+    const blocks = ', "api": { "taskpad": { "secret": "stationtest_one.apikey" } },'
+        ' "sdk": { "taskpad\$a": {}, "taskpad\$b": {} }';
+    Map<String, dynamic> warm(List<String> names, String provider) {
+      final st = profileStation(blocks, provider);
+      st.hoist(r'taskpad$a', 'sk-resident-a');
+      return st.warm(names);
+    }
+
+    const empty = '{ "kind": "env", "prefix": "NOSUCHSTORE_" }';
+    for (final names in [
+      [r'taskpad$a', r'taskpad$b'],
+      [r'taskpad$b', r'taskpad$a'],
+    ]) {
+      final out = warm(names, empty);
+      eq(strings(out['warmed']), r'taskpad$a', 'the hoisted instance alone');
+      eq(strings(out['missed']), r'taskpad$b', 'the other misses');
+    }
+    eq(strings(warm([r'taskpad$a', r'taskpad$b'], '{ "kind": "env" }')['warmed']),
+        r'taskpad$a,taskpad$b', 'the store warms the other');
+  });
+
   front('every instance sharing a secret reads the one value', () async {
     if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
       print('     (skipped: STATIONTEST_ONE_APIKEY not set - use make test)');

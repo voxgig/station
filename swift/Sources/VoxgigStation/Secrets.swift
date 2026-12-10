@@ -187,6 +187,12 @@ public final class SecretBroker {
     held.append(value)
   }
 
+  public func hoisted(_ slug: String) -> Bool {
+    gate.lock()
+    defer { gate.unlock() }
+    return nil != overrides[slug]
+  }
+
   /// Resolve the value for a plugin's secret name. Misses and store
   /// errors keep sekreto's distinction (design 5.2): a miss is
   /// station_secret_no_value, a store that could not answer is

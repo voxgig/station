@@ -176,6 +176,11 @@ sub hoist {
     return;
 }
 
+sub hoisted {
+    my ( $self, $name ) = @_;
+    return exists $STATE{$self}{overrides}{$name} ? 1 : 0;
+}
+
 # Resolve the value for an instance's secret name. Misses and store errors
 # keep sekreto's distinction (design station.md 5.2): a miss is
 # station_secret_no_value, a store that could not answer is

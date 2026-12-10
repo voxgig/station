@@ -136,6 +136,10 @@ class SecretBroker:
             self._overrides[instance] = value
             self._held.append(value)
 
+    def hoisted(self, instance):
+        with self._lock:
+            return instance in self._overrides
+
     def value(self, instance, name):
         """Resolve the value for an instance's secret name. Misses and
         store errors keep sekreto's distinction (design station.md 5.2):

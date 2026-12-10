@@ -177,6 +177,13 @@ func (broker *secretBroker) hoist(instance string, value string) {
 	broker.held = append(broker.held, value)
 }
 
+func (broker *secretBroker) hoisted(instance string) bool {
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	_, has := broker.overrides[instance]
+	return has
+}
+
 func (broker *secretBroker) value(instance string, name string) (string, error) {
 	broker.mu.Lock()
 	defer broker.mu.Unlock()

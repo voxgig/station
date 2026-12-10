@@ -183,6 +183,8 @@ class SecretBroker {
     _held.add(value);
   }
 
+  bool hoisted(String slug) => _overrides.containsKey(slug);
+
   // Resolve the value for a plugin's secret name against the profile's
   // provider chain. Throws StationError - misses and store errors keep
   // sekreto's distinction (design station.md 5.2): a miss is

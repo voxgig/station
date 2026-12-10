@@ -2045,6 +2045,48 @@ subtest 'warm resolves by secret name and misses what is undeclared' => sub {
     is_deeply( $typo->{missed}, ['gnarly-pets$prodd'], 'it is a miss' );
 };
 
+subtest 'warm answers a hoisted credential for its own instance alone' => sub {
+    reset_env();
+    provide( 'gnarly-pets', stub_factory() );
+    my $warm = sub {
+        my ( $values, $names ) = @_;
+        my $st = Voxgig::Station->new(
+            {
+                config => {
+                    station  => 1,
+                    profiles => {
+                        default => {
+                            secrets => { providers => [ { kind => 'memory', values => $values } ] },
+                            api     => { 'gnarly-pets' => { secret => 'shared.key' } },
+                            sdk     => { 'gnarly-pets$a' => {}, 'gnarly-pets$b' => {} },
+                        }
+                    },
+                }
+            }
+        );
+        $st->build( 'gnarly-pets$a', undef, { apikey => 'sk-resident-a' } );
+        my $out = $st->warm($names);
+        $st->close;
+        return $out;
+    };
+
+    is_deeply(
+        $warm->( {}, [ 'gnarly-pets$a', 'gnarly-pets$b' ] ),
+        { warmed => ['gnarly-pets$a'], missed => ['gnarly-pets$b'] },
+        'the hoisted instance first warms only itself'
+    );
+    is_deeply(
+        $warm->( {}, [ 'gnarly-pets$b', 'gnarly-pets$a' ] ),
+        { warmed => ['gnarly-pets$a'], missed => ['gnarly-pets$b'] },
+        'the hoisted instance second is still warmed'
+    );
+    is_deeply(
+        $warm->( { SHARED_KEY => 'sk-shared' }, [ 'gnarly-pets$a', 'gnarly-pets$b' ] ),
+        { warmed => [ 'gnarly-pets$a', 'gnarly-pets$b' ], missed => [] },
+        'the shared secret warms the other'
+    );
+};
+
 subtest 'the broker caches by secret name, not by instance' => sub {
     reset_env();
     my $st = Voxgig::Station->new( { config => undef } );

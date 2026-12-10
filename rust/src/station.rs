@@ -1049,6 +1049,13 @@ impl Station {
                 continue;
             }
 
+            // A hoisted credential answers for its own instance alone, so
+            // it stays out of the lookup a secret name shares.
+            if self.broker.hoisted(&name) {
+                out.warmed.push(name);
+                continue;
+            }
+
             let mut secretname = live.map(|entry| entry.secretname.clone()).unwrap_or_default();
             if secretname.is_empty() {
                 secretname = jstr(&self.block_for(&name), "secret");

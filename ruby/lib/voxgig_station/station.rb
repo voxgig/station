@@ -1039,6 +1039,13 @@ module VoxgigStation
           next
         end
 
+        # A hoisted credential answers for its own instance alone, so it
+        # stays out of the lookup a secret name shares.
+        if @broker.hoisted?(name)
+          warmed << name
+          next
+        end
+
         secretname = entry.nil? ? nil : entry[:secretname]
         if secretname.nil?
           secretname = first_non_empty(block.is_a?(Hash) ? block['secret'] : nil) ||

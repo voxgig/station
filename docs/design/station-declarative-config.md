@@ -1090,6 +1090,14 @@ Four rules:
    directions. `warm(names)` warms exactly what it is given, inactive
    included, because an explicit name is an explicit request.
 
+   **A hoisted credential answers for its own instance alone.** An
+   instance whose resident credential was hoisted (`station.md` §5.3) is
+   warmed by that credential and asks the provider chain nothing. The
+   instances that share its secret name are warmed only when the chain
+   holds the secret: resolving the shared name through the hoisted
+   instance would report each of them warmed off a credential none of
+   them can read.
+
 
 ## 6. Getting an SDK
 

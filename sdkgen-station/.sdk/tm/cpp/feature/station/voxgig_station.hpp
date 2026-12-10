@@ -3840,6 +3840,11 @@ class SecretBroker {
     held_.push_back(value);
   }
 
+  bool hoisted(const std::string& instance) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return 0 != overrides_.count(instance);
+  }
+
   // Resolve the value for an INSTANCE's secret name. Env-only, and the
   // miss keeps sekreto's meaning (design station.md 5.2): an unset
   // variable is station_secret_no_value; a set-but-empty variable is a
@@ -5050,6 +5055,12 @@ class Station {
       bool declared = profile_.sdk.has(name);
       if (!live && !declared) {
         out.missed.push_back(name);
+        continue;
+      }
+      // A hoisted credential answers for its own instance alone, so it
+      // stays out of the lookup a secret name shares.
+      if (broker_.hoisted(name)) {
+        out.warmed.push_back(name);
         continue;
       }
       if (secretname.empty()) {

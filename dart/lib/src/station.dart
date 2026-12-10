@@ -1060,6 +1060,12 @@ class Station {
         missed.add(name);
         continue;
       }
+      // A hoisted credential answers for its own instance alone, so it
+      // stays out of the lookup a secret name shares.
+      if (_broker.hoisted(name)) {
+        warmed.add(name);
+        continue;
+      }
       final secretname = entry?.secretname ??
           _firstNonEmpty([_mget(_blockFor(name), 'secret')]) ??
           secretnameDefault(_declaredRef(name));

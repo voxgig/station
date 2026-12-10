@@ -1,13 +1,17 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W4.2's dart
-part: dart validates `station.json` against the config shape at
-`open()`, with voxgig/struct taken by a git pin, runs the `config`,
-`feature` and `instanceref` corpus sections and so eleven, pins the
-wire's three as pending behind a completeness guard, and has the
-declarative front door. It is the second of W4.2's five ports, and
-attaches in W5.8's dart part, after W2.17, which its review found.
-Before it, W5.8's swift part had
+Snapshot, **2026-12-10**. `main`'s last code change is W2.17, which
+the review of W4.2's dart part found: a hoisted credential answers for
+its own instance alone, so `warm()` no longer reads every instance that
+shares a secret name as warmed when the first of them holds one. The
+thirteen ports with the declarative front door take the fix, each
+pinned by its own suite. Before it, W4.2's dart part had dart validate
+`station.json` against the config shape at `open()`, with
+voxgig/struct taken by a git pin, run the `config`, `feature` and
+`instanceref` corpus sections and so eleven, pin the wire's three as
+pending behind a completeness guard, and carry the declarative front
+door. It is the second of W4.2's five ports, and dart attaches next,
+in W5.8's dart part. Before it, W5.8's swift part had
 swift attach to the proxy, as typescript, javascript, go, python,
 ruby, java and perl do, run the wire's three corpus sections and so
 all fourteen, and hold attach against a fake proxy and against the
@@ -437,13 +441,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
-   are W3.9, W3.2 and W4.8.
-2. **W2.17**, which the review of W4.2's dart part found: `warm()`
-   reads every instance that shares a secret name as warmed when the
-   first of them holds a hoisted credential. The canonical does the
-   same, so every port with the front door is fixed at once, before
-   dart attaches.
-3. **W5.8** for dart, whose part of W4.2 is done, then **W4.2** and
+   are W3.9, W3.2, W4.8 and W2.17.
+2. **W5.8** for dart, whose part of W4.2 is done, then **W4.2** and
    **W5.8** for csharp and elixir, in `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
@@ -452,7 +451,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    parts are done. W5.3's testkit and W5.4's corpus sections hold each, as they
    hold theirs. Tier B follows: rust, which needs no part of W4.2,
    then lua, after its part.
-4. **W5.8**'s php part, once the owner chooses how php attaches
+3. **W5.8**'s php part, once the owner chooses how php attaches
    between requests (below).
 
 W3.8's swift part and W5.8's php part wait on the owner.
@@ -495,6 +494,22 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.17: a hoisted credential answers for its own instance alone**
+  (2026-12-10). `warm()` resolved each secret name once, through the
+  first instance that named it, and the broker answers an instance
+  holding a hoisted credential with that credential. So when the first
+  instance held one, every instance sharing its secret name read as
+  warmed though the secret was missing, and failed
+  `station_secret_no_value` at its first authenticated request; in the
+  other order the hoisted instance read as missed. Now the broker says
+  whether it holds a hoisted credential for an instance, and `warm()`
+  counts such an instance warmed before it groups the rest by secret
+  name. The canonical had it too, so all thirteen ports with the front
+  door take the fix in one pull request, with the c, cpp and perl
+  payloads; `station-declarative-config.md` §5.5 states the rule. No
+  corpus section warms, so each port's suite pins it, and each fails
+  its pin with the check taken out. csharp, elixir and lua take the
+  rule with their part of W4.2.
 - **W4.2, dart: dart takes Stage 5's tranche** (2026-12-10). dart
   validates `station.json` against the config shape at `open()` with
   voxgig/struct, which `pubspec.yaml` takes by git at the commit

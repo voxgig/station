@@ -1940,6 +1940,61 @@ static void test_declarative(void) {
   vxstn_reset();
 }
 
+static const char* warm_hoisted(const char* first, const char* second) {
+  static char said[256];
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* names;
+  vxstn_val* out;
+  size_t i, k;
+
+  vxstn_reset();
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json =
+      "{\"station\":1,\"profiles\":{\"default\":{"
+      "\"api\":{\"solar\":{\"secret\":\"shared.key\"}},"
+      "\"sdk\":{\"solar$a\":{},\"solar$b\":{}}}}}";
+  st = vxstn_open(&opts, &err);
+  if (NULL == st) {
+    vxstn_error_free(err);
+    return "open failed";
+  }
+  vxstn_hoist(st, "solar$a", "sk-resident-a");
+  names = vxstn_list();
+  vxstn_list_push(names, vxstn_str(first));
+  vxstn_list_push(names, vxstn_str(second));
+  out = vxstn_warm(st, names);
+  said[0] = '\0';
+  for (k = 0; k < 2; k++) {
+    const vxstn_val* list = vxstn_map_get(out, 0 == k ? "warmed" : "missed");
+    for (i = 0; i < list->len; i++) {
+      if (0 < i) {
+        strcat(said, ",");
+      }
+      strcat(said, vxstn_strval(list->items[i]));
+    }
+    if (0 == k) {
+      strcat(said, " / ");
+    }
+  }
+  vxstn_val_free(out);
+  vxstn_val_free(names);
+  vxstn_station_free(st);
+  vxstn_reset();
+  return said;
+}
+
+static void test_warm_hoisted(void) {
+  unsetenv("SHARED_KEY");
+  CHECK_STR(warm_hoisted("solar$a", "solar$b"), "solar$a / solar$b");
+  CHECK_STR(warm_hoisted("solar$b", "solar$a"), "solar$a / solar$b");
+  setenv("SHARED_KEY", "sk-shared", 1);
+  CHECK_STR(warm_hoisted("solar$a", "solar$b"), "solar$a,solar$b / ");
+  unsetenv("SHARED_KEY");
+}
+
 static void test_close_warns_unused(void) {
   vxstn_open_opts opts;
   vxstn_station* st;
@@ -2167,6 +2222,7 @@ int main(void) {
   test_factory_table();
   test_check_package();
   test_declarative();
+  test_warm_hoisted();
   test_create_feature_overrides();
   test_declarative_feature_faults();
   test_declarative_optspec();

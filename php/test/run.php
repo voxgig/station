@@ -1642,6 +1642,30 @@ testcase('warm_is_registry_or_declaration_and_nothing_else', function () {
     }
 });
 
+testcase('warm_answers_a_hoisted_credential_for_its_own_instance_alone', function () {
+    provide('solar', solarfactory());
+    $warm = function (array $values, array $names): array {
+        $st = new Station(['config' => [
+            'station' => 1,
+            'profiles' => ['default' => [
+                'secrets' => ['providers' => [['kind' => 'memory', 'values' => $values]]],
+                'api' => ['solar' => ['secret' => 'shared.key']],
+                'sdk' => ['solar$a' => [], 'solar$b' => []],
+            ]],
+        ]]);
+        $st->build('solar$a', null, ['apikey' => 'sk-resident-a']);
+        $out = $st->warm($names);
+        $st->close();
+        return $out;
+    };
+    eq(['warmed' => ['solar$a'], 'missed' => ['solar$b']],
+        $warm([], ['solar$a', 'solar$b']));
+    eq(['warmed' => ['solar$a'], 'missed' => ['solar$b']],
+        $warm([], ['solar$b', 'solar$a']));
+    eq(['warmed' => ['solar$a', 'solar$b'], 'missed' => []],
+        $warm(['SHARED_KEY' => 'sk-shared'], ['solar$a', 'solar$b']));
+});
+
 testcase('two_instances_of_one_api_get_distinct_placeholders', function () {
     provide('solar', solarfactory());
     $st = new Station(['config' => solarconfig(['solar' => [], 'solar$eu' => []])]);
