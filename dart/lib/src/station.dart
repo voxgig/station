@@ -1,13 +1,14 @@
-// The station library core, solo mode (design station.md, D1): fully
-// functional in-process with no other component running. The proxy (D2)
-// is a deferred amplifier - `require` therefore fails on the operation
-// path (station.md 2.1/14), and `auto` degrades to solo with one warning
-// event.
-//
-// A port of typescript/src/Station.ts, which is canonical - over the
-// env-only secret broker (no Dart sekreto port exists; station.md 2.2).
+// The station library core (design station.md, D1): fully functional
+// in-process with no other component running, and attached to the local
+// proxy (D2) when one answers (station-attach.md). A port of
+// typescript/src/Station.ts, which is canonical, over the env-only secret
+// broker, as no Dart sekreto port exists (station.md 2.2).
+
+import 'dart:convert' show utf8;
 
 import 'adapter.dart';
+import 'attach.dart'
+    show ATTACH_WAIT, after, appName, aside, carried, envelopeOf, placed, route;
 import 'descriptor.dart';
 import 'error.dart';
 import 'events.dart';
@@ -15,6 +16,7 @@ import 'factory.dart' show Factory, FactoryEntry;
 import 'factory.dart' as table;
 import 'feature.dart';
 import 'profile.dart';
+import 'proxylink.dart' show ProxyLink;
 import 'ref.dart';
 import 'secrets.dart';
 import 'shape.dart';
@@ -58,13 +60,16 @@ class Station {
   // An auto-tagged ref, to the declared instance it was built from.
   final Map<String, String> _aliasOf = {};
   late final bool _requireProxy;
+  late final String _proxyMode;
+  ProxyLink? _link;
+  final Set<(String, String)> _warned = {};
   bool _closed = false;
 
   // Ambient instance (design station.md 10.2): open() is the idempotent
   // process-wide singleton; a second open() with conflicting options is
   // an error; `Station(opts)` stays isolated for tests and multi-tenant
-  // hosts. open() is non-blocking - solo involves no network, and the
-  // deferred proxy probe must never change that.
+  // hosts. open() is non-blocking: the proxy probe runs in the
+  // background.
   static Station open([Map<String, dynamic>? opts]) {
     final key = canonicalSerialize(opts ?? {});
     final ambient = _ambient;
@@ -120,18 +125,30 @@ class Station {
         ? List<dynamic>.from(_profile['providers'] as List)
         : null);
 
-    final proxy = _opts['proxy'] ?? 'auto';
+    final proxy = (_opts['proxy'] ?? 'auto').toString();
     _requireProxy = 'require' == proxy;
+    _proxyMode = 'off' == proxy || 'require' == proxy ? proxy : 'auto';
 
-    if ('auto' == proxy) {
-      // The probe is deferred with the proxy itself; absence degrades
-      // to solo with a single warning event naming the cause
-      // (station.md 14).
-      emit(<String, dynamic>{
-        't': _now(),
-        'kind': 'station',
-        'meta': {'warn': 'proxy absent (not found); running solo'},
-      });
+    // The probe runs in the background (station.md 2.1); absence degrades
+    // to solo with a warning naming the cause (14), and `require` fails
+    // each operation instead.
+    if ('off' != proxy) {
+      final require = _requireProxy;
+      _link = ProxyLink(proxy, (cause) {
+        emit(<String, dynamic>{
+          't': _now(),
+          'kind': 'station',
+          'meta': {
+            'warn': require
+                ? 'proxy not attached (' +
+                    cause +
+                    '); every operation fails station_no_proxy until it is'
+                : 'proxy absent (' + cause + '); running solo',
+          },
+        });
+      }, appName(_opts['folder'] is String ? _opts['folder'] as String : ''));
+      _buffer.tap((ev) => _link?.queueEvent(
+          ev, ev['plugin'] is String ? ev['plugin'] as String : null));
     }
 
     // Env-only honesty (station.md 2.2): a chain naming a store this
@@ -349,7 +366,8 @@ class Station {
         secretnameDefault(_declaredRef(name));
 
     final authActive = true == descriptor['auth']['active'];
-    final rung = authActive ? 'R1' : 'none';
+    final viaProxy = 'proxy' == profilePlugin?['resolve'];
+    final rung = authActive ? (viaProxy ? 'R2' : 'R1') : 'none';
     final binding = <String, dynamic>{
       'plugin': name,
       'instance': api,
@@ -360,6 +378,7 @@ class Station {
 
     _registry[name] = PluginEntry(name, api, descriptor, rung, client, warnings,
         authActive ? secretname : null);
+    _link?.bind(name, descriptor, _declaredRef(name));
 
     for (final w in warnings) {
       emit(<String, dynamic>{
@@ -403,28 +422,26 @@ class Station {
 
   // --- the transport middleware (design station.md 3.3, 5.3) ---
 
+  // Errors come back as values, which the generated pipeline checks with
+  // iserr; a send that fails as a direct one would throws, as that one does.
   Future<dynamic> transport(String name, dynamic inner, dynamic fctx,
       dynamic fullurl, dynamic fetchdef) async {
-    // Fail-closed means traffic (station.md 2.1): with the proxy
-    // deferred, `require` can never attach, so every operation fails
-    // here - the operation path, never the constructor. The error is
-    // RETURNED, not thrown: the generated pipeline checks transport
-    // results with iserr.
-    if (_requireProxy) {
-      final err = StationError('station_no_proxy',
-          'proxy: "require" is set and no proxy is attached');
-      _emitErr(name, fctx, err);
-      return err;
+    final link = _link;
+    final entry = _registry[name];
+    final rung = entry?.rung ?? 'none';
+    final live = 'live' == _clientMode(fctx);
+
+    // Fail-closed means traffic (station.md 2.1): under `require` every
+    // operation waits, bounded, for attachment - the operation path, never
+    // the constructor.
+    if (_requireProxy && (await _routed(rung, live)).containsKey('raise')) {
+      return _noProxyRequire(name, fctx);
     }
 
-    final entry = _registry[name];
-    final placeholder = placeholderFor(name);
-    final live = 'live' == _clientMode(fctx);
     final policy = _blockFor(name)?['policy'];
 
     // Policy mode (design station.md 16): `block` is the kill switch, and
-    // record, replay and mock need the proxy solo mode lacks, so each
-    // fails closed here as `require` does.
+    // record, replay and mock need a proxy that serves them.
     final mode = (policy is Map ? policy['mode'] : null) ?? 'live';
     if ('live' != mode && live) {
       final err = 'block' == mode
@@ -439,17 +456,20 @@ class Station {
                   mode.toString() +
                   '" for plugin "' +
                   name +
-                  '" needs an attached proxy, and none is attached');
+                  '" needs ' +
+                  (null != link && link.isAttached()
+                      ? 'a proxy that serves it, and the attached one does not'
+                      : 'an attached proxy, and none is attached'));
       _emitErr(name, fctx, err);
       return err;
     }
 
-    // Egress policy (design station.md 16), solo half: the hosts
-    // allowlist is enforced at the seam every request crosses. When a
-    // policy is present, redirects come back manual - a 3xx is a
-    // response like any other, so a Location off the allowlist cannot
-    // pull an automatic credentialed follow-up to an unapproved host
-    // (station.md 8.2's rule, applied at the library seam).
+    // Egress policy (design station.md 16): the hosts allowlist is enforced
+    // at the seam every request crosses. When a policy is present, redirects
+    // come back manual - a 3xx is a response like any other, so a Location
+    // off the allowlist cannot pull an automatic credentialed follow-up to
+    // an unapproved host (station.md 8.2's rule, applied at the library
+    // seam).
     final hostsval = policy is Map ? policy['hosts'] : null;
     final hosts = hostsval is List ? hostsval : null;
     if (null != hosts && live) {
@@ -468,19 +488,81 @@ class Station {
     }
 
     dynamic senddef = fetchdef;
-    dynamic sendurl = fullurl;
-    var placed = false;
     if (null != hosts && live) {
       senddef = _copyFetchdef(senddef);
       senddef['redirect'] = 'manual';
     }
 
-    // Injection: at the last boundary, below every recording feature,
-    // and never into mock transports (station.md 3.3) - in test/mock
-    // modes the placeholder rides through untouched, so real credentials
-    // never enter in-memory mock stores. Copy-on-inject: the object
-    // graph reachable from ctx/spec/ctrl keeps the placeholder, ever
-    // (station.md 5.3).
+    final next = await _routed(rung, live);
+    if (next.containsKey('raise')) {
+      return _requireProxy
+          ? _noProxyRequire(name, fctx)
+          : _noProxyR2(name, fctx);
+    }
+    if ('forward' == next['then'] && null != link) {
+      return _viaProxy(
+          link, name, entry, inner, fctx, fullurl.toString(), senddef);
+    }
+    return _direct(name, entry, inner, fctx, fullurl, senddef);
+  }
+
+  // A lost proxy is probed again first (station-attach.md 6), and an
+  // operation that must wait for the probe waits once.
+  Future<Map<String, dynamic>> _routed(String rung, bool live) async {
+    final link = _link;
+    if (null == link) {
+      return route(_proxyMode, 'off', rung, live);
+    }
+    link.poke();
+    final first = route(_proxyMode, link.linkState(), rung, live);
+    if ('wait' != first['then']) {
+      return first;
+    }
+    await link.attached(ATTACH_WAIT);
+    return route(_proxyMode, link.linkState(true), rung, live);
+  }
+
+  StationError _noProxyRequire(String name, dynamic fctx) {
+    final err = StationError('station_no_proxy',
+        'proxy: "require" is set and no proxy is attached' + _causeOf());
+    _emitErr(name, fctx, err);
+    return err;
+  }
+
+  // Station.md 14: an R2 instance never falls back to the library's own
+  // chain.
+  StationError _noProxyR2(String name, dynamic fctx) {
+    final err = StationError(
+        'station_no_proxy',
+        'instance "' +
+            name +
+            '" resolves its secret through the proxy (resolve: proxy), and ' +
+            'no proxy is attached' +
+            _causeOf());
+    _emitErr(name, fctx, err);
+    return err;
+  }
+
+  String _causeOf() {
+    final cause = _link?.cause ?? '';
+    return '' == cause ? '' : ' (' + cause + ')';
+  }
+
+  Future<dynamic> _direct(String name, PluginEntry? entry, dynamic inner,
+      dynamic fctx, dynamic fullurl, dynamic senddef) async {
+    final live = 'live' == _clientMode(fctx);
+    if (live && 'R2' == entry?.rung) {
+      return _noProxyR2(name, fctx);
+    }
+    final placeholder = placeholderFor(name);
+    dynamic sendurl = fullurl;
+    var injected = false;
+
+    // Injection: at the last boundary, below every recording feature, and
+    // never into mock transports (station.md 3.3) - in test/mock modes the
+    // placeholder rides through untouched, so real credentials never enter
+    // in-memory mock stores. Copy-on-inject: the object graph reachable
+    // from ctx/spec/ctrl keeps the placeholder, ever (station.md 5.3).
     if (live && null != entry && 'R1' == entry.rung) {
       String value;
       try {
@@ -491,15 +573,15 @@ class Station {
       }
 
       senddef = _copyFetchdef(senddef);
-      final sent =
-          substitute(fullurl.toString(), senddef['headers'], placeholder, value);
+      final sent = substitute(
+          fullurl.toString(), senddef['headers'], placeholder, value);
       sendurl = sent.url;
       senddef['headers'] = sent.headers;
-      placed = sendurl != fullurl;
+      injected = sendurl != fullurl;
       final defurl = senddef['url'];
       if (defurl is String) {
         senddef['url'] = substitute(defurl, null, placeholder, value).url;
-        placed = placed || senddef['url'] != defurl;
+        injected = injected || senddef['url'] != defurl;
       }
     }
 
@@ -512,7 +594,7 @@ class Station {
     } catch (e, stack) {
       _emitHttp(name, corr, fullurl, senddef, 0, started, 0);
       _emitErr(name, fctx, e);
-      final clean = _scrubbed(e, placed);
+      final clean = _scrubbed(e, injected);
       if (identical(clean, e)) {
         rethrow;
       }
@@ -522,25 +604,230 @@ class Station {
     if (res is Error || res is Exception) {
       _emitHttp(name, corr, fullurl, senddef, 0, started, 0);
       _emitErr(name, fctx, res);
-      return _scrubbed(res, placed);
+      return _scrubbed(res, injected);
     }
 
-    var bytes = 0;
+    return _responded(name, fctx, corr, fullurl, senddef, res, started, null);
+  }
+
+  // Bytes are the declared Content-Length, else what the link read. A
+  // direct response arrives read whole, so only live text counts: the test
+  // mock answers with a body no response carried.
+  dynamic _responded(String name, dynamic fctx, String? corr, dynamic fullurl,
+      dynamic senddef, dynamic res, int started, int? read) {
     var status = 0;
+    var bytes = 0;
     if (res is Map) {
       final s = res['status'];
       if (s is num) {
         status = s.toInt();
       }
-      final rheaders = res['headers'];
-      final cl = rheaders is Map ? rheaders['content-length'] : null;
-      if (null != cl) {
-        bytes = int.tryParse(cl.toString()) ?? 0;
+      final declared = _headerOf(res['headers'], 'content-length');
+      final body = res['body'];
+      if (null != declared) {
+        bytes = int.tryParse(declared, radix: 10) ?? 0;
+      } else if (null != read) {
+        bytes = read;
+      } else if (body is String && 'live' == _clientMode(fctx)) {
+        bytes = utf8.encode(body).length;
       }
     }
     _emitHttp(name, corr, fullurl, senddef, status, started, bytes);
-
     return res;
+  }
+
+  // The envelope (design 8.2, station-attach.md 4). A gap the wire cannot
+  // carry goes direct with a warning, or refuses where that would leak.
+  Future<dynamic> _viaProxy(ProxyLink link, String name, PluginEntry? entry,
+      dynamic inner, dynamic fctx, String fullurl, dynamic senddef) async {
+    final rung = entry?.rung ?? 'none';
+    final r2 = 'R2' == rung;
+
+    Future<dynamic> sideways(String why) async {
+      if (aside(_proxyMode, rung).containsKey('raise')) {
+        final err = StationError('station_no_proxy', why);
+        _emitErr(name, fctx, err);
+        return err;
+      }
+      _warnOnce(name, why + '; it goes directly instead');
+      return _direct(name, entry, inner, fctx, fullurl, senddef);
+    }
+
+    final registered = await link.session(name);
+    if (null == registered) {
+      return sideways('instance "' +
+          name +
+          '" is not registered with the proxy' +
+          _causeOf());
+    }
+    var session = registered;
+
+    var value = '';
+    if ('R1' == rung) {
+      try {
+        value = _broker.value(name, entry!.secretname!);
+      } catch (e) {
+        _emitErr(name, fctx, e);
+        return e;
+      }
+    }
+
+    final method = senddef is Map ? senddef['method'] : null;
+    final given = senddef is Map && senddef['headers'] is Map
+        ? senddef['headers'] as Map
+        : const <String, dynamic>{};
+    final body = senddef is Map ? senddef['body'] : null;
+    final corr = _corrOf(fctx);
+    final started = _now();
+
+    // A grant comes only with a registration, so an approval given since
+    // the last one shows up only on the next.
+    if (r2 && null == session.binding['grant']) {
+      session = await link.renew(name) ?? session;
+    }
+
+    for (var attempt = 0;; attempt++) {
+      if (r2 && link.ageing(session)) {
+        session = await link.renew(name) ?? session;
+      }
+
+      // What a forward can carry is the binding's to say, and a renewal may
+      // change it.
+      final carries = session.binding['carries'];
+      final put = placed(
+          rung, fullurl, {...given}, placeholderFor(name), value, carries);
+      if (put.containsKey('gap')) {
+        return sideways('the credential of "' +
+            name +
+            '" goes in the URL, where the proxy ' +
+            (r2 ? 'cannot place it' : 'would capture it') +
+            ' (station-attach.md §7)');
+      }
+      // httpFetch types a body its headers leave untyped.
+      var headers = put['headers'] as Map;
+      if (null != body &&
+          !headers.keys.any((h) => 'content-type' == h.toString().toLowerCase())) {
+        headers = {...headers, 'content-type': 'application/json'};
+      }
+      final env = envelopeOf(fullurl, method, headers, body, carries);
+      if (null == env) {
+        return sideways('the request body of "' +
+            name +
+            '" is ' +
+            (carried(carries, 'body') ? 'neither text nor bytes' : 'not text') +
+            ', which the proxy cannot carry (station-attach.md §7)');
+      }
+      final redacted = List<String>.from(put['redact'] as List);
+      final credential = put['credential'] as String?;
+      final secret = redacted.isNotEmpty || null != credential;
+
+      final grant = session.binding['grant'];
+      if (r2 && null == grant) {
+        final state = session.binding['state'];
+        final err = StationError(
+            'station_no_proxy',
+            'the proxy holds no grant for "' +
+                name +
+                '": it reports state "' +
+                state.toString() +
+                '" and resolve "' +
+                (session.binding['resolve'] ?? 'library').toString() +
+                '"' +
+                ('pending' == state
+                    ? '; approve it with `voxgig-station approve ' + name + '`'
+                    : ''));
+        _emitErr(name, fctx, err);
+        return err;
+      }
+
+      final out = await link.forward(session, corr, env,
+          grant: r2 ? grant.toString() : null,
+          redact: redacted,
+          credential: credential);
+
+      if (out.containsKey('response')) {
+        return _responded(name, fctx, corr, fullurl, senddef, out['response'],
+            started, out['bytes'] as int);
+      }
+      // The upstream answered, and its body was cut short, as a direct read
+      // may be.
+      if (out.containsKey('failed')) {
+        _emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        _emitErr(name, fctx, out['failed']);
+        throw _scrubbed(out['failed'], secret);
+      }
+
+      var next = after(_proxyMode, rung, attempt, out);
+      if ('renew' == next['then']) {
+        final fresh = await link.renew(name);
+        if (null != fresh) {
+          session = fresh;
+          continue;
+        }
+        next = after(_proxyMode, rung, attempt + 1, out);
+      }
+      if (true == next['detach']) {
+        link.lose(out.containsKey('lost')
+            ? 'lost: ' + out['message'].toString()
+            : 'refused: ' + out['refused'].toString());
+      }
+      if ('direct' == next['then']) {
+        return _direct(name, entry, inner, fctx, fullurl, senddef);
+      }
+
+      if (out.containsKey('lost')) {
+        _emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        if (next.containsKey('raise')) {
+          final err = StationError(
+              'station_no_proxy',
+              'the proxy was lost during the operation (' +
+                  out['message'].toString() +
+                  ')');
+          _emitErr(name, fctx, err);
+          return err;
+        }
+        final err = TransportError(
+            'proxy lost during the operation: ' + out['message'].toString());
+        _emitErr(name, fctx, err);
+        throw _scrubbed(err, secret);
+      }
+
+      final message = redact(out['message']);
+      if (!next.containsKey('raise')) {
+        _emitHttp(name, corr, fullurl, senddef, 0, started, 0);
+        final err = TransportError(message);
+        _emitErr(name, fctx, err);
+        throw err;
+      }
+      final raise = next['raise'] as String;
+      final err = StationError(
+          raise,
+          true == next['detach']
+              ? 'the proxy refused the operation (' +
+                  out['refused'].toString() +
+                  ': ' +
+                  message +
+                  ')'
+              : raise == out['refused']
+                  ? message
+                  : 'the proxy refused a request this library built: ' +
+                      message);
+      _emitErr(name, fctx, err);
+      return err;
+    }
+  }
+
+  void _warnOnce(String name, String warn) {
+    if (!_warned.add((name, warn))) {
+      return;
+    }
+    emit(<String, dynamic>{
+      't': _now(),
+      'kind': 'station',
+      'plugin': name,
+      'api': refapi(name),
+      'meta': {'warn': warn},
+    });
   }
 
   Map<String, dynamic> _copyFetchdef(dynamic fetchdef) {
@@ -1043,7 +1330,7 @@ class Station {
   // Resolve the secrets of the named instances, or of every active
   // declared one, once per distinct secret name. A name nobody declared
   // or registered is a miss, never a lookup.
-  Map<String, dynamic> warm([List<String>? names]) {
+  Future<Map<String, dynamic>> warm([List<String>? names]) async {
     final wanted = names ??
         [
           for (final row in instances())
@@ -1058,6 +1345,17 @@ class Station {
       final entry = _registry[name];
       if (null == entry && !declared.containsKey(name)) {
         missed.add(name);
+        continue;
+      }
+      // R2 runs no chain here: warm means the proxy holds a grant for it.
+      if ('R2' == entry?.rung || 'proxy' == _mget(_blockFor(name), 'resolve')) {
+        final link = _link;
+        final s = null != link &&
+                null != entry &&
+                await link.attached(ATTACH_WAIT)
+            ? await link.session(name)
+            : null;
+        (null != s?.binding['grant'] ? warmed : missed).add(name);
         continue;
       }
       // A hoisted credential answers for its own instance alone, so it
@@ -1129,8 +1427,9 @@ class Station {
   void Function() tap(TapFn fn) => _buffer.tap(fn);
 
   Map<String, dynamic> status() {
+    final link = _link;
     return <String, dynamic>{
-      'mode': 'solo',
+      'mode': null != link && link.isAttached() ? 'attached' : 'solo',
       'profile': _profile['name'],
       'plugins': _registry.values
           .map((e) => <String, dynamic>{
@@ -1141,6 +1440,7 @@ class Station {
               })
           .toList(),
       'events': _buffer.status(),
+      if (null != link) 'proxy': link.status(),
     };
   }
 
@@ -1172,12 +1472,12 @@ class Station {
 
   bool get closed => _closed;
 
-  // close(): flush (solo: nothing in flight), then warn of what
-  // validation cannot see. A typo'd key silently configuring nothing is
-  // the worst outcome for a secrets-and-policy file.
-  void close() {
+  // close() warns of what validation cannot see: a typo'd key silently
+  // configuring nothing is the worst outcome for a secrets-and-policy file.
+  // Solo work happens at once; the future covers ending the proxy sessions.
+  Future<void> close() {
     if (_closed) {
-      return;
+      return Future.value();
     }
     for (final warn in _unused()) {
       emit(<String, dynamic>{
@@ -1190,6 +1490,7 @@ class Station {
     if (identical(_ambient, this)) {
       reset();
     }
+    return _link?.close() ?? Future.value();
   }
 
   void emit(Map<String, dynamic> ev) => _buffer.emit(ev);
@@ -1204,6 +1505,17 @@ class Station {
     }
     return null;
   }
+}
+
+String? _headerOf(dynamic headers, String name) {
+  if (headers is Map) {
+    for (final e in headers.entries) {
+      if (name == e.key.toString().toLowerCase() && null != e.value) {
+        return e.value.toString();
+      }
+    }
+  }
+  return null;
 }
 
 Map<String, dynamic> _mapOf(dynamic m) {

@@ -2107,7 +2107,7 @@ disagree:
   (`station_status`/`integrations`/`describe`/`call`/`traffic`) are
   **written, in `proxy/`, and attached to**: the library half of §8 is
   in typescript (W5.5), javascript (W5.6), and go, python, ruby, java,
-  perl and swift (W5.8). The daemon is outside CI until
+  perl, swift and dart (W5.8). The daemon is outside CI until
   `proxy-ci-lane.patch` is applied. Phase 1's exit is **met for
   typescript** (W5.7): `make e2e-test` runs the §11 quickstarts and the
   §12 agent transcript against SDKs generated for solardemo and taskpad
@@ -2119,8 +2119,8 @@ disagree:
 - **Phase 2 — breadth and depth:** the library breadth has largely
   landed — go, py, rb, php, perl, java, rust, c, cpp, swift and dart
   beside ts/js, all thirteen carrying the declarative front door, green
-  in CI: the eight that attach to the proxy run all fourteen corpus
-  sections, and php, rust, dart, c and cpp the eleven that need no wire
+  in CI: the nine that attach to the proxy run all fourteen corpus
+  sections, and php, rust, c and cpp the eleven that need no wire
   client, the wire's three pending. csharp, elixir and lua are on the
   `sdk` grammar and green in CI on eight corpus sections, or nine for
   csharp, the front door still to come

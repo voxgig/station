@@ -10,15 +10,20 @@ merge and its order, the declarative front door, the bounded event
 ring + tap, and the transport middleware the generated station feature
 delegates to.
 
-It does not attach to the proxy: `proxy: "auto"` runs solo with one
-warning event, and `proxy: "require"` fails operations closed with
-`station_no_proxy`.
+It attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails operations
+closed with `station_no_proxy`. The link speaks HTTP through `dart:io`'s
+`HttpClient`, on the event loop as the canonical's does, so attaching
+adds no dependency.
 
 ```sh
 make test           # pub get against a struct checkout, then dart run test/run.dart:
-                    # the unit suites, the front door, and the spec/station.json
-                    # corpus through the sibling voxgig/omni checkout (../../omni -
-                    # Dart imports are static, so the sibling layout is assumed)
+                    # the unit suites, the front door, attaching, and the
+                    # spec/station.json corpus through the sibling voxgig/omni
+                    # checkout (../../omni - Dart imports are static, so the
+                    # sibling layout is assumed)
 make build          # pub get, then dart analyze
 make install-check  # resolve from git by the entries under Install, use with no checkout
 ```
@@ -181,7 +186,7 @@ the generated adapter does not hand it over.
 | `st.features(filter)` | the fleet feature view: instance × feature, with provenance |
 | `st.featuresOf(name)` | one instance's merged features, order, and which level set each value |
 | `st.check()` | construct every active declared instance now, and report every failure |
-| `st.warm(names)` | resolve secrets, once per distinct secret name |
+| `st.warm(names)` | resolve secrets, once per distinct secret name; an R2 instance is warm when the proxy holds a grant for it |
 | `st.options(name, extra)` | the inverted binding, with the instance name |
 
 `features('taskpad')` takes the text as an instance name or an api. A
@@ -189,9 +194,12 @@ map filter names the `instance` (a name or an api) or the `api`, and its
 `feature` narrows the view to the instances that set that feature, and
 each row to it.
 
-The front door is synchronous: secrets here come from the process
-environment, a synchronous read. Instances that share one secret name
-cost one read between them.
+The front door is synchronous but for `warm()` and `close()`, which
+return a `Future`: `warm()` asks the proxy whether it holds an R2
+instance's grant, and `close()` flushes the events still queued and
+ends every session. Secrets here come from the process environment, a
+synchronous read, and instances that share one secret name cost one
+read between them.
 
 A config's feature maps keep the order they were written in, as Dart's
 maps keep insertion order, so §8.4's last tie-break, the declared order,
@@ -216,7 +224,9 @@ section pins every code for every port) and is never raised.
 
 | File | Contents |
 |---|---|
-| `lib/src/station.dart` | the core: ambient instance, registry, transport middleware, the front door, the events surface |
+| `lib/src/station.dart` | the core: ambient instance, registry, transport middleware, the front door, the events surface, and each operation's route, directly or through the proxy |
+| `lib/src/attach.dart` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `lib/src/proxylink.dart` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over `dart:io`'s `HttpClient` |
 | `lib/src/factory.dart` | `Factory`, and the process-global factory table behind `provide` (ports `factory.ts`) |
 | `lib/src/feature.dart` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `lib/src/ref.dart` | the instance ref grammar, and the registry key an SDK binds as (ports `ref.ts`) |
@@ -231,6 +241,7 @@ section pins every code for every port) and is never raised.
 | `test/conform.dart` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
 | `test/declarative.dart` | the front door, against a stand-in SDK |
 | `test/station.dart` | unit cases the corpus cannot reach without an SDK |
+| `test/attach.dart` | attaching: an in-process fake proxy, an `http` event's bytes, and the daemon in `proxy/`, run plainly and as the testkit, when it is built |
 
 ## Corpus completeness
 
@@ -243,8 +254,21 @@ together cover **exactly** the sections the corpus carries. A section
 added to the corpus and not picked up here fails loudly; a stale driver
 or a stale pending pin fails too.
 
-Eleven sections run. `PENDING` holds the wire's three, `degrade`,
-`envelope` and `redact`, until W5.8 gives this port a wire client.
+All fourteen sections run. `PENDING` is empty: the wire's three
+sections, `degrade`, `envelope` and `redact`, run with the rest, since
+this port attaches to the proxy.
+
+`test/run.dart` gives the library a home of its own before any case
+runs (`environmentOverride`): a Station opened with the default
+`proxy: "auto"` reads the token file under `HOME`, so without it the
+suite would attach to a daemon the developer runs. The daemon cases run
+the binary `make -C ../proxy build` builds, or the one
+`STATION_PROXY_BIN` names, with `HOME` in a folder of their own, so the
+token they read is the one that daemon wrote. They skip, naming why,
+without the binary, and the IPv6 case skips where `::1` cannot bind.
+The summary counts a skipped case apart from the ones that pass, as it
+does the cases that need `make test`'s environment variables when the
+suite runs without them.
 
 ## Notes
 
@@ -253,7 +277,9 @@ Eleven sections run. `PENDING` holds the wire's three, `degrade`,
   `Platform.environment` directly under the sekreto env key of the
   secret name (`gnarly_pets.apikey` -> `GNARLY_PETS_APIKEY`). A chain
   naming any other store warns at construction and errors (never falls
-  through) when resolution reaches it.
+  through) when resolution reaches it. A vault reaches a Dart
+  application through the proxy, with `resolve: proxy`: the proxy's
+  sekreto runs the chain, and the value never enters the process.
 - **The transport wrap is a callable class** (`StationTransport`), not a
   closure: Dart closures cannot carry the ts port's `__station__` marker
   property, so the wrap's concrete type IS the double-wrap/position
@@ -266,3 +292,45 @@ Eleven sections run. `PENDING` holds the wire's three, `degrade`,
 - The hook bridge keeps its per-operation correlation state in
   `ctx.out['station$']` - the per-op scratch map every generated
   Context carries (the same slot the java/csharp ports use).
+- **The link runs on the event loop.** Dart's event loop works as
+  Node's does, so the link follows the canonical's method for method,
+  and an operation that needs the proxy awaits the probe. The heartbeat's clock runs in
+  an isolate of its own, whose port leaves the application's isolate
+  free to end, as Node's unreferenced timer does: a `Timer` would hold
+  the program open. The quarter-second wait before a batch of events
+  is an ordinary `Timer`, so a program that ends without `close()`
+  sends what is queued first, within a call's 5-second bound, where
+  the canonical's ends at once and drops it.
+- **A client per exchange.** Each call to the proxy opens an
+  `HttpClient` of its own and closes it once the answer is read, and
+  its bound covers the connection as well as the answer. A proxy that
+  stops refuses the next call, which goes directly under `auto` and R1.
+  `HttpClient` speaks TLS, so the link takes an `https` proxy URL,
+  which the perl and swift links refuse.
+- **A forwarded body gets the type the SDK's own send gives it.** A
+  Dart SDK's fetcher gives every body `application/json`, so the
+  envelope carries that type where the request names none. A request
+  with no body carries no type.
+- **Every forwarded answer is read whole** and shaped as the SDK's
+  fetcher shapes the answer it reads: the text, and that text parsed as
+  JSON. A Dart SDK reads every body whole, so nothing is streamed, and
+  the generated adapter needs no change.
+- **Bytes travel as bytes.** A Dart SDK builds every body as text, so
+  a body of bytes reaches the transport only from a caller that hands
+  it bytes. The envelope carries those as §4 of `station-attach.md`
+  says, where the SDK's own send writes their `toString()`. A body that
+  is neither text nor bytes goes directly, with one warning, and fails
+  `station_no_proxy` under `require` or R2 (`station-attach.md` §7).
+- **No cancellation.** A Dart SDK cannot cancel a request in flight, so
+  a forward runs to its answer or to its bound.
+- **An `http` event's `bytes`** is a declared `Content-Length`, else the
+  bytes read, else a text body's length in UTF-8 bytes. A declared
+  length is read whole, so `7x` counts none, where the canonical's
+  `parseInt` reads 7.
+- **The `app` a registration names** is the `name` in the nearest
+  `pubspec.yaml` up from the application root, the `folder` that
+  `open()` searches for `station.json`, without leaving its repository;
+  else the file name of the main script.
+- **A token file that is not UTF-8 reads as no token**, as a missing or
+  blank one does: the library goes solo at once, naming `not found`,
+  where the canonical probes with the text it decodes.

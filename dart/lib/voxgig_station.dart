@@ -1,8 +1,7 @@
 // voxgig_station - one control surface for outbound integrations.
 //
 // Dart port of the canonical TypeScript implementation
-// (typescript/src/), in solo mode only: the proxy is a deferred
-// amplifier.
+// (typescript/src/), solo or attached to the local proxy.
 
 export 'src/adapter.dart'
     show FeatureBinding, StationAdapterFeature, StationTransport,
@@ -10,7 +9,8 @@ export 'src/adapter.dart'
 export 'src/descriptor.dart'
     show Normalized, canonicalSerialize, envtoken, normalizeDescriptor,
         secretnameDefault;
-export 'src/error.dart' show CODES, ScrubbedError, StationError, isKnownCode;
+export 'src/error.dart'
+    show CODES, ScrubbedError, StationError, TransportError, isKnownCode;
 export 'src/events.dart' show EventBuffer, TapFn;
 export 'src/factory.dart' show Factory, FactoryEntry;
 export 'src/feature.dart'

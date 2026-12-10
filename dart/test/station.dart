@@ -139,6 +139,11 @@ void eq(dynamic actual, dynamic expected, String msg) {
   }
 }
 
+class Skip implements Exception {
+  Skip(this.why);
+  final String why;
+}
+
 Future<void> expectCode(String code, FutureOr<void> Function() body) async {
   try {
     await body();
@@ -432,8 +437,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
 
   testcase('env provider resolves the sekreto env key', () {
     if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
-      print('     (skipped: STATIONTEST_ONE_APIKEY not set - use make test)');
-      return null;
+      throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
     }
     final broker = SecretBroker([
       {'kind': 'env'}
@@ -463,8 +467,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
 
   testcase('an env hit earlier in the chain never reaches the refusal', () {
     if (!hasEnv('STATIONTEST_FIRST_APIKEY')) {
-      print('     (skipped: STATIONTEST_FIRST_APIKEY not set - use make test)');
-      return null;
+      throw Skip('STATIONTEST_FIRST_APIKEY not set - use make test');
     }
     final broker = SecretBroker([
       {'kind': 'env'},
@@ -804,8 +807,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
   testcase('copy-on-inject: the wire gets the value, ctx keeps the placeholder',
       () async {
     if (!hasEnv('GNARLY_PETS_APIKEY')) {
-      print('     (skipped: GNARLY_PETS_APIKEY not set - use make test)');
-      return;
+      throw Skip('GNARLY_PETS_APIKEY not set - use make test');
     }
     final apikey = Platform.environment['GNARLY_PETS_APIKEY'];
     final st = Station({'config': null, 'proxy': 'off'});

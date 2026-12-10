@@ -8,7 +8,16 @@ import 'dart:io';
 import '../lib/voxgig_station.dart';
 
 import 'station.dart'
-    show FakeCtx, FakeFeature, FakeUtility, check, eq, expectCode, hasEnv, makeCtx;
+    show
+        FakeCtx,
+        FakeFeature,
+        FakeUtility,
+        Skip,
+        check,
+        eq,
+        expectCode,
+        hasEnv,
+        makeCtx;
 
 // A station over one profile, the env provider first: `extra` is the rest
 // of the profile, as JSON text.
@@ -424,45 +433,43 @@ void declarativeCases(
 
   // The provider's prefix stands a store that holds nothing beside the
   // plain env provider, which reads what `make test` exports.
-  front('warm resolves declared names and misses the rest', () {
+  front('warm resolves declared names and misses the rest', () async {
     if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
-      print('     (skipped: STATIONTEST_ONE_APIKEY not set - use make test)');
-      return;
+      throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
     }
     const blocks = ', "api": { "taskpad": { "secret": "stationtest_one.apikey" } },'
         ' "sdk": { "taskpad": {}, "taskpad\$eu": {}, "taskpad\$off": { "active": false } }';
     final cold =
         profileStation(blocks, '{ "kind": "env", "prefix": "NOSUCHSTORE_" }');
-    eq(strings(cold.warm()['missed']), r'taskpad,taskpad$eu', 'unresolved');
+    eq(strings((await cold.warm())['missed']), r'taskpad,taskpad$eu', 'unresolved');
 
     final st = profileStation(blocks);
     final value = Platform.environment['STATIONTEST_ONE_APIKEY']!;
     check(st.redact('[$value]') == '[$value]', 'nothing held before warm');
 
-    final warm = st.warm();
+    final warm = await st.warm();
     eq(strings(warm['warmed']), r'taskpad,taskpad$eu', 'warmed');
     eq(strings(warm['missed']), '', 'none missed');
     check(st.redact('[$value]') != '[$value]', 'warm resolved into the broker');
 
     // An explicit name is an explicit request, inactive included.
-    eq(strings(st.warm([r'taskpad$off'])['warmed']), r'taskpad$off', 'explicit');
+    eq(strings((await st.warm([r'taskpad$off']))['warmed']), r'taskpad$off', 'explicit');
 
     // A name nobody declared is a miss, not a lookup.
-    final undeclared = st.warm([r'taskpad$prodd']);
+    final undeclared = await st.warm([r'taskpad$prodd']);
     eq(strings(undeclared['warmed']), '', 'not warmed');
     eq(strings(undeclared['missed']), r'taskpad$prodd', 'missed');
   });
 
   // A hoisted credential answers for its own instance alone, so the
   // instance sharing its secret name warms only off the store.
-  front('warm answers a hoisted credential for its own instance alone', () {
+  front('warm answers a hoisted credential for its own instance alone', () async {
     if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
-      print('     (skipped: STATIONTEST_ONE_APIKEY not set - use make test)');
-      return;
+      throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
     }
     const blocks = ', "api": { "taskpad": { "secret": "stationtest_one.apikey" } },'
         ' "sdk": { "taskpad\$a": {}, "taskpad\$b": {} }';
-    Map<String, dynamic> warm(List<String> names, String provider) {
+    Future<Map<String, dynamic>> warm(List<String> names, String provider) {
       final st = profileStation(blocks, provider);
       st.hoist(r'taskpad$a', 'sk-resident-a');
       return st.warm(names);
@@ -473,24 +480,23 @@ void declarativeCases(
       [r'taskpad$a', r'taskpad$b'],
       [r'taskpad$b', r'taskpad$a'],
     ]) {
-      final out = warm(names, empty);
+      final out = await warm(names, empty);
       eq(strings(out['warmed']), r'taskpad$a', 'the hoisted instance alone');
       eq(strings(out['missed']), r'taskpad$b', 'the other misses');
     }
-    eq(strings(warm([r'taskpad$a', r'taskpad$b'], '{ "kind": "env" }')['warmed']),
+    eq(strings((await warm([r'taskpad$a', r'taskpad$b'], '{ "kind": "env" }'))['warmed']),
         r'taskpad$a,taskpad$b', 'the store warms the other');
   });
 
   front('every instance sharing a secret reads the one value', () async {
     if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
-      print('     (skipped: STATIONTEST_ONE_APIKEY not set - use make test)');
-      return;
+      throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
     }
     Station.provide('taskpad', fakeFactory());
     final st = profileStation(
         ', "api": { "taskpad": { "secret": "stationtest_one.apikey" } },'
         ' "sdk": { "taskpad": {}, "taskpad\$eu": {} }');
-    eq(strings(st.warm()['warmed']), r'taskpad,taskpad$eu', 'warmed together');
+    eq(strings((await st.warm())['warmed']), r'taskpad,taskpad$eu', 'warmed together');
 
     for (final name in ['taskpad', r'taskpad$eu']) {
       final client = st.sdk(name) as FrontClient;

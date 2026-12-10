@@ -1,6 +1,6 @@
 # Design: declarative station config and dynamic SDK instances
 
-Status: **implemented in eleven ports** (state refreshed 2026-12-04;
+Status: **implemented in thirteen ports** (state refreshed 2026-12-10;
 implemented in the canonical 2026-08-24; proposed 2026-08-22). An
 extension of [`station.md`](./station.md), not a replacement. Stages
 1–3b of §12 are merged in TypeScript; Stage 4 is partial (the feature
@@ -8,8 +8,8 @@ model declares `transport` and `instance`, and sdkgen generates adapter
 self-registration for ts, js, go, py, rb, php and perl, which a fixture
 suite in each holds, though no CI lane runs them yet); and Stage 5 has
 carried the
-front door to ten more ports. All sixteen ports speak the §3 grammar,
-and five — csharp, swift, dart, elixir, lua — have yet to take the
+front door to twelve more ports. All sixteen ports speak the §3 grammar,
+and three — csharp, elixir, lua — have yet to take the
 front door. The live register is [`docs/plan/`](../plan/README.md).
 §1's inventory describes the shipped system as it stood before this
 work — the posture the design set out to change, kept as the record

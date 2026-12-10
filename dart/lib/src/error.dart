@@ -76,4 +76,15 @@ class ScrubbedError implements Exception {
   String toString() => message;
 }
 
+// A forward through the proxy that failed as a direct send would have: cut
+// short, or lost after the API was asked.
+class TransportError implements Exception {
+  final String message;
+
+  TransportError(this.message);
+
+  @override
+  String toString() => message;
+}
+
 bool isKnownCode(dynamic code) => CODES.contains(code);

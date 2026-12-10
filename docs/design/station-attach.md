@@ -3,7 +3,7 @@
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
 against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
-to go, python, ruby, java, perl and swift. The wire is [`station.md`](./station.md)
+to go, python, ruby, java, perl, swift and dart. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -100,7 +100,9 @@ The library sends a heartbeat, an empty events batch, for each session
 every third of the shortest `ttlSeconds` it holds, and at least once a
 minute. perl sends a heartbeat, and an events batch (§3), at the first
 call to the station after it falls due, so a process that stops calling
-lets its sessions lapse, and its next call registers again.
+lets its sessions lapse, and its next call registers again. dart keeps
+the heartbeat's clock in an isolate of its own, whose port leaves the
+application's isolate free to end, as Node's unreferenced timer does.
 
 A grant renews only by re-registering (§3.4). The library re-registers
 before an R2 operation once two thirds of `grantTtlSeconds` have
@@ -120,7 +122,10 @@ naming an instance goes under that instance's session, and a
 station-wide one under any live session. With no session yet, events
 wait in a queue of 1,000 that drops the oldest and counts the drops
 in `status()`. A failed batch is dropped and counted too: events never
-fail or delay an operation (§14).
+fail or delay an operation (§14). The canonical's batch timer is
+unreferenced, so a program that ends without `close()` drops what is
+still queued. dart's is an ordinary timer, as a Dart timer cannot be
+unreferenced, so such a program sends its last batch before it ends.
 
 ## 4. The envelope
 
@@ -139,6 +144,9 @@ Station-Redact: <names>       (R1 only)
 Station-Credential: <value>   (R1, a credential in the URL query)
 { "url", "method", "headers", "body" }
 ```
+
+The envelope's `method` is the request's in upper case, and `GET`
+where the request names none or an empty one.
 
 **R1, `resolve: library`.** The library resolves the secret and places
 it in the envelope's headers, as it does before sending directly.
@@ -202,7 +210,9 @@ not empty `application/octet-stream`, so perl adds that type to such a
 body. A swift SDK's fetcher sends a body of text as `application/json`,
 and the `URLSession` it sends through gives the bytes of a POST sent
 without a type `application/x-www-form-urlencoded`, so swift adds those.
-That is `URLSession` on Linux; Darwin's is not tested.
+That is `URLSession` on Linux; Darwin's is not tested. A dart SDK's
+fetcher gives every body `application/json`, so dart adds that type to
+a body sent without one.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
@@ -210,7 +220,9 @@ the proxy's body, streamed. python, ruby and java stream only a `raw`
 answer, the one body their SDKs hand on unread, and read any other
 whole. perl reads every answer whole, as `HTTP::Tiny` does, and swift
 reads every forwarded answer whole, since a swift adapter builds the
-SDK's response from a status, the headers and the bytes. The SDK
+SDK's response from a status, the headers and the bytes. dart reads
+every forwarded answer whole too, and shapes it as a dart SDK's fetcher
+shapes the answer it reads, which is always whole. The SDK
 sees a response that looks as though it had come straight from the
 API. A status that carries no body, such as 204 or 304, gets an empty
 one. A status that is not
@@ -264,7 +276,8 @@ new token is found. Reattaching registers every instance anew (§3.4).
 
 Cancelling is not losing. An operation whose caller aborts its signal
 rejects with the caller's own reason, as a direct send would, and the
-link and its sessions stay as they were.
+link and its sessions stay as they were. A dart SDK cannot cancel a
+request, so dart has no such case.
 
 ## 7. Gaps the wire does not close
 
@@ -285,7 +298,8 @@ Each is recorded, and each fails safe rather than leaking.
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
-   javascript, go, python, ruby, java, perl and swift probe TCP only.
+   javascript, go, python, ruby, java, perl, swift and dart probe TCP
+   only.
 4. **An adapter that cannot hand its request over.** A swift library
    builds no SDK response of its own: the generated adapter hands it a
    function that does, beside the body it sends. An adapter generated
@@ -296,7 +310,7 @@ Each is recorded, and each fails safe rather than leaking.
 ## 8. What the tests hold
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
-  go's, python's, ruby's, java's, perl's and swift's ports of it, start an in-process
+  go's, python's, ruby's, java's, perl's, swift's and dart's ports of it, start an in-process
   proxy that speaks protocol 1 and records what it receives. The
   suites pin:
   - the handshake and every degrade cause;
@@ -309,11 +323,12 @@ Each is recorded, and each fails safe rather than leaking.
   - the response mapping;
   - the error mapping;
   - losing and reattaching the proxy;
-  - a stalled answer, a caller's cancellation, an IPv6 address, the
+  - a stalled answer, a caller's cancellation (not in dart, whose SDKs
+    cannot cancel a request), an IPv6 address, the
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all eight ports, runs against the daemon in
+- **The real daemon.** A second suite, in all nine ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It

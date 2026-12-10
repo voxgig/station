@@ -13,9 +13,26 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../../../omni/dart/lib/omni.dart';
 
+import '../lib/src/attach.dart'
+    show
+        BACKOFF_MIN,
+        after,
+        answerOf,
+        aside,
+        envelopeOf,
+        forwardHeaders,
+        nextBackoff,
+        opening,
+        placed,
+        probeRequest,
+        reprobes,
+        route,
+        verdict,
+        wireHeaders;
 import '../lib/src/config_shape.dart';
 import '../lib/voxgig_station.dart';
 
@@ -129,6 +146,83 @@ dynamic INSTANCEREF(List<dynamic> args) {
 
 dynamic ERRORS(List<dynamic> args) => isKnownCode(args[0]);
 
+// The wire's decisions (station-attach.md). One driver, one entry shape per
+// decision, each named by its key.
+dynamic DEGRADE(List<dynamic> args) {
+  final d = denull(args[0]) as Map;
+  if (d.containsKey('open')) {
+    final o = d['open'];
+    return opening(o['proxy'], o['env'], true == o['token']);
+  }
+  if (d.containsKey('probe')) {
+    return probeRequest(d['probe']['token'], d['probe']['nonce']);
+  }
+  if (d.containsKey('handshake')) {
+    final h = d['handshake'];
+    return verdict(h['token'], h['nonce'], h['health']);
+  }
+  if (d.containsKey('route')) {
+    final r = d['route'];
+    return route(r['proxy'], r['link'], r['rung'], true == r['live']);
+  }
+  if (d.containsKey('aside')) {
+    return aside(d['aside']['proxy'], d['aside']['rung']);
+  }
+  if (d.containsKey('after')) {
+    final a = d['after'];
+    return after(a['proxy'], a['rung'], a['attempt'], a);
+  }
+  if (d.containsKey('reprobe')) {
+    return reprobes(d['reprobe']['proxy'], true == d['reprobe']['ever']);
+  }
+  final waits = <int>[];
+  for (var wait = BACKOFF_MIN;
+      waits.length < d['backoff'];
+      wait = nextBackoff(wait)) {
+    waits.add(wait);
+  }
+  return waits;
+}
+
+Uint8List unhex(String text) => Uint8List.fromList([
+      for (var i = 0; i + 1 < text.length; i += 2)
+        int.parse(text.substring(i, i + 2), radix: 16)
+    ]);
+
+// A request as the SDK hands it over, or the proxy's answer as raw header
+// pairs. A body of bytes is spelled in hex.
+dynamic ENVELOPE(List<dynamic> args) {
+  final d = denull(args[0]) as Map;
+  if (d.containsKey('answer')) {
+    final a = d['answer'];
+    return answerOf([
+      for (final pair in a['headers'] as List)
+        for (final part in pair as List) '$part'
+    ], a['body']);
+  }
+  final r = d['request'] as Map;
+  final body = r['body'] is Map ? unhex(r['body']['hex']) : r['body'];
+  final envelope =
+      envelopeOf(r['url'], r['method'], r['headers'], body, r['carries']);
+  if (null == envelope) {
+    return {'gap': 'body'};
+  }
+  return {
+    'headers': wireHeaders(
+        r['token'],
+        '/v1/forward',
+        forwardHeaders(r['session'], r['instance'], r['corr'], r['grant'],
+            r['redact'], r['credential'])),
+    'envelope': envelope,
+  };
+}
+
+dynamic REDACT(List<dynamic> args) {
+  final vin = denull(args[0]) as Map;
+  return placed(vin['rung'], vin['url'], vin['headers'], vin['placeholder'],
+      vin['value'] ?? '', vin['carries']);
+}
+
 // One driver per section this port RUNS. `conform: sections covered` holds
 // the table, with the pending pins, to exactly the corpus's sections.
 final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
@@ -143,15 +237,13 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'feature': FEATURE,
   'instanceref': INSTANCEREF,
   'errors': ERRORS,
+  'degrade': DEGRADE,
+  'envelope': ENVELOPE,
+  'redact': REDACT,
 };
 
 // A section this port does not run, named with the reason.
-const String NO_WIRE = 'no wire client yet: W5.8 attaches dart after its front door';
-const Map<String, String> PENDING = {
-  'degrade': NO_WIRE,
-  'envelope': NO_WIRE,
-  'redact': NO_WIRE,
-};
+const Map<String, String> PENDING = {};
 
 // Register the corpus sections with the shared harness (test/run.dart).
 void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
