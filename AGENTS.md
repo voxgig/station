@@ -25,9 +25,12 @@ take. The second is **voxgig/struct**, which validates `station.json` at
 `typescript/package.json` `dependencies`, in `javascript/package.json` as
 `@voxgig/struct-js`, in the library `go/go.mod`, as a git pin in
 `python/pyproject.toml`, in `ruby/voxgig_station.gemspec`, in
-`php/composer.json`, in `java/pom.xml` as `com.voxgig:struct-java`, and
-in `rust/Cargo.toml` as `voxgig-struct` from crates.io.
-`docs/design/station.md` names the pair. Do not "clean up" either one.
+`php/composer.json`, in `java/pom.xml` as `com.voxgig:struct-java`, in
+`rust/Cargo.toml` as `voxgig-struct` from crates.io, and in
+`swift/Package.swift` as `vendor/struct`, a link `swift/Makefile` makes
+to a checkout (`STRUCT_HOME`, or a sibling), as struct has no Swift
+package registry entry. `docs/design/station.md` names the pair. Do
+not "clean up" either one.
 
 The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
 (`docs/design/decisions.md`, D-2026-11-11-4). It arrives port by port,
@@ -95,10 +98,10 @@ step, and there is nothing to regenerate.
 
 `spec/README.md` carries the honest coverage count. typescript, the
 canonical port, javascript, go, python, ruby, java and perl run all
-fourteen sections. Four more run the eleven that need no wire client
+fourteen sections. Five more run the eleven that need no wire client
 and pin the wire's three (`degrade`, `envelope`, `redact`) as pending
-until each has one; all eleven carry a completeness guard. Three run
-eight and two run nine, with no guard. Read it before adding a section.
+until each has one; all twelve carry a completeness guard. Three run
+eight and one runs nine, with no guard. Read it before adding a section.
 
 ### 3. The one `.aontu` file must stay `.aontu`
 

@@ -254,6 +254,62 @@ def _balanced(text, open_at):
     return text[open_at + 1:]
 
 
+# The library dependencies a swift manifest may declare outside the omni
+# gate, each with the vendor link its path must name. struct validates
+# station.json at open() (design 4), and design 10 allows a port sekreto,
+# struct and plugin, of which swift takes struct alone.
+SWIFT_LIBRARY = {'VoxgigStruct': 'vendor/struct'}
+
+
+def _swift_definition(text, ident):
+    """The statement defining `ident`: its `let` line and the `.` lines
+    continuing it."""
+    m = re.search(r'^[ \t]*(?:let|var)[ \t]+' + re.escape(ident)
+                  + r'\b[^\n]*(?:\n[ \t]*\.[^\n]*)*', text, re.M)
+    return m.group(0) if m else None
+
+
+def _swift_library_package(text, body):
+    """Why one ungated `.package(...)` is not an allowed library dependency,
+    or None when it is.
+
+    An allowlist, not a scan for omni: the name must be one design 10
+    allows, and its path must be that package's own vendor link, written
+    either as the literal or as a variable whose definition holds that
+    literal and no other. A path that is merely free of the word omni
+    proves nothing - `path: omniLink` is free of it.
+    """
+    flat = ' '.join(body.split())
+    name = re.search(r'\bname:\s*"([^"]*)"', body)
+    if not name or name.group(1) not in SWIFT_LIBRARY:
+        return ('package dependencies declare `.package(` outside the '
+                'nil-check gate that is not an allowed library dependency ('
+                + ', '.join(sorted(SWIFT_LIBRARY)) + '): ' + flat[:70])
+    want = SWIFT_LIBRARY[name.group(1)]
+    if 'omni' in body.lower():
+        return f'the {name.group(1)} dependency names omni: ' + flat[:70]
+    literal = re.search(r'\bpath:\s*"([^"]*)"\s*$', body)
+    if literal:
+        if want != literal.group(1):
+            return (f'the {name.group(1)} dependency must be the path '
+                    f'"{want}", not "{literal.group(1)}"')
+        return None
+    ident = re.search(r'\bpath:\s*([A-Za-z_]\w*)\s*$', body)
+    if not ident:
+        return (f'the {name.group(1)} dependency must be the path "{want}", '
+                'named by a literal or a variable: ' + flat[:70])
+    defn = _swift_definition(text, ident.group(1))
+    if defn is None:
+        return (f'the {name.group(1)} dependency\'s path `{ident.group(1)}` '
+                'has no `let` this reader can see')
+    literals = re.findall(r'"([^"]*)"', defn)
+    if [want] != literals or 'omni' in defn.lower():
+        return (f'the {name.group(1)} dependency\'s path `{ident.group(1)}` '
+                f'must be defined by the one literal "{want}": '
+                + ' '.join(defn.split())[:70])
+    return None
+
+
 def read_swift(path):
     """Package.swift, structurally - it is a PROGRAM, not a data file.
 
@@ -261,11 +317,13 @@ def read_swift(path):
     dependency only when a gitignored symlink exists, and only for the TEST
     target.  A grep would fail on the correct tree.
 
-    PACKAGE-LEVEL: strip the gated ternary, then assert nothing is left. Not
-    "a gate exists somewhere in the region" - that passed an unconditional
-    declaration CONCATENATED with the gated array, which still contains the
-    gate. What must be true is that every `.package(` is inside the gate, and
-    removing the gate and finding none left is how to say so.
+    PACKAGE-LEVEL: strip the gated ternary, then require that every
+    `.package(` left is an allowed library dependency at its own vendor
+    link (SWIFT_LIBRARY). Not "a gate exists somewhere in the region" -
+    that passed an unconditional declaration CONCATENATED with the gated
+    array, which still contains the gate. What must be true is that omni is
+    declared only inside the gate, and removing the gate and finding only
+    the allowlist left is how to say so.
 
     TARGETS: every non-test target, read to its matching paren so nested
     calls are visible.
@@ -281,9 +339,10 @@ def read_swift(path):
             r'(nil\s*==\s*\w*[Oo]mni\w*|\w*[Oo]mni\w*\s*==\s*nil)'
             r'\s*\?\s*\[\s*\]\s*:\s*\[.*?\]',
             '', region, flags=re.S)
-        if '.package(' in stripped:
-            fails.append('package dependencies declare `.package(` outside the '
-                         'nil-check gate: ' + ' '.join(stripped.split())[:70])
+        for pm in re.finditer(r'\.package\(', stripped):
+            why = _swift_library_package(text, _balanced(stripped, pm.end() - 1))
+            if why:
+                fails.append(why)
 
     for tm in re.finditer(r'\.(target|executableTarget)\(', text):
         body = _balanced(text, tm.end() - 1)

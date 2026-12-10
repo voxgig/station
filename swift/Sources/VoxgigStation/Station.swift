@@ -116,14 +116,17 @@ public final class Station {
     }
   }
 
-  private let profile: Json
+  let profile: Json
+  let raw: Json
   let broker: SecretBroker
   private let buffer: EventBuffer
-  private var registry: [String: PluginEntry] = [:]
+  var registry: [String: PluginEntry] = [:]
   private var order: [String] = []
   var secretOverride: [String: String] = [:]
+  var clients: [String: AnyObject] = [:]
+  var aliasOf: [String: String] = [:]
   let requireProxy: Bool
-  private var closed = false
+  var closed = false
   let gate = NSRecursiveLock()
 
   // --- construction ---
@@ -143,7 +146,10 @@ public final class Station {
       config = (try Profile.loadConfig(o.text("folder"))) ?? .null
     }
 
-    try Profile.checkKeys(config)
+    if !config.isNull {
+      try Shape.validateConfig(Shape.normalizeConfig(config))
+    }
+    raw = config
     profile = try Profile.resolveProfile(
       config, Profile.selectProfile(o.text("profile")))
     broker = SecretBroker(profile.get("providers"))
@@ -171,6 +177,8 @@ public final class Station {
           + "and resolution reaching such a provider fails "
           + "rather than falling through")
     }
+
+    warnPackages()
   }
 
   // --- instance refs (design 6.1) ---
@@ -314,7 +322,7 @@ public final class Station {
     guard let ref = Station.namedRef(named) else {
       return nil
     }
-    return Profile.instanceOptions(Profile.blockOf(profile, ref), .map([:]))
+    return Profile.instanceOptions(blockFor(ref), .map([:]))
   }
 
   private func built(_ instance: String?, _ given: [String: Any?]) -> [String: Any?] {
@@ -486,7 +494,7 @@ public final class Station {
           + "twice is an error (§10.2)")
     }
 
-    let profilePlugin = Profile.blockOf(profile, slug)
+    let profilePlugin = blockFor(slug)
 
     // Secret name precedence: the feature option (in-code, design 9
     // config.options.secret) beats the profile, which beats the
@@ -570,16 +578,33 @@ public final class Station {
     return nil
   }
 
-  func profilePlugin(_ slug: String) -> Json {
+  /// The ref whose block configures an instance: the declared instance
+  /// a create() was built from, else the instance itself.
+  public func declaredRef(_ name: String) -> String {
     gate.lock()
     defer { gate.unlock() }
-    return Profile.blockOf(profile, slug)
+    return aliasOf[name] ?? name
   }
 
-  func secretOverrideOf(_ slug: String) -> String? {
+  /// The block that governs an instance, read by registration and the
+  /// transport alike, so the two cannot disagree. An auto-tagged
+  /// instance keeps its declared instance's base, policy and secret.
+  public func blockFor(_ name: String) -> Json {
+    return Profile.blockOf(profile, declaredRef(name))
+  }
+
+  /// The secret name an instance resolves: the feature option, else its
+  /// block's, else the default derived from its declared ref.
+  func secretnameOf(_ name: String) -> String {
     gate.lock()
     defer { gate.unlock() }
-    return secretOverride[slug]
+    if let named = secretOverride[name], !named.isEmpty {
+      return named
+    }
+    if let named = blockFor(name).text("secret") {
+      return named
+    }
+    return Descriptor.secretnameDefault(declaredRef(name))
   }
 
   // --- the query/observe surface (design 3.2, 6) ---
@@ -589,12 +614,18 @@ public final class Station {
     defer { gate.unlock() }
     return order.compactMap { slug in
       guard let entry = registry[slug] else { return nil }
-      return .map([
+      var row: [String: Json] = [
+        "name": .str(entry.slug),
+        "api": .str(Profile.refapi(entry.slug)),
         "slug": .str(entry.slug),
         "descriptor": entry.descriptor,
         "rung": .str(entry.rung),
         "warnings": .list(entry.warnings.map { .str($0) }),
-      ])
+      ]
+      if "R1" == entry.rung {
+        row["secretname"] = .str(secretnameOf(entry.slug))
+      }
+      return .map(row)
     }
   }
 
@@ -692,11 +723,12 @@ public final class Station {
   /// key no instance shares.
   private func unused() -> [String] {
     var out: [String] = []
+    let built = Set(registry.keys.map { declaredRef($0) })
     var apis = Set(registry.keys.map { Profile.refapi($0) })
     if let entries = profile.get("sdk").asMap {
       for ref in Descriptor.sortedKeys(entries) {
         apis.insert(Profile.refapi(ref))
-        if nil == registry[ref] && false != entries[ref]?.get("active").asBool {
+        if !built.contains(ref) && false != entries[ref]?.get("active").asBool {
           out.append("declared instance \"" + ref + "\" was never built")
         }
       }

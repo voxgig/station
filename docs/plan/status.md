@@ -1,15 +1,21 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W5.8's perl
-part: perl attaches to the proxy, as typescript, javascript, go,
-python, ruby and java do, runs the wire's three corpus sections and
-so all fourteen, and holds attach against a fake proxy and against
-the real daemon, where it renews a grant the testkit's clock expires.
-Its link has no thread: each exchange with the proxy is a socket that
-never blocks, moved on at each call to the station. perl went ahead
-of swift, dart, csharp and elixir, which each take their part of W4.2
-first. php's part waits on the owner's choice of how php attaches
-between requests. Before it, W5.8's java part had java attach the
+Snapshot, **2026-12-10**. `main`'s last code change is W4.2's swift
+part: swift validates `station.json` against the config shape at
+`open()`, with voxgig/struct taken from a checkout by a link, runs the
+`config` and `feature` corpus sections and so eleven, pins the wire's
+three as pending behind a completeness guard, and has the declarative
+front door. It is the first of W4.2's five ports, and attaches next,
+in W5.8's swift part. Before it, W5.8's perl part had perl attach to
+the proxy, as typescript, javascript, go, python, ruby and java do,
+run the wire's three corpus sections and so all fourteen, and hold
+attach against a fake proxy and against the real daemon, where it
+renews a grant the testkit's clock expires. Its link has no thread:
+each exchange with the proxy is a socket that never blocks, moved on
+at each call to the station. perl went ahead of swift, dart, csharp
+and elixir, which each take their part of W4.2 first. php's part
+waits on the owner's choice of how php attaches between requests.
+Before it, W5.8's java part had java attach the
 same way, with the fix the review of ruby's part found: in ruby,
 closing a body from the SDK's own transport while a read waited on it
 waited for that read. Before it, W5.8's ruby part had ruby
@@ -296,7 +302,7 @@ wrong status file is worse than none.**
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | **9** | **no** | **no** | 45 pass | — |
-| swift | env only | **9** | **no** | **no** | 50 pass | — |
+| swift | env only | 11, 3 pending | yes | yes | 62 pass | — |
 | dart | env only | **8** | **no** | **no** | 72 pass | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
@@ -336,18 +342,22 @@ tests: 40 against a fake proxy, 18 of the link's own parts, its HTTP
 framing against fixed bytes among them, one for a registration's
 `app`, four for an `http` event's bytes, and three against the
 daemon. CI's perl lane runs every suite in `t/`, and the daemon's
-three skip likewise.
+three skip likewise. W4.2 gives swift the `config` and `feature`
+sections and a guard: its conformance suite runs every section in one
+test, beside the guard's and the shape mirror's, in place of one test
+per section, and 17 tests hold the front door, so it passes 62, where
+`main` had 51 before it (run).
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
 `instance`, `instanceref` and `errors`. dart, elixir and lua lack
-`config`, `feature` and `instanceref`. csharp and swift lack `config`
-and `feature`: they took `instanceref` with W1.1. All sixteen read the
-`sdk` grammar. The corpus has three more, the wire's: `degrade`,
-`envelope` and `redact` (W5.4). typescript, javascript, go, python,
-ruby, java and perl run them, and the other four ports with a guard
-pin them as pending until each has a wire client, c and cpp for all
-of v1.
+`config`, `feature` and `instanceref`. csharp lacks `config` and
+`feature`: it took `instanceref` with W1.1, as swift did. All sixteen
+read the `sdk` grammar. The corpus has three more, the wire's:
+`degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
+python, ruby, java and perl run them, and the other five ports with a
+guard pin them as pending until each has a wire client, c and cpp for
+all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -378,10 +388,13 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W4.2 is under way**: swift has taken its part, and dart, csharp,
+elixir and lua follow, a pull request each.
+
 **W5.8 is under way**: go, python, ruby, java and perl attach, php's
 part waits on the owner, and the rest of tier A, swift, dart, csharp
 and elixir, follows once each has taken its part of W4.2, a pull
-request each.
+request each. swift's is next.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -405,15 +418,15 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W4.2** and then **W5.8** for swift, then for dart, csharp and
-   elixir, in `station.md` §2.2's order. The attach suite each port
-   ports from typescript's drives `create` and `warm`, from the
-   declarative front door, which none of the four has, so each takes
-   its part of W4.2 before it attaches. That is why perl, which has
-   it, went first. go's, python's, ruby's, java's and
-   perl's attach parts are done. W5.3's testkit and W5.4's corpus
-   sections hold each, as they hold theirs. Tier B follows: rust,
-   which needs no part of W4.2, then lua, after its part.
+2. **W5.8** for swift, whose part of W4.2 is done, then **W4.2** and
+   **W5.8** for dart, csharp and elixir, in `station.md` §2.2's order.
+   The attach suite each port ports from typescript's drives `create`
+   and `warm`, from the declarative front door, so each takes its part
+   of W4.2 before it attaches. That is why perl, which had it, went
+   first. go's, python's, ruby's, java's and perl's attach parts are
+   done. W5.3's testkit and W5.4's corpus sections hold each, as they
+   hold theirs. Tier B follows: rust, which needs no part of W4.2,
+   then lua, after its part.
 3. **W5.8**'s php part, once the owner chooses how php attaches
    between requests (below).
 
@@ -427,7 +440,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | what | why a human | rows |
 |---|---|---|
 | Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Fifteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch` and `ruby-attach-lane.patch`. They apply in any order: all 1,307,674,368,000 orders were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8 and W5.8 now; W3.11 and W4.4 when theirs are written |
-| Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. | W3.8 |
+| Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
@@ -457,6 +470,29 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.2, swift: swift takes Stage 5's tranche** (2026-12-10). swift
+  validates `station.json` against the config shape at `open()` with
+  voxgig/struct, which `Package.swift` names as `vendor/struct`, a
+  link `make vendor-struct` makes to a checkout found by `STRUCT_HOME`
+  or a sibling, as CI's is. struct has no Swift package registry
+  entry, and its Swift manifest sits in its repository's `swift/`, so
+  a link is the one way to name it. The shape is compiled in as a
+  mirror, `ConfigShape.swift`, which `make sync-shape` writes and a
+  test compares. `Feature.swift` merges, orders and checks the
+  features, `Factory.swift` holds the factory table, and
+  `Declarative.swift` carries the front door: `Station.provide`,
+  `sdk`, `create`, `instances`, `plugins`, `features`, `featuresOf`,
+  `check` and `warm`. The conformance suite runs eleven sections from
+  a table of drivers and pins the wire's three as pending, and its
+  guard holds both against the corpus. 62 tests pass, and each of 21
+  mutations fails the suite. `package` is ignored with one warning
+  per api at `open()`, as in rust: Swift has no module-init hook and
+  no import by name. As in go and rust, equal bands are ordered by
+  name, since a Swift dictionary keeps no declared order. Found and
+  left: the generated swift adapter carries neither conversion a
+  factory needs, station's options into the SDK's `VMap` and the SDK's
+  config into station's `Json`, so an application writes both, as in
+  rust.
 - **W5.8, perl: perl attaches to the proxy** (2026-12-10).
   `perl/lib/Voxgig/Station/Attach.pm` holds the decisions the corpus
   runs, `ProxyLink.pm` the link, and `Station.pm` the routing, so perl
@@ -996,6 +1032,10 @@ git push origin --delete chore/comment-policy \
   never defines, and a generated rust SDK has neither. W3.7 corrected
   the Binding example above it, which the hand run compiled, and left
   this one.
+- `swift/README.md`'s factory example has the same gap: it names
+  `taskpadConfig` and `sdkOptions`, which a generated swift SDK does
+  not carry. The README says they stand for code the application
+  writes.
 
 [plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24
