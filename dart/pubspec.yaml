@@ -3,3 +3,12 @@ description: "station: one control surface for outbound integrations (Dart)"
 version: 0.5.0
 environment:
   sdk: ">=3.0.0 <4.0.0"
+# struct validates station.json at open() (design 4, 9). pub.dev has no
+# voxgig_struct this port can use, so it is pinned by git, at the commit
+# python/pyproject.toml pins.
+dependencies:
+  voxgig_struct:
+    git:
+      url: https://github.com/voxgig/struct.git
+      ref: 358af9d51c90b589a295a70b2165dbe4629eaf8e
+      path: dart

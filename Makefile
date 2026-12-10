@@ -198,7 +198,8 @@ elixir-install-check:
 # entries, with the committed tree in station's place, resolved with a fresh
 # PUB_CACHE and no package server, alone and beside a stand-in SDK, then used
 # with no checkout in reach. It resolves the commit HEAD names, so commit
-# first; it needs git but no network.
+# first; it needs GitHub, for struct at its pinned commit, but no package
+# server.
 .PHONY: dart-install-check
 dart-install-check:
 	python3 tools/dart-install-check.py

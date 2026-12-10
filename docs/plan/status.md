@@ -1,10 +1,16 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W5.8's swift
-part: swift attaches to the proxy, as typescript, javascript, go,
-python, ruby, java and perl do, runs the wire's three corpus sections
-and so all fourteen, and holds attach against a fake proxy and against
-the real daemon, where it renews a grant the testkit's clock expires.
+Snapshot, **2026-12-10**. `main`'s last code change is W4.2's dart
+part: dart validates `station.json` against the config shape at
+`open()`, with voxgig/struct taken by a git pin, runs the `config`,
+`feature` and `instanceref` corpus sections and so eleven, pins the
+wire's three as pending behind a completeness guard, and has the
+declarative front door. It is the second of W4.2's five ports, and
+attaches next, in W5.8's dart part. Before it, W5.8's swift part had
+swift attach to the proxy, as typescript, javascript, go, python,
+ruby, java and perl do, run the wire's three corpus sections and so
+all fourteen, and hold attach against a fake proxy and against the
+real daemon, where it renews a grant the testkit's clock expires.
 Its link speaks HTTP/1.1 over POSIX sockets, on threads of its own,
 and http only. The swift adapter hands the library a way to build the
 SDK's response, so an SDK generated before W5.8 sends directly, with
@@ -313,7 +319,7 @@ wrong status file is worse than none.**
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | **9** | **no** | **no** | 45 pass | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
-| dart | env only | **8** | **no** | **no** | 72 pass | — |
+| dart | env only | 11, 3 pending | yes | yes | 99 pass | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
@@ -356,16 +362,19 @@ three skip likewise. W4.2 gives swift the `config` and `feature`
 sections and a guard: its conformance suite runs every section in one
 test, beside the guard's and the shape mirror's, in place of one test
 per section, and 17 tests hold the front door, so it passes 62, where
-`main` had 51 before it (run).
+`main` had 51 before it (run). W4.2 gives dart the `config`,
+`feature` and `instanceref` sections, a guard and the shape mirror's
+test, and 21 tests hold the front door and the feature order, so it
+passes 99, where `main` had 73 before it (run).
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
-`instance`, `instanceref` and `errors`. dart, elixir and lua lack
+`instance`, `instanceref` and `errors`. elixir and lua lack
 `config`, `feature` and `instanceref`. csharp lacks `config` and
 `feature`: it took `instanceref` with W1.1, as swift did. All sixteen
 read the `sdk` grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java, perl and swift run them, and the other four ports
+python, ruby, java, perl and swift run them, and the other five ports
 with a guard pin them as pending until each has a wire client, c and
 cpp for all of v1.
 
@@ -398,13 +407,13 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.2 is under way**: swift has taken its part, and dart, csharp,
-elixir and lua follow, a pull request each.
+**W4.2 is under way**: swift and dart have taken their parts, and
+csharp, elixir and lua follow, a pull request each.
 
 **W5.8 is under way**: go, python, ruby, java, perl and swift attach,
 php's part waits on the owner, and the rest of tier A, dart, csharp
 and elixir, follows once each has taken its part of W4.2, a pull
-request each. Tier B follows: rust, then lua.
+request each. dart's is next. Tier B follows: rust, then lua.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -428,8 +437,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W4.2** and **W5.8** for dart, csharp and elixir, in
-   `station.md` §2.2's order.
+2. **W5.8** for dart, whose part of W4.2 is done, then **W4.2** and
+   **W5.8** for csharp and elixir, in `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
    of W4.2 before it attaches. That is why perl, which had it, went
@@ -480,6 +489,28 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.2, dart: dart takes Stage 5's tranche** (2026-12-10). dart
+  validates `station.json` against the config shape at `open()` with
+  voxgig/struct, which `pubspec.yaml` takes by git at the commit
+  `python/pyproject.toml` pins: the `voxgig_struct` on pub.dev, 0.2.2,
+  has no `$NOF`, which the config shape uses 37 times. `make test`
+  points pub at a checkout found by `STRUCT_HOME` or a sibling, as
+  CI's is, through a `pubspec_overrides.yaml` it writes. The shape is
+  compiled in as a mirror, `config_shape.dart`, which `make sync-shape`
+  writes and a test compares. `feature.dart` merges, orders and checks
+  the features, `ref.dart` carries the joint ref grammar, with
+  plugin's name and tag checks, `factory.dart` holds the factory
+  table, and `station.dart` the front door: `Station.provide`, `sdk`,
+  `create`, `instances`, `features`, `featuresOf`, `check` and `warm`.
+  dart takes the `instanceref` section too, and named instances with
+  it. The conformance suite runs eleven sections from a table of
+  drivers and pins the wire's three as pending, and its guard holds
+  both against the corpus. 99 tests pass, and each of 36 mutations
+  fails the suite. `package` is ignored with one warning per api at
+  `open()`, as in rust and swift: Dart has no import by name. The
+  front door is synchronous, as dart reads secrets from the process
+  environment alone, and a Dart map keeps insertion order, so equal
+  bands keep their declared order, as in typescript.
 - **W5.8, swift: swift attaches to the proxy** (2026-12-10).
   `swift/Sources/VoxgigStation/Attach.swift` holds the decisions the
   corpus runs, `ProxyLink.swift` the link, and `Station.swift` and
@@ -1072,6 +1103,9 @@ git push origin --delete chore/comment-policy \
   `taskpadConfig` and `sdkOptions`, which a generated swift SDK does
   not carry. The README says they stand for code the application
   writes.
+- `dart/README.md`'s factory example names `taskpadConfig`, the SDK's
+  embedded config as a map, which the generated dart adapter does not
+  hand over. The README says the application passes it.
 
 [plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24

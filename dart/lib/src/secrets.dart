@@ -164,7 +164,8 @@ class SecretBroker {
   // station.md 3.1).
   final Map<String, String> _overrides = {};
 
-  // One resolved value per plugin.
+  // One resolved value per secret name, so instances that share a secret
+  // share its value. A hoisted value stays the instance's own.
   final Map<String, String> _cache = {};
 
   // Every value this broker ever held, for the exact-value scrub.
@@ -195,7 +196,7 @@ class SecretBroker {
       return override;
     }
 
-    final cached = _cache[slug];
+    final cached = _cache[name];
     if (null != cached) {
       return cached;
     }
@@ -212,7 +213,7 @@ class SecretBroker {
             (p is Map && p['prefix'] is String) ? p['prefix'] as String : '';
         final found = Platform.environment[envkey(name, prefix)];
         if (null != found) {
-          _cache[slug] = found;
+          _cache[name] = found;
           _held.add(found);
           return found;
         }

@@ -158,8 +158,8 @@ bool hasEnv(String name) => Platform.environment.containsKey(name);
 
 // Register the unit cases with the shared harness (test/run.dart).
 void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
-  // This port runs no `config` section yet, so the raw-text cases it
-  // carries are pinned here.
+  // The corpus runs these through parseConfig; the refusal loadConfig
+  // raises names the file, which no corpus entry can.
   testcase('config: an unpaired surrogate escape is refused', () {
     for (final literal in [
       '"joplin\$a\\ud800"',
