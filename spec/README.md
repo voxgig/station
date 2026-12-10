@@ -12,25 +12,25 @@ attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
 **Coverage is not uniform, and this is the honest count.**
 `typescript`, `javascript`, `go`, `python`, `ruby`, `java` and `perl`
-run all fourteen sections. Four more run the eleven that need no wire
-client, and pin the wire's three as pending, each with its reason: `php`
-and `rust` until W5.8 gives each a wire client; and `c` and `cpp` for
-all of v1, since tier C has no wire client (§8). All eleven carry a
-COMPLETENESS GUARD - a test asserting that the sections it runs, plus
-any it explicitly pins as pending, are exactly the sections this file
-carries, so a section added here cannot silently go untested. In
-`typescript`, the canonical port, the section tests are registered from
-a table of drivers, and `sections-covered` compares the table with this
-file. Verified by mutation: a bogus section added to `station.json`
-fails the typescript suite and the ten others.
+run all fourteen sections. Five more run the eleven that need no wire
+client, and pin the wire's three as pending, each with its reason:
+`php`, `rust` and `swift` until W5.8 gives each a wire client; and `c`
+and `cpp` for all of v1, since tier C has no wire client (§8). All
+twelve carry a COMPLETENESS GUARD - a test asserting that the sections
+it runs, plus any it explicitly pins as pending, are exactly the
+sections this file carries, so a section added here cannot silently go
+untested. In `typescript`, the canonical port, the section tests are
+registered from a table of drivers, and `sections-covered` compares the
+table with this file. Verified by mutation: a bogus section added to
+`station.json` fails the typescript suite and the eleven others.
 
 One gap follows from that, and it is real: `dart`, `elixir` and `lua`
-run EIGHT sections, and `csharp` and `swift` NINE, with no guard. They
-crossed the `plugin` -> `sdk` rename and took `substitute`, but not the
-later tranche, so `config` and `feature` are not opted in there yet, nor
-`instanceref` outside `csharp` and `swift`, which took it with their
-named instances. Nor do they pin the wire's three, and with no guard
-nothing says so.
+run EIGHT sections, and `csharp` NINE, with no guard. They crossed the
+`plugin` -> `sdk` rename and took `substitute`, but not the later
+tranche, so `config` and `feature` are not opted in there yet, nor
+`instanceref` outside `csharp`, which took it with its named
+instances. Nor do they pin the wire's three, and with no guard nothing
+says so.
 
 `substitute` is §5.3's placement, the pure half of `inject`: the
 placeholder becomes the value in header values and in the URL query,

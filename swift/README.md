@@ -3,15 +3,53 @@
 Swift port of the canonical TypeScript implementation
 ([`../typescript`](../typescript)) of the station library core - solo
 mode ([design](../docs/design/station.md) D1): plugin registry,
-profiles, the env-only secret broker, the descriptor normalizer +
-canonical serializer, the event ring/tap, and the transport middleware
-decisions the generated station feature delegates to.
+profiles, `station.json` validated against the config shape at
+`open()`, the env-only secret broker, the descriptor normalizer +
+canonical serializer, the three-level feature merge and its order, the
+declarative front door, the event ring/tap, and the transport
+middleware decisions the generated station feature delegates to.
 
 ```sh
-make test         # links vendor/omni to the sibling voxgig/omni checkout, then `swift test`
-make build-clean  # removes the link and builds the LIBRARY alone - the proof
+make test         # links vendor/struct and vendor/omni to their checkouts, then `swift test`
+make build-clean  # removes the omni link and builds the LIBRARY alone - the proof
                   # that nothing shipped names omni (register 4.13)
+make sync-shape   # rewrites the config shape's mirror from spec/config-shape.json
 ```
+
+## Dependencies
+
+voxgig/struct is this port's one dependency (design §9, §10), and it is
+a **runtime** dependency, not a test one: `Shape.validateConfig` runs at
+`open()`. A station port may take three, sekreto, struct and plugin.
+This one takes struct alone: there is no Swift sekreto port (see
+"Secrets are env-only" below), and plugin arrives in its own turn
+(`docs/design/station-plugin-adoption.md`).
+
+struct has no Swift package registry entry, so `Package.swift` names
+`vendor/struct`, a link `make vendor-struct` makes to the `swift/`
+directory of a struct checkout, found by `$STRUCT_HOME`, then a sibling
+directory, then two fixed fallbacks. Every target that builds makes the
+link first, and nothing builds without it. An application that takes
+this package by path needs the same link in this checkout, as the
+manifest names it relative to itself.
+
+omni drives only the conformance suite. `Package.swift` declares it
+only when `vendor/omni` is there, so a checkout with no omni beside it
+still builds the library, which `make build-clean` proves. `make
+vendor` links it, finding the checkout by `$OMNI_HOME` the same way.
+Neither link is committed, and `make clean` removes both.
+
+### The config shape is a mirror
+
+`spec/config-shape.json` is the config grammar, as data, and the copy
+every port reads. A built Swift package cannot read `spec/`, and
+`validateConfig` runs at `open()`, so
+`Sources/VoxgigStation/ConfigShape.swift` carries a **mirror** of it as
+a raw string literal. `make sync-shape` rewrites the mirror, and refuses
+a shape holding a backslash or a triple quote, which that literal cannot
+carry verbatim. `ConformTest.testShapeMirror` compares the two and fails
+on drift. Never hand-edit the mirror: change `spec/config-shape.json`
+and re-run `make sync-shape`.
 
 ## Use
 
@@ -40,6 +78,99 @@ Map-form activation (`feature: [station: [active: true]]` in the SDK
 options) binds to the ambient instance instead; only `Station.open()`
 creates it (binding is never implicit, design 3.1).
 
+## The declarative front door (design §6)
+
+`station.json` declares the instances; the application asks for one by
+name and station constructs it, wraps it and registers it:
+
+```swift
+import VoxgigStation
+
+// ONE LINE PER API - see "`package` is not honoured here" below.
+try Station.provide("taskpad", Factory(taskpadConfig) { options in
+  TaskpadSDK(sdkOptions(options))
+})
+
+let st = try Station.open()
+let pad = try st.sdk("taskpad") as! TaskpadSDK   // constructed once, then cached
+```
+
+A factory is a **constructor plus the SDK's own embedded config**, not a
+bare closure: station composes the ordered feature list *for* the
+constructor, so it needs the feature option schemas and transport roles
+before construction, and the config is the only thing that carries them
+that early. The descriptor is normalized at `provide` time, which is
+what lets `check()` validate every instance's feature config with
+nothing constructed. The same `Factory` object twice is a no-op; any
+other for the same api is `station_factory_conflict`.
+
+`construct` takes station's native options, `[String: Any?]`, and
+returns `AnyObject`; `sdk()` hands that back, and the caller casts, as a
+station library cannot name a generated package's type. The generated
+adapter carries neither conversion the factory needs yet, so
+`taskpadConfig` (the SDK's embedded config, as station's `Json`) and
+`sdkOptions` (station's options, as the SDK's `VMap`) stand for code the
+application writes.
+
+| | |
+|---|---|
+| `st.sdk(name)` | construct on first ask, then CACHED by name |
+| `st.create(name, overrides)` | an UNCACHED client under an auto-assigned integer tag |
+| `st.instances()` | every DECLARED instance, sorted, with `active`, `live` and `rung` |
+| `st.plugins()` | every LIVE instance, auto-tagged entries included |
+| `st.features(filter)` | the fleet feature view: instance × feature, with provenance |
+| `st.featuresOf(name)` | one instance's merged features, order, and which level set each value |
+| `st.check()` | construct every active declared instance now, and report every failure |
+| `st.warm(names)` | resolve secrets, once per distinct secret name |
+| `st.options(name, extra)` | the inverted binding, with the instance name |
+
+`features("taskpad")` takes the text as an instance name or an api. A
+`FeatureFilter` can also require the api, and its `feature` narrows the
+view to the instances that set that feature, and each row to it.
+
+`sdk()` and `create()` run the factory while holding the station's lock.
+The lock is recursive, so the station feature's own binding, which the
+constructor reaches on the same thread, takes it again freely.
+
+`warm()` resolves serially: secrets here come from the process
+environment, a synchronous read. Instances that share one secret name
+cost one read between them.
+
+## `package` is not honoured here (design §6.3, and it is a divergence)
+
+Of §6.2's three paths to a factory this port has **one**:
+`Station.provide`, called by the application. The other two cannot
+exist in Swift.
+
+- **Self-registration** needs a hook that runs when a module is linked.
+  Swift has none: no module initializer, and no import side effect.
+- **The loader** (`api.<slug>.package`) needs import-by-name at run
+  time. SwiftPM links a dependency; loading one at run time means
+  `dlopen` and a symbol lookup, a different artifact from the dependency
+  graph a reviewer reads in `Package.swift`.
+
+So `package` and `export` **stay in the grammar** - they are shape keys,
+the corpus validates configs carrying them, and one `station.json`
+serves a polyglot fleet - and are **ignored here, with one warning event
+per api at `open()`**, never an error. `station_no_factory` names the
+one remedy this port offers, and says plainly that `package` is not
+honoured. `station_sdk_load` stays in the §14 catalog (the `errors`
+section pins every code for every port) and is never raised.
+
+## Feature declaration order
+
+§8.4's LAST tie-break - after constraints, after bands - is the order
+the config declared its features in. Station's `Json` holds a map as a
+Swift `Dictionary`, which has no order, so the authored order is gone
+before any config reaches this library. `Feature.resolveOrder` takes the
+declared order as an **explicit list** (the shape the go and rust ports
+use for the same reason), and a config's feature maps reach it in
+**bytewise key order**: deterministic, and identical to the authored
+order whenever the config is authored in sorted order. A per-call
+feature list, sdkgen's form, keeps its own order. This is the port's one
+divergence on §8.4: constraints, bands, the pin and the cycle check are
+all exact.
+
 ## Secrets are env-only, and this port says so
 
 There is **no Swift sekreto port** (design 2.2), so solo-mode secrets
@@ -51,14 +182,20 @@ chain naming any other provider kind is refused with
 would quietly reach for a weaker store, design 5.2), and the
 construction warning event names the unavailable kinds. Vault access for
 Swift apps is attached mode with `resolve: proxy` - the proxy's Go
-sekreto runs the chain (design 2.2); the permanent fix is a sekreto
-Swift port, contributed to sekreto (design 18).
+sekreto runs the chain (design 2.2) - once W5.8 gives this port its wire
+client; the permanent fix is a sekreto Swift port, contributed to
+sekreto (design 18).
 
 ## Layout
 
 | File | Contents |
 |---|---|
 | `Sources/VoxgigStation/Station.swift` | ambient instance, options(), featureBinding, registry, status/close |
+| `Sources/VoxgigStation/Declarative.swift` | the declarative front door: `sdk`, `create`, `instances`, `features`, `featuresOf`, `check`, `warm` (ports the front door in `Station.ts`) |
+| `Sources/VoxgigStation/Factory.swift` | `Factory`, and the process-global factory table behind `provide` (ports `factory.ts`) |
+| `Sources/VoxgigStation/Feature.swift` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `Sources/VoxgigStation/Shape.swift` | `normalizeConfig` + `validateConfig`, and the one seam between station's `Json` and struct's `Value` (ports `shape.ts`) |
+| `Sources/VoxgigStation/ConfigShape.swift` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `Sources/VoxgigStation/Binding.swift` | per-plugin hook bridge + transport middleware decisions |
 | `Sources/VoxgigStation/Descriptor.swift` | descriptor v1 normalizer, envToken, canonical serializer |
 | `Sources/VoxgigStation/Profile.swift` | station.json lookup, the design-3.3 api/sdk instance merge (wholesale providers replacement) |
@@ -66,8 +203,27 @@ Swift port, contributed to sekreto (design 18).
 | `Sources/VoxgigStation/Events.swift` | bounded ring + serialized tap |
 | `Sources/VoxgigStation/Error.swift` | the design-14 error-code catalog |
 | `Sources/VoxgigStation/Json.swift` | in-tree JSON value model + parser (no NSNumber bool/number conflation) |
-| `Tests/VoxgigStationTests/ConformTest.swift` | the shared `spec/station.json` corpus, via voxgig/omni |
+| `Tests/VoxgigStationTests/ConformTest.swift` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
+| `Tests/VoxgigStationTests/DeclarativeTest.swift` | the front door, against a stand-in SDK |
 | `Tests/VoxgigStationTests/StationTest.swift` | unit cases the corpus cannot reach without an SDK |
+
+## Corpus completeness
+
+`Tests/VoxgigStationTests/ConformTest.swift` carries two named tables:
+`drivers()`, the sections this port runs, and `pending`, the sections it
+deliberately does not, each with its reason. The section runs are
+derived from `drivers()`, so a section named there cannot silently fail
+to run, and `testSectionsCovered` reads `spec/station.json` and asserts
+that the two tables together cover **exactly** the sections the corpus
+carries. A section added to the corpus and not picked up here fails
+loudly; a stale driver or a stale pending pin fails too.
+
+Eleven sections run - `secretname`, `placeholder`, `substitute`,
+`descriptor`, `descriptorwarnings`, `canonical`, `config`, `instance`,
+`instanceref`, `feature`, `errors`. `pending` holds the wire's three,
+`degrade`, `envelope` and `redact`, which pin what a library decides
+when it attaches to the proxy, until W5.8 gives this port its wire
+client.
 
 ## Notes
 
@@ -79,6 +235,3 @@ Swift port, contributed to sekreto (design 18).
 - The library carries its own `Json` enum and parser (as the omni Swift
   port does) because Foundation's NSNumber bridge does not keep booleans
   and numbers distinct on every platform.
-- `vendor/omni` is a committed relative symlink to `../../../omni/swift`
-  (the standard sibling-checkout layout); `make vendor` re-links it when
-  the checkout sits elsewhere (`OMNI_HOME`).

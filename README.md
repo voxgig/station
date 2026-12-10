@@ -39,11 +39,11 @@ orientation; that directory is the authority.
 | Python | `python/` | sekreto py | unit, corpus (14 sections) | full declarative front door |
 | Ruby | `ruby/` | sekreto rb | unit, corpus (14 sections) | full declarative front door |
 | PHP | `php/` | sekreto php | unit, corpus (11) | full declarative front door |
-| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (11) | full declarative front door |
+| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (14 sections) | full declarative front door |
 | Java | `java/` | sekreto java | unit, corpus (14 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
 | C# | `csharp/` | sekreto csharp | unit, corpus (9) | `sdk` grammar, named instances; front door pending |
-| Swift | `swift/` | env-only | unit, corpus (9) | `sdk` grammar, named instances; front door pending |
+| Swift | `swift/` | env-only | unit, corpus (11) | full declarative front door |
 | Dart | `dart/` | env-only | unit, corpus (8) | `sdk` grammar; front door pending |
 | Elixir | `elixir/` | env-only | unit, corpus (8) | `sdk` grammar; front door pending |
 | Lua | `lua/` | env-only (vendored into SDKs) | unit, corpus (8) | `sdk` grammar; front door pending |
@@ -52,15 +52,15 @@ orientation; that directory is the authority.
 | C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (11) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises
-this table. Eleven ports carry the full front door
+this table. Twelve ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
 feature management) and run the eleven sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
-Ruby and Java, which attach to the proxy, also run the wire's three;
-the other five pin them as pending until each has a wire client. C#, Swift, Dart, Elixir and Lua read the
-`sdk`/`api` instance grammar. Dart, Elixir and Lua run eight sections,
-and C# and Swift nine; the front door is their remaining tranche (see
-`spec/README.md`).
+Ruby, Java and Perl, which attach to the proxy, also run the wire's
+three; the other five pin them as pending until each has a wire
+client. C#, Dart, Elixir and Lua read the `sdk`/`api` instance
+grammar. Dart, Elixir and Lua run eight sections, and C# nine; the
+front door is their remaining tranche (see `spec/README.md`).
 
 CI runs every port's unit and corpus suites. The end-to-end suites run
 against real generated SDKs: `make fixtures` generates them into
@@ -72,8 +72,8 @@ generates neither, so there both skip.
 
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference
-points). TypeScript, JavaScript, Go, Python, Ruby and Java attach to
-the proxy. Not built yet: attaching any other port, and the proxy features
+points). TypeScript, JavaScript, Go, Python, Ruby, Java and Perl
+attach to the proxy. Not built yet: attaching any other port, and the proxy features
 `proxy/README.md` lists as deferred.
 
 - [`docs/plan/`](./docs/plan/README.md) — the plan and its registers:

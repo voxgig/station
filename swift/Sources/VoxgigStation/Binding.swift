@@ -142,7 +142,7 @@ public final class Binding {
       throw noproxy
     }
 
-    let profilePlugin = station.profilePlugin(slug)
+    let profilePlugin = station.blockFor(slug)
 
     // Policy mode (design 16): `block` is the kill switch, and record,
     // replay and mock need the proxy solo mode lacks, so each fails closed
@@ -190,17 +190,11 @@ public final class Binding {
     var placed = false
     var place: (String) -> String = { $0 }
     if live && "R1" == entry.rung {
-      var secretname = station.secretOverrideOf(slug)
-      if nil == secretname || secretname!.isEmpty {
-        secretname = profilePlugin.text("secret")
-      }
-      if nil == secretname || secretname!.isEmpty {
-        secretname = Descriptor.secretnameDefault(slug)
-      }
+      let secretname = station.secretnameOf(slug)
 
       let value: String
       do {
-        value = try station.broker.value(slug, secretname!)
+        value = try station.broker.value(slug, secretname)
       } catch {
         station.emitErr(slug, corr, error)
         throw error

@@ -105,8 +105,26 @@ MANIFEST = [
     # gate regex - whose \\s spans newlines - matched across the leftover,
     # so the mutation reported clean against a correct check.
     ('swift', 'swift/Package.swift',
-     'dependencies: nil == omniPath\n    ? []\n    : [.package(name: "VoxgigOmni", path: omniPath!)],',
-     'dependencies: [.package(name: "VoxgigOmni", path: "../omni/swift")],'),
+     '(nil == omniPath\n    ? []\n    : [.package(name: "VoxgigOmni", path: omniPath!)]),',
+     '[.package(name: "VoxgigOmni", path: "../omni/swift")],'),
+    # struct is the one package allowed outside the gate, so its declaration
+    # is where omni would be slipped in next: under struct's name, by a
+    # literal path, by another variable, by struct's own variable
+    # repointed, and by a registry URL. The last two name no omni at all,
+    # which is what proves the allowlist rather than the word.
+    ('swift', 'swift/Package.swift', 'path: structLink)',
+     'path: "../../omni/swift")'),
+    ('swift', 'swift/Package.swift', 'path: structLink)', 'path: omniLink)'),
+    ('swift', 'swift/Package.swift', 'appendingPathComponent("vendor/struct")',
+     'appendingPathComponent("vendor/omni")'),
+    ('swift', 'swift/Package.swift',
+     '.package(name: "VoxgigStruct", path: structLink)',
+     '.package(name: "VoxgigStruct", url: "https://github.com/voxgig/struct", from: "0.1.0")'),
+    ('swift', 'swift/Package.swift', 'path: structLink)',
+     'path: "../../struct/swift")'),
+    ('swift', 'swift/Package.swift',
+     'let structLink = here.appendingPathComponent("vendor/struct").path',
+     'let structLink = runnerLink'),
 
     # THE FIVE EVASIONS Codex found on the sekreto copy of this tool. Each
     # declared omni in a way that read clean, and each is here so it cannot
@@ -122,14 +140,14 @@ MANIFEST = [
     # tool's own earlier fixes introduced, which is why they are pinned here.
     # An ungated `.package(` CONCATENATED with the gated array: the gate is
     # still present, so "a gate exists somewhere" passed it.
-    ('swift', 'swift/Package.swift', 'dependencies: nil == omniPath',
-     'dependencies: [.package(name: "Evil", path: "../omni/swift")] + (nil == omniPath'),
+    ('swift', 'swift/Package.swift', '] + (nil == omniPath',
+     '] + [.package(name: "Evil", path: "../omni/swift")] + (nil == omniPath'),
     # A nested `.product(...)` inside a library target - the normal way a
     # target names a dependency, and unmatchable after a `[^(]` guard was
     # added to stop one `.target(` running into the next.
     ('swift', 'swift/Package.swift',
-     '.target(name: "VoxgigStation", path: "Sources/VoxgigStation")',
-     '.target(name: "VoxgigStation", dependencies: [.product(name: "Omni", package: "VoxgigOmni")], path: "Sources/VoxgigStation")'),
+     'dependencies: [.product(name: "VoxgigStruct", package: "VoxgigStruct")],',
+     'dependencies: [.product(name: "VoxgigStruct", package: "VoxgigStruct"), .product(name: "Omni", package: "VoxgigOmni")],'),
     # The standard Mix idiom: `deps: deps()` with the list in a function.
     ('elixir', 'elixir/mix.exs', 'deps: [],',
      'deps: deps(),\n      x: 1\n    ]\n  end\n\n  defp deps do\n    [{:voxgig_omni, path: "../vendor/omni/elixir"}]'),
