@@ -3,7 +3,7 @@
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
 against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
-to go, python, ruby, java, perl, swift and dart. The wire is [`station.md`](./station.md)
+to go, python, ruby, java, perl, swift, dart and csharp. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -63,6 +63,14 @@ attaches over http only`.
 swift's link reads and writes HTTP/1.1 itself, over a socket, and
 carries no TLS, so an `https` URL reads as `not found: swift attaches
 over http only`.
+
+csharp's link speaks HTTP through the BCL's `HttpClient`, on threads
+of its own, with a connection per call that ends with the call. Two
+.NET defaults are turned off for that: its pool keeps a connection for
+reuse even when the call asked to close it, and disposing an answer
+first reads up to 2 seconds more of it, which would carry a stalled
+answer past its deadline. `HttpClient` speaks TLS, so the link takes an
+`https` proxy URL.
 
 ## 2. Sessions
 
@@ -124,8 +132,10 @@ wait in a queue of 1,000 that drops the oldest and counts the drops
 in `status()`. A failed batch is dropped and counted too: events never
 fail or delay an operation (§14). The canonical's batch timer is
 unreferenced, so a program that ends without `close()` drops what is
-still queued. dart's is an ordinary timer, as a Dart timer cannot be
-unreferenced, so such a program sends its last batch before it ends.
+still queued. csharp's timer and threads are background ones, so such
+a program drops it too. dart's is an ordinary timer, as a Dart timer
+cannot be unreferenced, so such a program sends its last batch before
+it ends.
 
 ## 4. The envelope
 
@@ -212,25 +222,27 @@ and the `URLSession` it sends through gives the bytes of a POST sent
 without a type `application/x-www-form-urlencoded`, so swift adds those.
 That is `URLSession` on Linux; Darwin's is not tested. A dart SDK's
 fetcher gives every body `application/json`, so dart adds that type to
-a body sent without one.
+a body sent without one. A csharp SDK's fetcher sends text as
+`StringContent`, typed `application/json; charset=utf-8`, and bytes
+with no type, so csharp adds that type to text sent without one.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
-the proxy's body, streamed. python, ruby and java stream only a `raw`
-answer, the one body their SDKs hand on unread, and read any other
-whole. perl reads every answer whole, as `HTTP::Tiny` does, and swift
-reads every forwarded answer whole, since a swift adapter builds the
-SDK's response from a status, the headers and the bytes. dart reads
-every forwarded answer whole too, and shapes it as a dart SDK's fetcher
-shapes the answer it reads, which is always whole. The SDK
-sees a response that looks as though it had come straight from the
-API. A status that carries no body, such as 204 or 304, gets an empty
-one. A status that is not
-digits alone, or is outside 200 to 599, cannot be carried, and the
-operation fails as a direct send would when the API's answer is lost.
-An answer with no `Station-Status` is the proxy's own: its error body
-is mapped as §5 says, and an answer with neither is not the proxy
-speaking, so the library detaches as for no answer.
+the proxy's body, streamed. python, ruby, java and csharp stream only a
+`raw` answer, the one body their SDKs hand on unread, and read any other
+whole; csharp decodes a whole answer's text as the `HttpContent` its SDK
+reads through does. perl reads every answer whole, as `HTTP::Tiny` does,
+and swift reads every forwarded answer whole, since a swift adapter
+builds the SDK's response from a status, the headers and the bytes. dart
+reads every forwarded answer whole too, and shapes it as a dart SDK's
+fetcher shapes the answer it reads, which is always whole. The SDK sees
+a response that looks as though it had come straight from the API. A
+status that carries no body, such as 204 or 304, gets an empty one. A
+status that is not digits alone, or is outside 200 to 599, cannot be
+carried, and the operation fails as a direct send would when the API's
+answer is lost. An answer with no `Station-Status` is the proxy's own:
+its error body is mapped as §5 says, and an answer with neither is not
+the proxy speaking, so the library detaches as for no answer.
 
 A forward is bounded at 35 seconds until its headers arrive, since the
 body it streams may run longer. Every answer the library reads whole is
@@ -276,8 +288,9 @@ new token is found. Reattaching registers every instance anew (§3.4).
 
 Cancelling is not losing. An operation whose caller aborts its signal
 rejects with the caller's own reason, as a direct send would, and the
-link and its sessions stay as they were. A dart SDK cannot cancel a
-request, so dart has no such case.
+link and its sessions stay as they were. A csharp SDK cancels through
+the `CancellationToken` it passes as `signal`. A dart SDK cannot cancel
+a request, so dart has no such case.
 
 ## 7. Gaps the wire does not close
 
@@ -298,8 +311,8 @@ Each is recorded, and each fails safe rather than leaking.
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
-   javascript, go, python, ruby, java, perl, swift and dart probe TCP
-   only.
+   javascript, go, python, ruby, java, perl, swift, dart and csharp
+   probe TCP only.
 4. **An adapter that cannot hand its request over.** A swift library
    builds no SDK response of its own: the generated adapter hands it a
    function that does, beside the body it sends. An adapter generated
@@ -310,9 +323,9 @@ Each is recorded, and each fails safe rather than leaking.
 ## 8. What the tests hold
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
-  go's, python's, ruby's, java's, perl's, swift's and dart's ports of it, start an in-process
-  proxy that speaks protocol 1 and records what it receives. The
-  suites pin:
+  go's, python's, ruby's, java's, perl's, swift's, dart's and csharp's
+  ports of it, start an in-process proxy that speaks protocol 1 and
+  records what it receives. The suites pin:
   - the handshake and every degrade cause;
   - `require`'s wait;
   - registration, the heartbeat and the event batches;
@@ -328,7 +341,7 @@ Each is recorded, and each fails safe rather than leaking.
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all nine ports, runs against the daemon in
+- **The real daemon.** A second suite, in all ten ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It

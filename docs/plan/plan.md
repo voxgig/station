@@ -222,6 +222,11 @@ every language, and can ship in 0.3.x:
   `warm()` reads every instance that shares a secret name as warmed
   when the first of them holds a hoisted credential, in every port
   with the front door (W2.17).
+- Found by the review of W4.2's csharp part, with no issue yet:
+  `featuresOf()` answers for an instance `create()` tagged without the
+  features of the instance it was made from, and `create()` checks the
+  features before it merges the call's own, in every port with the
+  front door (W2.18).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

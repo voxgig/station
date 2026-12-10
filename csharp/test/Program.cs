@@ -178,6 +178,230 @@ internal static partial class Program
             Convert.ToString(Descriptor.GetProp(vin, "ref"))));
     };
 
+    // The wire's pure half (station-attach.md): one driver per section, each
+    // entry naming the decision it runs by its one key.
+    private static readonly Subject DEGRADE = args => Degrade(Descriptor.AsMap(Denull(args[0])));
+
+    private static readonly Subject ENVELOPE = args => Envelope(Descriptor.AsMap(Denull(args[0])));
+
+    private static readonly Subject REDACT = args =>
+    {
+        Dictionary<string, object> vin = Descriptor.AsMap(Denull(args[0]));
+        Attach.Placement put = Attach.Placed(TextAt(vin, "rung"), TextAt(vin, "url"),
+            MapAt(vin, "headers"), TextAt(vin, "placeholder"), TextAt(vin, "value"),
+            vin.GetValueOrDefault("carries"));
+        if (null != put.Gap)
+        {
+            return Map("gap", put.Gap);
+        }
+        var out_ = Map("headers", put.Headers, "redact", put.Redact.ConvertAll(n => (object)n));
+        if (null != put.Credential)
+        {
+            out_["credential"] = put.Credential;
+        }
+        return out_;
+    };
+
+    private static object At(IDictionary<string, object> node, string key)
+    {
+        return null != node && node.TryGetValue(key, out object val) ? val : null;
+    }
+
+    private static string TextAt(IDictionary<string, object> node, string key)
+    {
+        return null != node && node.TryGetValue(key, out object val) && val is string text ? text : "";
+    }
+
+    private static int NumAt(IDictionary<string, object> node, string key)
+    {
+        return null != node && node.TryGetValue(key, out object val)
+            && (val is long || val is int || val is double)
+            ? (int)Convert.ToDouble(val) : 0;
+    }
+
+    private static bool FlagAt(IDictionary<string, object> node, string key)
+    {
+        return null != node && node.TryGetValue(key, out object val) && val is bool flag && flag;
+    }
+
+    private static IDictionary<string, object> MapAt(IDictionary<string, object> node, string key)
+    {
+        return null != node && node.TryGetValue(key, out object val)
+            ? val as IDictionary<string, object> : null;
+    }
+
+    private static List<string> TextsOf(object val)
+    {
+        var out_ = new List<string>();
+        if (val is IList<object> items)
+        {
+            foreach (object item in items)
+            {
+                out_.Add(item as string ?? "");
+            }
+        }
+        return out_;
+    }
+
+    private static Dictionary<string, object> ObjectMap(IDictionary<string, string> texts)
+    {
+        var out_ = new Dictionary<string, object>();
+        foreach (KeyValuePair<string, string> entry in texts)
+        {
+            out_[entry.Key] = entry.Value;
+        }
+        return out_;
+    }
+
+    private static Dictionary<string, object> DecisionOf(Attach.Decision next)
+    {
+        var out_ = new Dictionary<string, object>();
+        if (null != next.Then)
+        {
+            out_["then"] = next.Then;
+        }
+        if (null != next.Raise)
+        {
+            out_["raise"] = next.Raise;
+        }
+        if (next.Warn)
+        {
+            out_["warn"] = true;
+        }
+        if (next.Detach)
+        {
+            out_["detach"] = true;
+        }
+        return out_;
+    }
+
+    private static object Degrade(Dictionary<string, object> entry)
+    {
+        if (entry.ContainsKey("open"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "open");
+            Attach.Opening opened = Attach.OpeningFor(TextAt(vin, "proxy"), TextAt(vin, "env"),
+                FlagAt(vin, "token"));
+            var out_ = Map("link", opened.Link);
+            if ("off" != opened.Link)
+            {
+                out_["url"] = opened.Url;
+            }
+            if ("solo" == opened.Link)
+            {
+                out_["cause"] = opened.Cause;
+            }
+            return out_;
+        }
+        if (entry.ContainsKey("probe"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "probe");
+            Attach.ProbeCall call = Attach.ProbeRequest(TextAt(vin, "token"), TextAt(vin, "nonce"));
+            return Map("method", call.Method, "path", call.Path, "headers", ObjectMap(call.Headers));
+        }
+        if (entry.ContainsKey("handshake"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "handshake");
+            IDictionary<string, object> got = MapAt(vin, "health");
+            Attach.Health health = null == got ? null : new Attach.Health(NumAt(got, "status"),
+                got.TryGetValue("proof", out object proof) ? proof as string : null,
+                TextAt(got, "body"));
+            Attach.Verdict judged = Attach.VerdictOf(TextAt(vin, "token"), TextAt(vin, "nonce"),
+                health);
+            var out_ = Map("link", judged.Link);
+            if ("solo" == judged.Link)
+            {
+                out_["cause"] = judged.Cause;
+            }
+            return out_;
+        }
+        if (entry.ContainsKey("route"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "route");
+            return DecisionOf(Attach.Route(TextAt(vin, "proxy"), TextAt(vin, "link"),
+                TextAt(vin, "rung"), FlagAt(vin, "live")));
+        }
+        if (entry.ContainsKey("aside"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "aside");
+            return DecisionOf(Attach.Aside(TextAt(vin, "proxy"), TextAt(vin, "rung")));
+        }
+        if (entry.ContainsKey("after"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "after");
+            IDictionary<string, object> lost = MapAt(vin, "lost");
+            Attach.Outcome outcome = null == lost
+                ? Attach.Outcome.RefusedWith(TextAt(vin, "refused"))
+                : Attach.Outcome.LostWith(FlagAt(lost, "delivered"));
+            return DecisionOf(Attach.After(TextAt(vin, "proxy"), TextAt(vin, "rung"),
+                NumAt(vin, "attempt"), outcome));
+        }
+        if (entry.ContainsKey("reprobe"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "reprobe");
+            return Attach.Reprobes(TextAt(vin, "proxy"), FlagAt(vin, "ever"));
+        }
+        var waits = new List<object>();
+        for (int wait = Attach.BackoffMin; waits.Count < NumAt(entry, "backoff");
+            wait = Attach.NextBackoff(wait))
+        {
+            waits.Add(wait);
+        }
+        return waits;
+    }
+
+    private static object Envelope(Dictionary<string, object> entry)
+    {
+        if (entry.ContainsKey("answer"))
+        {
+            IDictionary<string, object> vin = MapAt(entry, "answer");
+            var flat = new List<string>();
+            if (vin.TryGetValue("headers", out object pairs) && pairs is IList<object> list)
+            {
+                foreach (object pair in list)
+                {
+                    flat.AddRange(TextsOf(pair));
+                }
+            }
+            byte[] body = vin.TryGetValue("body", out object text) && text is string str
+                ? System.Text.Encoding.UTF8.GetBytes(str) : null;
+            Attach.Answer answer = Attach.AnswerOf(flat, body);
+            if ("response" == answer.Kind)
+            {
+                var headers = new List<object>();
+                foreach (string[] pair in answer.Headers)
+                {
+                    headers.Add(new List<object>(pair));
+                }
+                return Map("response",
+                    Map("status", answer.Status, "headers", headers, "empty", answer.Empty));
+            }
+            if ("refused" == answer.Kind)
+            {
+                return Map("refused", answer.Code, "message", answer.Message);
+            }
+            return Map("lost", Map("delivered", true));
+        }
+
+        IDictionary<string, object> req = MapAt(entry, "request");
+        object sentBody = At(req, "body");
+        if (sentBody is IDictionary<string, object> coded && At(coded, "hex") is string hex)
+        {
+            sentBody = Convert.FromHexString(hex);
+        }
+        Dictionary<string, object> sent = Attach.EnvelopeOf(TextAt(req, "url"), TextAt(req, "method"),
+            MapAt(req, "headers"), sentBody, At(req, "carries"));
+        if (null == sent)
+        {
+            return Map("gap", "body");
+        }
+        Dictionary<string, string> forward = Attach.ForwardHeaders(TextAt(req, "session"),
+            TextAt(req, "instance"), TextAt(req, "corr"), At(req, "grant") as string,
+            TextsOf(At(req, "redact")), At(req, "credential") as string);
+        return Map("headers", ObjectMap(Attach.WireHeaders(TextAt(req, "token"), "/v1/forward", forward)),
+            "envelope", sent);
+    }
+
     private sealed class Driver
     {
         public readonly string Name;
@@ -206,23 +430,19 @@ internal static partial class Program
         new Driver("instanceref", INSTANCEREF),
         new Driver("feature", FEATURE),
         new Driver("errors", ERRORS),
+        new Driver("degrade", DEGRADE),
+        new Driver("envelope", ENVELOPE),
+        new Driver("redact", REDACT),
     };
-
-    private const string NoWire = "no wire client yet: W5.8 attaches csharp after its front door";
 
     // The sections this port does not run, each with its reason.
-    private static readonly string[][] PENDING =
-    {
-        new[] { "degrade", NoWire },
-        new[] { "envelope", NoWire },
-        new[] { "redact", NoWire },
-    };
+    private static readonly string[][] PENDING = { };
 
     // --- harness ---
 
     private static void TestCase(string name, Action body)
     {
-        if (null != only && name != only)
+        if (!Selected(name))
         {
             return;
         }
@@ -233,12 +453,30 @@ internal static partial class Program
             passcount++;
             Console.WriteLine("ok   - " + name);
         }
+        catch (SkipCase skip)
+        {
+            skipcount++;
+            Console.WriteLine("skip - " + name + ": " + skip.Message);
+        }
         catch (Exception err)
         {
             failcount++;
             Console.WriteLine("FAIL - " + name);
-            Console.WriteLine(err.Message);
+            Console.WriteLine(err.Message.StartsWith("station: check failed", StringComparison.Ordinal)
+                ? err.Message : err.ToString());
         }
+        finally
+        {
+            EndCase();
+        }
+    }
+
+    // A trailing * selects every case whose name starts with what precedes it.
+    private static bool Selected(string name)
+    {
+        return null == only || name == only
+            || (only.EndsWith("*", StringComparison.Ordinal)
+                && name.StartsWith(only.Substring(0, only.Length - 1), StringComparison.Ordinal));
     }
 
     private static void Check(bool cond, string what)
@@ -321,10 +559,18 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
+        if (0 < args.Length && "--attach-child" == args[0])
+        {
+            return AttachChild();
+        }
         if (0 < args.Length)
         {
             only = args[0];
         }
+
+        // No case reads the token or station.json of whoever runs the suite.
+        suiteHome = TempFolder("station-suite-");
+        EndCase();
 
         RunPack R = Runner.MakeRunner(SpecFile("station.json")).Run("station");
 
@@ -1293,8 +1539,13 @@ internal static partial class Program
         });
 
         DeclarativeCases();
+        AttachCases();
+        BytesCases();
+        AttachDaemonCases();
 
-        Console.WriteLine("\n" + passcount + " passed, " + failcount + " failed");
+        Remove(suiteHome);
+        Console.WriteLine("\n" + passcount + " passed, " + failcount + " failed"
+            + (0 < skipcount ? ", " + skipcount + " skipped" : ""));
 
         return 0 == failcount ? 0 : 1;
     }

@@ -521,6 +521,15 @@ namespace Voxgig.Station
                     missed.Add(name);
                     continue;
                 }
+                // R2 runs no chain here: warm means the proxy holds a grant for it.
+                if ((null != entry && "R2" == entry.Rung)
+                    || "proxy".Equals(BlockFor(name).GetValueOrDefault("resolve")))
+                {
+                    ProxySession session = null != link && null != entry
+                        && link.Attached(Attach.AttachWait) ? link.Session(name, Attach.AttachWait) : null;
+                    (null != session && null != session.Binding.Grant ? warmed : missed).Add(name);
+                    continue;
+                }
                 // A hoisted credential answers for its own instance alone, so
                 // it stays out of the lookup a secret name shares.
                 if (broker.Hoisted(name))

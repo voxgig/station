@@ -65,6 +65,7 @@ public class StationFeature : BaseFeature
             plug, fullurl, fetchdef,
             fctx.Client!.Mode == "live",
             CorrOf(fctx),
+            Streams(fctx),
             (url, def) => inner(fctx, url, def));
         stn.MarkTransport(wrap);
         ctx.Utility.Fetcher = wrap;
@@ -115,6 +116,12 @@ public class StationFeature : BaseFeature
             return ctext;
         }
         return null;
+    }
+
+    // A raw response's body is read as a stream, so one relayed by the proxy is too.
+    private static bool Streams(Context ctx)
+    {
+        return "raw".Equals(Descriptor.GetProp(Descriptor.GetProp(ctx.Point, "response"), "kind"));
     }
 
     private static long? StartOf(Context ctx)
