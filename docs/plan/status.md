@@ -1,17 +1,27 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W2.17, which
-the review of W4.2's dart part found: a hoisted credential answers for
-its own instance alone, so `warm()` no longer reads every instance that
-shares a secret name as warmed when the first of them holds one. The
-thirteen ports with the declarative front door take the fix, each
-pinned by its own suite. Before it, W4.2's dart part had dart validate
-`station.json` against the config shape at `open()`, with
-voxgig/struct taken by a git pin, run the `config`, `feature` and
-`instanceref` corpus sections and so eleven, pin the wire's three as
-pending behind a completeness guard, and carry the declarative front
-door. It is the second of W4.2's five ports, and dart attaches next,
-in W5.8's dart part. Before it, W5.8's swift part had
+Snapshot, **2026-12-10**. `main`'s last code change is W5.8's dart
+part, which has dart attach to the proxy, as typescript, javascript,
+go, python, ruby, java, perl and swift do, run the wire's three corpus
+sections and so all fourteen, and hold attach against a fake proxy and
+against the real daemon, where it renews a grant the testkit's clock
+expires. Its link is `dart:io`'s `HttpClient`, on the event loop as
+the canonical's is, so it takes no new dependency, and it accepts an
+`https` URL as well as an `http` one. The heartbeat's clock runs in an
+isolate of its own, as a periodic Dart timer would hold the program
+open for good where Node's is unreferenced, and `warm()` and `close()`
+now return a `Future`. csharp and elixir follow, each taking its part
+of W4.2 before it attaches. Before it, W2.17, which the review of
+W4.2's dart part found, made a hoisted credential answer for its own
+instance alone, so `warm()` no longer reads every instance that shares
+a secret name as warmed when the first of them holds one. The thirteen
+ports with the declarative front door take the fix, each pinned by its
+own suite. Before it, W4.2's dart part had dart validate `station.json`
+against the config shape at `open()`, with voxgig/struct taken by a
+git pin, run the `config`, `feature` and `instanceref` corpus sections
+and so eleven, pin the wire's three as pending behind a completeness
+guard, and carry the declarative front door. It is the second of
+W4.2's five ports. Before it, W5.8's swift part had
 swift attach to the proxy, as typescript, javascript, go, python,
 ruby, java and perl do, run the wire's three corpus sections and so
 all fourteen, and hold attach against a fake proxy and against the
@@ -303,8 +313,38 @@ wrong status file is worse than none.**
   ("Recently settled" says why). `make vendor-check`,
   `version-check`, `omni-isolation` and `comments comments-test`
   pass.
-- **`make release-plan`** reports every port released at 0.4.0: each
-  tag is on `8639364`, and npm built both packages from it.
+- **W5.8's dart part, run here on its branch**, on Dart 3.14.2. With
+  the daemon built, dart's suite passes 160 tests and skips one, the
+  case against IPv6's loopback, which this machine cannot bind;
+  without the daemon it passes 157 and skips four. The conformance
+  suite runs all fourteen sections. The attach suite passed 20 runs in
+  a row. 30 mutations of `attach.dart`'s decisions, written for the
+  wire sections, were made against the whole suite: 28 failed it, 27
+  of them in a wire section, one is equivalent, and one could not be
+  made, as its code had moved; made where that code now is, it fails
+  the envelope section and a new test. 103 more, 38 in
+  `proxylink.dart`, 29 in `station.dart` and 36 in `attach.dart`, were
+  made against the whole suite as well, and 98 failed it. Two more did
+  not compile, which the harness counted as caught; written again so
+  that they compile, both fail the tests of an `http` event's bytes,
+  and the harness now reports such a mutation apart. Of the last
+  three, two kept a method sent empty and let a status written with a
+  sign through, and no case sent either, so two envelope cases now do:
+  both mutations fail them, and the nine ports with a wire client pass
+  them. The third dropped a second `trim()` of a value already
+  trimmed, which is gone now. The heartbeat's port set to keep the
+  program alive, or its clock moved onto the program's own isolate,
+  holds a program that should end on its own past its bound, and fails
+  its test. `dart analyze` reports only the warning `main` has, on
+  `pubspec.yaml`'s git dependency. `make dart-install-check`,
+  `version-check`, `omni-isolation` and `comments comments-test` pass.
+  The comment gate reads no Dart; run on the three new files by name,
+  it passes them.
+- **`make release-plan`** reports every port released at 0.5.0: each
+  tag is on `b26a62a`, and npm built both packages from it. It then
+  fails, naming typescript as changed since its tag; javascript and go
+  have changed on `main` since as well, so the next release needs a new
+  `VERSION`.
 
 
 ## The ports
@@ -324,7 +364,7 @@ wrong status file is worse than none.**
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | **9** | **no** | **no** | 45 pass | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
-| dart | env only | 11, 3 pending | yes | yes | 99 pass | — |
+| dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
@@ -370,7 +410,14 @@ per section, and 17 tests hold the front door, so it passes 62, where
 `main` had 51 before it (run). W4.2 gives dart the `config`,
 `feature` and `instanceref` sections, a guard and the shape mirror's
 test, and 21 tests hold the front door and the feature order, so it
-passes 99, where `main` had 73 before it (run).
+passes 99, where `main` had 73 before it (run). W2.17 adds one test to
+dart. W5.8 gives dart the wire's three sections and 58 tests: 46
+against a fake proxy, one of them a program run on its own that must
+end when its work does, and one against IPv6's loopback, which skips
+where `::1` cannot be bound; six of the link's own parts; three for an
+`http` event's bytes; and three against the daemon, which CI skips
+until it builds one. dart's runner now counts a skipped case apart
+from a passing one, as it had not.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -379,9 +426,9 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `feature`: it took `instanceref` with W1.1, as swift did. All sixteen
 read the `sdk` grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java, perl and swift run them, and the other five ports
-with a guard pin them as pending until each has a wire client, c and
-cpp for all of v1.
+python, ruby, java, perl, swift and dart run them, and the other four
+ports with a guard pin them as pending until each has a wire client, c
+and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -406,7 +453,7 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl and swift (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's and swift's suites run against a fake proxy and the real daemon. All eight renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, dart, csharp and elixir, each after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift and dart (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's and dart's suites run against a fake proxy and the real daemon. All nine renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, csharp and elixir, each after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -415,10 +462,10 @@ one, and on a struct from before the change each refuses it.
 **W4.2 is under way**: swift and dart have taken their parts, and
 csharp, elixir and lua follow, a pull request each.
 
-**W5.8 is under way**: go, python, ruby, java, perl and swift attach,
-php's part waits on the owner, and the rest of tier A, dart, csharp
+**W5.8 is under way**: go, python, ruby, java, perl, swift and dart
+attach, php's part waits on the owner, and the rest of tier A, csharp
 and elixir, follows once each has taken its part of W4.2, a pull
-request each. dart's is next. Tier B follows: rust, then lua.
+request each. Tier B follows: rust, then lua.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -442,15 +489,15 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2, W4.8 and W2.17.
-2. **W5.8** for dart, whose part of W4.2 is done, then **W4.2** and
-   **W5.8** for csharp and elixir, in `station.md` §2.2's order.
-   The attach suite each port ports from typescript's drives `create`
-   and `warm`, from the declarative front door, so each takes its part
-   of W4.2 before it attaches. That is why perl, which had it, went
-   first. go's, python's, ruby's, java's, perl's and swift's attach
-   parts are done. W5.3's testkit and W5.4's corpus sections hold each, as they
-   hold theirs. Tier B follows: rust, which needs no part of W4.2,
-   then lua, after its part.
+2. **W4.2** and **W5.8** for csharp, then for elixir, in
+   `station.md` §2.2's order. The attach suite each port ports from
+   typescript's drives `create` and `warm`, from the declarative front
+   door, so each takes its part of W4.2 before it attaches. That is why
+   perl, which had it, went first. go's, python's, ruby's, java's,
+   perl's, swift's and dart's attach parts are done. W5.3's testkit and
+   W5.4's corpus sections hold each, as they hold theirs. Tier B
+   follows: rust, which needs no part of W4.2, then lua, after its
+   part.
 3. **W5.8**'s php part, once the owner chooses how php attaches
    between requests (below).
 
@@ -494,6 +541,46 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, dart: dart attaches to the proxy** (2026-12-10).
+  `dart/lib/src/attach.dart` holds the decisions the corpus runs,
+  `proxylink.dart` the link, and `station.dart` the routing, so dart
+  runs all fourteen corpus sections with no new dependency. The link is
+  `dart:io`'s `HttpClient`, one for each exchange, on the event loop as
+  the canonical's is, so it accepts an `https` URL as well, though no
+  test runs one. A periodic Dart timer would hold the program open
+  where Node's is unreferenced, so the heartbeat's clock runs in an
+  isolate of its own, and a test runs a program that attaches, sends
+  an operation and returns without `close()`, which must end on its
+  own. The quarter-second wait before a batch of events is an ordinary
+  timer, so such a program sends what is queued before it ends, where
+  the canonical's drops it. `warm()` and `close()` return a `Future`
+  now. Every forwarded answer is read
+  whole and shaped as the SDK's fetcher shapes its own, so the dart
+  adapter needs no change, and a body its headers leave untyped goes as
+  `application/json`, as that fetcher sends it. A registration's `app`
+  is the `name` in the nearest `pubspec.yaml` up from the application
+  root, within its repository, else the main script's file name. Every
+  mutation fails a test or a wire section but two, both equivalent: one
+  loosens the check of a proof's shape, which comparing the whole
+  digest makes again, and one dropped a second `trim()` of a value
+  already trimmed, which is gone now. Two more failed nothing until the
+  corpus gained two envelope cases, a method sent empty, which goes as
+  `GET`, and a status written with a sign, which cannot be carried:
+  rules the nine ports with a wire client already kept, and which
+  `station-attach.md` now states for the method.
+  dart's runner now counts a skipped case apart from a passing one,
+  and `station-declarative-config.md`'s status line, which still named
+  swift and dart among the ports without the front door, is corrected.
+  Found and left: a dart SDK cannot cancel a request in flight, so a
+  forward runs to its answer or its bound; the language pack's dart
+  fetcher sends bytes as their list notation and reads every answer as
+  strict UTF-8 (sdkgen-33, not filed); a dart SDK's README still says
+  its station library has no front door (sdkgen-32); a `Content-Length`
+  of `7x` counts no bytes, where the canonical's `parseInt` reads 7; a
+  token file that is not UTF-8 reads as no token; the comment gate
+  reads no Dart: run on the new files by name, it passes them, while
+  `station.dart` keeps eight of the ten findings it had on `main`; and
+  `dart format` would rewrite every dart file, `main`'s as well.
 - **W2.17: a hoisted credential answers for its own instance alone**
   (2026-12-10). `warm()` resolved each secret name once, through the
   first instance that named it, and the broker answers an instance

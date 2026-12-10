@@ -12,6 +12,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../lib/src/attach.dart' show environmentOverride;
+
+import 'attach.dart';
 import 'conform.dart';
 import 'declarative.dart';
 import 'exposure.dart';
@@ -20,6 +23,7 @@ import 'station.dart';
 
 String? ONLY;
 int passcount = 0;
+int skipcount = 0;
 int failcount = 0;
 
 final List<MapEntry<String, FutureOr<void> Function()>> CASES = [];
@@ -33,11 +37,16 @@ Future<void> main(List<String> args) async {
     ONLY = args[0];
   }
 
+  // A developer's own proxy token must not attach the suite to their proxy.
+  final home = Directory.systemTemp.createTempSync('station-home-');
+  environmentOverride = {'HOME': home.path};
+
   conformCases(addcase);
   declarativeCases(addcase);
   stationCases(addcase);
   placementCases(addcase);
   exposureCases(addcase);
+  attachCases(addcase);
 
   for (final entry in CASES) {
     if (null != ONLY && !entry.key.contains(ONLY!)) {
@@ -47,6 +56,9 @@ Future<void> main(List<String> args) async {
       await entry.value();
       passcount++;
       print('ok   - ${entry.key}');
+    } on Skip catch (s) {
+      skipcount++;
+      print('skip - ${entry.key}: ${s.why}');
     } catch (err) {
       failcount++;
       print('FAIL - ${entry.key}');
@@ -54,6 +66,7 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  print('\n$passcount passed, $failcount failed');
+  home.deleteSync(recursive: true);
+  print('\n$passcount passed, $skipcount skipped, $failcount failed');
   exit(0 == failcount ? 0 : 1);
 }

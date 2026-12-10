@@ -4097,6 +4097,34 @@
       }
      },
      {
+      "id": "envelope#request-method-empty-is-get",
+      "in": {
+       "request": {
+        "headers": {},
+        "instance": "pets$prod",
+        "method": "",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
       "id": "envelope#request-method-upper-case",
       "in": {
        "request": {
@@ -4729,6 +4757,23 @@
       },
       "out": {
        "message": "upstream status 201abc cannot be carried",
+       "refused": "station_upstream"
+      }
+     },
+     {
+      "id": "envelope#answer-status-with-a-sign",
+      "in": {
+       "answer": {
+        "headers": [
+         [
+          "Station-Status",
+          "+201"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "upstream status +201 cannot be carried",
        "refused": "station_upstream"
       }
      },

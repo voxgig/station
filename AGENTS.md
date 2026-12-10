@@ -98,10 +98,10 @@ from `.aon` sources with `@voxgig/model` and gate freshness in CI. **Do not
 step, and there is nothing to regenerate.
 
 `spec/README.md` carries the honest coverage count. typescript, the
-canonical port, javascript, go, python, ruby, java, perl and swift run
-all fourteen sections. Five more run the eleven that need no wire
-client and pin the wire's three (`degrade`, `envelope`, `redact`) as
-pending until each has one; all thirteen carry a completeness guard.
+canonical port, javascript, go, python, ruby, java, perl, swift and
+dart run all fourteen sections. Four more run the eleven that need no
+wire client and pin the wire's three (`degrade`, `envelope`, `redact`)
+as pending until each has one; all thirteen carry a completeness guard.
 Two run eight and one runs nine, with no guard. Read it before adding
 a section.
 
