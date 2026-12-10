@@ -54,9 +54,7 @@ namespace Voxgig.Station
                 dir = parent;
             }
 
-            string home = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".voxgig", "station.json");
+            string home = Path.Combine(Attach.Home(), ".voxgig", "station.json");
             return File.Exists(home) ? home : null;
         }
 

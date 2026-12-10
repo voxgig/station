@@ -9,13 +9,16 @@ its order, the declarative front door, the bounded event ring and tap,
 and the transport middleware the generated station feature delegates
 to.
 
-There is no wire client yet, so this port does not attach to the local
-proxy ([`station-attach.md`](../docs/design/station-attach.md)):
-everything runs in-process, and `proxy: "require"` fails each operation
-closed with `station_no_proxy`.
+It attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails operations
+closed with `station_no_proxy`. The link speaks HTTP through the BCL's
+`HttpClient`, and keeps its heartbeats, event batches and reprobes on
+background threads of its own, so attaching adds no dependency.
 
 ```sh
-make test                     # the conformance suite, the front door, and focused unit cases
+make test                     # the conformance suite, the front door, attaching, and focused unit cases
 make pack                     # Voxgig.Station into a local feed, csharp/feed
 make install-check            # an application takes the package from the feed, with no checkout
 ```
@@ -259,7 +262,9 @@ of `make test`.
 
 | | |
 |---|---|
-| `src/Station.cs` | Open/Current/Reset, `Options()`, the binding seam (`FeatureBinding`), the transport middleware, the observe surface |
+| `src/Station.cs` | Open/Current/Reset, `Options()`, the binding seam (`FeatureBinding`), the transport middleware, the observe surface, and each operation's route, directly or through the proxy |
+| `src/Attach.cs` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `src/ProxyLink.cs` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over the BCL's `HttpClient` |
 | `src/Declarative.cs` | the front door: `Sdk`, `Create`, `Instances`, `Features`, `FeaturesOf`, `Check`, `Warm` (ports `station.ts`'s half of it) |
 | `src/Factory.cs` | `Factory`, and the process-wide factory table behind `Provide` (ports `factory.ts`) |
 | `src/Feature.cs` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
@@ -272,6 +277,9 @@ of `make test`.
 | `src/StationError.cs` | the §14 error-code catalog |
 | `test/Program.cs` | the shared conformance suite, its completeness guard, and focused unit cases |
 | `test/Declarative.cs` | the front door against a stand-in SDK, the order, and the shape copy |
+| `test/AttachTest.cs` | attaching, against the in-process fake proxy in `test/AttachKit.cs` |
+| `test/BytesTest.cs` | an `http` event's bytes, as the SDK reads a body |
+| `test/AttachDaemon.cs` | the daemon in `proxy/`, run plainly and as the testkit, when it is built |
 
 ## Testing
 
@@ -292,14 +300,92 @@ tables together cover **exactly** the sections the corpus carries. A
 section added to the corpus and not picked up here fails loudly; a
 stale driver or a stale pending pin fails too.
 
-Eleven sections run: `secretname`, `placeholder`, `substitute`,
-`descriptor`, `descriptorwarnings`, `canonical`, `config`, `instance`,
-`instanceref`, `feature` and `errors`. `PENDING` holds the wire's three,
-`degrade`, `envelope` and `redact`, until this port has a wire client.
+All fourteen sections run. `PENDING` is empty: the wire's three
+sections, `degrade`, `envelope` and `redact`, run with the rest, since
+this port attaches to the proxy.
 
-One C#-specific seam note: the generated `SdkConfig.MakeFeature`
-absorbs an unknown activation name as an inert `BaseFeature` (name
-`"base"`) instead of throwing, so `FeatureBinding`'s §3.3 position
-guard computes the expected position from the feature list with those
-inert slots skipped, not from raw adjacency — pinned by the
-`binding: inert base entries` unit case.
+`test/Program.cs` gives the library a home of its own before any case
+runs, and puts it back after each one: a Station opened with the
+default `proxy: "auto"` reads the token file under `HOME`, so without
+it the suite would attach to a daemon the developer runs. The daemon
+cases run the binary `make -C ../proxy build` builds, or the one
+`STATION_PROXY_BIN` names, with `HOME` in a folder of their own, so the
+token they read is the one that daemon wrote. They skip, naming why,
+without the binary, and the IPv6 case skips where `::1` cannot bind.
+The summary counts a skipped case apart from the ones that pass.
+
+## Notes
+
+- **Inert feature slots.** The generated `SdkConfig.MakeFeature`
+  absorbs an unknown activation name as an inert `BaseFeature` (name
+  `"base"`) instead of throwing, so `FeatureBinding`'s §3.3 position
+  guard computes the expected position from the feature list with those
+  inert slots skipped, not from raw adjacency — pinned by the
+  `binding: inert base entries` unit case.
+- **An `http` event's bytes.** A C# SDK's fetcher reads a body whole
+  into text, except a raw success body, which it leaves unread as a
+  `Stream`. So `http.bytes` is a declared `Content-Length`, else, for
+  an answer through the proxy, the bytes the link read, else a text
+  body's length in the bytes of the charset its `Content-Type` names
+  (UTF-8 when it names none), else, for a `Stream`, a count of what the
+  SDK reads, settled at its end, an error, its disposal, the
+  operation's next request or end, or `Close()` (design §6). Through
+  the proxy, a `raw` success reaches the SDK as such a stream. Any
+  other body counts none. A declared length is read whole, so `7x`
+  counts none, where the canonical's `parseInt` reads 7.
+- **A connection per call.** Each call to the proxy has a connection of
+  its own, which ends with the call: the request asks the proxy to
+  close it, and the handler's pool keeps none, as it would otherwise
+  reuse one even after a request asked to close it. Disposing an answer
+  closes its connection at once, where the handler would otherwise read
+  up to two seconds more of it first, carrying a stalled answer past
+  its deadline. The deadline covers the connection as well as the
+  answer, except the body of an answer the proxy relays, which may run
+  past it, as the canonical's may. The SDK's signal still ends that
+  body, and the daemon bounds a stalled upstream with its own timeout.
+  The client takes no proxy from the environment, keeps no
+  cookies, follows no redirect and asks for no compression. `HttpClient`
+  speaks TLS, so the link takes an `https` proxy URL.
+- **A cancellation cuts a forward short.** A C# SDK passes its
+  `CancellationToken` as `signal`. A forward watches it until the
+  answer is whole, a relayed `raw` answer for as long as the SDK reads
+  it, and ends the call once it fires. The operation fails with
+  `fetch: request aborted`, its cause an `OperationCanceledException`,
+  and the link stays attached rather than reading the call as a lost
+  proxy.
+- **A forwarded body gets the type the SDK's own send gives it.** A C#
+  SDK's fetcher sends text as `StringContent`, typed
+  `application/json; charset=utf-8`, and bytes with no type, so the
+  envelope carries that type where a text request names none. Empty
+  text, like a request with no body, carries no type.
+- **Only a raw success is streamed.** An answer through the proxy to a
+  point whose response is `raw`, with a 2xx status, reaches the SDK as
+  a stream it reads as the bytes arrive. Any other answer is read whole
+  and shaped as the SDK's fetcher shapes the answer it reads, its text
+  decoded as `HttpContent` decodes it: by the charset the type names,
+  else a byte order mark, else UTF-8.
+- **The `app` a registration names** is the `AssemblyName` of the one
+  project file in the nearest folder up from the application root, the
+  `folder` that `Open()` searches for `station.json`, else the working
+  directory, that holds one, without leaving its repository; else that
+  project file's name; else the entry assembly's name. A folder that
+  holds more than one project file ends the search. A project file is
+  read as XML, never built, so an `AssemblyName` set under a condition,
+  or built from properties, is not seen.
+- **The token file.** It is found under the home folder as
+  `Environment.GetFolderPath` gives it without verifying it: `HOME` on
+  Unix, even when it names no folder, where a verified lookup reads
+  such a `HOME` as empty and so looks under the working folder. A token
+  file that is not UTF-8 reads as no token, as a missing or blank one
+  does: the library goes solo at once, naming `not found`. The token is
+  trimmed as the canonical's JavaScript `trim()` trims, which differs
+  from .NET's `Trim()` on two characters: it removes a byte order mark,
+  and keeps U+0085.
+- **`Close()` waits up to a second** for the link to send what is
+  queued and end each session. A program that ends without calling it
+  does neither, as with the canonical: the link's threads and timers
+  are background ones, which do not hold the process open.
+- **A warning can trail the state it explains.** One lock stands in for
+  the canonical's single thread, and a warning is emitted once the link
+  has released it, so a thread reading `Status()` can see `solo` a
+  moment before the warning event that says why.

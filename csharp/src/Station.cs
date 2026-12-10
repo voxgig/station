@@ -1,8 +1,8 @@
-// The station library core, solo mode (station design D1): fully
-// functional in-process with no other component running. The proxy (D2)
-// is a deferred amplifier - `require` therefore fails on the operation
-// path (design 2.1/14), and `auto` degrades to solo with one warning
-// event.
+// The station library core (station design D1): fully functional
+// in-process with no other component running, and attached to the local
+// proxy (D2) when one answers. `require` fails on the operation path while
+// none is attached (design 2.1/14), and `auto` degrades to solo with one
+// warning event.
 //
 // A port of typescript/src/Station.ts + adapter.ts, which are canonical.
 // C# is an inverted-binding target (design 3.1): the app constructs the
@@ -20,6 +20,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -68,9 +69,15 @@ namespace Voxgig.Station
         private readonly EventBuffer buffer;
         private readonly Dictionary<string, PluginEntry> registry =
             new Dictionary<string, PluginEntry>();
-        private readonly Dictionary<string, string> secretOverride =
-            new Dictionary<string, string>();
         private readonly bool requireProxy;
+        private readonly string proxyMode;
+        private readonly ProxyLink link;
+        private readonly ConcurrentDictionary<string, bool> warned =
+            new ConcurrentDictionary<string, bool>();
+        // Bodies counted as the SDK reads them; each one's event waits for its end.
+        private readonly List<CountedBody> waiting = new List<CountedBody>();
+        private readonly Dictionary<string, List<CountedBody>> pendingOf =
+            new Dictionary<string, List<CountedBody>>();
         private bool closed = false;
         private readonly object gate = new object();
 
@@ -170,19 +177,22 @@ namespace Voxgig.Station
             broker = new SecretBroker(profile["providers"]);
             buffer = new EventBuffer();
 
-            object proxy = this.opts.GetValueOrDefault("proxy");
-            if (null == proxy)
-            {
-                proxy = "auto";
-            }
-            requireProxy = "require".Equals(proxy);
+            string proxy = Text(this.opts.GetValueOrDefault("proxy")) ?? "auto";
+            requireProxy = "require" == proxy;
+            proxyMode = "off" == proxy || "require" == proxy ? proxy : "auto";
 
-            if ("auto".Equals(proxy))
+            // The probe runs in the background (design 2.1); absence degrades
+            // to solo with a warning naming the cause (design 14), and
+            // `require` fails each operation instead.
+            if ("off" != proxy)
             {
-                // The probe is deferred with the proxy itself; absence
-                // degrades to solo with a single warning event naming the
-                // cause (design 14).
-                Warn(null, "proxy absent (not found); running solo");
+                bool require = requireProxy;
+                string root = Text(this.opts.GetValueOrDefault("folder"));
+                link = new ProxyLink(proxy, cause => Warn(null, require
+                    ? "proxy not attached (" + cause + "); every operation fails station_no_proxy until it is"
+                    : "proxy absent (" + cause + "); running solo"),
+                    Attach.AppName(root ?? ".", Attach.MainName()));
+                buffer.Tap(ev => link.QueueEvent(ev, Text(ev.GetValueOrDefault("plugin"))));
             }
 
             WarnPackages();
@@ -517,13 +527,10 @@ namespace Voxgig.Station
                 {
                     secretname = Descriptor.SecretnameDefault(DeclaredRef(slug));
                 }
-                if (!string.IsNullOrEmpty(foptSecret))
-                {
-                    secretOverride[slug] = foptSecret;
-                }
 
                 bool authActive = true.Equals(auth["active"]);
-                string rung = authActive ? "R1" : "none";
+                string rung = !authActive ? "none"
+                    : "proxy".Equals(profilePlugin.GetValueOrDefault("resolve")) ? "R2" : "R1";
 
                 var binding = new Dictionary<string, object>();
                 binding["plugin"] = slug;
@@ -543,6 +550,7 @@ namespace Voxgig.Station
                     Warnings = normalized.Warnings,
                     Secretname = authActive ? secretname : null,
                 };
+                link?.Bind(slug, descriptor, DeclaredRef(slug));
 
                 foreach (string warning in normalized.Warnings)
                 {
@@ -643,38 +651,50 @@ namespace Voxgig.Station
 
         /// <summary>
         /// The station middleware body, called by the generated wrap on every
-        /// request: policy, injection with copy-on-inject, and the http
-        /// event. `live` is whether the base transport is the real one (mock
-        /// modes ride through untouched, so real credentials never enter
-        /// in-memory mock stores, design 3.3); `corr` is the per-operation id
-        /// the hook bridge planted, null on the Direct()/Graphql() path.
+        /// request: policy, routing, injection with copy-on-inject, and the
+        /// http event. `live` is whether the base transport is the real one
+        /// (mock modes ride through untouched, so real credentials never
+        /// enter in-memory mock stores, design 3.3); `corr` is the
+        /// per-operation id the hook bridge planted, null on the
+        /// Direct()/Graphql() path.
         /// </summary>
         public object Transport(string slug, string fullurl,
             Dictionary<string, object> fetchdef, bool live, string corr,
             TransportFunc inner)
         {
-            // Fail-closed means traffic (design 2.1): with the proxy
-            // deferred, `require` can never attach, so every operation fails
-            // here - the operation path, never the constructor.
-            if (requireProxy)
-            {
-                var noproxy = new StationError("station_no_proxy",
-                    "proxy: \"require\" is set and no proxy is attached");
-                EmitErr(slug, corr, noproxy);
-                throw noproxy;
-            }
+            return Transport(slug, fullurl, fetchdef, live, corr, false, inner);
+        }
 
+        /// <summary>
+        /// As above, for an SDK that reads a success body as a stream when
+        /// `streams` is set: an answer relayed by the proxy comes back as one
+        /// too.
+        /// </summary>
+        public object Transport(string slug, string fullurl,
+            Dictionary<string, object> fetchdef, bool live, string corr,
+            bool streams, TransportFunc inner)
+        {
+            Settle(corr);
             PluginEntry entry;
             lock (gate)
             {
                 entry = registry.GetValueOrDefault(slug);
             }
-            string placeholder = SecretBroker.PlaceholderFor(slug);
+            string rung = null == entry ? "none" : entry.Rung;
+
+            // Fail-closed means traffic (design 2.1): under `require` every
+            // operation waits, bounded, for attachment - the operation path,
+            // never the constructor.
+            if (requireProxy && null != Routed(rung, live).Raise)
+            {
+                throw NoProxyRequire(slug, corr);
+            }
+
             Dictionary<string, object> profilePlugin = BlockFor(slug);
 
             // Policy mode (design 16): `block` is the kill switch, and record,
-            // replay and mock need the proxy solo mode lacks, so each fails
-            // closed here as `require` does.
+            // replay and mock need a proxy that serves them, so each fails
+            // closed here.
             object mode = Descriptor.GetProp(profilePlugin.GetValueOrDefault("policy"), "mode");
             if (null != mode && !"live".Equals(mode) && live)
             {
@@ -682,7 +702,9 @@ namespace Voxgig.Station
                     ? new StationError("station_blocked", "egress denied: plugin \"" + slug
                         + "\" is policy mode \"block\", the kill switch (§16)")
                     : new StationError("station_no_proxy", "policy mode \"" + mode
-                        + "\" for plugin \"" + slug + "\" needs an attached proxy, and none is attached");
+                        + "\" for plugin \"" + slug + "\" needs " + (null != link && link.IsAttached
+                            ? "a proxy that serves it, and the attached one does not"
+                            : "an attached proxy, and none is attached"));
                 EmitErr(slug, corr, refused);
                 throw refused;
             }
@@ -708,35 +730,88 @@ namespace Voxgig.Station
             }
 
             Dictionary<string, object> senddef = fetchdef;
-            string sendurl = fullurl;
-            bool placed = false;
             if (hosts is IList<object> && live)
             {
                 senddef = new Dictionary<string, object>(senddef);
                 senddef["redirect"] = "manual";
             }
 
+            Attach.Decision next = Routed(rung, live);
+            if (null != next.Raise)
+            {
+                throw requireProxy ? NoProxyRequire(slug, corr) : NoProxyR2(slug, corr);
+            }
+            if ("forward" == next.Then && null != link)
+            {
+                return ViaProxy(slug, entry, inner, streams, corr, fullurl, senddef);
+            }
+            return Direct(slug, entry, inner, live, corr, fullurl, senddef);
+        }
+
+        // A lost proxy is probed again first (station-attach.md §6), and an
+        // operation that must wait for the probe waits once.
+        private Attach.Decision Routed(string rung, bool live)
+        {
+            if (null == link)
+            {
+                return Attach.Route(proxyMode, "off", rung, live);
+            }
+            link.Poke();
+            Attach.Decision first = Attach.Route(proxyMode, link.LinkState(false), rung, live);
+            if ("wait" != first.Then)
+            {
+                return first;
+            }
+            link.Attached(Attach.AttachWait);
+            return Attach.Route(proxyMode, link.LinkState(true), rung, live);
+        }
+
+        private StationError NoProxyRequire(string slug, string corr)
+        {
+            var err = new StationError("station_no_proxy",
+                "proxy: \"require\" is set and no proxy is attached" + CauseOf());
+            EmitErr(slug, corr, err);
+            return err;
+        }
+
+        // Design 14: an R2 instance never falls back to the library's own chain.
+        private StationError NoProxyR2(string slug, string corr)
+        {
+            var err = new StationError("station_no_proxy",
+                "instance \"" + slug + "\" resolves its secret through the proxy "
+                + "(resolve: proxy), and no proxy is attached" + CauseOf());
+            EmitErr(slug, corr, err);
+            return err;
+        }
+
+        private string CauseOf()
+        {
+            string cause = null == link ? "" : link.CurrentCause;
+            return string.IsNullOrEmpty(cause) ? "" : " (" + cause + ")";
+        }
+
+        private object Direct(string slug, PluginEntry entry, TransportFunc inner, bool live,
+            string corr, string fullurl, Dictionary<string, object> senddef)
+        {
+            if (live && null != entry && "R2" == entry.Rung)
+            {
+                throw NoProxyR2(slug, corr);
+            }
+            string placeholder = SecretBroker.PlaceholderFor(slug);
+            string sendurl = fullurl;
+            bool placed = false;
+
             // Injection: at the last boundary, below every recording feature,
             // and never into mock transports (design 3.3). Copy-on-inject:
             // the object graph reachable from ctx/spec/ctrl keeps the
-            // placeholder, ever (design 5.3).
+            // placeholder, ever (design 5.3). The name is the one
+            // registration resolved (design 7.4).
             if (live && null != entry && "R1" == entry.Rung)
             {
-                string secretname;
-                lock (gate)
-                {
-                    secretname = FirstNonEmpty(secretOverride.GetValueOrDefault(slug),
-                        Text(profilePlugin.GetValueOrDefault("secret")));
-                }
-                if (null == secretname)
-                {
-                    secretname = Descriptor.SecretnameDefault(DeclaredRef(slug));
-                }
-
                 string value;
                 try
                 {
-                    value = broker.Value(slug, secretname);
+                    value = broker.Value(slug, entry.Secretname);
                 }
                 catch (StationError err)
                 {
@@ -776,28 +851,407 @@ namespace Voxgig.Station
                 }
                 throw clean;
             }
+            return Responded(slug, corr, fullurl, senddef, res, started);
+        }
 
-            int status = 0;
-            long bytes = 0;
-            if (res is IDictionary<string, object> resmap)
+        // Without a Content-Length a body the SDK reads as it goes is counted
+        // as it is read, and the event waits for its end, the operation's
+        // next request or end, or Close().
+        // Bytes are the declared length, else what the link read, else, for a
+        // body the SDK's fetcher read whole, the text it decoded.
+        private object Responded(string slug, string corr, string fullurl,
+            Dictionary<string, object> senddef, object res, long started, long? read = null)
+        {
+            long at = Now();
+            if (!(res is IDictionary<string, object> answer))
             {
-                object s = resmap.TryGetValue("status", out object sraw) ? sraw : null;
-                if (Descriptor.IsNumber(s))
+                EmitHttp(slug, corr, fullurl, senddef, 0, started, 0, at);
+                return res;
+            }
+            object given = answer.TryGetValue("status", out object sraw) ? sraw : null;
+            int status = Descriptor.IsNumber(given)
+                ? Convert.ToInt32(given, CultureInfo.InvariantCulture) : 0;
+            object headers = answer.TryGetValue("headers", out object hraw) ? hraw : null;
+            object declared = Descriptor.GetProp(headers, "content-length");
+            object body = answer.TryGetValue("body", out object braw) ? braw : null;
+            if (null != declared || !(body is Stream stream))
+            {
+                long bytes = null != declared ? DeclaredBytes(declared)
+                    : null != read ? read.Value
+                    : body is string text
+                        ? ProxyLink.Encoded(text, Descriptor.GetProp(headers, "content-type") as string)
+                        : 0;
+                EmitHttp(slug, corr, fullurl, senddef, status, started, bytes, at);
+                return res;
+            }
+
+            var counted = new CountedBody(this, stream, corr,
+                bytes => EmitHttp(slug, corr, fullurl, senddef, status, started, bytes, at));
+            lock (gate)
+            {
+                waiting.Add(counted);
+                if (null != corr)
                 {
-                    status = Convert.ToInt32(s, CultureInfo.InvariantCulture);
-                }
-                object cl = Descriptor.GetProp(
-                    resmap.TryGetValue("headers", out object hraw) ? hraw : null,
-                    "content-length");
-                if (null != cl && !long.TryParse(
-                    Convert.ToString(cl, CultureInfo.InvariantCulture).Trim(), out bytes))
-                {
-                    bytes = 0;
+                    if (!pendingOf.TryGetValue(corr, out List<CountedBody> pending))
+                    {
+                        pending = new List<CountedBody>();
+                        pendingOf[corr] = pending;
+                    }
+                    pending.Add(counted);
                 }
             }
-            EmitHttp(slug, corr, fullurl, senddef, status, started, bytes);
+            var out_ = new Dictionary<string, object>(answer);
+            out_["body"] = counted;
+            return out_;
+        }
 
-            return res;
+        private static long DeclaredBytes(object declared)
+        {
+            return long.TryParse(Convert.ToString(declared, CultureInfo.InvariantCulture).Trim(),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out long bytes) ? bytes : 0;
+        }
+
+        // The envelope (design 8.2, station-attach.md §4). A gap the wire
+        // cannot carry goes direct with a warning, or refuses where that
+        // would leak.
+        private object ViaProxy(string slug, PluginEntry entry, TransportFunc inner, bool streams,
+            string corr, string fullurl, Dictionary<string, object> senddef)
+        {
+            string rung = null == entry ? "none" : entry.Rung;
+            bool r2 = "R2" == rung;
+
+            ProxySession session = link.Session(slug, Attach.AttachWait);
+            if (null == session)
+            {
+                return Sideways(slug, entry, inner, corr, fullurl, senddef,
+                    "instance \"" + slug + "\" is not registered with the proxy" + CauseOf());
+            }
+
+            string value = "";
+            if ("R1" == rung)
+            {
+                try
+                {
+                    value = broker.Value(slug, entry.Secretname);
+                }
+                catch (StationError err)
+                {
+                    EmitErr(slug, corr, err);
+                    throw;
+                }
+            }
+            object body = senddef.GetValueOrDefault("body");
+            CancellationToken signal = senddef.GetValueOrDefault("signal") is CancellationToken given
+                ? given : CancellationToken.None;
+            long started = Now();
+
+            // A grant comes only with a registration, so an approval given
+            // since the last one shows up only on the next.
+            if (r2 && null == session.Binding.Grant)
+            {
+                session = Renewed(slug, session);
+            }
+
+            for (int attempt = 0; ; attempt++)
+            {
+                if (r2 && link.Ageing(session))
+                {
+                    session = Renewed(slug, session);
+                }
+
+                // What a forward can carry is the binding's to say, and a
+                // renewal may change it.
+                object carries = session.Binding.Carries;
+                Attach.Placement put = Attach.Placed(rung, fullurl,
+                    Descriptor.AsMap(senddef.GetValueOrDefault("headers")),
+                    SecretBroker.PlaceholderFor(slug), value, carries);
+                if (null != put.Gap)
+                {
+                    return Sideways(slug, entry, inner, corr, fullurl, senddef, "the credential of \""
+                        + slug + "\" goes in the URL, where the proxy "
+                        + (r2 ? "cannot place it" : "would capture it") + " (station-attach.md §7)");
+                }
+                // The SDK's fetcher sends text as StringContent, typed so.
+                Dictionary<string, object> headers = put.Headers;
+                if (body is string text && 0 < text.Length && !Typed(headers))
+                {
+                    headers = new Dictionary<string, object>(headers)
+                    {
+                        ["content-type"] = "application/json; charset=utf-8",
+                    };
+                }
+                Dictionary<string, object> env = Attach.EnvelopeOf(fullurl,
+                    Text(senddef.GetValueOrDefault("method")), headers, body, carries);
+                if (null == env)
+                {
+                    return Sideways(slug, entry, inner, corr, fullurl, senddef, "the request body of \""
+                        + slug + "\" is " + (Attach.Carried(carries, "body") ? "neither text nor bytes"
+                            : "not text") + ", which the proxy cannot carry (station-attach.md §7)");
+                }
+                bool secret = 0 != put.Redact.Count || null != put.Credential;
+
+                if (r2 && null == session.Binding.Grant)
+                {
+                    var nogrant = new StationError("station_no_proxy", "the proxy holds no grant for \""
+                        + slug + "\": it reports state \"" + session.Binding.State + "\" and resolve \""
+                        + session.Binding.Resolve + "\"" + ("pending" == session.Binding.State
+                            ? "; approve it with `voxgig-station approve " + slug + "`" : ""));
+                    EmitErr(slug, corr, nogrant);
+                    throw nogrant;
+                }
+
+                ProxyLink.Forwarded out_ = link.Forward(session, corr, env,
+                    r2 ? session.Binding.Grant : null, put.Redact, put.Credential, signal, streams);
+
+                if ("response" == out_.Kind)
+                {
+                    return Responded(slug, corr, fullurl, senddef, out_.Response, started, out_.Read);
+                }
+                // Cancelled as a direct send would be, and the link stays as it is.
+                if ("aborted" == out_.Kind)
+                {
+                    var aborted = new Exception("fetch: request aborted",
+                        new OperationCanceledException("request aborted"));
+                    EmitHttp(slug, corr, fullurl, senddef, 0, started, 0);
+                    EmitErr(slug, corr, aborted);
+                    throw aborted;
+                }
+                // The upstream answered, and its body was cut short, as a
+                // direct read may be.
+                if ("failed" == out_.Kind)
+                {
+                    var failed = new Exception("fetch: " + out_.Err.Message, out_.Err);
+                    EmitHttp(slug, corr, fullurl, senddef, 0, started, 0);
+                    EmitErr(slug, corr, failed);
+                    throw Scrubbed(failed, secret);
+                }
+
+                Attach.Decision then = Attach.After(proxyMode, rung, attempt, out_.Outcome());
+                if ("renew" == then.Then)
+                {
+                    ProxySession fresh = link.Renew(slug);
+                    if (null != fresh)
+                    {
+                        session = fresh;
+                        continue;
+                    }
+                    then = Attach.After(proxyMode, rung, attempt + 1, out_.Outcome());
+                }
+                if (then.Detach)
+                {
+                    link.Lose("lost" == out_.Kind ? "lost: " + out_.Message : "refused: " + out_.Refused);
+                }
+                if ("direct" == then.Then)
+                {
+                    return Direct(slug, entry, inner, true, corr, fullurl, senddef);
+                }
+
+                if ("lost" == out_.Kind)
+                {
+                    EmitHttp(slug, corr, fullurl, senddef, 0, started, 0);
+                    if (null != then.Raise)
+                    {
+                        var gone = new StationError("station_no_proxy",
+                            "the proxy was lost during the operation (" + out_.Message + ")");
+                        EmitErr(slug, corr, gone);
+                        throw gone;
+                    }
+                    var lost = new Exception("proxy lost during the operation: " + out_.Message);
+                    EmitErr(slug, corr, lost);
+                    throw Scrubbed(lost, secret);
+                }
+
+                string message = Redact(out_.Message);
+                if (null == then.Raise)
+                {
+                    EmitHttp(slug, corr, fullurl, senddef, 0, started, 0);
+                    var plain = new Exception(message);
+                    EmitErr(slug, corr, plain);
+                    throw plain;
+                }
+                var refusal = new StationError(then.Raise, then.Detach
+                    ? "the proxy refused the operation (" + out_.Refused + ": " + message + ")"
+                    : then.Raise == out_.Refused
+                        ? message
+                        : "the proxy refused a request this library built: " + message);
+                EmitErr(slug, corr, refusal);
+                throw refusal;
+            }
+        }
+
+        private static bool Typed(Dictionary<string, object> headers)
+        {
+            foreach (KeyValuePair<string, object> header in headers)
+            {
+                if (null != header.Value
+                    && "content-type".Equals(header.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private object Sideways(string slug, PluginEntry entry, TransportFunc inner, string corr,
+            string fullurl, Dictionary<string, object> senddef, string why)
+        {
+            if (null != Attach.Aside(proxyMode, null == entry ? "none" : entry.Rung).Raise)
+            {
+                var err = new StationError("station_no_proxy", why);
+                EmitErr(slug, corr, err);
+                throw err;
+            }
+            WarnOnce(slug, why + "; it goes directly instead");
+            return Direct(slug, entry, inner, true, corr, fullurl, senddef);
+        }
+
+        private ProxySession Renewed(string slug, ProxySession session)
+        {
+            return link.Renew(slug) ?? session;
+        }
+
+        private void WarnOnce(string slug, string message)
+        {
+            if (warned.TryAdd(slug + "\u0000" + message, true))
+            {
+                Warn(slug, message);
+            }
+        }
+
+        // The events of responses an operation has not read to the end.
+        private void Settle(string corr)
+        {
+            if (null == corr)
+            {
+                return;
+            }
+            List<CountedBody> pending;
+            lock (gate)
+            {
+                pendingOf.Remove(corr, out pending);
+            }
+            if (null != pending)
+            {
+                foreach (CountedBody body in pending)
+                {
+                    body.Finish();
+                }
+            }
+        }
+
+        // The body as the SDK reads it, counted; its event goes at the end, an
+        // error, disposal, or whichever settles it first. Nothing is read ahead.
+        private sealed class CountedBody : Stream
+        {
+            private readonly Station station;
+            private readonly Stream inner;
+            private readonly string corr;
+            private readonly Action<long> send;
+            private readonly object counting = new object();
+            private long bytes;
+            private bool done;
+
+            internal CountedBody(Station station, Stream inner, string corr, Action<long> send)
+            {
+                this.station = station;
+                this.inner = inner;
+                this.corr = corr;
+                this.send = send;
+            }
+
+            public override bool CanRead => inner.CanRead;
+
+            public override bool CanSeek => false;
+
+            public override bool CanWrite => false;
+
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            // A read of nothing ends nothing.
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int got;
+                try
+                {
+                    got = inner.Read(buffer, offset, count);
+                }
+                catch (Exception)
+                {
+                    Finish();
+                    throw;
+                }
+                if (0 == got && 0 < count)
+                {
+                    Finish();
+                }
+                else
+                {
+                    lock (counting)
+                    {
+                        bytes += got;
+                    }
+                }
+                return got;
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    Finish();
+                    inner.Dispose();
+                }
+                base.Dispose(disposing);
+            }
+
+            internal void Finish()
+            {
+                long total;
+                lock (counting)
+                {
+                    if (done)
+                    {
+                        return;
+                    }
+                    done = true;
+                    total = bytes;
+                }
+                lock (station.gate)
+                {
+                    station.waiting.Remove(this);
+                    if (null != corr && station.pendingOf.TryGetValue(corr, out List<CountedBody> pending)
+                        && pending.Remove(this) && 0 == pending.Count)
+                    {
+                        station.pendingOf.Remove(corr);
+                    }
+                }
+                send(total);
+            }
         }
 
         // A transport error may quote its URL, which carries a query-placed
@@ -838,6 +1292,7 @@ namespace Voxgig.Station
             string entity, string opname, string outcome)
         {
             // PrePoint opens the operation; its first terminal stage alone emits.
+            Settle(corr);
             if (null == corr || !openOps.TryRemove(corr, out bool _))
             {
                 return;
@@ -894,6 +1349,13 @@ namespace Voxgig.Station
         private void EmitHttp(string slug, string corr, string fullurl,
             Dictionary<string, object> fetchdef, int status, long started, long bytes)
         {
+            EmitHttp(slug, corr, fullurl, fetchdef, status, started, bytes, Now());
+        }
+
+        // `at` is when the response arrived, which a body read later must not move.
+        private void EmitHttp(string slug, string corr, string fullurl,
+            Dictionary<string, object> fetchdef, int status, long started, long bytes, long at)
+        {
             string host = "";
             string path = WithoutUserinfo(fullurl);
             // A scheme-less path parses as an implicit file URI on Unix; it is
@@ -916,7 +1378,7 @@ namespace Voxgig.Station
                 ["host"] = host,
                 ["path"] = path,
                 ["status"] = status,
-                ["durationMs"] = Now() - started,
+                ["durationMs"] = at - started,
                 ["bytes"] = bytes,
             };
             Emit(ev);
@@ -1015,13 +1477,18 @@ namespace Voxgig.Station
                     });
                 }
 
-                return new Dictionary<string, object>
+                var out_ = new Dictionary<string, object>
                 {
-                    ["mode"] = "solo",
+                    ["mode"] = null != link && link.IsAttached ? "attached" : "solo",
                     ["profile"] = profile["name"],
                     ["plugins"] = plugins,
                     ["events"] = buffer.Status(),
                 };
+                if (null != link)
+                {
+                    out_["proxy"] = link.Status();
+                }
+                return out_;
             }
         }
 
@@ -1036,23 +1503,32 @@ namespace Voxgig.Station
         }
 
         /// <summary>
-        /// Close(): flush (solo: nothing in flight), then warn of what
-        /// validation cannot see - a typo'd key silently configuring nothing
-        /// is the worst outcome for a secrets-and-policy file.
+        /// Close(): the events of bodies still being read, a warning for each
+        /// thing no instance used, then the proxy's queue flushed and its
+        /// sessions ended. The link is closed outside this station's lock,
+        /// since its last flush waits on calls that emit through it.
         /// </summary>
         public void Close()
         {
+            List<string> warnings;
+            List<CountedBody> unread;
             lock (gate)
             {
                 if (closed)
                 {
                     return;
                 }
-                foreach (string warning in Unused())
-                {
-                    Warn(null, warning);
-                }
                 closed = true;
+                warnings = Unused();
+                unread = new List<CountedBody>(waiting);
+            }
+            foreach (CountedBody body in unread)
+            {
+                body.Finish();
+            }
+            foreach (string warning in warnings)
+            {
+                Warn(null, warning);
             }
             lock (AmbientGate)
             {
@@ -1062,6 +1538,7 @@ namespace Voxgig.Station
                     ambientOpts = null;
                 }
             }
+            link?.Close();
         }
 
         // --- internals ---
