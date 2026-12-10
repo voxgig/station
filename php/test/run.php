@@ -1584,6 +1584,50 @@ testcase('an_unknown_feature_option_fails_at_build_not_silently', function () {
     eq('station_feature_option', $res['failed'][0]['code']);
 });
 
+testcase('create_checks_the_calls_own_features_before_constructing', function () {
+    $built = [];
+    provide('solar', [
+        'construct' => function (array $options) use (&$built) {
+            $built[] = $options;
+            return new FakeSDK($options);
+        },
+        'config' => SDKCONFIG,
+    ]);
+    $st = new Station(['config' => solarconfig(['solar$t' => []])]);
+
+    raises(fn() => $st->create('solar$t',
+        ['feature' => ['ratelimt' => ['active' => true]]]), 'station_feature_unknown');
+    raises(fn() => $st->create('solar$t',
+        ['feature' => [['name' => 'retry', 'retires' => 5]]]), 'station_feature_option');
+    eq(0, count($built));
+
+    // station's own entry is the adapter's to read, and SDKCONFIG does
+    // not declare it.
+    $st->create('solar$t', ['feature' => [
+        'retry' => ['retries' => 3], 'station' => ['active' => true],
+    ]]);
+    eq(1, count($built));
+});
+
+testcase('features_of_answers_an_auto_tagged_client_from_its_declaration', function () {
+    provide('solar', solarfactory());
+    $st = new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => [
+            'api' => ['solar' => ['feature' => ['retry' => ['active' => true, 'retries' => 1]]]],
+            'sdk' => ['solar$eu' => ['feature' => ['retry' => ['retries' => 4]]]],
+        ]],
+    ]]);
+
+    $client = $st->create('solar$eu');
+    eq(4, byname($client->options['feature'])['retry']['retries']);
+
+    $view = $st->features_of('solar$1');
+    eq(4, $view['merged']['retry']['retries']);
+    eq('default.sdk', $view['from']['retry']['retries']);
+    eq('default.api', $view['from']['retry']['active']);
+});
+
 testcase('check_constructs_every_active_instance', function () {
     provide('solar', solarfactory());
     $st = new Station(['config' => solarconfig(
@@ -2073,7 +2117,9 @@ testcase('a_native_callable_is_a_function_option', function () {
 });
 
 testcase('the_declared_order_reaches_the_constructor_as_init_order', function () {
-    provide('solar', solarfactory());
+    $config = SDKCONFIG;
+    $config['feature']['cache'] = [];
+    provide('solar', ['construct' => fn(array $o) => new FakeSDK($o), 'config' => $config]);
     $st = new Station(['config' => solarconfig(['solar' => ['feature' => [
         'retry' => ['retries' => 2],
         'test' => ['active' => true],

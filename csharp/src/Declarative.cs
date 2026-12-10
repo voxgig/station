@@ -106,15 +106,7 @@ namespace Voxgig.Station
             }
 
             FactoryEntry entry = ResolveFactory(Profile.RefApi(name));
-            var merged = (Dictionary<string, object>)FeaturesOf(name)["merged"];
-
-            // Every construction passes the checker, so an unknown option
-            // fails here rather than configuring nothing.
-            List<Feature.Fault> faults = Feature.CheckFeatures(merged, entry.Descriptor);
-            if (0 < faults.Count)
-            {
-                throw new StationError(faults[0].Code, Feature.FaultMessages(faults));
-            }
+            var resolved = (Dictionary<string, object>)FeaturesOf(name)["merged"];
 
             // Per-call features join the merge last (design 3.3 step 9).
             // Options() places station's own entry, so no config can turn
@@ -133,9 +125,19 @@ namespace Voxgig.Station
                     extra[f.Key] = f.Value;
                 }
             }
+            Dictionary<string, object> merged = Feature.MergeFeatures(new object[] { resolved, extra });
+
+            // Every construction passes the checker, the call's own features
+            // with the rest, so an unknown option fails here rather than
+            // configuring nothing.
+            List<Feature.Fault> faults = Feature.CheckFeatures(merged, entry.Descriptor);
+            if (0 < faults.Count)
+            {
+                throw new StationError(faults[0].Code, Feature.FaultMessages(faults));
+            }
+
             var kept = new List<Feature.Ordered>();
-            foreach (Feature.Ordered o in Feature.ResolveOrder(
-                Feature.MergeFeatures(new object[] { merged, extra })))
+            foreach (Feature.Ordered o in Feature.ResolveOrder(merged))
             {
                 if ("station" != o.Name)
                 {
@@ -241,7 +243,8 @@ namespace Voxgig.Station
         /// across the levels, and `from`, the level that set each option.</summary>
         public Dictionary<string, object> FeaturesOf(string name)
         {
-            string api = Profile.RefApi(name);
+            string declared = DeclaredRef(name);
+            string api = Profile.RefApi(declared);
             string pname = (string)profile["name"];
             object profiles = Descriptor.GetProp(raw, "profiles");
             object base_ = Descriptor.GetProp(profiles, "default");
@@ -255,7 +258,7 @@ namespace Voxgig.Station
                     levels.Add(pfx + "." + level);
                 }
             }
-            List<object> sources = Feature.FeatureSources(base_, overlay, api, name);
+            List<object> sources = Feature.FeatureSources(base_, overlay, api, declared);
 
             var from = new Dictionary<string, object>();
             for (int at = 0; at < sources.Count; at++)

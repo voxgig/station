@@ -1,13 +1,23 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W5.8's csharp
-part, which has csharp attach to the proxy, as typescript, javascript,
-go, python, ruby, java, perl, swift and dart do, run the wire's three
-corpus sections and so all fourteen, and hold attach against a fake
-proxy and against the real daemon, where it renews a grant the
-testkit's clock expires. Its link is the BCL's `HttpClient`, so it
-takes no new dependency, with a connection of its own for each call,
-and it accepts an `https` URL as well as an `http` one. Its heartbeats,
+Snapshot, **2026-12-10**. `main`'s last code change is W2.18, which
+the review of W4.2's csharp part found. `featuresOf()` now answers for
+an instance `create()` tagged with the features of the instance it was
+made from, and `create()` checks the features a call passes as it
+checks those in `station.json`, so a misspelled one raises
+`station_feature_unknown` rather than building a client without it.
+All fourteen ports with the declarative front door take both fixes,
+each pinned by its own suite. The same pull request makes the two
+repairs the review of W5.8's csharp part asked of csharp's link, and
+records the two gaps that review found in the canonical's link as
+W2.19. Before it, W5.8's csharp part had csharp attach to the proxy,
+as typescript, javascript, go, python, ruby, java, perl, swift and
+dart do, run the wire's three corpus sections and so all fourteen, and
+hold attach against a fake proxy and against the real daemon, where it
+renews a grant the testkit's clock expires. Its link is the BCL's
+`HttpClient`, so it takes no new dependency, with a connection of its
+own for each call, and it accepts an `https` URL as well as an `http`
+one. Its heartbeats,
 event batches and reprobes run on background threads, which do not
 hold a program open. A raw success through the proxy reaches the SDK
 as a stream, as the SDK reads one directly. Before it, W4.2's csharp
@@ -375,6 +385,13 @@ wrong status file is worse than none.**
   W5.8's row says. `make csharp-install-check`, `version-check`,
   `omni-isolation` and `comments comments-test` pass. The comment gate
   reads no C#; run on the six new files by name, it passes them.
+- **W2.18, run here on its branch.** Each of the fourteen ports with
+  the declarative front door passes its whole suite. Four mutations
+  were made in each, against its whole suite, and every one fails it.
+  csharp's two link repairs add twelve: eleven fail its suite, and the
+  twelfth changes nothing, as W5.8's row says. With them, csharp's
+  suite passes 162 tests and skips the IPv6 case. `make vendor-check`,
+  `version-check`, `omni-isolation` and `comments comments-test` pass.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -528,10 +545,15 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W3.8**'s swift part, once the owner chooses where its manifest
+1. **W2.19**, the link's flush and close, in the canonical and then
+   in every port with a wire client, with each port's empty raw
+   success read against its own SDK's fetcher. The review of W5.8's
+   csharp part found it, and the replies on voxgig/station#164 say a
+   following pull request carries it.
+2. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
-   are W3.9, W3.2, W4.8 and W2.17.
-2. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
+   are W3.9, W3.2, W4.8, W2.17 and W2.18.
+3. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
    of W4.2 before it attaches. That is why perl, which had it, went
@@ -539,7 +561,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    csharp's attach parts are done. W5.3's testkit and W5.4's corpus
    sections hold each, as they hold theirs. Tier B follows: rust,
    which needs no part of W4.2, then lua, after its part.
-3. **W5.8**'s php part, once the owner chooses how php attaches
+4. **W5.8**'s php part, once the owner chooses how php attaches
    between requests (below).
 
 W3.8's swift part and W5.8's php part wait on the owner.
@@ -582,6 +604,23 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.18: the front door's feature sources** (2026-12-10).
+  `featuresOf()` read the `sdk` level under the name it was given, so
+  it answered for an instance `create()` tagged without the features
+  of the instance it was made from. And `create()` checked the
+  profile's features before it merged the call's own, so a misspelled
+  feature passed to it raised nothing and built a client without the
+  feature meant. Now `featuresOf()` resolves a tagged name to its
+  declared instance first, and `create()` checks, orders and composes
+  one merge, with station's own entry left out of the check. The
+  canonical had both, so all fourteen ports with the front door take
+  the fix in one pull request, with the c, cpp and perl payloads, and
+  `station-declarative-config.md` §6.1 and §8.3 state the rules. No
+  corpus section drives either, so each port's suite pins both. The
+  same pull request repairs csharp's link: an empty raw success
+  reaches the SDK as an empty stream, and a cancelled asynchronous
+  read of a body with no declared length ends. W2.19 carries the two
+  gaps the same review found in the canonical's link.
 - **W5.8, csharp: csharp attaches to the proxy** (2026-12-10).
   `csharp/src/Attach.cs` holds the decisions the corpus runs,
   `ProxyLink.cs` the link, and `Station.cs` the routing, so csharp

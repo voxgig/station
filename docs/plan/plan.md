@@ -227,6 +227,12 @@ every language, and can ship in 0.3.x:
   features of the instance it was made from, and `create()` checks the
   features before it merges the call's own, in every port with the
   front door (W2.18).
+- Found by the review of W5.8's csharp part, with no issue yet: a
+  flush that finds a batch in flight sends nothing queued behind it,
+  and a registration that completes during `close()` can start its
+  heartbeat again and leave its session, in every port with a wire
+  client, and some links hand the SDK an empty raw success in a
+  shape its own fetcher does not give (W2.19).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

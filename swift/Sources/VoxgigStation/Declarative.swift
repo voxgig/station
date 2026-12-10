@@ -112,13 +112,6 @@ extension Station {
     let entry = try resolveFactory(Profile.refapi(name))
     let resolved = try resolveFeatures(name)
 
-    // Every construction passes the checker, so an unknown option fails
-    // here rather than configuring nothing.
-    let faults = Feature.checkFeatures(resolved.merged, entry.descriptor)
-    if !faults.isEmpty {
-      throw StationError(faults[0].code, Feature.faultMessages(faults))
-    }
-
     // Per-call features join the merge last (design 3.3 step 9), and the
     // result reaches the constructor in sdkgen's list form, init order.
     // Station's own entry is placed by options(), so no config can
@@ -126,6 +119,15 @@ extension Station {
     var (extra, extraOrder) = Feature.featureMap(overrides.get("feature"))
     let own = extra.removeValue(forKey: "station")
     let merged = Feature.mergeFeatures([resolved.merged, .map(extra)])
+
+    // Every construction passes the checker, the call's own features
+    // with the rest, so an unknown option fails here rather than
+    // configuring nothing.
+    let faults = Feature.checkFeatures(merged, entry.descriptor)
+    if !faults.isEmpty {
+      throw StationError(faults[0].code, Feature.faultMessages(faults))
+    }
+
     var order = resolved.declared
     for fname in extraOrder where "station" != fname && !order.contains(fname) {
       order.append(fname)
@@ -213,7 +215,8 @@ extension Station {
   }
 
   func resolveFeatures(_ name: String) throws -> Resolved {
-    let api = Profile.refapi(name)
+    let ref = declaredRef(name)
+    let api = Profile.refapi(ref)
     let pname = profile.get("name").asStr ?? "default"
     let profiles = raw.get("profiles")
     let base = profiles.get("default")
@@ -223,7 +226,7 @@ extension Station {
       "default.feature", "default.api", "default.sdk",
       pname + ".feature", pname + ".api", pname + ".sdk",
     ]
-    let sources = Feature.featureSources(base, overlay, api, name)
+    let sources = Feature.featureSources(base, overlay, api, ref)
 
     var from: [String: [String: String]] = [:]
     for (at, src) in sources.enumerated() {

@@ -1048,8 +1048,11 @@ class Station {
     // the case where the factory is discovered by the LOADER (its
     // pre-check sees no registered factory, then `sdk()` loads and
     // constructs unvalidated). One call here closes both, because every
-    // path to a constructor comes through this line.
-    const faults = checkfeatures(this.featuresOf(name).merged, entry.descriptor)
+    // path to a constructor comes through this line. It checks the call's
+    // own features too, as they reach the constructor beside the rest.
+    const { station: own, ...extra } = featuremap((overrides || {}).feature)
+    const merged = mergefeatures([this.featuresOf(name).merged, extra])
+    const faults = checkfeatures(merged, entry.descriptor)
     if (0 < faults.length) {
       throw new StationError(faults[0].code,
         faults.map((f) => f.message).join('; '))
@@ -1068,10 +1071,8 @@ class Station {
     // already `station_feature_reserved` at validation, so this is the
     // second half of one rule rather than a second rule. A caller's own
     // per-call entry rides through to `options()`, as on `connect()`.
-    const { station: own, ...extra } = featuremap((overrides || {}).feature)
     const feature = composefeatures(
-      resolveorder(mergefeatures([this.featuresOf(name).merged, extra]))
-        .filter((o) => 'station' !== o.name))
+      resolveorder(merged).filter((o) => 'station' !== o.name))
     if (null != own && 'object' === typeof own) { feature.push({ ...own, name: 'station' }) }
 
     const opts = { ...instanceOptions(block, overrides), feature }
@@ -1180,7 +1181,8 @@ class Station {
   // merely correct - at 26 instances "why is retry off here" is the
   // question, and a merged map alone cannot answer it.
   featuresOf(name) {
-    const api = refapi(name)
+    const ref = this.declaredRef(name)
+    const api = refapi(ref)
     const profiles = this.raw?.profiles || {}
     const base = profiles['default'] || {}
     const overlay = 'default' === this.profile.name
@@ -1192,7 +1194,7 @@ class Station {
       this.profile.name + '.api',
       this.profile.name + '.sdk',
     ]
-    const sources = featuresources(base, overlay, api, name)
+    const sources = featuresources(base, overlay, api, ref)
 
     // Last writer per (feature, key) wins, and the level that wrote it
     // is what `from` records.

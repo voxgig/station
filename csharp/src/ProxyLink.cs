@@ -478,21 +478,32 @@ namespace Voxgig.Station
                 return Forwarded.RefusedWith(answer.Code, answer.Message);
             }
             Dictionary<string, object> upheaders = HeaderMap(answer.Headers);
-            if (answer.Empty)
-            {
-                ex.Dispose();
-                return Forwarded.Answered(answer.Status, Fetched(answer.Status, upheaders, Array.Empty<byte>()), 0);
-            }
-            // As the SDK's own fetcher: a raw success is a stream, anything else is read whole.
+            // As the SDK's own fetcher: a raw success is a stream, an empty one
+            // included, and anything else is read whole.
             if (streams && answer.Status < 300)
             {
+                Stream body;
+                if (answer.Empty)
+                {
+                    ex.Dispose();
+                    body = new MemoryStream(Array.Empty<byte>(), false);
+                }
+                else
+                {
+                    body = new RelayedBody(ex);
+                }
                 return Forwarded.Answered(answer.Status, new Dictionary<string, object>
                 {
                     ["status"] = answer.Status,
                     ["statusText"] = StatusText(answer.Status),
                     ["headers"] = upheaders,
-                    ["body"] = new RelayedBody(ex),
+                    ["body"] = body,
                 }, null);
+            }
+            if (answer.Empty)
+            {
+                ex.Dispose();
+                return Forwarded.Answered(answer.Status, Fetched(answer.Status, upheaders, Array.Empty<byte>()), 0);
             }
             byte[] whole;
             try

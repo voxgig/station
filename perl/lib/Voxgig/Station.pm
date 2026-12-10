@@ -1439,9 +1439,15 @@ sub build {
     # left two gaps: production sdk() silently ignored an unknown option
     # like `retry.retires`, and check() itself missed the case where the
     # factory is discovered by the LOADER. One call here closes both,
-    # because EVERY path to a constructor comes through this line.
-    my $resolved = $self->features_of($name);
-    my $faults = checkfeatures( $resolved->{merged}, $entry->{descriptor} );
+    # because EVERY path to a constructor comes through this line. It
+    # checks the call's own features too, as they reach the constructor
+    # beside the rest.
+    my $overmap = ref($overrides) eq 'HASH' ? $overrides : {};
+    my $extra = ordered_map();
+    my $given = featuremap( $overmap->{feature} );
+    $extra->{$_} = $given->{$_} for grep { 'station' ne $_ } mapkeys($given);
+    my $merged = mergefeatures( [ $self->features_of($name)->{merged}, $extra ] );
+    my $faults = checkfeatures( $merged, $entry->{descriptor} );
     if (@$faults) {
         Voxgig::Station::Error::fail( $faults->[0]{code},
             join( '; ', map { $_->{message} } @$faults ) );
@@ -1460,14 +1466,8 @@ sub build {
     # station_feature_reserved at validation, so this is the second half
     # of one rule rather than a second rule. A caller's own per-call
     # entry rides through to options(), as on connect().
-    my $overmap = ref($overrides) eq 'HASH' ? $overrides : {};
-    my $extra = ordered_map();
-    my $given = featuremap( $overmap->{feature} );
-    $extra->{$_} = $given->{$_} for grep { 'station' ne $_ } mapkeys($given);
     my $feature = composefeatures(
-        [ grep { 'station' ne $_->{name} }
-              @{ resolveorder( mergefeatures( [ $resolved->{merged}, $extra ] ) ) } ]
-    );
+        [ grep { 'station' ne $_->{name} } @{ resolveorder($merged) } ] );
     if ( ref( $given->{station} ) eq 'HASH' ) {
         my $own = ordered_map();
         $own->{$_} = $given->{station}{$_} for mapkeys( $given->{station} );
@@ -1601,7 +1601,8 @@ sub load {
 # answer it.
 sub features_of {
     my ( $self, $name ) = @_;
-    my $api = refapi($name);
+    my $ref = $self->declared_ref($name);
+    my $api = refapi($ref);
 
     my $profiles =
       ref( $self->{raw} ) eq 'HASH' && ref( $self->{raw}{profiles} ) eq 'HASH'
@@ -1618,7 +1619,7 @@ sub features_of {
         'default.feature', 'default.api', 'default.sdk',
         $pname . '.feature', $pname . '.api', $pname . '.sdk',
     );
-    my $sources = featuresources( $base, $overlay, $api, $name );
+    my $sources = featuresources( $base, $overlay, $api, $ref );
 
     # LAST WRITER PER (feature, key) WINS, and the level that wrote it is
     # what `from` records.

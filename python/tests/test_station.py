@@ -1283,6 +1283,42 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual(7, byname(listed.options['feature'])['retry']['retries'])
         st.close()
 
+    def test_create_checks_the_calls_own_features_before_constructing(self):
+        built = []
+
+        def construct(options):
+            built.append(options)
+            return FakeSDK(options)
+
+        reset_factories()
+        provide('pad', {'construct': construct, 'config': PAD_CONFIG})
+        st = Station({'config': cfg(sdk={'pad$t': {}})})
+        with self.assertRaises(StationError) as caught:
+            st.create('pad$t', {'feature': {'ratelimt': {'active': True}}})
+        self.assertEqual('station_feature_unknown', caught.exception.code)
+        with self.assertRaises(StationError) as caught:
+            st.create('pad$t', {'feature': [{'name': 'retry', 'retires': 5}]})
+        self.assertEqual('station_feature_option', caught.exception.code)
+        self.assertEqual([], built)
+        # station's own entry is the adapter's to read, and PAD_CONFIG does
+        # not declare it.
+        st.create('pad$t', {'feature': {'retry': {'retries': 3},
+                                        'station': {'active': True}}})
+        self.assertEqual(1, len(built))
+        st.close()
+
+    def test_features_of_answers_an_auto_tagged_client_from_its_declaration(self):
+        st = Station({'config': cfg(
+            api={'pad': {'feature': {'retry': {'active': True, 'retries': 1}}}},
+            sdk={'pad$eu': {'feature': {'retry': {'retries': 4}}}})})
+        client = st.create('pad$eu')
+        self.assertEqual(4, byname(client.options['feature'])['retry']['retries'])
+        got = st.features_of('pad$1')
+        self.assertEqual(4, got['merged']['retry']['retries'])
+        self.assertEqual('default.sdk', got['from']['retry']['retries'])
+        self.assertEqual('default.api', got['from']['retry']['active'])
+        st.close()
+
     def test_an_unknown_feature_option_fails_the_build(self):
         st = Station({'config': cfg(sdk={'pad': {'feature': {
             'retry': {'retires': 5}}}})})

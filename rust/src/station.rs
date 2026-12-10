@@ -651,10 +651,14 @@ impl Station {
         let entry = self.resolve_factory(&api, &block)?;
         let resolved = self.features_of(name)?;
 
-        // first moment validation is possible - and running it in check()
-        // alone left production sdk() silently ignoring an unknown option
-        // like `retry.retires`. One call here closes it, because EVERY
-        let faults = check_features(&resolved.merged, &entry.descriptor);
+        // Per-call features join the §8.3 merge last (§3.3 step 9) and are
+        // checked with it, as every path to a constructor comes through
+        // here. Station's own entry is re-added by options_for, so no
+        // config can switch off its reader; a caller's per-call entry rides.
+        let (mut extra, extra_order) = feature_map(overrides.and_then(|o| jget(o, "feature")));
+        let own = extra.remove("station");
+        let merged = merge_features(&[Some(&resolved.merged), Some(&Json::Map(extra))]);
+        let faults = check_features(&merged, &entry.descriptor);
         if !faults.is_empty() {
             return Err(StationError::new(
                 &faults[0].code,
@@ -664,12 +668,6 @@ impl Station {
 
         // §8.4: the merged features reach the constructor as sdkgen's
         // ordered list; a generated constructor sorts a map by name.
-        // Per-call features join the §8.3 merge last (§3.3 step 9).
-        // Station's own entry is re-added by options_for, so no config
-        // can switch off its reader; a caller's per-call entry rides.
-        let (mut extra, extra_order) = feature_map(overrides.and_then(|o| jget(o, "feature")));
-        let own = extra.remove("station");
-        let merged = merge_features(&[Some(&resolved.merged), Some(&Json::Map(extra))]);
         let mut declared = resolved.declared.clone();
         for fname in extra_order {
             if "station" != fname && !declared.contains(&fname) {
@@ -792,7 +790,8 @@ impl Station {
     /// Provenance is the half that makes a fleet view usable rather than
     /// question, and a merged map alone cannot answer it.
     pub fn features_of(&self, name: &str) -> Result<FeatureSet, StationError> {
-        let api = refapi(name);
+        let instance = self.declared_ref(name);
+        let api = refapi(&instance);
         let empty = Json::Map(BTreeMap::new());
 
         let profiles = self
@@ -815,7 +814,7 @@ impl Station {
             format!("{}.api", self.profile.name),
             format!("{}.sdk", self.profile.name),
         ];
-        let sources = feature_sources(Some(base), Some(overlay), &api, name);
+        let sources = feature_sources(Some(base), Some(overlay), &api, &instance);
 
         let mut from: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (at, src) in sources.iter().enumerate() {

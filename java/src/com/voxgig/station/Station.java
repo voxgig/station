@@ -1485,16 +1485,18 @@ public class Station {
     String api = Profile.refapi(name);
     Factory.Entry entry = resolveFactory(api, block);
 
-    Map<String, Object> resolved = featuresOf(name);
-    Map<String, Object> merged = Descriptor.asmap(resolved.get("merged"));
-
     // Design 8.5 VALIDATES HERE, not only in check(). The schema arrives
     // with the factory, so the moment a factory is resolved is the first
     // moment validation is possible - and running it in check() alone left
     // two gaps: production sdk() silently ignored an unknown option like
     // `retry.retires`, and check() itself missed the case where the factory
     // is discovered by the loader. One call here closes both, because EVERY
-    // path to a constructor comes through this line.
+    // path to a constructor comes through this line. It checks the call's
+    // own features too, as they reach the constructor beside the rest.
+    Map<String, Object> extra = Feature.featuremap(Descriptor.getprop(overrides, "feature"));
+    Object own = extra.remove("station");
+    Map<String, Object> merged = Feature.mergefeatures(
+        List.<Object>of(Descriptor.asmap(featuresOf(name).get("merged")), extra));
     List<Feature.Fault> faults = Feature.checkfeatures(merged, entry.descriptor);
     if (!faults.isEmpty()) {
       throw new StationError(faults.get(0).code, Feature.faultMessages(faults));
@@ -1513,11 +1515,8 @@ public class Station {
     // station_feature_reserved at validation, so this is the second half
     // of one rule rather than a second rule. A caller's own per-call entry
     // rides through to options(), as on connect().
-    Map<String, Object> extra = Feature.featuremap(Descriptor.getprop(overrides, "feature"));
-    Object own = extra.remove("station");
     List<Feature.Ordered> rows = new ArrayList<>();
-    for (Feature.Ordered row : Feature.resolveorder(
-        Feature.mergefeatures(List.<Object>of(merged, extra)))) {
+    for (Feature.Ordered row : Feature.resolveorder(merged)) {
       if (!"station".equals(row.name)) {
         rows.add(row);
       }
@@ -1646,7 +1645,8 @@ public class Station {
    * question, and a merged map alone cannot answer it.
    */
   public Map<String, Object> featuresOf(String name) {
-    String api = Profile.refapi(name);
+    String ref = declaredRef(name);
+    String api = Profile.refapi(ref);
     Map<String, Object> profiles = Descriptor.asmap(
         Descriptor.getprop(raw, "profiles"));
     String profileName = String.valueOf(profile.get("name"));
@@ -1659,7 +1659,7 @@ public class Station {
     List<String> levels = List.of(
         "default.feature", "default.api", "default.sdk",
         profileName + ".feature", profileName + ".api", profileName + ".sdk");
-    List<Object> sources = Feature.featuresources(base, overlay, api, name);
+    List<Object> sources = Feature.featuresources(base, overlay, api, ref);
 
     // Last writer per (feature, key) wins, and the level that wrote it is
     // what `from` records.

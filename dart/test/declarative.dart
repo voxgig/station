@@ -394,6 +394,60 @@ void declarativeCases(
     check(st.plugins().isEmpty, 'nothing was constructed');
   });
 
+  front("create checks the call's own features before constructing", () {
+    final config = sdkConfig('Taskpad', 'taskpad')
+      ..['feature'] = jsonDecode('{ "retry": { "options": { "max": 3, "wait": 100 },'
+          ' "strict": true }, "test": {} }');
+    final fake = fakeFactory(config);
+    var built = 0;
+    Station.provide(
+        'taskpad',
+        Factory(config, (Map<String, dynamic> options) {
+          built++;
+          return fake.construct(options);
+        }));
+    final st = profileStation(r', "sdk": { "taskpad": {}, "taskpad$t": {} }');
+
+    final unknown = failure(() => st.create(
+        'taskpad', jsonDecode('{ "feature": { "ratelimt": { "active": true } } }')));
+    eq(unknown[0], 'station_feature_unknown', 'an unknown per-call feature');
+    check(unknown[1].contains('no feature "ratelimt"'), unknown[1]);
+
+    final option = failure(() => st.create(r'taskpad$t',
+        jsonDecode('{ "feature": [{ "name": "retry", "retires": 5 }] }')));
+    eq(option[0], 'station_feature_option', 'an unknown per-call option');
+    check(option[1].contains('no option "retires"'), option[1]);
+    eq(built, 0, 'nothing was constructed');
+
+    // Station's own entry is station's to place, so an SDK that declares
+    // no station feature still takes one per call.
+    final made = st.create(
+        'taskpad',
+        jsonDecode('{ "feature": { "station": { "active": true },'
+            ' "retry": { "max": 5 } } }')) as FrontClient;
+    eq(built, 1, 'the checked call builds');
+    eq(made.feature('retry')!['max'], 5, 'the per-call option reaches the SDK');
+  });
+
+  front('featuresOf answers an auto-tagged client from its declaration', () {
+    final config = sdkConfig('Taskpad', 'taskpad')
+      ..['feature'] = <String, dynamic>{'retry': {}, 'test': {}};
+    Station.provide('taskpad', fakeFactory(config));
+    final st = profileStation(
+        ', "api": { "taskpad": { "feature": { "retry": { "active": true, "max": 1 } } } },'
+        ' "sdk": { "taskpad\$eu": { "feature": { "retry": { "max": 4 } } } }');
+
+    final made = st.create(r'taskpad$eu') as FrontClient;
+    eq(made.feature('station')!['instance'], r'taskpad$1', 'the tag');
+    eq(made.feature('retry')!['max'], 4, 'built from its declaration');
+
+    final set = st.featuresOf(r'taskpad$1');
+    eq(set['merged']['retry']['max'], 4,
+        'the tag answers from the block it was built from');
+    eq(set['from']['retry']['max'], 'default.sdk', 'max provenance');
+    eq(set['from']['retry']['active'], 'default.api', 'active provenance');
+  });
+
   front('instances reports the declared, and check constructs the active', () {
     Station.provide('taskpad', fakeFactory());
     final st = profileStation(

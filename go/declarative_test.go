@@ -1019,6 +1019,97 @@ func TestTheDeclaredOrderReachesTheConstructorAsInitOrder(t *testing.T) {
 	}
 }
 
+func TestCreateChecksTheCallsOwnFeaturesBeforeConstructing(t *testing.T) {
+	config := fakeSDKConfig("fakepad", map[string]any{
+		"retry": map[string]any{"options": map[string]any{"retries": 1}, "strict": true},
+	})
+	delete(config["feature"].(map[string]any), "station")
+	factory := fakeFactory(config)
+	construct := factory.Construct
+	built := 0
+	factory.Construct = func(options map[string]any) any {
+		built++
+		return construct(options)
+	}
+	station.ResetFactories()
+	t.Cleanup(station.ResetFactories)
+	station.Provide("fakepad", factory)
+	st := declarative(t, map[string]any{
+		"default": map[string]any{
+			"sdk": map[string]any{"fakepad$t": map[string]any{}},
+		},
+	})
+
+	_, err := st.Create("fakepad$t", map[string]any{
+		"feature": map[string]any{"ratelimt": map[string]any{"active": true}},
+	})
+	expectCode(t, "station_feature_unknown", err)
+	_, err = st.Create("fakepad$t", map[string]any{
+		"feature": []any{map[string]any{"name": "retry", "retires": 5}},
+	})
+	expectCode(t, "station_feature_option", err)
+	if 0 != built {
+		t.Fatalf("constructed %d client(s) before the check", built)
+	}
+
+	// station's own entry is the adapter's to read, and this SDK does
+	// not declare it.
+	if _, err := st.Create("fakepad$t", map[string]any{
+		"feature": map[string]any{
+			"retry":   map[string]any{"retries": 3},
+			"station": map[string]any{"active": true},
+		},
+	}); nil != err {
+		t.Fatal(err)
+	}
+	if 1 != built {
+		t.Fatalf("built: %d", built)
+	}
+}
+
+func TestFeaturesOfAnswersAnAutotaggedClientFromItsDeclaredInstance(t *testing.T) {
+	provideFake(t, "fakepad", map[string]any{
+		"retry": map[string]any{"options": map[string]any{"retries": 1}},
+	})
+	st := declarative(t, map[string]any{
+		"default": map[string]any{
+			"api": map[string]any{
+				"fakepad": map[string]any{
+					"feature": map[string]any{
+						"retry": map[string]any{"active": true, "retries": 1},
+					},
+				},
+			},
+			"sdk": map[string]any{
+				"fakepad$eu": map[string]any{
+					"feature": map[string]any{"retry": map[string]any{"retries": 4}},
+				},
+			},
+		},
+	})
+	client, err := st.Create("fakepad$eu", nil)
+	if nil != err {
+		t.Fatal(err)
+	}
+	built, _ := byname(client.(*fakeClient).options["feature"])["retry"].(map[string]any)
+	if 4.0 != toFloat(built["retries"]) {
+		t.Fatalf("built: %v", built)
+	}
+
+	resolved, err := st.FeaturesOf("fakepad$1")
+	if nil != err {
+		t.Fatal(err)
+	}
+	entry, _ := resolved.Merged["retry"].(map[string]any)
+	if 4.0 != toFloat(entry["retries"]) {
+		t.Fatalf("merged: %v", entry)
+	}
+	if "default.sdk" != resolved.From["retry"]["retries"] ||
+		"default.api" != resolved.From["retry"]["active"] {
+		t.Fatalf("provenance: %v", resolved.From["retry"])
+	}
+}
+
 func TestCheckFeaturesTakesAFuncAsAFunction(t *testing.T) {
 	descriptor := map[string]any{"features": []any{map[string]any{
 		"name": "retry", "active": false,

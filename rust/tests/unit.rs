@@ -1514,6 +1514,85 @@ fn build_runs_the_feature_check() {
     reset_factories();
 }
 
+// A factory whose SDK declares a strict retry beside test, and no station
+// feature, counting what it constructs.
+fn strict_factory(built: Rc<RefCell<usize>>) -> Factory {
+    let mut factory = fake_factory();
+    let inner = factory.construct.clone();
+    factory.construct = Rc::new(move |options: &Json| {
+        *built.borrow_mut() += 1;
+        inner(options)
+    });
+    factory.config = parse(&canonical_serialize(&config()).replace(
+        r#""feature":{"test":{}}"#,
+        r#""feature":{"retry":{"options":{"max":3,"wait":100},"strict":true},"test":{}}"#,
+    ));
+    factory
+}
+
+#[test]
+fn create_checks_the_calls_own_features_before_constructing() {
+    Station::reset();
+    reset_factories();
+    let built = Rc::new(RefCell::new(0usize));
+    provide("taskpad", strict_factory(built.clone())).expect("provided");
+    let station = open_station(station_config(r#", "sdk": { "taskpad$t": {} }"#));
+
+    let err = station
+        .create("taskpad$t", Some(&parse(r#"{ "feature": { "ratelimt": { "active": true } } }"#)))
+        .unwrap_err();
+    assert_eq!("station_feature_unknown", err.code);
+    assert!(err.msg.contains("no feature \"ratelimt\""), "{}", err.msg);
+
+    let err = station
+        .create("taskpad$t", Some(&parse(r#"{ "feature": [{ "name": "retry", "retires": 5 }] }"#)))
+        .unwrap_err();
+    assert_eq!("station_feature_option", err.code);
+    assert_eq!(0, *built.borrow(), "nothing was constructed");
+
+    // Station's own entry stays outside the check: this SDK declares no
+    // station feature, and the call's entry still reaches the constructor.
+    let client = station
+        .create(
+            "taskpad$t",
+            Some(&parse(r#"{ "feature": { "station": { "active": true }, "retry": { "max": 2 } } }"#)),
+        )
+        .expect("created");
+    assert_eq!(1, *built.borrow());
+    let options = client.downcast_ref::<RefCell<Json>>().expect("options").borrow().clone();
+    let retry = feature_entry(jget(&options, "feature"), "retry").expect("retry");
+    assert!(matches!(jget(&retry, "max"), Some(Json::Num(n)) if 2.0 == *n));
+    station.close();
+    Station::reset();
+    reset_factories();
+}
+
+#[test]
+fn features_of_answers_an_auto_tagged_client_from_its_declaration() {
+    Station::reset();
+    reset_factories();
+    provide("taskpad", strict_factory(Rc::new(RefCell::new(0usize)))).expect("provided");
+    let station = open_station(station_config(
+        r#", "api": { "taskpad": { "feature": { "retry": { "active": true, "max": 1 } } } },
+             "sdk": { "taskpad$eu": { "feature": { "retry": { "max": 4 } } } }"#,
+    ));
+
+    let client = station.create("taskpad$eu", None).expect("created");
+    assert_eq!("taskpad$eu", station.declared_ref("taskpad$1"));
+    let options = client.downcast_ref::<RefCell<Json>>().expect("options").borrow().clone();
+    let retry = feature_entry(jget(&options, "feature"), "retry").expect("retry");
+    assert!(matches!(jget(&retry, "max"), Some(Json::Num(n)) if 4.0 == *n));
+
+    let set = station.features_of("taskpad$1").expect("resolved");
+    let retry = jget(&set.merged, "retry").expect("retry");
+    assert_eq!("4", canonical_serialize(jget(retry, "max").unwrap()));
+    assert_eq!("default.sdk", set.from["retry"]["max"]);
+    assert_eq!("default.api", set.from["retry"]["active"]);
+    station.close();
+    Station::reset();
+    reset_factories();
+}
+
 // --- instances(), check(), warm() -------------------------------------------
 
 #[test]

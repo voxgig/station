@@ -301,4 +301,60 @@ describe('declarative-front-door', () => {
     deepStrictEqual(await warm({ SHARED_KEY: 'sk-shared' }, ['stripe$a', 'stripe$b']),
       { warmed: ['stripe$a', 'stripe$b'], missed: [] })
   })
+
+  test("create() checks the call's own features before constructing", () => {
+    resetFactories()
+    try {
+      const stripe = bindingSDK('stripe',
+        { retry: { options: { retries: 1 }, strict: true } })
+      let built = 0
+      provide('stripe', {
+        construct: (o) => { built++; return new stripe.SDK(o) },
+        config: stripe.config,
+      })
+      const st = station({ 'stripe$t': {} })
+
+      throws(() => st.create('stripe$t', { feature: { ratelimt: { active: true } } }),
+        /station_feature_unknown/)
+      throws(() => st.create('stripe$t', { feature: [{ name: 'retry', retires: 5 }] }),
+        /station_feature_option/)
+      equal(0, built)
+
+      st.create('stripe$t', {
+        feature: { retry: { retries: 3 }, station: { active: true } },
+      })
+      equal(1, built, 'station s own entry is the adapter s to read')
+      st.close()
+    }
+    finally { resetFactories() }
+  })
+
+  test('featuresOf answers an auto-tagged client with its declared instance s features', () => {
+    resetFactories()
+    try {
+      const stripe = bindingSDK('stripe', { retry: {} })
+      provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+      const st = new Station({
+        config: {
+          station: 1,
+          profiles: {
+            default: {
+              api: { stripe: { feature: { retry: { active: true, retries: 1 } } } },
+              sdk: { 'stripe$eu': { feature: { retry: { retries: 4 } } } },
+            },
+          },
+        },
+        proxy: 'off', load: false,
+      })
+      const client = st.create('stripe$eu')
+      equal(4, byname(client.options.feature).retry.retries)
+
+      const { merged, from } = st.featuresOf('stripe$1')
+      equal(4, merged.retry.retries, 'what the client was built with')
+      equal('default.sdk', from.retry.retries)
+      equal('default.api', from.retry.active)
+      st.close()
+    }
+    finally { resetFactories() }
+  })
 })

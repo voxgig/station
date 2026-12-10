@@ -959,8 +959,13 @@ class Station
         // (its pre-check sees no registered factory, then sdk() loads
         // and constructs unvalidated). One call here closes both,
         // because EVERY path to a constructor comes through this line.
-        $resolved = $this->features_of($name);
-        $faults = check_features($resolved['merged'], $entry['descriptor']);
+        // It checks the call's own features too, as they reach the
+        // constructor beside the rest.
+        $extra = feature_map(($overrides ?? [])['feature'] ?? null);
+        $own = $extra['station'] ?? null;
+        unset($extra['station']);
+        $merged = merge_features([$this->features_of($name)['merged'], $extra]);
+        $faults = check_features($merged, $entry['descriptor']);
         if (0 < count($faults)) {
             throw new StationError((string) $faults[0]['code'],
                 implode('; ', array_map(fn($f) => (string) $f['message'], $faults)));
@@ -979,11 +984,8 @@ class Station
         // `feature.station` is already station_feature_reserved at
         // validation, so this is the second half of one rule. A caller's
         // own per-call entry rides through to options(), as on connect().
-        $extra = feature_map(($overrides ?? [])['feature'] ?? null);
-        $own = $extra['station'] ?? null;
-        unset($extra['station']);
         $rows = [];
-        foreach (resolve_order(merge_features([$resolved['merged'], $extra])) as $row) {
+        foreach (resolve_order($merged) as $row) {
             if ('station' !== $row['name']) {
                 $rows[] = $row;
             }
@@ -1149,7 +1151,8 @@ class Station
      */
     public function features_of(string $name): array
     {
-        $api = refapi($name);
+        $ref = $this->declared_ref($name);
+        $api = refapi($ref);
         $profiles = is_array($this->raw) && is_array($this->raw['profiles'] ?? null)
             ? $this->raw['profiles'] : [];
         $base = is_array($profiles['default'] ?? null) ? $profiles['default'] : [];
@@ -1161,7 +1164,7 @@ class Station
             'default.feature', 'default.api', 'default.sdk',
             $pname . '.feature', $pname . '.api', $pname . '.sdk',
         ];
-        $sources = feature_sources($base, $overlay, $api, $name);
+        $sources = feature_sources($base, $overlay, $api, $ref);
 
         // Last writer per (feature, key) wins, and the level that wrote
         // it is what `from` records.
