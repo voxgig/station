@@ -1590,6 +1590,47 @@ fn warm_resolves_declared_names_and_misses_the_rest() {
 
 
 #[test]
+fn warm_answers_a_hoisted_credential_for_its_own_instance_alone() {
+    let warm = |values: &str, names: &[&str]| {
+        Station::reset();
+        let station = open_station(parse(&format!(
+            r#"{{ "station": 1, "profiles": {{ "default": {{
+                 "secrets": {{ "providers": [ {{ "kind": "memory", "values": {{ {} }} }} ] }},
+                 "api": {{ "taskpad": {{ "secret": "shared.key" }} }},
+                 "sdk": {{ "taskpad$a": {{}}, "taskpad$b": {{}} }} }} }} }}"#,
+            values
+        )));
+        let mut resident = spec(Rc::new(()), &["test", "station"]);
+        resident.feature_opts = jobj(vec![("active", Json::Bool(true)), ("as", jtext("a"))]);
+        resident.resident_apikey = "sk-resident-a".to_string();
+        bind(resident).expect("bound");
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let out = station.warm(Some(&names));
+        station.close();
+        Station::reset();
+        (out.warmed, out.missed)
+    };
+    let a = vec!["taskpad$a".to_string()];
+    let b = vec!["taskpad$b".to_string()];
+
+    assert_eq!(
+        (a.clone(), b.clone()),
+        warm("", &["taskpad$a", "taskpad$b"])
+    );
+    assert_eq!(
+        (a.clone(), b.clone()),
+        warm("", &["taskpad$b", "taskpad$a"])
+    );
+    assert_eq!(
+        (
+            vec!["taskpad$a".to_string(), "taskpad$b".to_string()],
+            vec![]
+        ),
+        warm(r#""SHARED_KEY": "sk-shared""#, &["taskpad$a", "taskpad$b"])
+    );
+}
+
+#[test]
 fn repo_scoped_reads_the_explicit_option_first() {
     Station::reset();
     // An in-code config is repo-scoped by construction...

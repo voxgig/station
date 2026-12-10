@@ -215,6 +215,10 @@ public class SecretBroker {
     held.add(value);
   }
 
+  public synchronized boolean hoisted(String instance) {
+    return overrides.containsKey(instance);
+  }
+
   /**
    * Resolve the value for a plugin's secret name. Misses and store errors
    * keep sekreto's distinction (design 5.2): a miss is

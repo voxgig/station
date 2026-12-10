@@ -1129,6 +1129,12 @@ export class Station {
         ;(null != s?.binding.grant ? warmed : missed).push(name)
         continue
       }
+      // A hoisted credential answers for its own instance alone, so it
+      // stays out of the lookup a secret name shares.
+      if (this.broker.hoisted(name)) {
+        warmed.push(name)
+        continue
+      }
       const secretname = entry?.secretname ??
         (this.blockFor(name)?.secret ||
           secretnameDefault(this.declaredRef(name)))

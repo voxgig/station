@@ -1,5 +1,5 @@
-// A port of the declared-options-and-feature-schema suite in
-// typescript/test/declarative.test.ts, which is canonical.
+// Ports of suites in typescript/test/declarative.test.ts, which is
+// canonical.
 
 const { describe, test } = require('node:test')
 const { deepStrictEqual, equal, ok, throws } = require('node:assert')
@@ -54,7 +54,7 @@ function bindingSDK(slug, feature) {
       featureBinding({
         client: this,
         utility: { fetcher: async () => ({ status: 200 }) },
-        options: { feature: {} },
+        options: { apikey: options.apikey, feature: {} },
         config,
       }, byname(options.feature).station)
     }
@@ -267,5 +267,38 @@ describe('declared-options-and-feature-schema', () => {
       st.close()
     }
     finally { resetFactories() }
+  })
+})
+
+describe('declarative-front-door', () => {
+
+  test('warm() answers a hoisted credential for its own instance alone', async () => {
+    const stripe = bindingSDK('stripe')
+    const warm = async (values, names) => {
+      const st = new Station({
+        config: {
+          station: 1,
+          profiles: {
+            default: {
+              secrets: { providers: [{ kind: 'memory', values }] },
+              api: { stripe: { secret: 'shared.key' } },
+              sdk: { 'stripe$a': {}, 'stripe$b': {} },
+            },
+          },
+        },
+        proxy: 'off', load: false,
+      })
+      st.adopt(stripe.SDK, { as: 'a', apikey: 'sk-resident-a' })
+      const out = await st.warm(names)
+      st.close()
+      return out
+    }
+
+    deepStrictEqual(await warm({}, ['stripe$a', 'stripe$b']),
+      { warmed: ['stripe$a'], missed: ['stripe$b'] })
+    deepStrictEqual(await warm({}, ['stripe$b', 'stripe$a']),
+      { warmed: ['stripe$a'], missed: ['stripe$b'] })
+    deepStrictEqual(await warm({ SHARED_KEY: 'sk-shared' }, ['stripe$a', 'stripe$b']),
+      { warmed: ['stripe$a', 'stripe$b'], missed: [] })
   })
 })

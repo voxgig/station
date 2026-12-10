@@ -703,6 +703,55 @@ func TestWarmDedupesBySecretNameAndMissesTypos(t *testing.T) {
 	}
 }
 
+func TestWarmAnswersAHoistedCredentialForItsOwnInstanceAlone(t *testing.T) {
+	provideFake(t, "fakepad", nil)
+	warm := func(values map[string]string, names []string) station.WarmResult {
+		t.Helper()
+		st, err := station.New(&station.Options{
+			NoConfig: true,
+			Config: map[string]any{
+				"station": 1,
+				"profiles": map[string]any{
+					"default": map[string]any{
+						"secrets": map[string]any{"providers": []any{
+							map[string]any{"kind": "memory", "values": values},
+						}},
+						"api": map[string]any{
+							"fakepad": map[string]any{"secret": "shared.apikey"},
+						},
+						"sdk": map[string]any{
+							"fakepad$a": map[string]any{},
+							"fakepad$b": map[string]any{},
+						},
+					},
+				},
+			},
+		})
+		if nil != err {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		if _, err := st.Build("fakepad$a", "", map[string]any{"apikey": "sk-resident-a"}); nil != err {
+			t.Fatal(err)
+		}
+		return st.Warm(names)
+	}
+
+	said := func(result station.WarmResult) string {
+		return strings.Join(result.Warmed, ",") + " / " + strings.Join(result.Missed, ",")
+	}
+	if got := said(warm(map[string]string{}, []string{"fakepad$a", "fakepad$b"})); "fakepad$a / fakepad$b" != got {
+		t.Fatalf("hoisted first: %s", got)
+	}
+	if got := said(warm(map[string]string{}, []string{"fakepad$b", "fakepad$a"})); "fakepad$a / fakepad$b" != got {
+		t.Fatalf("hoisted second: %s", got)
+	}
+	shared := map[string]string{"SHARED_APIKEY": "sk-shared"}
+	if got := said(warm(shared, []string{"fakepad$a", "fakepad$b"})); "fakepad$a,fakepad$b / " != got {
+		t.Fatalf("secret present: %s", got)
+	}
+}
+
 func TestRepoScopedReadsTheExplicitOptionFirst(t *testing.T) {
 	st := declarative(t, map[string]any{})
 	if !st.RepoScoped() {

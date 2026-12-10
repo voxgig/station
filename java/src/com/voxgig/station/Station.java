@@ -1959,6 +1959,13 @@ public class Station {
         continue;
       }
 
+      // A hoisted credential answers for its own instance alone, so it
+      // stays out of the lookup a secret name shares.
+      if (broker.hoisted(name)) {
+        warmed.add(name);
+        continue;
+      }
+
       String secretname = null == entry ? null : entry.secretname;
       if (null == secretname) {
         secretname = text(blockFor(name).get("secret"));

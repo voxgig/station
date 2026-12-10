@@ -1865,6 +1865,13 @@ sub warm {
             next;
         }
 
+        # A hoisted credential answers for its own instance alone, so it
+        # stays out of the lookup a secret name shares.
+        if ( $self->{broker}->hoisted($name) ) {
+            push @warmed, $name;
+            next;
+        }
+
         my $secretname = defined $entry ? $entry->{secretname} : undef;
         if ( !defined $secretname ) {
             $secretname =

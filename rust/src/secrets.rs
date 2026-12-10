@@ -169,6 +169,10 @@ impl SecretBroker {
         self.held.borrow_mut().push(value.to_string());
     }
 
+    pub fn hoisted(&self, instance: &str) -> bool {
+        self.overrides.borrow().contains_key(instance)
+    }
+
     pub fn value(&self, instance: &str, name: &str) -> Result<String, StationError> {
         if let Some(over) = self.overrides.borrow().get(instance) {
             return Ok(over.clone());

@@ -35,7 +35,7 @@ function fakeSDK(slug: string, feature?: Record<string, any>) {
         featureBinding({
           client: this,
           utility: { fetcher: async () => ({ status: 200 }) },
-          options: { feature: {} },
+          options: { apikey: options?.apikey, feature: {} },
           config,
         }, fopts)
       }
@@ -559,6 +559,7 @@ describe('auto-tagged clients keep the declared instance s identity', () => {
     ;(st as any).broker = {
       value: async (_s: string, n: string) => { asked.push(n); return 'sk' },
       hoist: () => undefined,
+      hoisted: () => false,
       scrub: (t: string) => t,
       refresh: () => undefined,
     }
@@ -648,6 +649,7 @@ describe('auto-tagged clients keep the declared instance s identity', () => {
     ;(st as any).broker = {
       value: async (_s: string, n: string) => { asked.push(n); return 'sk' },
       hoist: () => undefined,
+      hoisted: () => false,
       scrub: (t: string) => t,
       refresh: () => undefined,
     }
@@ -657,6 +659,36 @@ describe('auto-tagged clients keep the declared instance s identity', () => {
     deepStrictEqual(asked, ['shared.key'])
 
     st.close()
+  })
+
+  test('warm() answers a hoisted credential for its own instance alone', async () => {
+    const stripe = fakeSDK('stripe')
+    const warm = async (values: Record<string, string>, names: string[]) => {
+      const st = new Station({
+        config: {
+          station: 1,
+          profiles: {
+            default: {
+              secrets: { providers: [{ kind: 'memory', values }] },
+              api: { stripe: { secret: 'shared.key' } },
+              sdk: { 'stripe$a': {}, 'stripe$b': {} },
+            },
+          },
+        },
+        proxy: 'off',
+      })
+      st.adopt(stripe.SDK, { as: 'a', apikey: 'sk-resident-a' })
+      const out = await st.warm(names)
+      st.close()
+      return out
+    }
+
+    deepStrictEqual(await warm({}, ['stripe$a', 'stripe$b']),
+      { warmed: ['stripe$a'], missed: ['stripe$b'] })
+    deepStrictEqual(await warm({}, ['stripe$b', 'stripe$a']),
+      { warmed: ['stripe$a'], missed: ['stripe$b'] })
+    deepStrictEqual(await warm({ SHARED_KEY: 'sk-shared' }, ['stripe$a', 'stripe$b']),
+      { warmed: ['stripe$a', 'stripe$b'], missed: [] })
   })
 
   test('an unknown feature option fails sdk(), not just check()', () => {

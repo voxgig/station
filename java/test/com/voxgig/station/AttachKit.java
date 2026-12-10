@@ -322,6 +322,7 @@ final class AttachKit {
     private int forwards;
     private boolean stopped;
     private ServerSocket server;
+    private Thread acceptor;
 
     void start() throws IOException {
       server = new ServerSocket();
@@ -329,9 +330,9 @@ final class AttachKit {
       server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
       port = server.getLocalPort();
       url = "http://127.0.0.1:" + port;
-      Thread accept = new Thread(this::accept, "fake-proxy-accept");
-      accept.setDaemon(true);
-      accept.start();
+      acceptor = new Thread(this::accept, "fake-proxy-accept");
+      acceptor.setDaemon(true);
+      acceptor.start();
     }
 
     void stop() {
@@ -347,6 +348,13 @@ final class AttachKit {
       shut(server);
       for (Socket conn : open) {
         shut(conn);
+      }
+      // The port listens until the accept thread leaves accept(), and a
+      // connection that arrives meanwhile is taken and reset.
+      try {
+        acceptor.join(5000);
+      } catch (InterruptedException err) {
+        Thread.currentThread().interrupt();
       }
     }
 

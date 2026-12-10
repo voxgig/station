@@ -134,6 +134,10 @@ module VoxgigStation
       end
     end
 
+    def hoisted?(instance)
+      @mutex.synchronize { @overrides.key?(instance) }
+    end
+
     # Resolve the value for a plugin's secret name. Misses and store
     # errors keep sekreto's distinction (design station.md 5.2): a miss
     # is station_secret_no_value, a store that could not answer is

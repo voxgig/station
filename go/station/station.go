@@ -1379,6 +1379,13 @@ func (st *Station) Warm(names []string) WarmResult {
 			continue
 		}
 
+		// A hoisted credential answers for its own instance alone, so it
+		// stays out of the lookup a secret name shares.
+		if st.broker.hoisted(name) {
+			warmed = append(warmed, name)
+			continue
+		}
+
 		secretname := ""
 		if live {
 			secretname = entry.Secretname

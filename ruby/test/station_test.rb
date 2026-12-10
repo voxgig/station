@@ -1646,6 +1646,26 @@ class TestStation < Minitest::Test
       st.warm(['solar$typo']))
   end
 
+  def test_warm_answers_a_hoisted_credential_for_its_own_instance_alone
+    warm = lambda do |values, names|
+      st = solar_station(
+        'secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => values }] },
+        'api' => { 'solar' => { 'secret' => 'shared.key' } },
+        'sdk' => { 'solar$a' => {}, 'solar$b' => {} })
+      st.adopt(SolarSDK, 'as' => 'a', 'apikey' => 'sk-resident-a')
+      out = st.warm(names)
+      st.close
+      out
+    end
+
+    assert_equal({ 'warmed' => ['solar$a'], 'missed' => ['solar$b'] },
+      warm.call({}, ['solar$a', 'solar$b']))
+    assert_equal({ 'warmed' => ['solar$a'], 'missed' => ['solar$b'] },
+      warm.call({}, ['solar$b', 'solar$a']))
+    assert_equal({ 'warmed' => ['solar$a', 'solar$b'], 'missed' => [] },
+      warm.call({ 'SHARED_KEY' => 'sk-shared' }, ['solar$a', 'solar$b']))
+  end
+
   def test_warm_skips_inactive_instances_unless_named
     ENV['SOLAR_APIKEY'] = 'w-2'
     st = solar_station('sdk' => { 'solar' => {}, 'solar$off' => { 'active' => false } })

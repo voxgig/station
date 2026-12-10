@@ -1408,6 +1408,12 @@ class Station
                 $missed[] = $name;
                 continue;
             }
+            // A hoisted credential answers for its own instance alone, so
+            // it stays out of the lookup a secret name shares.
+            if ($this->broker->hoisted($name)) {
+                $warmed[] = $name;
+                continue;
+            }
             $secretname = null !== $entry && null !== $entry['secretname']
                 ? (string) $entry['secretname']
                 : (first_non_empty(

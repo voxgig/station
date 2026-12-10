@@ -2168,6 +2168,10 @@ static void broker_hoist(vxstn_broker* b, const char* slug, const char* value) {
   broker_hold(b, value);
 }
 
+static bool broker_hoisted(vxstn_broker* b, const char* slug) {
+  return NULL != kv_get(b->overrides, b->noverrides, slug);
+}
+
 /* Resolve the value for a plugin's secret name, keeping sekreto's
  * miss-vs-error distinction (design 5.2): a miss is
  * station_secret_no_value, a store that could not answer is the
@@ -4607,6 +4611,12 @@ vxstn_val* vxstn_warm(vxstn_station* st, const vxstn_val* names) {
 
     if (NULL == live && NULL == block) {
       vxstn_list_push(missed, vxstn_str(name));
+      continue;
+    }
+    /* A hoisted credential answers for its own instance alone, so it
+       stays out of the lookup a secret name shares. */
+    if (broker_hoisted(&st->broker, name)) {
+      vxstn_list_push(warmed, vxstn_str(name));
       continue;
     }
     if (NULL != live) {

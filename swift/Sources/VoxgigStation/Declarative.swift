@@ -421,6 +421,13 @@ extension Station {
         continue
       }
 
+      // A hoisted credential answers for its own instance alone, so it
+      // stays out of the lookup a secret name shares.
+      if broker.hoisted(name) {
+        warmed.append(name)
+        continue
+      }
+
       let secretname = secretnameOf(name)
       if let at = bysecret.firstIndex(where: { secretname == $0.secretname }) {
         bysecret[at].names.append(name)

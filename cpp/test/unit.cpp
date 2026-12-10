@@ -1166,6 +1166,34 @@ int main(int argc, char** argv) {
     unsetenv("GNARLY_PETS_APIKEY");
   });
 
+  // A hoisted credential answers for its own instance alone, so the
+  // instance sharing its secret name warms only off the store.
+  testcase("warm-answers-a-hoisted-credential-for-its-own-instance-alone", [] {
+    auto warm = [](const std::vector<std::string>& names) {
+      vs::StationOptions opts;
+      opts.has_config = true;
+      opts.proxy = "off";
+      opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+        "api": { "solar": { "secret": "shared.key" } },
+        "sdk": { "solar$a": {}, "solar$b": {} } } } })");
+      vs::Station st(opts);
+      st._hoist("solar$a", "sk-resident-a");
+      return st.warm(names);
+    };
+    unsetenv("SHARED_KEY");
+    for (const auto& names : std::vector<std::vector<std::string>>{{"solar$a", "solar$b"},
+                                                                   {"solar$b", "solar$a"}}) {
+      auto out = warm(names);
+      check(1 == out.warmed.size() && "solar$a" == out.warmed[0] && 1 == out.missed.size() &&
+                "solar$b" == out.missed[0],
+            "the hoisted instance warms alone, in either order");
+    }
+    setenv("SHARED_KEY", "sk-shared", 1);
+    auto both = warm({"solar$a", "solar$b"});
+    check(2 == both.warmed.size() && both.missed.empty(), "the store warms the other");
+    unsetenv("SHARED_KEY");
+  });
+
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
   return 0 == FAILCOUNT ? 0 : 1;
 }

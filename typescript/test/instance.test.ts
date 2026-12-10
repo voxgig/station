@@ -216,6 +216,7 @@ describe('instance-identity', () => {
     ;(st as any).broker = {
       value: async (_slug: string, name: string) => { asked.push(name); return 'sk' },
       hoist: () => undefined,
+      hoisted: () => false,
       scrub: (t: string) => t,
       refresh: () => undefined,
     }
@@ -243,6 +244,7 @@ describe('instance-identity', () => {
     ;(st as any).broker = {
       value: async (_slug: string, name: string) => { asked.push(name); return 'sk' },
       hoist: () => undefined,
+      hoisted: () => false,
       scrub: (t: string) => t,
       refresh: () => undefined,
     }

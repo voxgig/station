@@ -1701,6 +1701,11 @@ class Station:
                 (warmed if s is not None and s.binding['grant'] is not None
                  else missed).append(name)
                 continue
+            # A hoisted credential answers for its own instance alone, so
+            # it stays out of the lookup a secret name shares.
+            if self._broker.hoisted(name):
+                warmed.append(name)
+                continue
             secretname = (entry or {}).get('secretname')
             if secretname is None:
                 secretname = (self.block_for(name) or {}).get('secret') or \

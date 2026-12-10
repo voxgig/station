@@ -1508,6 +1508,25 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual([], asked)
         st.close()
 
+    def test_warm_answers_a_hoisted_credential_for_its_own_instance_alone(self):
+        def warm(values, names):
+            st = Station({'config': cfg(profiles={'default': {
+                'secrets': {'providers': [{'kind': 'memory', 'values': values}]},
+                'api': {'pad': {'secret': 'shared.key'}},
+                'sdk': {'pad$a': {}, 'pad$b': {}},
+            }}), 'proxy': 'off'})
+            st.adopt(FakeSDK, {'as': 'a', 'apikey': 'sk-resident-a'})
+            out = st.warm(names)
+            st.close()
+            return out
+
+        self.assertEqual({'warmed': ['pad$a'], 'missed': ['pad$b']},
+                         warm({}, ['pad$a', 'pad$b']))
+        self.assertEqual({'warmed': ['pad$a'], 'missed': ['pad$b']},
+                         warm({}, ['pad$b', 'pad$a']))
+        self.assertEqual({'warmed': ['pad$a', 'pad$b'], 'missed': []},
+                         warm({'SHARED_KEY': 'sk-shared'}, ['pad$a', 'pad$b']))
+
     def test_an_ordering_may_not_move_the_station_pin(self):
         # The implicit `station` row is what makes this rejectable: with
         # no row there is nothing to pin and the constraint would be

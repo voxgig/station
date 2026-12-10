@@ -188,6 +188,11 @@ class SecretBroker
         $this->held[] = $value;
     }
 
+    public function hoisted(string $instance): bool
+    {
+        return array_key_exists($instance, $this->overrides);
+    }
+
     /**
      * Resolve the value for an instance's secret name. Misses and store
      * errors keep sekreto's distinction (design station.md 5.2): a miss

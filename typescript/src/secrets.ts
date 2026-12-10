@@ -130,6 +130,10 @@ export class SecretBroker {
     this.#held.push(value)
   }
 
+  hoisted(slug: string): boolean {
+    return this.#overrides.has(slug)
+  }
+
   async value(slug: string, name: string): Promise<string> {
     const override = this.#overrides.get(slug)
     if (null != override) { return override }
@@ -173,7 +177,7 @@ export class SecretBroker {
   // weaker store is never reported in its place.
   async answering(slug: string, name: string):
     Promise<{ store?: string, hoisted?: boolean, error?: string }> {
-    if (this.#overrides.has(slug)) { return { hoisted: true } }
+    if (this.hoisted(slug)) { return { hoisted: true } }
     try {
       for (const store of this.#sekreto.stores()) {
         if (await this.#sekreto.hasin(store, name)) { return { store } }

@@ -496,6 +496,15 @@ public final class StationTest {
     return memoryStation(values, plugin, null);
   }
 
+  static Map<String, Object> warmHoisted(Map<String, Object> values, List<String> names) {
+    Station st = memoryStation(values, map("pad$a", map(), "pad$b", map()),
+        map("pad", map("secret", "shared.key")));
+    st.build("pad$a", null, map("apikey", "sk-resident-a"));
+    Map<String, Object> out = st.warm(names);
+    st.close();
+    return out;
+  }
+
   static Station memoryStation(Map<String, Object> values,
       Map<String, Object> sdk, Map<String, Object> api) {
     Map<String, Object> profile = map(
@@ -1210,6 +1219,25 @@ public final class StationTest {
       checkeq(typo.get("missed"), List.of("pad$prodd"),
           "a name nobody declared is a MISS, never a lookup");
       checkeq(typo.get("warmed"), List.of(), "and nothing is warmed off a sibling");
+    });
+
+    testcase("front door: warm answers a hoisted credential for its own instance alone", () -> {
+      Factory.resetFactories();
+      try {
+        Station.provide("pad", padfactory());
+        Map<String, Object> first = warmHoisted(map(), List.of("pad$a", "pad$b"));
+        checkeq(first.get("warmed"), List.of("pad$a"), "the hoisted instance first warms only itself");
+        checkeq(first.get("missed"), List.of("pad$b"), "and the other misses");
+        Map<String, Object> second = warmHoisted(map(), List.of("pad$b", "pad$a"));
+        checkeq(second.get("warmed"), List.of("pad$a"), "the hoisted instance second is still warmed");
+        checkeq(second.get("missed"), List.of("pad$b"), "and the other still misses");
+        Map<String, Object> shared =
+            warmHoisted(map("SHARED_KEY", "sk-shared"), List.of("pad$a", "pad$b"));
+        checkeq(shared.get("warmed"), List.of("pad$a", "pad$b"), "the shared secret warms the other");
+        checkeq(shared.get("missed"), List.of(), "and nothing misses");
+      } finally {
+        Factory.resetFactories();
+      }
     });
 
     testcase("front door: instances() reports declared, plugins() reports live", () -> {
