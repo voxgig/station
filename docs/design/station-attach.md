@@ -237,8 +237,11 @@ builds the SDK's response from a status, the headers and the bytes. dart
 reads every forwarded answer whole too, and shapes it as a dart SDK's
 fetcher shapes the answer it reads, which is always whole. The SDK sees
 a response that looks as though it had come straight from the API. A
-status that carries no body, such as 204 or 304, gets an empty one. A
-status that is not digits alone, or is outside 200 to 599, cannot be
+status that carries no body, such as 204 or 304, gets an empty one, in
+the shape the SDK's own fetcher gives it: in csharp a `raw` success
+with no body is an empty stream, as its SDK's fetcher gives one for
+every `raw` success, and W2.19 reads each other port's against its
+own fetcher. A status that is not digits alone, or is outside 200 to 599, cannot be
 carried, and the operation fails as a direct send would when the API's
 answer is lost. An answer with no `Station-Status` is the proxy's own:
 its error body is mapped as §5 says, and an answer with neither is not

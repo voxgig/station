@@ -1061,14 +1061,7 @@ class Station {
     }
 
     final entry = _resolveFactory(refapi(name));
-
-    // Every construction passes the checker, so an unknown option fails
-    // here rather than configuring nothing.
-    final merged = featuresOf(name)['merged'] as Map<String, dynamic>;
-    final faults = checkfeatures(merged, entry.descriptor);
-    if (faults.isNotEmpty) {
-      throw StationError(faults[0].code, faultMessages(faults));
-    }
+    final resolved = featuresOf(name)['merged'] as Map<String, dynamic>;
 
     // Per-call features join the merge last (design 3.3 step 9), and the
     // result reaches the constructor in sdkgen's list form, init order.
@@ -1076,9 +1069,18 @@ class Station {
     // off its reader; a caller's per-call entry rides on it.
     final extra = featuremap(_mget(overrides, 'feature'));
     final own = extra.remove('station');
-    final feature = composefeatures(resolveorder(mergefeatures([merged, extra]))
-        .where((o) => 'station' != o.name)
-        .toList());
+    final merged = mergefeatures([resolved, extra]);
+
+    // Every construction passes the checker, the call's own features with
+    // the rest, so an unknown option fails here rather than configuring
+    // nothing.
+    final faults = checkfeatures(merged, entry.descriptor);
+    if (faults.isNotEmpty) {
+      throw StationError(faults[0].code, faultMessages(faults));
+    }
+
+    final feature = composefeatures(
+        resolveorder(merged).where((o) => 'station' != o.name).toList());
     if (own is Map) {
       feature.add(<String, dynamic>{..._copy(own), 'name': 'station'});
     }
@@ -1156,7 +1158,8 @@ class Station {
   // The merged, ordered feature set of one instance, with the config
   // level that set each option.
   Map<String, dynamic> featuresOf(String name) {
-    final api = refapi(name);
+    final ref = _declaredRef(name);
+    final api = refapi(ref);
     final pname = _profile['name'].toString();
     final profiles = _mget(_raw, 'profiles');
     final base = _mget(profiles, 'default') ?? const {};
@@ -1167,7 +1170,7 @@ class Station {
       for (final at in _levels) 'default.' + at,
       for (final at in _levels) pname + '.' + at,
     ];
-    final sources = featuresources(base, overlay, api, name);
+    final sources = featuresources(base, overlay, api, ref);
 
     final from = <String, Map<String, String>>{};
     for (var at = 0; at < sources.length; at++) {

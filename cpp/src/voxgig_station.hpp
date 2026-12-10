@@ -4623,7 +4623,8 @@ class Station {
   // 26 instances "why is retry off here" is the question, and a merged
   // map alone cannot answer it.
   FeatureSet features_of(const std::string& name) const {
-    std::string api = refapi(name);
+    std::string ref = declared_ref(name);
+    std::string api = refapi(ref);
     Jval profiles = raw_.get("profiles");
     Jval base = profiles.get("default");
     Jval overlay = "default" == profile_.name ? Jval::map() : profiles.get(profile_.name);
@@ -4633,7 +4634,7 @@ class Station {
         "default.feature",           "default.api",           "default.sdk",
         profile_.name + ".feature",  profile_.name + ".api",  profile_.name + ".sdk",
     };
-    std::vector<Jval> sources = feature_sources(base, overlay, api, name);
+    std::vector<Jval> sources = feature_sources(base, overlay, api, ref);
 
     // LAST WRITER PER (feature, key) WINS, and the level that wrote it
     // is what `from` records.
@@ -4859,25 +4860,10 @@ class Station {
 
     FeatureSet resolved = features_of(name);
 
-    // DESIGN 8.5 VALIDATES HERE, not only in check(). The schema
-    // arrives with the factory, so the moment a factory is resolved is
-    // the first moment validation is possible - and running it in
-    // check() alone left production sdk() silently ignoring an unknown
-    // option like `retry.retires`. One call here closes it, because
-    // EVERY path to a constructor comes through this line.
-    std::vector<FeatureFault> faults = check_features(resolved.merged, entry->descriptor);
-    if (!faults.empty()) {
-      throw StationError(faults[0].code, fault_messages(faults));
-    }
-
-    // §8.4: the merged features reach the constructor as sdkgen's
-    // ordered list, since a generated constructor sorts a map by name.
-    // Per-call features are the last source of the §8.3 merge (§3.3 step
-    // 9), so the resolver orders them with the rest. Station's own entry
-    // is composed AFTER the user merge and always wins, which is why
-    // `station` is dropped here and re-added by options_for: a config
-    // file that can switch off the component reading it is not a
-    // surface, it is a trap. A caller's own per-call entry rides through.
+    // DESIGN 8.5 VALIDATES HERE, not only in check(): the schema
+    // arrives with the factory, and EVERY path to a constructor comes
+    // through this line. Per-call features are the last source of the
+    // §8.3 merge (§3.3 step 9), so they are checked with the rest.
     Jval given = feature_map(overrides.ismap() ? overrides.get("feature") : Jval::absent());
     Jval extra = Jval::map();
     for (const auto& kv : given.mval) {
@@ -4885,8 +4871,21 @@ class Station {
         extra.set(kv.first, kv.second);
       }
     }
+    Jval merged = merge_features({resolved.merged, extra});
+    std::vector<FeatureFault> faults = check_features(merged, entry->descriptor);
+    if (!faults.empty()) {
+      throw StationError(faults[0].code, fault_messages(faults));
+    }
+
+    // §8.4: the merged features reach the constructor as sdkgen's
+    // ordered list, since a generated constructor sorts a map by name,
+    // so the resolver orders the call's features with the rest. Station's
+    // own entry is composed AFTER the user merge and always wins, which
+    // is why `station` is dropped here and re-added by options_for: a
+    // config file that can switch off the component reading it is not a
+    // surface, it is a trap. A caller's own per-call entry rides through.
     std::vector<Ordered> rows;
-    for (const auto& row : resolve_order(merge_features({resolved.merged, extra}))) {
+    for (const auto& row : resolve_order(merged)) {
       if ("station" != row.name) {
         rows.push_back(row);
       }

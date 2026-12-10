@@ -905,17 +905,17 @@ export class Station {
     const api = refapi(name)
     const entry = this.resolveFactory(api, block)
 
-    const faults = checkfeatures(this.featuresOf(name).merged, entry.descriptor)
+    // §3.3 step 9: per-call features are the last source of the §8.3 merge.
+    const { station: own, ...extra } = featuremap((overrides || {}).feature)
+    const merged = mergefeatures([this.featuresOf(name).merged, extra])
+    const faults = checkfeatures(merged, entry.descriptor)
     if (0 < faults.length) {
       throw new StationError(faults[0].code as any,
         faults.map((f) => f.message).join('; '))
     }
 
-    // §3.3 step 9: per-call features are the last source of the §8.3 merge.
-    const { station: own, ...extra } = featuremap((overrides || {}).feature)
     const feature = composefeatures(
-      resolveorder(mergefeatures([this.featuresOf(name).merged, extra]))
-        .filter((o) => 'station' !== o.name))
+      resolveorder(merged).filter((o) => 'station' !== o.name))
     if (null != own && 'object' === typeof own) { feature.push({ ...own, name: 'station' }) }
 
     const opts = { ...instanceOptions(block, overrides), feature }
@@ -988,7 +988,8 @@ export class Station {
     merged: { [k: string]: any }
     from: { [k: string]: { [k: string]: string } }
   } {
-    const api = refapi(name)
+    const ref = this.declaredRef(name)
+    const api = refapi(ref)
     const profiles = (this.raw?.profiles || {}) as any
     const base = profiles['default'] || {}
     const overlay = 'default' === this.profile.name
@@ -1000,7 +1001,7 @@ export class Station {
       this.profile.name + '.api',
       this.profile.name + '.sdk',
     ]
-    const sources = featuresources(base, overlay, api, name)
+    const sources = featuresources(base, overlay, api, ref)
 
     const from: { [k: string]: { [k: string]: string } } = {}
     sources.forEach((src, i) => {

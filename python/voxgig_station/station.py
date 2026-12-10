@@ -1349,9 +1349,13 @@ class Station:
         # missed the case where the factory is discovered by the LOADER
         # (its pre-check sees no registered factory, then sdk() loads and
         # constructs unvalidated). One call here closes both, because
-        # EVERY path to a constructor comes through this line.
-        resolved = self.features_of(name)
-        faults = check_features(resolved['merged'], entry['descriptor'])
+        # EVERY path to a constructor comes through this line. It checks
+        # the call's own features too, as they reach the constructor
+        # beside the rest.
+        extra = dict(feature_map((overrides or {}).get('feature')))
+        own = extra.pop('station', None)
+        merged = merge_features([self.features_of(name)['merged'], extra])
+        faults = check_features(merged, entry['descriptor'])
         if 0 < len(faults):
             raise StationError(faults[0]['code'],
                                '; '.join(f['message'] for f in faults))
@@ -1369,9 +1373,6 @@ class Station:
         # already station_feature_reserved at validation, so this is the
         # second half of one rule rather than a second rule. A caller's
         # own per-call entry rides through to options(), as on connect().
-        extra = dict(feature_map((overrides or {}).get('feature')))
-        own = extra.pop('station', None)
-        merged = merge_features([resolved['merged'], extra])
         feature = compose_features(
             [o for o in resolve_order(merged) if 'station' != o['name']])
         if isinstance(own, dict):
@@ -1491,7 +1492,8 @@ class Station:
         Provenance is the half that makes a fleet view usable rather than
         merely correct - at 26 instances "why is retry off here" is the
         question, and a merged map alone cannot answer it."""
-        api = refapi(name)
+        ref = self.declared_ref(name)
+        api = refapi(ref)
         profiles = (self.raw or {}).get('profiles') or {}
         base = profiles.get('default') or {}
         overlay = {} if 'default' == self._profile['name'] \
@@ -1503,7 +1505,7 @@ class Station:
             self._profile['name'] + '.api',
             self._profile['name'] + '.sdk',
         ]
-        sources = feature_sources(base, overlay, api, name)
+        sources = feature_sources(base, overlay, api, ref)
 
         # Last writer per (feature, key) wins, and the level that wrote
         # it is what `from` records.

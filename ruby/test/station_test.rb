@@ -1518,6 +1518,45 @@ class TestStation < Minitest::Test
     assert_equal 7, byname(listed.options['feature'])['retry']['max']
   end
 
+  def test_create_checks_the_calls_own_features_before_constructing
+    built = []
+    VoxgigStation::Station.provide('solar', 'config' => SOLAR_CONFIG,
+      'construct' => ->(options) { built << options; SolarSDK.new(options) })
+    st = solar_station('sdk' => { 'solar$t' => {} })
+
+    err = assert_raises(VoxgigStation::StationError) do
+      st.create('solar$t', 'feature' => { 'ratelimt' => { 'active' => true } })
+    end
+    assert_equal 'station_feature_unknown', err.code
+    err = assert_raises(VoxgigStation::StationError) do
+      st.create('solar$t', 'feature' => [{ 'name' => 'retry', 'retires' => 5 }])
+    end
+    assert_equal 'station_feature_option', err.code
+    assert_empty built
+
+    # station's own entry is the adapter's to read, and SOLAR_CONFIG does
+    # not declare it.
+    st.create('solar$t', 'feature' => {
+      'retry' => { 'max' => 3 }, 'station' => { 'active' => true },
+    })
+    assert_equal 1, built.length
+  end
+
+  def test_features_of_answers_an_auto_tagged_client_from_its_declaration
+    VoxgigStation::Station.provide('solar', SOLAR_FACTORY)
+    st = solar_station(
+      'api' => { 'solar' => { 'feature' => { 'retry' => { 'active' => true, 'max' => 1 } } } },
+      'sdk' => { 'solar$eu' => { 'feature' => { 'retry' => { 'max' => 4 } } } })
+
+    client = st.create('solar$eu')
+    assert_equal 4, byname(client.options['feature'])['retry']['max']
+
+    view = st.features_of('solar$1')
+    assert_equal 4, view['merged']['retry']['max']
+    assert_equal 'default.sdk', view['from']['retry']['max']
+    assert_equal 'default.api', view['from']['retry']['active']
+  end
+
   # --- features_of and the fleet view (design station.md 8.7) ---
 
   def test_features_of_reports_the_merge_with_provenance

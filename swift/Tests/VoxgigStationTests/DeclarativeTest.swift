@@ -330,6 +330,67 @@ final class DeclarativeTest: XCTestCase {
     XCTAssertTrue(st.plugins().isEmpty, "nothing was constructed")
   }
 
+  func testCreateChecksTheCallsOwnFeaturesBeforeConstructing() throws {
+    var config = sdkConfig("Taskpad", "taskpad").asMap ?? [:]
+    config["feature"] = try SJson.parse(
+      #"{ "retry": { "options": { "max": 3, "wait": 100 }, "strict": true }, "test": {} }"#)
+    let fake = fakeFactory(.map(config))
+    var built = 0
+    try Station.provide(
+      "taskpad",
+      Factory(.map(config)) { options in
+        built += 1
+        return try fake.construct(options)
+      })
+    let st = try profileStation(#", "sdk": { "taskpad": {}, "taskpad$t": {} }"#)
+
+    let unknown = code {
+      try st.create("taskpad", SJson.parse(#"{ "feature": { "ratelimt": { "active": true } } }"#))
+    }
+    XCTAssertEqual("station_feature_unknown", unknown.0, "an unknown per-call feature")
+    XCTAssertTrue(unknown.1.contains("no feature \"ratelimt\""), unknown.1)
+
+    let option = code {
+      try st.create(
+        "taskpad$t", SJson.parse(#"{ "feature": [{ "name": "retry", "retires": 5 }] }"#))
+    }
+    XCTAssertEqual("station_feature_option", option.0, "an unknown per-call option")
+    XCTAssertTrue(option.1.contains("no option \"retires\""), option.1)
+    XCTAssertEqual(0, built, "nothing was constructed")
+
+    // Station's own entry is station's to place, so an SDK that declares
+    // no station feature still takes one per call.
+    let made = try XCTUnwrap(
+      try st.create(
+        "taskpad",
+        SJson.parse(#"{ "feature": { "station": { "active": true }, "retry": { "max": 5 } } }"#))
+        as? FakeClient)
+    XCTAssertEqual(1, built, "the checked call builds")
+    XCTAssertEqual(5, made.feature("retry").get("max").asNum, "the per-call option reaches the SDK")
+  }
+
+  func testFeaturesOfAnswersAnAutoTaggedClientFromItsDeclaration() throws {
+    var config = sdkConfig("Taskpad", "taskpad").asMap ?? [:]
+    config["feature"] = try SJson.parse(#"{ "retry": {}, "test": {} }"#)
+    try Station.provide("taskpad", fakeFactory(.map(config)))
+    let st = try profileStation(
+      #", "api": { "taskpad": { "feature": { "retry": { "active": true, "max": 1 } } } },"#
+        + #" "sdk": { "taskpad$eu": { "feature": { "retry": { "max": 4 } } } }"#)
+
+    let made = try XCTUnwrap(try st.create("taskpad$eu") as? FakeClient)
+    let own = featureEntry(made.options["feature"] ?? nil, "station") ?? [:]
+    XCTAssertEqual("taskpad$1", own["instance"] as? String, "the tag")
+    XCTAssertEqual(4, made.feature("retry").get("max").asNum, "built from its declaration")
+    XCTAssertEqual("taskpad$eu", st.declaredRef("taskpad$1"), "the tag names its declaration")
+
+    let set = try st.featuresOf("taskpad$1")
+    XCTAssertEqual(
+      4, set.get("merged").get("retry").get("max").asNum,
+      "the tag answers from the block it was built from")
+    XCTAssertEqual("default.sdk", set.get("from").get("retry").get("max").asStr)
+    XCTAssertEqual("default.api", set.get("from").get("retry").get("active").asStr)
+  }
+
   func testInstancesReportsDeclaredAndCheckConstructsTheActive() throws {
     try Station.provide("taskpad", fakeFactory())
     let st = try profileStation(#", "sdk": { "taskpad": {}, "taskpad$off": { "active": false } }"#)

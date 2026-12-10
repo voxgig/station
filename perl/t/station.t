@@ -1786,7 +1786,11 @@ subtest 'sdk() caches and create() does not' => sub {
 
 subtest 'the composed feature order reaches the constructor' => sub {
     reset_env();
-    provide( 'gnarly-pets', stub_factory() );
+    my $feature = { %{ $StubSDK::CONFIG->{feature} }, cache => {} };
+    provide( 'gnarly-pets', {
+        construct => sub { return StubSDK->new( $_[0] ) },
+        config    => { %{$StubSDK::CONFIG}, feature => $feature },
+    } );
     my $st = Voxgig::Station->new(
         {
             config => {
@@ -2011,6 +2015,54 @@ subtest 'check() catches a feature typo without constructing' => sub {
         $@;
     };
     is( $err->code, 'station_feature_option', 'sdk() fails the same way' );
+};
+
+subtest "create() checks the call's own features before constructing" => sub {
+    reset_env();
+    my @built;
+    provide( 'gnarly-pets', {
+        construct => sub { push @built, $_[0]; return StubSDK->new( $_[0] ) },
+        config    => $StubSDK::CONFIG,
+    } );
+    my $st = Voxgig::Station->new( { config => { station => 1,
+        profiles => { default => { sdk => { 'gnarly-pets$t' => {} } } } } } );
+
+    my $fails = sub {
+        my ($overrides) = @_;
+        local $@;
+        eval { $st->create( 'gnarly-pets$t', $overrides ) };
+        return ref($@) ? $@->code : "$@";
+    };
+    is( $fails->( { feature => { ratelimt => { active => JSON::PP::true } } } ),
+        'station_feature_unknown', 'an unknown per-call feature' );
+    is( $fails->( { feature => [ { name => 'retry', retires => 5 } ] } ),
+        'station_feature_option', 'a list-form typo on a strict feature' );
+    is( scalar @built, 0, 'and nothing was constructed' );
+
+    # station's own entry is the adapter's to read, and StubSDK does not
+    # declare it.
+    $st->create( 'gnarly-pets$t',
+        { feature => { retry => { retries => 3 }, station => { active => JSON::PP::true } } } );
+    is( scalar @built, 1, 'station rides through' );
+};
+
+subtest 'features_of answers an auto-tagged client from its declaration' => sub {
+    reset_env();
+    provide( 'gnarly-pets', stub_factory() );
+    my $st = Voxgig::Station->new( { config => { station => 1, profiles => { default => {
+        api => { 'gnarly-pets' =>
+              { feature => { retry => { active => JSON::PP::true, retries => 1 } } } },
+        sdk => { 'gnarly-pets$eu' => { feature => { retry => { retries => 4 } } } },
+    } } } } );
+
+    my $client = $st->create('gnarly-pets$eu');
+    my ($retry) = grep { 'retry' eq $_->{name} } @{ $client->{options}{feature} };
+    is( $retry->{retries}, 4, 'the client is built from its declaration' );
+
+    my $view = $st->features_of('gnarly-pets$1');
+    is( $view->{merged}{retry}{retries}, 4, 'features_of reads the same' );
+    is( $view->{from}{retry}{retries}, 'default.sdk', 'provenance: the declared block' );
+    is( $view->{from}{retry}{active}, 'default.api', 'provenance: the api level' );
 };
 
 subtest 'warm resolves by secret name and misses what is undeclared' => sub {

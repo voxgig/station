@@ -3903,6 +3903,7 @@ vxstn_val* vxstn_instances(vxstn_station* st) {
    Returns { ordered: [name...], merged, from }, owned, or NULL + *err
    (station_feature_order) when the order cannot be resolved. */
 vxstn_val* vxstn_features_of(vxstn_station* st, const char* name, vxstn_error** err) {
+  const char* ref;
   char* api;
   const vxstn_val* profiles;
   const vxstn_val* base;
@@ -3923,7 +3924,8 @@ vxstn_val* vxstn_features_of(vxstn_station* st, const char* name, vxstn_error** 
   if (NULL != err) {
     *err = NULL;
   }
-  api = vxstn_refapi(name);
+  ref = vxstn_declared_ref(st, name);
+  api = vxstn_refapi(ref);
   pname = NULL == st ? "default" : vxstn_strval(vxstn_map_get(st->profile, "name"));
   profiles = NULL == st ? NULL : vxstn_getk(st->raw, "profiles");
   base = vxstn_getk(profiles, "default");
@@ -3944,7 +3946,7 @@ vxstn_val* vxstn_features_of(vxstn_station* st, const char* name, vxstn_error** 
     levels[3 + i] = sb.buf;
   }
 
-  sources = vxstn_feature_sources(base, overlay, api, name);
+  sources = vxstn_feature_sources(base, overlay, api, ref);
 
   /* LAST WRITER PER (feature, key) WINS, and the level that wrote it is
      what `from` records. */
@@ -4247,6 +4249,7 @@ static void* build(vxstn_station* st, const char* name, const char* as,
   const vxstn_val* activev;
   const vxstn_factory* entry;
   vxstn_val* resolved;
+  vxstn_val* merged;
   vxstn_val* faults;
   vxstn_val* ordered;
   vxstn_val* composed;
@@ -4313,13 +4316,19 @@ static void* build(vxstn_station* st, const char* name, const char* as,
     return NULL;
   }
 
-  /* design 8.5 VALIDATES HERE, not only in vxstn_check. The schema
-     arrives with the factory, so the moment a factory is resolved is
-     the first moment validation is possible - and running it in
-     check() alone left production vxstn_sdk silently ignoring an
-     unknown option like `retry.retires`. One call here closes it,
-     because EVERY path to a constructor comes through this line. */
-  faults = vxstn_check_features(vxstn_map_get(resolved, "merged"), entry->descriptor);
+  /* design 8.5 VALIDATES HERE, not only in vxstn_check: the schema
+     arrives with the factory, and EVERY path to a constructor comes
+     through this line. Per-call features are the last source of the
+     8.3 merge (3.3 step 9), so they are checked with the rest. */
+  given = vxstn_getk(overrides, "feature");
+  {
+    vxstn_val* sources = vxstn_list();
+    vxstn_list_push(sources, vxstn_clone(vxstn_map_get(resolved, "merged")));
+    vxstn_list_push(sources, feature_map_without(given, "station"));
+    merged = vxstn_merge_features(sources);
+    vxstn_val_free(sources);
+  }
+  faults = vxstn_check_features(merged, entry->descriptor);
   if (0 < faults->len) {
     vxstn_sb msg;
     vxstn_sb_init(&msg);
@@ -4330,6 +4339,7 @@ static void* build(vxstn_station* st, const char* name, const char* as,
     vxstn_seterr(err, vxstn_strval(vxstn_map_get(faults->items[0], "code")), msg.buf);
     free(msg.buf);
     vxstn_val_free(faults);
+    vxstn_val_free(merged);
     vxstn_val_free(resolved);
     return NULL;
   }
@@ -4337,23 +4347,14 @@ static void* build(vxstn_station* st, const char* name, const char* as,
 
   /* design 8.4: compose the merged features into the ORDERED ARRAY FORM
      and hand it to the constructor; a generated make_options sorts a map
-     by name. Per-call features are the last source of the 8.3 merge (3.3
-     step 9), so the resolver orders them with the rest. Station's own
-     entry is composed AFTER the user merge and always wins, which is why
-     `station` is dropped here and re-added by vxstn_options: a config
-     file that can switch off the component reading it is not a surface,
-     it is a trap. A caller's own per-call entry rides through. */
-  given = vxstn_getk(overrides, "feature");
-  {
-    vxstn_val* sources = vxstn_list();
-    vxstn_val* merged;
-    vxstn_list_push(sources, vxstn_clone(vxstn_map_get(resolved, "merged")));
-    vxstn_list_push(sources, feature_map_without(given, "station"));
-    merged = vxstn_merge_features(sources);
-    vxstn_val_free(sources);
-    ordered = vxstn_resolve_order(merged, err);
-    vxstn_val_free(merged);
-  }
+     by name, so the resolver orders the call's features with the rest.
+     Station's own entry is composed AFTER the user merge and always
+     wins, which is why `station` is dropped here and re-added by
+     vxstn_options: a config file that can switch off the component
+     reading it is not a surface, it is a trap. A caller's own per-call
+     entry rides through. */
+  ordered = vxstn_resolve_order(merged, err);
+  vxstn_val_free(merged);
   if (NULL == ordered) {
     vxstn_val_free(resolved);
     return NULL;

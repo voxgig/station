@@ -1177,7 +1177,10 @@ form bought still holds:
 - the **secret name does not** — it is resolved from the declared
   instance the tag was assigned under, so every client of one instance
   shares one broker cache entry (§5.3) rather than re-resolving per
-  request.
+  request;
+- nor do its **features**: `featuresOf()` asked about `stripe$1`
+  answers with the features of the declared instance the tag was
+  assigned under, which are what the client was built with.
 
 `instances()` reports declared instances; `plugins()` reports live
 identities. At 20 SDKs with a per-request `create()` somewhere, that
@@ -1658,7 +1661,11 @@ Per-call features, the `feature` of `create(name, overrides)`, are a
 seventh source above all six (§3.3 step 9), merged the same way, so a
 per-call key tunes a declared entry without replacing it, and the
 resolver places what the call adds. Either form is read, a map or
-sdkgen's list by entry name.
+sdkgen's list by entry name. The §8.5 check reads this merge, so a
+feature passed to `create()` that the SDK does not have, or an
+undeclared option on a feature it closes, is refused before anything
+is built, as one from `station.json` is. Station's own entry, which
+the adapter reads, is left out of the check.
 
 Same principle as §3.3: profile specificity outranks block specificity,
 and within a profile the narrower block wins. Same defaults-after-merge

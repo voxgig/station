@@ -366,6 +366,26 @@ describe('declarative-front-door', () => {
     st.close()
   })
 
+  test("create() checks the call's own features before constructing", () => {
+    const stripe = fakeSDK('stripe',
+      { retry: { options: { retries: 1 }, strict: true } })
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+
+    const st = station({ 'stripe$t': {} })
+
+    throws(() => st.create('stripe$t', { feature: { ratelimt: { active: true } } }),
+      /station_feature_unknown/)
+    throws(() => st.create('stripe$t', { feature: [{ name: 'retry', retires: 5 }] }),
+      /station_feature_option/)
+    equal(0, stripe.builtCount())
+
+    st.create('stripe$t', {
+      feature: { retry: { retries: 3 }, station: { active: true } },
+    })
+    equal(1, stripe.builtCount(), 'station s own entry is the adapter s to read')
+    st.close()
+  })
+
   test('check() catches a feature typo without constructing anything', () => {
     const stripe = fakeSDK('stripe',
       { retry: { options: { retries: 2 }, strict: true } })
@@ -542,6 +562,34 @@ describe('auto-tagged clients keep the declared instance s identity', () => {
     deepStrictEqual(
       (st as any).blockFor(alias)?.policy?.hosts, ['narrow.stripe.com'])
     equal('prod.key', st.plugins()[0].secretname)
+
+    st.close()
+  })
+
+  test('featuresOf answers an auto-tagged client with its declared instance s features', () => {
+    const stripe = fakeSDK('stripe', { retry: {} })
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+
+    const st = new Station({
+      config: {
+        station: 1,
+        profiles: {
+          default: {
+            api: { stripe: { feature: { retry: { active: true, retries: 1 } } } },
+            sdk: { 'stripe$eu': { feature: { retry: { retries: 4 } } } },
+          },
+        },
+      },
+    })
+    const client = st.create('stripe$eu')
+    const built = Object.fromEntries(
+      client.options.feature.map((e: any) => [e.name, e]))
+    equal(4, built.retry.retries)
+
+    const { merged, from } = st.featuresOf('stripe$1')
+    equal(4, merged.retry.retries, 'what the client was built with')
+    equal('default.sdk', from.retry.retries)
+    equal('default.api', from.retry.active)
 
     st.close()
   })

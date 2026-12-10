@@ -1026,6 +1026,64 @@ public final class StationTest {
       }
     });
 
+    testcase("front door: create() checks the call's own features before constructing", () -> {
+      Factory.resetFactories();
+      try {
+        List<Map<String, Object>> built = new ArrayList<>();
+        Station.provide("pad", new Factory(options -> {
+          built.add(options);
+          return new PadSDK(options);
+        }, PADCONFIG));
+        Station st = memoryStation(map("PAD_APIKEY", "k"), map("pad$t", map()));
+
+        try {
+          st.create("pad$t", map("feature", map("ratelimt", map("active", true))));
+          check(false, "an unknown per-call feature must be refused");
+        } catch (StationError err) {
+          checkeq(err.code, "station_feature_unknown", "an unknown per-call feature");
+        }
+        try {
+          st.create("pad$t", map("feature", List.of(map("name", "retry", "retires", 5L))));
+          check(false, "a list-form typo must be refused");
+        } catch (StationError err) {
+          checkeq(err.code, "station_feature_option", "a list-form typo on a strict feature");
+        }
+        checkeq(built.size(), 0, "and nothing was constructed");
+
+        // station's own entry is the adapter's to read, and PADCONFIG does
+        // not declare it.
+        st.create("pad$t", map("feature", map(
+            "retry", map("retries", 3L), "station", map("active", true))));
+        checkeq(built.size(), 1, "station rides through");
+      } finally {
+        Factory.resetFactories();
+      }
+    });
+
+    testcase("front door: featuresOf answers an auto-tagged client from its declaration", () -> {
+      Factory.resetFactories();
+      try {
+        Station.provide("pad", padfactory());
+        Station st = memoryStation(map("PAD_APIKEY", "k"),
+            map("pad$eu", map("feature", map("retry", map("retries", 4L)))),
+            map("pad", map("feature", map("retry", map("active", true, "retries", 1L)))));
+
+        PadSDK client = (PadSDK) st.create("pad$eu");
+        checkeq(Descriptor.asmap(byname(client.options.get("feature")).get("retry"))
+            .get("retries"), 4L, "the client is built from its declaration");
+
+        Map<String, Object> view = st.featuresOf("pad$1");
+        checkeq(Descriptor.asmap(Descriptor.asmap(view.get("merged")).get("retry"))
+            .get("retries"), 4L, "featuresOf reads the same");
+        Map<String, Object> from =
+            Descriptor.asmap(Descriptor.asmap(view.get("from")).get("retry"));
+        checkeq(from.get("retries"), "default.sdk", "provenance: the declared block");
+        checkeq(from.get("active"), "default.api", "provenance: the api level");
+      } finally {
+        Factory.resetFactories();
+      }
+    });
+
     testcase("feature options: optspec keys, kinds, and strict", () -> {
       Map<String, Object> test = map("features", List.of(map(
           "name", "test", "active", false, "options", map("active", false),

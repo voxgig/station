@@ -685,9 +685,12 @@ module VoxgigStation
       # where the factory is discovered by the LOADER (its pre-check sees
       # no registered factory, then sdk() loads and constructs
       # unvalidated). One call here closes both, because EVERY path to a
-      # constructor comes through this line.
-      resolved = features_of(name)
-      faults = VoxgigStation.check_features(resolved['merged'], entry[:descriptor])
+      # constructor comes through this line. It checks the call's own
+      # features too, as they reach the constructor beside the rest.
+      extra = VoxgigStation.feature_map(overrides.is_a?(Hash) ? overrides['feature'] : nil).dup
+      own = extra.delete('station')
+      merged = VoxgigStation.merge_features([features_of(name)['merged'], extra])
+      faults = VoxgigStation.check_features(merged, entry[:descriptor])
       unless faults.empty?
         raise StationError.new(faults[0]['code'],
           faults.map { |f| f['message'] }.join('; '))
@@ -706,9 +709,6 @@ module VoxgigStation
       # already station_feature_reserved at validation, so this is the
       # second half of one rule rather than a second rule. A caller's own
       # per-call entry rides through to options(), as on connect().
-      extra = VoxgigStation.feature_map(overrides.is_a?(Hash) ? overrides['feature'] : nil).dup
-      own = extra.delete('station')
-      merged = VoxgigStation.merge_features([resolved['merged'], extra])
       feature = VoxgigStation.compose_features(
         VoxgigStation.resolve_order(merged).reject { |o| 'station' == o['name'] })
       feature << own.merge('name' => 'station') if own.is_a?(Hash)
@@ -823,7 +823,8 @@ module VoxgigStation
     # merely correct - at 26 instances "why is retry off here" is the
     # question, and a merged map alone cannot answer it.
     def features_of(name)
-      api = VoxgigStation.refapi(name)
+      ref = declared_ref(name)
+      api = VoxgigStation.refapi(ref)
       profiles = @raw.is_a?(Hash) && @raw['profiles'].is_a?(Hash) ? @raw['profiles'] : {}
       base = profiles['default'].is_a?(Hash) ? profiles['default'] : {}
       pname = @profile['name']
@@ -834,7 +835,7 @@ module VoxgigStation
         'default.feature', 'default.api', 'default.sdk',
         pname + '.feature', pname + '.api', pname + '.sdk',
       ]
-      sources = VoxgigStation.feature_sources(base, overlay, api, name)
+      sources = VoxgigStation.feature_sources(base, overlay, api, ref)
 
       # Last writer per (feature, key) wins, and the level that wrote it
       # is what `from` records.

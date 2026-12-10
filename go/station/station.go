@@ -994,17 +994,18 @@ func (st *Station) Build(name string, as string, overrides map[string]any) (
 		return nil, err
 	}
 
-	if faults := CheckFeatures(resolved.Merged, entry.Descriptor); 0 < len(faults) {
-		return nil, fail(faults[0].Code, FaultMessages(faults))
-	}
-
-	// Per-call features join the §8.3 merge last (§3.3 step 9). A map
-	// would not carry the order: the generated makeOptions sorts one.
+	// Per-call features join the §8.3 merge last (§3.3 step 9), and are
+	// checked with the rest. A map would not carry the order: the
+	// generated makeOptions sorts one.
 	extra, extraOrder := FeatureMap(overrides["feature"])
 	own := extra["station"]
 	delete(extra, "station")
 	sources := []map[string]any{resolved.Merged, extra}
-	rows, err := ResolveOrder(MergeFeatures(sources),
+	merged := MergeFeatures(sources)
+	if faults := CheckFeatures(merged, entry.Descriptor); 0 < len(faults) {
+		return nil, fail(faults[0].Code, FaultMessages(faults))
+	}
+	rows, err := ResolveOrder(merged,
 		MergeFeatureOrder(sources, [][]string{resolved.Declared, extraOrder}))
 	if nil != err {
 		return nil, err
@@ -1112,7 +1113,8 @@ func (st *Station) warnPackages() {
 }
 
 func (st *Station) FeaturesOf(name string) (*FeatureSet, error) {
-	api := RefApi(name)
+	ref := st.DeclaredRef(name)
+	api := RefApi(ref)
 
 	st.mu.Lock()
 	profiles := asMap(st.raw["profiles"])
@@ -1130,10 +1132,10 @@ func (st *Station) FeaturesOf(name string) (*FeatureSet, error) {
 		"default.feature", "default.api", "default.sdk",
 		profileName + ".feature", profileName + ".api", profileName + ".sdk",
 	}
-	sources := FeatureSources(base, overlay, api, name)
+	sources := FeatureSources(base, overlay, api, ref)
 
 	orders := make([][]string, len(sources))
-	paths := FeatureSourcePaths("default", profileName, api, name)
+	paths := FeatureSourcePaths("default", profileName, api, ref)
 	for i, path := range paths {
 		orders[i] = raworder.At(path...).Keys()
 	}

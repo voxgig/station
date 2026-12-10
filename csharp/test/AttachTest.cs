@@ -8,6 +8,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -608,7 +609,26 @@ internal static partial class Program
             Harness h = BoundAcme(st, new List<Direct>());
             Dictionary<string, object> res = h.Must("http://api.test/x", Map("method", "DELETE"));
             Eq(res["status"], 204, "status");
+            Check(res["body"] is string, "text, as the fetcher reads an answer that is not raw");
             Eq(BodyText(res), "", "empty body");
+        });
+
+        TestCase("attach: an empty raw success is an empty stream, as the sdk's fetcher gives one", () =>
+        {
+            foreach (int empty in new[] { 204, 205 })
+            {
+                Raw r = RawSetup(f => f.Forward = (env, call, n) =>
+                    ReplyWith(200, "ignored", "Station-Status", empty.ToString(CultureInfo.InvariantCulture)));
+                Dictionary<string, object> res = r.H.Must("http://api.test/x", null, r.Op);
+                Eq(res["status"], empty, "status");
+                object body = res["body"];
+                Check(body is Stream, empty + ": a stream, not " + (body?.GetType().Name ?? "null"));
+                Check(!res.ContainsKey("json"), empty + ": no json, as the fetcher's raw answer has none");
+                Eq(BodyText(res), "", empty + ": empty, whatever follows the status");
+                Eq(Sizes(r.St), Vals(0), empty + ": bytes");
+                Until(empty + ": no connection held", 3000, () => 0 == r.Fake.OpenConnections());
+                Eq(r.Direct.Count, 0, empty + ": none direct");
+            }
         });
 
         TestCase("attach: an answer is decoded as the sdk's fetcher decodes its own", () =>

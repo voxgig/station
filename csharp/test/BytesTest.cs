@@ -9,6 +9,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Voxgig.Station;
 
@@ -28,6 +30,32 @@ internal static partial class Program
             Eq(StatusBytes(st), Vals("200:13"), "twelve characters, one of them two bytes");
             long took = Convert.ToInt64(HttpOf(HttpEvents(st)[0])["durationMs"], CultureInfo.InvariantCulture);
             Check(150 > took, "timed to the headers, not the body: " + took + "ms");
+        });
+
+        TestCase("a cancelled read of a body with no length ends the read waiting on it", () =>
+        {
+            Station st = OffStation();
+            var h = new Harness(st, "vault", Answering(n => Map("status", 200, "headers", Map(),
+                "body", new Stalled())));
+            var reads = new List<Func<Stream, CancellationToken, Task<int>>>
+            {
+                (body, token) => body.ReadAsync(new byte[8], 0, 8, token),
+                (body, token) => body.ReadAsync(new Memory<byte>(new byte[8]), token).AsTask(),
+            };
+            foreach (Func<Stream, CancellationToken, Task<int>> read in reads)
+            {
+                Stream body = BodyOf(h, null);
+                Cleanup(body.Dispose);
+                var signal = new CancellationTokenSource();
+                Cleanup(signal.Dispose);
+                Task<int> waiting = read(body, signal.Token);
+                Pause(100);
+                Check(!waiting.IsCompleted, "the read waits on the body");
+                signal.Cancel();
+                Until("the cancelled read ends", 3000, () => waiting.IsCompleted);
+                Check(waiting.IsCanceled, "cancelled: " + waiting.Status);
+            }
+            Eq(StatusBytes(st), Vals("200:0", "200:0"), "each event goes when its read fails");
         });
 
         TestCase("bytes of a declared content-length are reported at once", () =>
@@ -235,6 +263,76 @@ internal static partial class Program
         protected override void Dispose(bool disposing)
         {
             Closed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>A body whose next part never comes: a read waits for its token, or the close.</summary>
+    private sealed class Stalled : Stream
+    {
+        private readonly ManualResetEventSlim closed = new ManualResetEventSlim(false);
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            closed.Wait();
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
+        {
+            return Waited(token);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            return new ValueTask<int>(Waited(token));
+        }
+
+        private Task<int> Waited(CancellationToken token)
+        {
+            return Task.Run(() =>
+            {
+                closed.Wait(token);
+                return 0;
+            }, token);
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void SetLength(long value)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            throw new NotSupportedException();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            closed.Set();
             base.Dispose(disposing);
         }
     }

@@ -1022,6 +1022,79 @@ int main(int argc, char** argv) {
     vs::reset_factories();
   });
 
+  testcase("create-checks-the-calls-own-features-before-constructing", [] {
+    vs::reset_factories();
+    auto built = std::make_shared<int>(0);
+    vs::Factory factory;
+    factory.config = petconfig();
+    factory.config.set("feature", vs::parse_json(R"({
+      "retry": { "options": { "max": 3, "wait": 100 }, "strict": true }, "test": {} })"));
+    factory.construct = [built](const vs::Jval& options) -> std::shared_ptr<void> {
+      (*built)++;
+      return std::make_shared<vs::Jval>(options);
+    };
+    vs::provide("gnarly-pets", factory);
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "sdk": { "gnarly-pets$t": {} } } } })");
+    vs::Station st(opts);
+
+    checkeq(thrown_code([&st] {
+              st.create("gnarly-pets$t",
+                        vs::parse_json(R"({ "feature": { "ratelimt": { "active": true } } })"));
+            }),
+            "station_feature_unknown", "an unknown per-call feature is refused");
+    checkeq(thrown_code([&st] {
+              st.create("gnarly-pets$t",
+                        vs::parse_json(R"({ "feature": [ { "name": "retry", "retires": 5 } ] })"));
+            }),
+            "station_feature_option", "an undeclared per-call option is refused");
+    check(0 == *built, "nothing was constructed");
+
+    // Station's own entry stays out of the check: this SDK declares no
+    // station feature, and the call's entry still reaches the constructor.
+    vs::Jval made = *std::static_pointer_cast<vs::Jval>(st.create("gnarly-pets$t",
+        vs::parse_json(R"({ "feature": { "station": { "active": true }, "retry": { "max": 2 } } })")));
+    check(1 == *built, "a call with declared features constructs");
+    checkeq(vs::canonical_serialize(entry_of(made.get("feature"), "retry").get("max")), "2",
+            "the call's option reaches the constructor");
+    vs::reset_factories();
+  });
+
+  testcase("features-of-answers-an-auto-tagged-client-from-its-declaration", [] {
+    vs::reset_factories();
+    vs::Factory factory;
+    factory.config = petconfig();
+    factory.config.set("feature",
+                       vs::parse_json(R"({ "retry": { "options": { "max": 3 } }, "test": {} })"));
+    factory.construct = petconstruct();
+    vs::provide("gnarly-pets", factory);
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "api": { "gnarly-pets": { "feature": { "retry": { "active": true, "max": 1 } } } },
+      "sdk": { "gnarly-pets$eu": { "feature": { "retry": { "max": 4 } } } } } } })");
+    vs::Station st(opts);
+
+    vs::Jval made = *std::static_pointer_cast<vs::Jval>(st.create("gnarly-pets$eu"));
+    checkeq(st.declared_ref("gnarly-pets$1"), "gnarly-pets$eu",
+            "the assigned tag stands for its declaration");
+    checkeq(vs::canonical_serialize(entry_of(made.get("feature"), "retry").get("max")), "4",
+            "the client is built from its declared block");
+
+    auto set = st.features_of("gnarly-pets$1");
+    checkeq(vs::canonical_serialize(set.merged.get("retry").get("max")), "4",
+            "the tag answers from the block it was built from");
+    checkeq(set.from.get("retry").get("max").str_or(""), "default.sdk",
+            "provenance names the declared block's level");
+    checkeq(set.from.get("retry").get("active").str_or(""), "default.api",
+            "and the level of the key beside it");
+    vs::reset_factories();
+  });
+
   // Provenance is the half that makes a fleet view usable rather than
   // merely correct - at 26 instances "why is retry off here" is the
   // question, and a merged map alone cannot answer it.

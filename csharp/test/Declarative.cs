@@ -499,6 +499,61 @@ internal static partial class Program
             Check(0 == st.Plugins().Count, "nothing was constructed");
         });
 
+        Front("create checks the call's own features before constructing", () =>
+        {
+            Dictionary<string, object> config = SdkConfig("Taskpad", "taskpad");
+            config["feature"] = Profile.ParseConfig("{ \"retry\": { \"options\": "
+                + "{ \"max\": 3, \"wait\": 100 }, \"strict\": true }, \"test\": {} }");
+            Factory fake = FakeFactory(config);
+            int built = 0;
+            Station.Provide("taskpad", new Factory(config, options =>
+            {
+                built++;
+                return fake.Construct(options);
+            }));
+            Station st = ProfileStation(", \"sdk\": { \"taskpad\": {}, \"taskpad$t\": {} }");
+
+            string[] unknown = Failure(() => st.Create("taskpad", Profile.ParseConfig(
+                "{ \"feature\": { \"ratelimt\": { \"active\": true } } }")));
+            Check("station_feature_unknown" == unknown[0], "an unknown per-call feature: " + unknown[0]);
+            Check(unknown[1].Contains("no feature \"ratelimt\""), unknown[1]);
+
+            string[] option = Failure(() => st.Create("taskpad$t", Profile.ParseConfig(
+                "{ \"feature\": [{ \"name\": \"retry\", \"retires\": 5 }] }")));
+            Check("station_feature_option" == option[0], "an unknown per-call option: " + option[0]);
+            Check(option[1].Contains("no option \"retires\""), option[1]);
+            Check(0 == built, "nothing was constructed: " + built);
+
+            // Station's own entry is station's to place, so an SDK that
+            // declares no station feature still takes one per call.
+            var made = (FrontClient)st.Create("taskpad", Profile.ParseConfig(
+                "{ \"feature\": { \"station\": { \"active\": true }, \"retry\": { \"max\": 5 } } }"));
+            Check(1 == built, "the checked call builds: " + built);
+            Check(5 == Num(made.FeatureOf("retry")["max"]), "the per-call option reaches the SDK");
+        });
+
+        Front("featuresOf answers an auto-tagged client from its declaration", () =>
+        {
+            Dictionary<string, object> config = SdkConfig("Taskpad", "taskpad");
+            config["feature"] = Profile.ParseConfig("{ \"retry\": {}, \"test\": {} }");
+            Station.Provide("taskpad", FakeFactory(config));
+            Station st = ProfileStation(", \"api\": { \"taskpad\": { \"feature\": { \"retry\": "
+                + "{ \"active\": true, \"max\": 1 } } } }, \"sdk\": { \"taskpad$eu\": "
+                + "{ \"feature\": { \"retry\": { \"max\": 4 } } } }");
+
+            var made = (FrontClient)st.Create("taskpad$eu");
+            string tag = Convert.ToString(made.FeatureOf("station")["instance"], CultureInfo.InvariantCulture);
+            Check("taskpad$1" == tag, "the tag: " + tag);
+            Check(4 == Num(made.FeatureOf("retry")["max"]), "built from its declaration");
+            Check("taskpad$eu" == st.DeclaredRef(tag), "the tag names its declaration");
+
+            Dictionary<string, object> set = st.FeaturesOf(tag);
+            Check(4 == Num(Dig(set, "merged", "retry", "max")),
+                "the tag answers from the block it was built from");
+            Check("default.sdk".Equals(Dig(set, "from", "retry", "max")), "max provenance");
+            Check("default.api".Equals(Dig(set, "from", "retry", "active")), "active provenance");
+        });
+
         Front("instances reports the declared, and check constructs the active", () =>
         {
             Station.Provide("taskpad", FakeFactory());

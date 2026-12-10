@@ -1290,7 +1290,7 @@ static void test_compose_and_check(void) {
 static const char* SOLAR_CONFIG =
     "{\"main\":{\"name\":\"Solar\",\"slug\":\"solar\",\"version\":\"1.0.0\","
     "\"target\":\"c\"},"
-    "\"feature\":{\"retry\":{\"options\":{\"max\":3},\"strict\":true},"
+    "\"feature\":{\"retry\":{\"options\":{\"max\":3,\"wait\":100},\"strict\":true},"
     "\"log\":{\"options\":{}},"
     "\"ratelimit\":{\"options\":{\"rate\":1,\"burst\":1}}},"
     "\"options\":{\"base\":\"https://solar.example.com\","
@@ -2112,6 +2112,117 @@ static void test_create_feature_overrides(void) {
   vxstn_reset();
 }
 
+/* The call's own features are checked before anything is constructed.
+   SOLAR_CONFIG declares no station feature, so station's own entry stays
+   out of the check and still reaches the constructor. */
+static void test_create_checks_call_features(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(SOLAR_CONFIG, NULL);
+  vxstn_val* unknown =
+      vxstn_parse_json("{\"feature\":{\"ratelimt\":{\"active\":true}}}", NULL);
+  vxstn_val* option =
+      vxstn_parse_json("{\"feature\":[{\"name\":\"retry\",\"retires\":5}]}", NULL);
+  vxstn_val* own = vxstn_parse_json(
+      "{\"feature\":{\"station\":{\"active\":true},\"retry\":{\"max\":2}}}", NULL);
+  fake_client* made = NULL;
+
+  vxstn_reset_factories();
+  vxstn_reset();
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json = "{\"station\":1,\"profiles\":{\"default\":{\"sdk\":{\"solar$t\":{}}}}}";
+  st = vxstn_open(&opts, &err);
+  CHECK(NULL != st && NULL == err);
+  CHECK(NULL != vxstn_provide("solar", fake_construct, NULL, config, &err));
+  CONSTRUCTED = 0;
+
+  if (NULL != st) {
+    CHECK(NULL == vxstn_create(st, "solar$t", unknown, &err));
+    CHECK(NULL != err && 0 == strcmp(err->code, "station_feature_unknown"));
+    CHECK(NULL != err && NULL != strstr(err->message, "no feature \"ratelimt\""));
+    vxstn_error_free(err);
+    err = NULL;
+
+    CHECK(NULL == vxstn_create(st, "solar$t", option, &err));
+    CHECK(NULL != err && 0 == strcmp(err->code, "station_feature_option"));
+    vxstn_error_free(err);
+    err = NULL;
+    CHECK(0 == CONSTRUCTED);
+
+    made = (fake_client*)vxstn_create(st, "solar$t", own, &err);
+  }
+  CHECK(NULL != made && NULL == err);
+  CHECK(1 == CONSTRUCTED);
+  if (NULL != made) {
+    const vxstn_val* max = vxstn_map_get(feature_entry(made->options, "retry"), "max");
+    CHECK(NULL != max && 2 == max->i);
+  }
+
+  fake_free(made);
+  vxstn_val_free(own);
+  vxstn_val_free(option);
+  vxstn_val_free(unknown);
+  vxstn_val_free(config);
+  vxstn_reset_factories();
+  vxstn_station_free(st);
+  vxstn_reset();
+}
+
+/* An auto-tagged client answers vxstn_features_of from the block it was
+   built from, as vxstn_block_for does. */
+static void test_features_of_auto_tagged(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(SOLAR_CONFIG, NULL);
+  vxstn_val* resolved = NULL;
+  fake_client* made = NULL;
+
+  vxstn_reset_factories();
+  vxstn_reset();
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json =
+      "{\"station\":1,\"profiles\":{\"default\":{"
+      "\"api\":{\"solar\":{\"feature\":{\"retry\":{\"active\":true,\"max\":1}}}},"
+      "\"sdk\":{\"solar$eu\":{\"feature\":{\"retry\":{\"max\":4}}}}}}}";
+  st = vxstn_open(&opts, &err);
+  CHECK(NULL != st && NULL == err);
+  CHECK(NULL != vxstn_provide("solar", fake_construct, NULL, config, &err));
+
+  if (NULL != st) {
+    made = (fake_client*)vxstn_create(st, "solar$eu", NULL, &err);
+  }
+  CHECK(NULL != made && NULL == err);
+  if (NULL != made) {
+    const vxstn_val* max = vxstn_map_get(feature_entry(made->options, "retry"), "max");
+    CHECK_STR(made->instance, "solar$1");
+    CHECK(NULL != max && 4 == max->i);
+  }
+
+  if (NULL != st) {
+    resolved = vxstn_features_of(st, "solar$1", &err);
+  }
+  CHECK(NULL != resolved && NULL == err);
+  if (NULL != resolved) {
+    const vxstn_val* max =
+        vxstn_map_get(vxstn_map_get(vxstn_map_get(resolved, "merged"), "retry"), "max");
+    const vxstn_val* from = vxstn_map_get(vxstn_map_get(resolved, "from"), "retry");
+    CHECK(NULL != max && 4 == max->i);
+    CHECK_STR(vxstn_strval(vxstn_map_get(from, "max")), "default.sdk");
+    CHECK_STR(vxstn_strval(vxstn_map_get(from, "active")), "default.api");
+  }
+
+  vxstn_val_free(resolved);
+  fake_free(made);
+  vxstn_val_free(config);
+  vxstn_reset_factories();
+  vxstn_station_free(st);
+  vxstn_reset();
+}
+
 static void test_declarative_feature_faults(void) {
   vxstn_open_opts opts;
   vxstn_station* st;
@@ -2224,6 +2335,8 @@ int main(void) {
   test_declarative();
   test_warm_hoisted();
   test_create_feature_overrides();
+  test_create_checks_call_features();
+  test_features_of_auto_tagged();
   test_declarative_feature_faults();
   test_declarative_optspec();
   test_open_validates();

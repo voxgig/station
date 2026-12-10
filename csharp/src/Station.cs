@@ -24,6 +24,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Voxgig.Station
 {
@@ -1173,7 +1174,6 @@ namespace Voxgig.Station
                 set => throw new NotSupportedException();
             }
 
-            // A read of nothing ends nothing.
             public override int Read(byte[] buffer, int offset, int count)
             {
                 int got;
@@ -1186,6 +1186,45 @@ namespace Voxgig.Station
                     Finish();
                     throw;
                 }
+                return Counted(got, count);
+            }
+
+            // The base class would run Read, deaf to the caller's token.
+            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count,
+                CancellationToken token)
+            {
+                int got;
+                try
+                {
+                    got = await inner.ReadAsync(buffer, offset, count, token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    Finish();
+                    throw;
+                }
+                return Counted(got, count);
+            }
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer,
+                CancellationToken token = default)
+            {
+                int got;
+                try
+                {
+                    got = await inner.ReadAsync(buffer, token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    Finish();
+                    throw;
+                }
+                return Counted(got, buffer.Length);
+            }
+
+            // A read of nothing ends nothing.
+            private int Counted(int got, int count)
+            {
                 if (0 == got && 0 < count)
                 {
                     Finish();
