@@ -273,6 +273,15 @@ namespace Voxgig.Station
             }
         }
 
+        /// <summary>Does a hoisted credential answer for this instance?</summary>
+        public bool Hoisted(string slug)
+        {
+            lock (gate)
+            {
+                return overrides.ContainsKey(slug);
+            }
+        }
+
         /// <summary>
         /// Resolve the value for a plugin's secret name. Misses and store
         /// errors keep sekreto's distinction (design 5.2): a miss is
@@ -289,7 +298,7 @@ namespace Voxgig.Station
                     return over;
                 }
 
-                if (cache.TryGetValue(slug, out string cached))
+                if (cache.TryGetValue(name, out string cached))
                 {
                     return cached;
                 }
@@ -310,7 +319,7 @@ namespace Voxgig.Station
                     throw new StationError("station_secret_error", message);
                 }
 
-                cache[slug] = value;
+                cache[name] = value;
                 held.Add(value);
                 return value;
             }

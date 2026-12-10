@@ -1,25 +1,64 @@
 # station — C#
 
 The C# port of [station](../README.md): one control surface for
-outbound integrations. Solo mode only — the proxy is deferred, so there
-is no wire client (design §2.1); everything runs in-process.
+outbound integrations. Solo mode: plugin registry, profiles,
+`station.json` validated against the config shape at `Open()`, the
+secret broker over sekreto with placeholder injection, the descriptor
+normalizer and canonical serializer, the three-level feature merge and
+its order, the declarative front door, the bounded event ring and tap,
+and the transport middleware the generated station feature delegates
+to.
+
+There is no wire client yet, so this port does not attach to the local
+proxy ([`station-attach.md`](../docs/design/station-attach.md)):
+everything runs in-process, and `proxy: "require"` fails each operation
+closed with `station_no_proxy`.
 
 ```sh
-make test                     # the conformance suite + focused unit cases
+make test                     # the conformance suite, the front door, and focused unit cases
 make pack                     # Voxgig.Station into a local feed, csharp/feed
 make install-check            # an application takes the package from the feed, with no checkout
 ```
 
-The library depends on nothing but the BCL and
-[voxgig/sekreto](https://github.com/voxgig/sekreto)'s C# port (the one
-dependency the modem principle allows, design §10) — secrets resolve
-through sekreto, JSON parsing borrows sekreto's own `Json.cs`. Only the
-test suite needs voxgig/omni, and only as a project reference. sekreto
-sits on [voxgig/plugin](https://github.com/voxgig/plugin), so a build
-needs its checkout too. Set `SEKRETO_HOME`, `PLUGIN_HOME` and
-`OMNI_HOME` if those checkouts are not siblings of this repository.
+## Dependencies
 
-## Use
+The library takes the BCL and two Voxgig libraries, both at run time:
+[voxgig/sekreto](https://github.com/voxgig/sekreto), which resolves
+secrets (design §10), and whose own `Json.cs` parses JSON here, and
+[voxgig/struct](https://github.com/voxgig/struct), whose `Validate`
+checks `station.json` against the config shape at `Open()` (design §4,
+§9). sekreto sits on [voxgig/plugin](https://github.com/voxgig/plugin),
+so a build needs its checkout too. plugin reaches this port through
+sekreto only: it arrives directly in its own turn
+(`docs/design/station-plugin-adoption.md`), and until then this port
+carries plugin's ref grammar and feature order itself.
+
+None of the three is on NuGet in a form this port can take: sekreto and
+plugin have no package, and NuGet's `Voxgig.Struct`, 0.1.0, predates the
+`$NOF` validator the config shape uses. So `src/Station.csproj` takes
+each by a private project reference, `$(SekretoPath)`,
+`$(SekretoPluginsPath)` and `$(StructPath)`, and `make` points those at
+checkouts it finds: `SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`,
+then a sibling directory, then two fixed fallbacks.
+
+omni drives only the conformance suite, by a project reference the test
+project alone carries; set `OMNI_HOME` if its checkout is not a sibling.
+`make omni-isolation`, at the repository root, checks that
+`src/Station.csproj` never names it, through the defaults its properties
+give as well as its references.
+
+### The config shape is a mirror
+
+`spec/config-shape.json` is the config grammar, as data, and the copy
+every port reads. A package cannot read `spec/`, and the shape is
+checked at `Open()`, so `src/config-shape.json` is a byte copy of it,
+built into the assembly as an embedded resource. `make sync-shape`, at
+the repository root, rewrites the copy, and the case `shape: the
+embedded mirror is spec/config-shape.json, byte for byte` fails on
+drift. Never hand-edit the copy: change `spec/config-shape.json` and
+re-run `make sync-shape`.
+
+## Use (inside a generated C# SDK)
 
 C# is an inverted-binding target (design §3.1): the app constructs the
 SDK through its existing generated constructor and hands it
@@ -48,18 +87,101 @@ binding path. Its hoist behaviour is identical — a resident
 `options["apikey"]` handed to `st.Options()` is hoisted into the broker
 and replaced by the placeholder at construction.
 
+## The declarative front door (design §6)
+
+`station.json` declares the instances; the application asks for one by
+name and station constructs it, wraps it and registers it:
+
+```csharp
+using Voxgig.Station;
+
+// ONE LINE PER API - see "`package` is not honoured here" below.
+Station.Provide("taskpad", new Factory(SdkConfig.SharedConfig(), options => new TaskpadSDK(options)));
+
+var st = Station.Open();
+var pad = (TaskpadSDK)st.Sdk("taskpad");   // constructed once, then cached
+```
+
+A factory is the **SDK's own embedded config plus a constructor**, not
+a bare constructor: station composes the ordered feature list *for* the
+constructor, so it needs the feature option schemas and transport roles
+before construction, and the config is the only thing that carries them
+that early. The descriptor is normalized at `Provide` time, which is
+what lets `Check()` validate every instance's feature config with
+nothing constructed.
+
+The same factory again is a no-op; any other for the same api is
+`station_factory_conflict`. The same means a delegate that is `Equals`,
+one method on one target, and the same config **object**. A generated
+SDK's `SdkConfig.SharedConfig()` returns one object for the process,
+where `SdkConfig.MakeConfig()` parses a fresh one on each call, so pass
+the shared one wherever `Provide` may run twice.
+
+| | |
+|---|---|
+| `st.Sdk(name)` | construct on first ask, then CACHED by name |
+| `st.Create(name, overrides)` | an UNCACHED client under an auto-assigned integer tag |
+| `st.Instances()` | every DECLARED instance, sorted, with `active`, `live` and `rung` |
+| `st.Plugins()` | every LIVE instance, auto-tagged entries included |
+| `st.Features(filter)` | the fleet feature view: instance × feature, with provenance |
+| `st.FeaturesOf(name)` | one instance's merged features, order, and which level set each value |
+| `st.Check()` | construct every active declared instance now, and report every failure |
+| `st.Warm(names)` | resolve secrets, once per distinct secret name |
+| `st.Options(name, extra)` | the inverted binding, with the instance name |
+
+`Features("taskpad")` takes the text as an instance name or an api. A
+dictionary filter names the `instance` (a name or an api) or the `api`,
+and its `feature` narrows the view to the instances that set that
+feature, and each row to it.
+
+An auto-tagged instance reads the block of the instance it was created
+from: its options, base, policy and secret name. `Plugins()` and
+`Status()` name each row by its instance, `taskpad$1`, and give its api
+beside it, as `api` and `slug`.
+
+The front door is synchronous. `Sdk()` and `Create()` hold the
+station's lock while they construct, so two threads asking for one
+instance get one client. Instances that share one secret name cost one
+lookup between them in `Warm()`; a credential hoisted from an SDK's own
+options answers for its own instance alone.
+
+A config's feature maps keep the order they were written in: sekreto's
+parser keeps a document's order, and a `Dictionary` that is only ever
+added to enumerates in insertion order. .NET does not promise that, but
+it holds, so §8.4's last tie-break, the declared order, holds here as it
+does in the canonical port, and a unit case pins it.
+
+## `package` is not honoured here (design §6.3, and it is a divergence)
+
+Of §6.2's three paths to a factory this port has **one**:
+`Station.Provide`, called by the application. NuGet links a dependency
+at build time, and this port loads no assembly by name at run time, so
+the loader (`api.<slug>.package`) does not exist here, and neither does
+self-registration.
+
+So `package` and `export` **stay in the grammar** — they are shape keys,
+the corpus validates configs carrying them, and one `station.json`
+serves a polyglot fleet — and are **ignored here, with one warning
+event per api at `Open()`**, never an error. `station_no_factory` names
+the one remedy this port offers, and says plainly that `package` is not
+honoured. `station_sdk_load` stays in the §14 catalog (the `errors`
+section pins every code for every port) and is never raised.
+
 ## Install
 
 Station is not on NuGet, and neither are sekreto and plugin, which it
-takes. `make pack` builds one package, `Voxgig.Station`, that carries
-all three, into a folder that serves as a local feed:
+takes; struct is, but its 0.1.0 predates `$NOF`. `make pack` builds one
+package, `Voxgig.Station`, that carries all four, into a folder that
+serves as a local feed:
 
 ```sh
 curl -fsSL https://github.com/voxgig/station/archive/<commit>.tar.gz | tar -xz
 curl -fsSL https://github.com/voxgig/sekreto/archive/32b83acba90a8e4199be96f56d0cdd5f636c5dfb.tar.gz | tar -xz
 curl -fsSL https://github.com/voxgig/plugin/archive/8605cdc5e68a691130ae9b585baf8c0091a66351.tar.gz | tar -xz
+curl -fsSL https://github.com/voxgig/struct/archive/358af9d51c90b589a295a70b2165dbe4629eaf8e.tar.gz | tar -xz
 SEKRETO_HOME=$PWD/sekreto-32b83acba90a8e4199be96f56d0cdd5f636c5dfb \
 PLUGIN_HOME=$PWD/plugin-8605cdc5e68a691130ae9b585baf8c0091a66351 \
+STRUCT_HOME=$PWD/struct-358af9d51c90b589a295a70b2165dbe4629eaf8e \
   make -C station-<commit>/csharp pack FEED=$PWD/feed
 ```
 
@@ -95,15 +217,16 @@ NuGet reads a relative source from the folder that holds the
 folder beside it. The mapping takes `Voxgig.Station` from that feed
 alone, so no other source can supply a package by that name.
 
-sekreto is at the commit station's CI checks out, and plugin at the
-checkpoint the generated SDKs vendor. The package names no dependency.
-Its `lib/net8.0` holds four assemblies, `VoxgigStation`,
-`VoxgigSekreto`, `VoxgigSekretoPlugins` and `VoxgigPlugin`, and its
+sekreto is at the commit station's CI checks out, plugin at the
+checkpoint the generated SDKs vendor, and struct at the commit
+`python/pyproject.toml` pins. The package names no dependency. Its
+`lib/net8.0` holds five assemblies, `VoxgigStation`, `VoxgigSekreto`,
+`VoxgigSekretoPlugins`, `VoxgigPlugin` and `VoxgigStruct`, and its
 `ref/net8.0` holds `VoxgigStation` alone. So an application runs with
-all four and compiles against station only. An SDK generated with the
-secrets feature carries sekreto's and plugin's source, in the same
-namespaces as those assemblies, and compiling against station alone
-leaves it one copy of each.
+all five and compiles against station only. A generated SDK carries
+struct's source, in the namespace of struct's assembly, and with the
+secrets feature sekreto's and plugin's too, so compiling against
+station alone leaves it one copy of each.
 
 NuGet keeps every package it restores in its global packages folder,
 `~/.nuget/packages` unless `NUGET_PACKAGES` says otherwise, and never
@@ -111,8 +234,8 @@ fetches that version again. To take a package packed from another
 commit at the same version, remove that version's folder under
 `voxgig.station/` there first.
 
-From a checkout, `make -C csharp pack` finds sekreto and plugin the way
-`make build` does, and writes the feed to `csharp/feed`.
+From a checkout, `make -C csharp pack` finds sekreto, plugin and struct
+the way `make build` does, and writes the feed to `csharp/feed`.
 
 A generated csharp SDK with the station feature names `Voxgig.Station`
 at this version, and its own build resolves it once a `nuget.config`
@@ -120,13 +243,14 @@ like the one above sits in the SDK's repository. sdkgen does not write
 one.
 
 `make install-check` runs the block above with the tree the commit
-`HEAD` names (or `REV`) in station's place. It checks the package: four
+`HEAD` names (or `REV`) in station's place. It checks the package: five
 assemblies in `lib`, station alone in `ref`, no dependency. It then
 builds an application with the `nuget.config` and the reference above,
 and a global packages folder of its own, and runs it from a directory
 with no checkout in reach: a station.json key that no SDK could bind
-under is refused, an environment secret resolves through sekreto's
-chain and is redacted, and each of the four assemblies loads from the
+under is refused, and so is a station.json outside the config shape, by
+struct's validate; an environment secret resolves through sekreto's
+chain and is redacted, and each of the five assemblies loads from the
 application's own output. It fails if the application resolves any
 package but `Voxgig.Station`. It needs the network, and so is not part
 of `make test`.
@@ -136,23 +260,42 @@ of `make test`.
 | | |
 |---|---|
 | `src/Station.cs` | Open/Current/Reset, `Options()`, the binding seam (`FeatureBinding`), the transport middleware, the observe surface |
+| `src/Declarative.cs` | the front door: `Sdk`, `Create`, `Instances`, `Features`, `FeaturesOf`, `Check`, `Warm` (ports `station.ts`'s half of it) |
+| `src/Factory.cs` | `Factory`, and the process-wide factory table behind `Provide` (ports `factory.ts`) |
+| `src/Feature.cs` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `src/Shape.cs` | `NormalizeConfig` and `ValidateConfig`, over struct's validate (ports `shape.ts`) |
+| `src/config-shape.json` | the embedded copy of `spec/config-shape.json` (`make sync-shape`) |
 | `src/Descriptor.cs` | `EnvToken`, `SecretnameDefault`, the descriptor normalizer + legacy sentinels, the canonical serializer |
 | `src/SecretBroker.cs` | sekreto chain, hoisting, miss-vs-error, the floor-less exact-value scrub |
 | `src/Profile.cs` | `station.json` lookup, profile selection and merge (wholesale `secrets.providers` replacement) |
 | `src/EventBuffer.cs` | the bounded ring, tap, drop counts |
 | `src/StationError.cs` | the §14 error-code catalog |
-| `test/Program.cs` | the shared conformance suite + focused unit cases |
+| `test/Program.cs` | the shared conformance suite, its completeness guard, and focused unit cases |
+| `test/Declarative.cs` | the front door against a stand-in SDK, the order, and the shape copy |
 
 ## Testing
 
 The conformance suite runs [`spec/station.json`](../spec/station.json)
 — the same file every port runs — through the C#
-[voxgig/omni](https://github.com/voxgig/omni) runner: `secretname`,
-`placeholder`, `descriptor`, `descriptorwarnings`, `canonical`,
-`instance`, and `errors`. The sections that need live SDK machinery
-(inject, order, event correlation) are covered by the focused unit
-cases here against the library's own seam, and end-to-end by the
-generated-SDK consumer suites.
+[voxgig/omni](https://github.com/voxgig/omni) runner. The front door's
+cases run against a stand-in SDK constructor, so they need no generated
+SDK; the generated-SDK consumer suites cover the end to end.
+
+### Corpus completeness
+
+`test/Program.cs` carries two named tables: `DRIVERS`, the sections
+this port runs, and `PENDING`, the sections it deliberately does not,
+each with its reason. The section runs are derived from `DRIVERS`, so a
+section named there cannot silently fail to run, and the case
+`sections-covered` reads `spec/station.json` and asserts that the two
+tables together cover **exactly** the sections the corpus carries. A
+section added to the corpus and not picked up here fails loudly; a
+stale driver or a stale pending pin fails too.
+
+Eleven sections run: `secretname`, `placeholder`, `substitute`,
+`descriptor`, `descriptorwarnings`, `canonical`, `config`, `instance`,
+`instanceref`, `feature` and `errors`. `PENDING` holds the wire's three,
+`degrade`, `envelope` and `redact`, until this port has a wire client.
 
 One C#-specific seam note: the generated `SdkConfig.MakeFeature`
 absorbs an unknown activation name as an inert `BaseFeature` (name

@@ -4,7 +4,7 @@ a directory with no checkout in reach.
 
 It runs the install block in csharp/README.md with station's archive swapped
 for the tree the commit HEAD names, or REV, so commit first. The block
-fetches sekreto and plugin from GitHub at the commits it names, and
+fetches sekreto, plugin and struct from GitHub at the commits it names, and
 `make pack` writes one package into a feed, a fresh one here. The application
 is a project with the README's nuget.config and package reference, restored
 into a global packages folder of its own and run from its build output.
@@ -23,12 +23,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 STATION_LINE = ('curl -fsSL https://github.com/voxgig/station/archive/<commit>.tar.gz'
                 ' | tar -xz\n')
-FETCHED = re.compile(r'https://github\.com/voxgig/(sekreto|plugin)/archive/([0-9a-f]{40})\.tar\.gz')
+FETCHED = re.compile(r'https://github\.com/voxgig/(sekreto|plugin|struct)/archive/([0-9a-f]{40})\.tar\.gz')
 FEED_ARG = 'pack FEED=$PWD/feed\n'
 
 # The package's whole payload: what lib/ carries to run, and what ref/ shows
 # a compiler.
-LIB = ('VoxgigPlugin', 'VoxgigSekreto', 'VoxgigSekretoPlugins', 'VoxgigStation')
+LIB = ('VoxgigPlugin', 'VoxgigSekreto', 'VoxgigSekretoPlugins', 'VoxgigStation',
+       'VoxgigStruct')
 REF = ('VoxgigStation',)
 
 APP = '''<Project Sdk="Microsoft.NET.Sdk">
@@ -75,6 +76,22 @@ try
 catch (StationError err)
 {
     if ("station_instance_api" != err.Code || !err.Message.Contains("\"pad$\""))
+    {
+        Fail("refused for the wrong reason: " + err.Message);
+    }
+}
+
+// struct's validate, as Open() runs it.
+try
+{
+    Station.Open(Map("config", Map("station", 1, "profiles",
+        Map("default", Map("sdk", Map("pad", Map("bass", 1)))))));
+    Fail("a station.json outside the shape was not refused");
+}
+catch (StationError err)
+{
+    if ("station_config_invalid" != err.Code
+        || !err.Message.Contains("Unexpected keys at field profiles.default.sdk.pad: bass"))
     {
         Fail("refused for the wrong reason: " + err.Message);
     }
@@ -130,7 +147,8 @@ for (int i = 1; i < args.Length; i++)
 '''
 
 SCRUB = ('STRUCT_HOME', 'SEKRETO_HOME', 'PLUGIN_HOME', 'OMNI_HOME', 'PAD_APIKEY',
-         'NUGET_PACKAGES', 'SekretoPath', 'SekretoPluginsPath', 'PluginPath', 'OmniPath')
+         'NUGET_PACKAGES', 'SekretoPath', 'SekretoPluginsPath', 'PluginPath', 'OmniPath',
+         'StructPath')
 
 
 def run(step, cmd, **kw):
@@ -206,7 +224,7 @@ def main():
         # csharp/Makefile falls back to checkouts at fixed paths, which would
         # hide a block that fetches a tree and never hands it to make.
         fetched = dict(FETCHED.findall(block))
-        for name in ('sekreto', 'plugin'):
+        for name in ('sekreto', 'plugin', 'struct'):
             home = name.upper() + '_HOME=$PWD/' + name + '-' + fetched.get(name, '')
             if name not in fetched or home not in block:
                 fail('the README\'s install block does not hand make the ' + name + ' it fetches')
@@ -216,7 +234,7 @@ def main():
         if want != ref:
             fail('the README\'s reference is not station at ' + version + ':\n' + ref)
         script = block.replace(STATION_LINE, '').replace('<commit>', rev)
-        run('run the README\'s install block, fetching sekreto and plugin',
+        run('run the README\'s install block, fetching sekreto, plugin and struct',
             ['bash', '-euo', 'pipefail', '-c', script], cwd=fetch, env=env)
         feed = os.path.join(fetch, 'feed')
         check_package(feed, version)

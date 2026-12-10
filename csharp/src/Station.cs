@@ -26,7 +26,7 @@ using System.Threading;
 
 namespace Voxgig.Station
 {
-    public class Station
+    public partial class Station
     {
         /// <summary>The inner transport a station wrap delegates to.</summary>
         public delegate object TransportFunc(string fullurl, Dictionary<string, object> fetchdef);
@@ -55,9 +55,14 @@ namespace Voxgig.Station
             public string Rung;
             public object Client;
             public List<string> Warnings;
+            public string Secretname;
         }
 
         private readonly Dictionary<string, object> opts;
+
+        // The config as written: FeaturesOf() reads each feature's level from it.
+        private readonly object raw;
+
         private readonly Dictionary<string, object> profile;
         private readonly SecretBroker broker;
         private readonly EventBuffer buffer;
@@ -156,9 +161,10 @@ namespace Voxgig.Station
 
             if (null != config)
             {
-                Profile.CheckKeys(config);
+                Shape.ValidateConfig(Shape.NormalizeConfig(config));
             }
 
+            raw = config;
             profile = Profile.ResolveProfile(config,
                 Profile.SelectProfile(Text(this.opts.GetValueOrDefault("profile"))));
             broker = new SecretBroker(profile["providers"]);
@@ -178,6 +184,8 @@ namespace Voxgig.Station
                 // cause (design 14).
                 Warn(null, "proxy absent (not found); running solo");
             }
+
+            WarnPackages();
         }
 
         // --- instance refs (design 6.1) ---
@@ -353,7 +361,7 @@ namespace Voxgig.Station
             string ref_ = NamedRef(named);
             Dictionary<string, object> calleropts = null == ref_
                 ? given
-                : Profile.InstanceOptions(Profile.BlockOf(profile, ref_), given);
+                : Profile.InstanceOptions(BlockFor(ref_), given);
 
             var out_ = new Dictionary<string, object>(calleropts);
             out_.Remove("as");
@@ -495,7 +503,7 @@ namespace Voxgig.Station
                         + "client twice is an error (§10.2)");
                 }
 
-                Dictionary<string, object> profilePlugin = Profile.BlockOf(profile, slug);
+                Dictionary<string, object> profilePlugin = BlockFor(slug);
 
                 // Secret name precedence: the feature option (in-code, design
                 // 9 config.options.secret) beats the profile, which beats the
@@ -507,7 +515,7 @@ namespace Voxgig.Station
                     Text(profilePlugin.GetValueOrDefault("secret")));
                 if (null == secretname)
                 {
-                    secretname = Descriptor.SecretnameDefault(slug);
+                    secretname = Descriptor.SecretnameDefault(DeclaredRef(slug));
                 }
                 if (!string.IsNullOrEmpty(foptSecret))
                 {
@@ -533,6 +541,7 @@ namespace Voxgig.Station
                     Rung = rung,
                     Client = client,
                     Warnings = normalized.Warnings,
+                    Secretname = authActive ? secretname : null,
                 };
 
                 foreach (string warning in normalized.Warnings)
@@ -661,7 +670,7 @@ namespace Voxgig.Station
                 entry = registry.GetValueOrDefault(slug);
             }
             string placeholder = SecretBroker.PlaceholderFor(slug);
-            Dictionary<string, object> profilePlugin = Profile.BlockOf(profile, slug);
+            Dictionary<string, object> profilePlugin = BlockFor(slug);
 
             // Policy mode (design 16): `block` is the kill switch, and record,
             // replay and mock need the proxy solo mode lacks, so each fails
@@ -721,7 +730,7 @@ namespace Voxgig.Station
                 }
                 if (null == secretname)
                 {
-                    secretname = Descriptor.SecretnameDefault(slug);
+                    secretname = Descriptor.SecretnameDefault(DeclaredRef(slug));
                 }
 
                 string value;
@@ -932,6 +941,7 @@ namespace Voxgig.Station
 
         // --- the query/observe surface (design 3.2, 6) ---
 
+        /// <summary>One row per live instance, an auto-tagged client among them.</summary>
         public List<Dictionary<string, object>> Plugins()
         {
             lock (gate)
@@ -939,13 +949,21 @@ namespace Voxgig.Station
                 var out_ = new List<Dictionary<string, object>>();
                 foreach (PluginEntry entry in registry.Values)
                 {
-                    out_.Add(new Dictionary<string, object>
+                    object api = entry.Descriptor["slug"];
+                    var row = new Dictionary<string, object>
                     {
-                        ["slug"] = entry.Slug,
+                        ["name"] = entry.Slug,
+                        ["api"] = api,
+                        ["slug"] = api,
                         ["descriptor"] = entry.Descriptor,
                         ["rung"] = entry.Rung,
                         ["warnings"] = new List<string>(entry.Warnings),
-                    });
+                    };
+                    if (null != entry.Secretname)
+                    {
+                        row["secretname"] = entry.Secretname;
+                    }
+                    out_.Add(row);
                 }
                 return out_;
             }
@@ -987,9 +1005,12 @@ namespace Voxgig.Station
                 var plugins = new List<Dictionary<string, object>>();
                 foreach (PluginEntry entry in registry.Values)
                 {
+                    object api = entry.Descriptor["slug"];
                     plugins.Add(new Dictionary<string, object>
                     {
-                        ["slug"] = entry.Slug,
+                        ["name"] = entry.Slug,
+                        ["api"] = api,
+                        ["slug"] = api,
                         ["rung"] = entry.Rung,
                     });
                 }
@@ -1069,9 +1090,11 @@ namespace Voxgig.Station
         {
             var output = new List<string>();
             var apis = new HashSet<string>();
+            var built = new HashSet<string>();
             foreach (string name in registry.Keys)
             {
                 apis.Add(Profile.RefApi(name));
+                built.Add(DeclaredRef(name));
             }
             var sdk = Descriptor.AsMap(profile["sdk"]);
             var refs = new List<string>(sdk.Keys);
@@ -1079,7 +1102,7 @@ namespace Voxgig.Station
             foreach (string ref_ in refs)
             {
                 apis.Add(Profile.RefApi(ref_));
-                if (!registry.ContainsKey(ref_)
+                if (!built.Contains(ref_)
                     && !false.Equals(Descriptor.AsMap(sdk[ref_]).GetValueOrDefault("active")))
                 {
                     output.Add("declared instance \"" + ref_ + "\" was never built");
