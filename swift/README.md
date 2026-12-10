@@ -9,6 +9,14 @@ canonical serializer, the three-level feature merge and its order, the
 declarative front door, the event ring/tap, and the transport
 middleware decisions the generated station feature delegates to.
 
+It attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails operations
+closed with `station_no_proxy`. The link reads and writes HTTP/1.1 over
+a POSIX socket itself, on threads of its own, so attaching adds no
+dependency.
+
 ```sh
 make test         # links vendor/struct and vendor/omni to their checkouts, then `swift test`
 make build-clean  # removes the omni link and builds the LIBRARY alone - the proof
@@ -181,22 +189,24 @@ chain naming any other provider kind is refused with
 `station_secret_error` rather than silently skipped (a fall-through
 would quietly reach for a weaker store, design 5.2), and the
 construction warning event names the unavailable kinds. Vault access for
-Swift apps is attached mode with `resolve: proxy` - the proxy's Go
-sekreto runs the chain (design 2.2) - once W5.8 gives this port its wire
-client; the permanent fix is a sekreto Swift port, contributed to
+Swift apps is attached mode with `resolve: proxy`: the proxy's Go
+sekreto runs the chain (design 2.2), and the value never enters the
+process. The permanent fix is a sekreto Swift port, contributed to
 sekreto (design 18).
 
 ## Layout
 
 | File | Contents |
 |---|---|
-| `Sources/VoxgigStation/Station.swift` | ambient instance, options(), featureBinding, registry, status/close |
+| `Sources/VoxgigStation/Station.swift` | ambient instance, options(), featureBinding, registry, status/close, and each operation's route, directly or through the proxy |
 | `Sources/VoxgigStation/Declarative.swift` | the declarative front door: `sdk`, `create`, `instances`, `features`, `featuresOf`, `check`, `warm` (ports the front door in `Station.ts`) |
 | `Sources/VoxgigStation/Factory.swift` | `Factory`, and the process-global factory table behind `provide` (ports `factory.ts`) |
 | `Sources/VoxgigStation/Feature.swift` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `Sources/VoxgigStation/Shape.swift` | `normalizeConfig` + `validateConfig`, and the one seam between station's `Json` and struct's `Value` (ports `shape.ts`) |
 | `Sources/VoxgigStation/ConfigShape.swift` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
-| `Sources/VoxgigStation/Binding.swift` | per-plugin hook bridge + transport middleware decisions |
+| `Sources/VoxgigStation/Binding.swift` | per-plugin hook bridge + transport middleware decisions, and an operation sent through the proxy |
+| `Sources/VoxgigStation/Attach.swift` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `Sources/VoxgigStation/ProxyLink.swift` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over an HTTP/1.1 client of its own |
 | `Sources/VoxgigStation/Descriptor.swift` | descriptor v1 normalizer, envToken, canonical serializer |
 | `Sources/VoxgigStation/Profile.swift` | station.json lookup, the design-3.3 api/sdk instance merge (wholesale providers replacement) |
 | `Sources/VoxgigStation/Secrets.swift` | env-only broker: placeholder, hoist, miss-vs-error, floor-less scrub |
@@ -206,6 +216,8 @@ sekreto (design 18).
 | `Tests/VoxgigStationTests/ConformTest.swift` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
 | `Tests/VoxgigStationTests/DeclarativeTest.swift` | the front door, against a stand-in SDK |
 | `Tests/VoxgigStationTests/StationTest.swift` | unit cases the corpus cannot reach without an SDK |
+| `Tests/VoxgigStationTests/AttachTest.swift` | attaching, against a fake proxy that speaks the wire (`AttachKit.swift`), and the wire's framing, against a server written by hand |
+| `Tests/VoxgigStationTests/AttachDaemonTest.swift` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
 
 ## Corpus completeness
 
@@ -218,12 +230,18 @@ that the two tables together cover **exactly** the sections the corpus
 carries. A section added to the corpus and not picked up here fails
 loudly; a stale driver or a stale pending pin fails too.
 
-Eleven sections run - `secretname`, `placeholder`, `substitute`,
-`descriptor`, `descriptorwarnings`, `canonical`, `config`, `instance`,
-`instanceref`, `feature`, `errors`. `pending` holds the wire's three,
-`degrade`, `envelope` and `redact`, which pin what a library decides
-when it attaches to the proxy, until W5.8 gives this port its wire
-client.
+All fourteen sections run. `pending` is empty: the wire's three
+sections, `degrade`, `envelope` and `redact`, run with the rest, since
+this port attaches to the proxy.
+
+Every test class gives the process a home of its own before it builds a
+Station (`isolateHome()`): a Station opened with the default
+`proxy: "auto"` reads the token file under `HOME`, so without it a
+suite would attach to a daemon the developer runs.
+`AttachDaemonTest` runs the daemon `make -C ../proxy build` builds, or
+the binary `STATION_PROXY_BIN` names, with `HOME` in a folder of its
+own, so the token it reads is the one that daemon wrote. It skips,
+naming why, without the binary.
 
 ## Notes
 
@@ -235,3 +253,40 @@ client.
 - The library carries its own `Json` enum and parser (as the omni Swift
   port does) because Foundation's NSNumber bridge does not keep booleans
   and numbers distinct on every platform.
+- **The link works on threads of its own.** The probe, a registration
+  and the end of a session each run on a thread of their own, and
+  heartbeats and event batches on timers. An operation that needs the
+  proxy waits for the probe, as the canonical does.
+- **HTTP only.** The link reads HTTP/1.1 itself, over a socket, and
+  carries no TLS. So an `https` proxy URL reads as absence, and the
+  warning names `not found: swift attaches over http only`. The proxy
+  listens on loopback, over http, by default.
+- **Reading HTTP/1.1 itself, the link refuses what Node's parser
+  refuses:** a repeated `Content-Length`, even one that agrees, a
+  `Content-Length` beside a `Transfer-Encoding`, a malformed
+  `Content-Length`, and a chunk size that is not hex or runs past
+  fifteen digits. A body whose final coding is not `chunked` runs to the
+  connection's end. A 1xx answer is passed over.
+- **Every forwarded answer is read whole** before the SDK sees it: the
+  adapter hands the library a function that builds the SDK's response
+  from a status, the headers and the bytes, so nothing is streamed.
+- **A forwarded body gets the type the SDK's own send gives it.** The
+  generated fetcher sends a body of text as `application/json`, and
+  URLSession gives the bytes of a POST sent without a type
+  `application/x-www-form-urlencoded`, so the envelope carries those
+  types where the request names none. That is URLSession on Linux;
+  Darwin's is not tested here.
+- **An adapter generated before W5.8** hands the library no way to build
+  the SDK's response, so an operation through it goes directly, with
+  one warning, and fails `station_no_proxy` under `require` or R2
+  (`station-attach.md` §7). Generating the SDK again fixes it.
+- **An `http` event's `bytes`** is what the generated adapter reads off
+  the response: its declared `Content-Length`, and none for a body that
+  declares none, where the canonical counts such a body as the SDK
+  reads it.
+- **The `app` a registration names** is the literal `name` of the
+  `Package(name: ...)` in the nearest `Package.swift` up from the
+  application root, the `folder` that `open()` searches for
+  `station.json`, without leaving its repository; else the file name of
+  the main executable. A name written with an escape or an
+  interpolation is passed over.

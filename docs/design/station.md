@@ -2082,9 +2082,9 @@ halves of the first two phases have landed ahead of the proxy —
 sixteen library ports are written and all sixteen run the conformance
 corpus in CI, and the declarative front door
 ([`station-declarative-config.md`](./station-declarative-config.md)
-§12) is implemented in eleven of them — so the phases below carry their
+§12) is implemented in twelve of them — so the phases below carry their
 state rather than pretending to be all future. That state was last
-refreshed on 2026-11-10; the live per-item register is
+refreshed on 2026-12-10; the live per-item register is
 [`docs/plan/`](../plan/README.md), which is the authority when the two
 disagree:
 
@@ -2099,27 +2099,35 @@ disagree:
   the feature model declares `transport` and `instance`, and sdkgen
   generates adapter self-registration for ts, js, go, py, rb, php and
   perl, with ReadmeStation/AgentGuide copy that tells every other
-  target what to call instead; no CI lane holds it yet.
-  The proxy core (register with proof-of-token, envelope forward, R2
-  with the Go sekreto proxy-side, proxy-side policy authority, capture,
-  tap, status) and MCP
+  target what to call instead; `make fixtures-test` holds it for all
+  seven, and no CI lane runs that until `fixtures-ci-lane.patch` is
+  applied. The proxy core (register with proof-of-token, envelope
+  forward, R2 with the Go sekreto proxy-side, proxy-side policy
+  authority, capture, tap, status) and MCP
   (`station_status`/`integrations`/`describe`/`call`/`traffic`) are
-  **written, in `proxy/`, and not yet attached to**: no library speaks
-  the wire protocol, and the daemon is outside CI. Still open in
-  Phase 1, then: the library half of §8, and solardemo end-to-end
-  through the proxy. Browser-safe entry points
+  **written, in `proxy/`, and attached to**: the library half of §8 is
+  in typescript (W5.5), javascript (W5.6), and go, python, ruby, java,
+  perl and swift (W5.8). The daemon is outside CI until
+  `proxy-ci-lane.patch` is applied. Phase 1's exit is **met for
+  typescript** (W5.7): `make e2e-test` runs the §11 quickstarts and the
+  §12 agent transcript against SDKs generated for solardemo and taskpad
+  and the daemon built from `proxy/`, outside CI until
+  `e2e-ci-lane.patch` is applied. Browser-safe entry points
   were listed here; they are struck — the browser is not a target
   (§2.2). Exit unchanged: the §11 quickstarts and the
   §12 agent transcript both real.
 - **Phase 2 — breadth and depth:** the library breadth has largely
-  landed ahead of the proxy half — go, py, rb, php, perl, java, rust,
-  c and cpp beside ts/js, all eleven carrying the declarative front
-  door and the full corpus, green in CI, with csharp, swift, dart,
-  elixir and lua on the `sdk` grammar and green in CI on eight corpus
-  sections, or nine for csharp and swift, the front door still to come
+  landed — go, py, rb, php, perl, java, rust, c, cpp and swift beside
+  ts/js, all twelve carrying the declarative front door, green in CI:
+  the eight that attach to the proxy run all fourteen corpus sections,
+  and php, rust, c and cpp the eleven that need no wire client, the
+  wire's three pending. csharp, dart, elixir and lua are on the `sdk`
+  grammar and green in CI on eight corpus sections, or nine for csharp,
+  the front door still to come
   (`spec/README.md`; scala and clojure wait for Phase 3 behind their
-  §9.1 adapter prerequisites), each over its own sekreto port where one exists and
-  env-only where it does not (swift, dart, elixir — §2.2). What
+  §9.1 adapter prerequisites). Each resolves over its own sekreto port
+  where one exists, and is env-only in solo mode where it does not
+  (swift, dart, elixir — §2.2). What
   remains is proxy-flavoured: replay/mock/record with the §6 per-class
   semantics; OTLP export; grants hardening + revocation UX.
   ReadmeStation, AgentGuide and `docs/how-to/use-station.md` have

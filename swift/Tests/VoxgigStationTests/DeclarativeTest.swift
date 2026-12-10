@@ -94,6 +94,11 @@ func code(_ run: () throws -> Any) -> (String, String) {
 
 final class DeclarativeTest: XCTestCase {
 
+  override class func setUp() {
+    super.setUp()
+    isolateHome()
+  }
+
   override func setUp() {
     super.setUp()
     Station.reset()
@@ -383,6 +388,34 @@ final class DeclarativeTest: XCTestCase {
     let undeclared = st.warm(["taskpad$prodd"])
     XCTAssertEqual([], strings(undeclared.get("warmed")))
     XCTAssertEqual(["taskpad$prodd"], strings(undeclared.get("missed")))
+  }
+
+  // Warm resolves one secret once, for every instance that reads it.
+  func testWarmFillsTheValueEveryInstanceSharingTheSecretReads() throws {
+    let blocks =
+      #", "api": { "taskpad": { "secret": "shared.apikey" } },"#
+      + #" "sdk": { "taskpad": {}, "taskpad$eu": {} }"#
+    setenv("SHARED_APIKEY", "one-value", 1)
+    let st = try profileStation(blocks)
+    XCTAssertEqual(["taskpad", "taskpad$eu"], strings(st.warm().get("warmed")))
+    unsetenv("SHARED_APIKEY")
+
+    for name in ["taskpad", "taskpad$eu"] {
+      let bound = try XCTUnwrap(
+        try st.featureBinding(
+          FakeClient([:]), ["station"], sdkConfig("Taskpad", "taskpad"), .map([:]),
+          .map(["instance": .str(name)]), ""))
+      var sent: [String: String]? = nil
+      _ = try bound.binding.transport(
+        nil, true, "http://localhost:8000/api/todo", "GET",
+        ["authorization": bound.placeholder ?? ""],
+        { _, injected, _ in
+          sent = injected
+          return 0
+        },
+        { _ in (200, 0) })
+      XCTAssertEqual("one-value", sent?["authorization"], name)
+    }
   }
 
   func testFeaturesViewNarrowsRowsToTheNamedFeature() throws {

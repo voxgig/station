@@ -401,12 +401,26 @@ extension Station {
     var bysecret: [(secretname: String, names: [String])] = []
     for name in wanted {
       gate.lock()
-      let known = nil != registry[name] || profile.get("sdk").has(name)
+      let entry = registry[name]
+      let known = nil != entry || profile.get("sdk").has(name)
       gate.unlock()
       if !known {
         missed.append(name)
         continue
       }
+
+      // R2 runs no chain here: warm means the proxy holds a grant for it.
+      if "R2" == entry?.rung || "proxy" == blockFor(name).get("resolve").asStr {
+        let attached = nil != entry && (link?.attached(Attach.attachWait) ?? false)
+        let session = attached ? link?.session(name, Attach.attachWait) : nil
+        if nil != session?.binding.grant {
+          warmed.append(name)
+        } else {
+          missed.append(name)
+        }
+        continue
+      }
+
       let secretname = secretnameOf(name)
       if let at = bysecret.firstIndex(where: { secretname == $0.secretname }) {
         bysecret[at].names.append(name)

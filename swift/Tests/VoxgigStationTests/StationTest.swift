@@ -145,6 +145,11 @@ func hasWarn(_ st: Station, _ needle: String) -> Bool {
 
 final class StationTest: XCTestCase {
 
+  override class func setUp() {
+    super.setUp()
+    isolateHome()
+  }
+
   override func setUp() {
     super.setUp()
     Station.reset()

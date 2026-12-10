@@ -99,6 +99,23 @@ public final class Binding {
 
   // --- the transport middleware (design 3.3, 5.3) ---
 
+  /// One request as the transport sees it, carried down the routes.
+  private struct Call {
+    let corr: String?
+    let fullurl: String
+    let method: String
+    let headers: [String: String]
+    let policed: Bool
+  }
+
+  public typealias Send<R> = (
+    _ place: (String) -> String, _ injected: [String: String]?, _ manualRedirect: Bool
+  ) throws -> R
+
+  public typealias Respond<R> = (
+    _ status: Int, _ headers: [(String, String)], _ body: [UInt8]
+  ) throws -> R
+
   /// The station middleware body, called by the generated wrap on every
   /// request: policy, injection, and the http event. `live` is whether
   /// the base transport is the real one (mock modes ride through
@@ -124,29 +141,46 @@ public final class Binding {
     _ fullurl: String,
     _ method: String,
     _ headers: [String: String],
-    _ send: (
-      _ place: (String) -> String, _ injected: [String: String]?, _ manualRedirect: Bool
-    ) throws -> R,
+    _ send: Send<R>,
     _ inspect: (R) -> (status: Int64, bytes: Int64)
   ) throws -> R {
-    let corr = corrOf(ctxId)
+    return try transport(
+      ctxId, live, fullurl, method, headers, body: .other, cancelled: nil,
+      send: send, respond: nil, inspect: inspect)
+  }
 
-    // Fail-closed means traffic (design 2.1): with the proxy deferred,
-    // `require` can never attach, so every operation fails here - the
-    // operation path, never the constructor.
-    if station.requireProxy {
-      let noproxy = StationError(
-        "station_no_proxy",
-        "proxy: \"require\" is set and no proxy is attached")
-      station.emitErr(slug, corr, noproxy)
-      throw noproxy
+  /// As above, for an adapter that hands over the request body and builds
+  /// the SDK-shaped response from a forward's status, header pairs and body,
+  /// which an attached operation needs: without them it goes directly, with
+  /// a warning, or fails where that is not allowed (station-attach.md §4).
+  /// `cancelled` is polled while a forward waits.
+  public func transport<R>(
+    _ ctxId: String?,
+    _ live: Bool,
+    _ fullurl: String,
+    _ method: String,
+    _ headers: [String: String],
+    body: Attach.Body,
+    cancelled: (() -> Bool)?,
+    send: Send<R>,
+    respond: Respond<R>?,
+    inspect: (R) -> (status: Int64, bytes: Int64)
+  ) throws -> R {
+    let corr = corrOf(ctxId)
+    let rung = entry.rung
+
+    // Fail-closed means traffic (design 2.1): under `require` every
+    // operation waits, bounded, for attachment - the operation path, never
+    // the constructor.
+    if station.requireProxy && nil != station.routed(rung, live).raise {
+      throw station.noProxyRequire(slug, corr)
     }
 
     let profilePlugin = station.blockFor(slug)
 
     // Policy mode (design 16): `block` is the kill switch, and record,
-    // replay and mock need the proxy solo mode lacks, so each fails closed
-    // here as `require` does.
+    // replay and mock need a proxy that serves them, so each fails closed
+    // here.
     let mode = profilePlugin.get("policy").get("mode")
     if live, !mode.isNull, "live" != mode.asStr {
       let refused =
@@ -156,8 +190,10 @@ public final class Binding {
           "egress denied: plugin \"" + slug + "\" is policy mode \"block\", the kill switch (§16)")
         : StationError(
           "station_no_proxy",
-          "policy mode \"" + (mode.asStr ?? "") + "\" for plugin \"" + slug
-            + "\" needs an attached proxy, and none is attached")
+          "policy mode \"" + (mode.asStr ?? "") + "\" for plugin \"" + slug + "\" needs "
+            + ((station.link?.isAttached() ?? false)
+              ? "a proxy that serves it, and the attached one does not"
+              : "an attached proxy, and none is attached"))
       station.emitErr(slug, corr, refused)
       throw refused
     }
@@ -184,6 +220,26 @@ public final class Binding {
       }
     }
 
+    let call = Call(corr: corr, fullurl: fullurl, method: method, headers: headers, policed: policed)
+    let next = station.routed(rung, live)
+    if nil != next.raise {
+      throw station.requireProxy
+        ? station.noProxyRequire(slug, corr) : station.noProxyR2(slug, corr)
+    }
+    if "forward" == next.then, let link = station.link {
+      return try viaProxy(link, call, body, cancelled, send, respond, inspect)
+    }
+    return try direct(call, live, send, inspect)
+  }
+
+  private func direct<R>(
+    _ call: Call, _ live: Bool, _ send: Send<R>,
+    _ inspect: (R) -> (status: Int64, bytes: Int64)
+  ) throws -> R {
+    if live && "R2" == entry.rung {
+      throw station.noProxyR2(slug, call.corr)
+    }
+
     // Injection: at the last boundary, below every recording feature,
     // and never into mock transports (design 3.3).
     var injected: [String: String]? = nil
@@ -196,12 +252,12 @@ public final class Binding {
       do {
         value = try station.broker.value(slug, secretname)
       } catch {
-        station.emitErr(slug, corr, error)
+        station.emitErr(slug, call.corr, error)
         throw error
       }
 
       let mark = placeholder
-      injected = SecretBroker.substitute(fullurl, headers, mark, value).headers
+      injected = SecretBroker.substitute(call.fullurl, call.headers, mark, value).headers
       place = { url in
         let sent = SecretBroker.substitute(url, nil, mark, value).url
         placed = placed || sent != url
@@ -213,19 +269,205 @@ public final class Binding {
 
     let res: R
     do {
-      res = try send(place, injected, policed)
+      res = try send(place, injected, call.policed)
     } catch {
       // The attempt is still wire truth (status 0), and the failure
       // enters the event stream scrubbed.
-      emitHttp(corr, method, fullurl, started, 0, 0)
-      station.emitErr(slug, corr, error)
+      emitHttp(call.corr, call.method, call.fullurl, started, 0, 0)
+      station.emitErr(slug, call.corr, error)
       throw scrubbed(error, placed)
     }
 
     let (status, bytes) = inspect(res)
-    emitHttp(corr, method, fullurl, started, status, bytes)
+    emitHttp(call.corr, call.method, call.fullurl, started, status, bytes)
 
     return res
+  }
+
+  // The envelope (design 8.2, station-attach.md §4). A gap the wire cannot
+  // carry goes direct with a warning, or refuses where that would leak.
+  private func viaProxy<R>(
+    _ link: ProxyLink, _ call: Call, _ body: Attach.Body, _ cancelled: (() -> Bool)?,
+    _ send: Send<R>, _ respond: Respond<R>?,
+    _ inspect: (R) -> (status: Int64, bytes: Int64)
+  ) throws -> R {
+    let rung = entry.rung
+    let r2 = "R2" == rung
+
+    guard let respond = respond else {
+      return try sideways(
+        call, "the adapter of \"" + slug + "\" cannot hand its request to the proxy "
+          + "(station-attach.md §7)", send, inspect)
+    }
+    guard var session = link.session(slug, Attach.attachWait) else {
+      return try sideways(
+        call, "instance \"" + slug + "\" is not registered with the proxy" + station.causeOf(),
+        send, inspect)
+    }
+
+    var value = ""
+    if "R1" == rung {
+      do {
+        value = try station.broker.value(slug, station.secretnameOf(slug))
+      } catch {
+        station.emitErr(slug, call.corr, error)
+        throw error
+      }
+    }
+    let implicit = Binding.implicitType(body, call.method)
+    let started = Station.now()
+
+    // A grant comes only with a registration, so an approval given since
+    // the last one shows up only on the next.
+    if r2 && nil == session.binding.grant {
+      session = link.renew(slug) ?? session
+    }
+
+    var attempt = 0
+    while true {
+      if r2 && link.ageing(session) {
+        session = link.renew(slug) ?? session
+      }
+
+      // What a forward can carry is the binding's to say, and a renewal
+      // may change it.
+      let carries = session.binding.carries
+      let put = Attach.placed(rung, call.fullurl, call.headers, placeholder, value, carries)
+      if nil != put.gap {
+        return try sideways(
+          call, "the credential of \"" + slug + "\" goes in the URL, where the proxy "
+            + (r2 ? "cannot place it" : "would capture it") + " (station-attach.md §7)",
+          send, inspect)
+      }
+      var headers: [String: Json] = [:]
+      for (name, text) in put.headers {
+        headers[name] = .str(text)
+      }
+      if let implicit = implicit, !put.headers.keys.contains(where: { "content-type" == $0.lowercased() }) {
+        headers["content-type"] = .str(implicit)
+      }
+      guard let env = Attach.envelopeOf(call.fullurl, call.method, headers, body, carries) else {
+        return try sideways(
+          call, "the request body of \"" + slug + "\" is "
+            + (Attach.carried(carries, "body") ? "neither text nor bytes" : "not text")
+            + ", which the proxy cannot carry (station-attach.md §7)", send, inspect)
+      }
+      let secret = !put.redact.isEmpty || nil != put.credential
+
+      if r2 && nil == session.binding.grant {
+        let err = StationError(
+          "station_no_proxy",
+          "the proxy holds no grant for \"" + slug + "\": it reports state \""
+            + session.binding.state + "\" and resolve \"" + session.binding.resolve + "\""
+            + ("pending" == session.binding.state
+              ? "; approve it with `voxgig-station approve " + slug + "`" : ""))
+        station.emitErr(slug, call.corr, err)
+        throw err
+      }
+
+      let out = link.forward(
+        session, call.corr, env, r2 ? session.binding.grant : nil, put.redact, put.credential,
+        cancelled)
+
+      switch out {
+      case .response(let status, let pairs, let bytes):
+        let res = try respond(status, pairs, bytes)
+        let (shown, counted) = inspect(res)
+        emitHttp(call.corr, call.method, call.fullurl, started, shown, counted)
+        return res
+      // Cancelled as a direct send would be, and the link stays as it is.
+      case .aborted:
+        let err = TransportError("fetch: request aborted")
+        emitHttp(call.corr, call.method, call.fullurl, started, 0, 0)
+        station.emitErr(slug, call.corr, err)
+        throw err
+      // The upstream answered, and its body was cut short, as a direct read may be.
+      case .failed(let message):
+        let err = TransportError("fetch: " + message)
+        emitHttp(call.corr, call.method, call.fullurl, started, 0, 0)
+        station.emitErr(slug, call.corr, err)
+        throw scrubbed(err, secret)
+      case .refused, .lost:
+        break
+      }
+
+      var next = Attach.after(station.proxyMode, rung, attempt, out.outcome)
+      if "renew" == next.then {
+        if let fresh = link.renew(slug) {
+          session = fresh
+          attempt += 1
+          continue
+        }
+        next = Attach.after(station.proxyMode, rung, attempt + 1, out.outcome)
+      }
+      if next.detach {
+        if case .lost(_, let message) = out {
+          link.lose("lost: " + message)
+        } else if case .refused(let code, _) = out {
+          link.lose("refused: " + code)
+        }
+      }
+      if "direct" == next.then {
+        return try direct(call, true, send, inspect)
+      }
+
+      if case .lost(_, let message) = out {
+        emitHttp(call.corr, call.method, call.fullurl, started, 0, 0)
+        if nil != next.raise {
+          let err = StationError(
+            "station_no_proxy", "the proxy was lost during the operation (" + message + ")")
+          station.emitErr(slug, call.corr, err)
+          throw err
+        }
+        let err = TransportError("proxy lost during the operation: " + message)
+        station.emitErr(slug, call.corr, err)
+        throw scrubbed(err, secret)
+      }
+
+      guard case .refused(let code, let refusal) = out else {
+        throw TransportError("fetch: the proxy gave no answer")
+      }
+      let message = station.redact(refusal)
+      guard let raise = next.raise else {
+        emitHttp(call.corr, call.method, call.fullurl, started, 0, 0)
+        let err = TransportError(message)
+        station.emitErr(slug, call.corr, err)
+        throw err
+      }
+      let err = StationError(
+        raise,
+        next.detach
+          ? "the proxy refused the operation (" + code + ": " + message + ")"
+          : raise == code ? message : "the proxy refused a request this library built: " + message)
+      station.emitErr(slug, call.corr, err)
+      throw err
+    }
+  }
+
+  private func sideways<R>(
+    _ call: Call, _ why: String, _ send: Send<R>,
+    _ inspect: (R) -> (status: Int64, bytes: Int64)
+  ) throws -> R {
+    if nil != Attach.aside(station.proxyMode, entry.rung).raise {
+      let err = StationError("station_no_proxy", why)
+      station.emitErr(slug, call.corr, err)
+      throw err
+    }
+    station.warnOnce(slug, why + "; it goes directly instead")
+    return try direct(call, true, send, inspect)
+  }
+
+  // The type URLSession and the SDK's fetcher give a body sent without
+  // one: JSON for text, and a form for the bytes of a POST.
+  static func implicitType(_ body: Attach.Body, _ method: String) -> String? {
+    switch body {
+    case .text(let text) where !text.isEmpty:
+      return "application/json"
+    case .bytes(let bytes) where !bytes.isEmpty && "POST" == method.uppercased():
+      return "application/x-www-form-urlencoded"
+    default:
+      return nil
+    }
   }
 
   // A transport error may quote its URL, which carries a query-placed value,
