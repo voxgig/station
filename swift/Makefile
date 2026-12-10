@@ -38,11 +38,12 @@ build: vendor
 	swift build
 
 # The library alone, with no omni link, so Package.swift declares no omni
-# (register 4.13). A stale Package.resolved would bring omni back into
-# resolution. The struct link stays: the library needs it.
+# (register 4.13). A stale Package.resolved, or a manifest SwiftPM cached
+# while the link existed, would bring omni back into resolution. The
+# struct link stays: the library needs it.
 build-clean: vendor-struct
 	rm -rf vendor/omni Package.resolved
-	swift build
+	swift build --manifest-cache none
 
 test: vendor
 	swift test

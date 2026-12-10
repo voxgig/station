@@ -163,7 +163,7 @@ public final class SecretBroker {
   private let providers: [Json]
 
   // Values hoisted by adopt-style binding from a resident options apikey
-  // (design 3.1).
+  // (design 3.1), by instance; resolved values, by secret name.
   private var overrides: [String: String] = [:]
   private var cache: [String: String] = [:]
 
@@ -198,7 +198,7 @@ public final class SecretBroker {
     if let over = overrides[slug] {
       return over
     }
-    if let cached = cache[slug] {
+    if let cached = cache[name] {
       return cached
     }
 
@@ -220,7 +220,7 @@ public final class SecretBroker {
       }
       let prefix = provider.get("prefix").asStr ?? ""
       if let found = SecretBroker.envValue(SecretBroker.envkey(name, prefix)) {
-        cache[slug] = found
+        cache[name] = found
         held.append(found)
         return found
       }

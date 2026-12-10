@@ -21,6 +21,9 @@
 // misconfiguration is fatal, the generated SDKs' idiom).
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import VoxgigStation
 
 public final class StationFeature: BaseFeature {
@@ -261,7 +264,9 @@ private func stationTransport(
   do {
     return try binding.transport(
       ctx.id, live, fullurl, method, headers,
-      { place, injected, manualRedirect in
+      body: stationBody(gp(fetchdef, "body")),
+      cancelled: fsignal(fetchdef),
+      send: { place, injected, manualRedirect in
         var senddef = fetchdef
         if nil != injected || manualRedirect {
           let cloned = clone(.map(fetchdef)).asMap ?? VMap()
@@ -284,7 +289,10 @@ private func stationTransport(
         }
         return try inner(ctx, place(fullurl), senddef)
       },
-      { res in
+      respond: { status, pairs, bytes in
+        stationResponse(ctx, status, pairs, bytes)
+      },
+      inspect: { res in
         let (status, _) = fresStatus(res)
         let (lenText, hasLen) = fresHeader(res, "content-length")
         let bytes = hasLen ? fparseInt(lenText, 0) : 0
@@ -295,6 +303,61 @@ private func stationTransport(
     // catalog code intact (the library already emitted the error event).
     throw ctx.makeError(err.code, err.message)
   }
+}
+
+// The request body as the fetcher sends it: text, bytes, or none. Any
+// other value is one the library's envelope cannot carry.
+private func stationBody(_ body: Value) -> VoxgigStation.Attach.Body {
+  if isNil(body) {
+    return .empty
+  }
+  if let text = body.asString {
+    return text.isEmpty ? .empty : .text(text)
+  }
+  if case .native(let ref) = body {
+    if let data = ref.value as? Data {
+      return .bytes([UInt8](data))
+    }
+    if let bytes = ref.value as? [UInt8] {
+      return .bytes(bytes)
+    }
+  }
+  return .other
+}
+
+// An answer the proxy relayed, in the shape this SDK's fetcher gives one:
+// header names lower-cased and repeats joined, a raw success body as the
+// bytes that came, any other as text beside its JSON.
+private func stationResponse(
+  _ ctx: Context, _ status: Int, _ pairs: [(String, String)], _ bytes: [UInt8]
+) -> Value {
+  let headers = VMap()
+  for (name, value) in pairs {
+    if let seen = headers.entries[name]?.asString {
+      headers.entries[name] = .string(seen + ", " + value)
+    } else {
+      headers.entries[name] = .string(value)
+    }
+  }
+  let res = VMap()
+  res.entries["status"] = .int(Int64(status))
+  res.entries["statusText"] = .string(HTTPURLResponse.localizedString(forStatusCode: status))
+  res.entries["headers"] = .map(headers)
+  if gpath(ctx.point, "response", "kind").asString == "raw", 200 <= status, status < 300 {
+    res.entries["body"] = .nat(Data(bytes))
+    return .map(res)
+  }
+  let text = String(decoding: bytes, as: UTF8.self)
+  var json: Value = .noval
+  var unreadable = false
+  if !text.allSatisfy({ $0.isWhitespace }) {
+    if let parsed = try? JSON.parse(text) { json = parsed } else { unreadable = true }
+  }
+  let captured = json
+  res.entries["json"] = .nat({ () -> Value in captured } as NativeCall0)
+  res.entries["body"] = .string(text)
+  res.entries["unreadable"] = .bool(unreadable)
+  return .map(res)
 }
 
 // The op identity from the SDK context - the one extraction the type

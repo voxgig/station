@@ -1,12 +1,22 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W4.2's swift
-part: swift validates `station.json` against the config shape at
-`open()`, with voxgig/struct taken from a checkout by a link, runs the
-`config` and `feature` corpus sections and so eleven, pins the wire's
-three as pending behind a completeness guard, and has the declarative
-front door. It is the first of W4.2's five ports, and attaches next,
-in W5.8's swift part. Before it, W5.8's perl part had perl attach to
+Snapshot, **2026-12-10**. `main`'s last code change is W5.8's swift
+part: swift attaches to the proxy, as typescript, javascript, go,
+python, ruby, java and perl do, runs the wire's three corpus sections
+and so all fourteen, and holds attach against a fake proxy and against
+the real daemon, where it renews a grant the testkit's clock expires.
+Its link speaks HTTP/1.1 over POSIX sockets, on threads of its own,
+and http only. The swift adapter hands the library a way to build the
+SDK's response, so an SDK generated before W5.8 sends directly, with
+one warning, until it is generated again. The same pull request fixes
+what the review of W4.2's swift part found: the broker caches a
+resolved secret by name, so `warm` fills it for every instance that
+shares it. dart, csharp and elixir follow, each taking its part of
+W4.2 before it attaches. Before it, W4.2's swift part had swift
+validate `station.json` against the config shape at `open()`, with
+voxgig/struct taken from a checkout by a link, run the `config` and
+`feature` corpus sections, and carry the declarative front door.
+Before it, W5.8's perl part had perl attach to
 the proxy, as typescript, javascript, go, python, ruby and java do,
 run the wire's three corpus sections and so all fourteen, and hold
 attach against a fake proxy and against the real daemon, where it
@@ -302,7 +312,7 @@ wrong status file is worse than none.**
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | **9** | **no** | **no** | 45 pass | — |
-| swift | env only | 11, 3 pending | yes | yes | 62 pass | — |
+| swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | **8** | **no** | **no** | 72 pass | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
@@ -355,9 +365,9 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `feature`: it took `instanceref` with W1.1, as swift did. All sixteen
 read the `sdk` grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java and perl run them, and the other five ports with a
-guard pin them as pending until each has a wire client, c and cpp for
-all of v1.
+python, ruby, java, perl and swift run them, and the other four ports
+with a guard pin them as pending until each has a wire client, c and
+cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -382,7 +392,7 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java and perl (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's and perl's suites run against a fake proxy and the real daemon. All seven renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, swift, dart, csharp and elixir, each after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl and swift (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's and swift's suites run against a fake proxy and the real daemon. All eight renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, dart, csharp and elixir, each after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -391,10 +401,10 @@ one, and on a struct from before the change each refuses it.
 **W4.2 is under way**: swift has taken its part, and dart, csharp,
 elixir and lua follow, a pull request each.
 
-**W5.8 is under way**: go, python, ruby, java and perl attach, php's
-part waits on the owner, and the rest of tier A, swift, dart, csharp
+**W5.8 is under way**: go, python, ruby, java, perl and swift attach,
+php's part waits on the owner, and the rest of tier A, dart, csharp
 and elixir, follows once each has taken its part of W4.2, a pull
-request each. swift's is next.
+request each. Tier B follows: rust, then lua.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -418,13 +428,13 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W5.8** for swift, whose part of W4.2 is done, then **W4.2** and
-   **W5.8** for dart, csharp and elixir, in `station.md` §2.2's order.
+2. **W4.2** and **W5.8** for dart, csharp and elixir, in
+   `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
    of W4.2 before it attaches. That is why perl, which had it, went
-   first. go's, python's, ruby's, java's and perl's attach parts are
-   done. W5.3's testkit and W5.4's corpus sections hold each, as they
+   first. go's, python's, ruby's, java's, perl's and swift's attach
+   parts are done. W5.3's testkit and W5.4's corpus sections hold each, as they
    hold theirs. Tier B follows: rust, which needs no part of W4.2,
    then lua, after its part.
 3. **W5.8**'s php part, once the owner chooses how php attaches
@@ -470,6 +480,32 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, swift: swift attaches to the proxy** (2026-12-10).
+  `swift/Sources/VoxgigStation/Attach.swift` holds the decisions the
+  corpus runs, `ProxyLink.swift` the link, and `Station.swift` and
+  `Binding.swift` the routing, so swift runs all fourteen corpus
+  sections with no new dependency. The link speaks HTTP/1.1 itself,
+  over a POSIX socket, rather than through URLSession, which adds
+  headers of its own: each call has a connection of its own, the
+  probe, a registration and the end of a session each run on a thread
+  of their own, and heartbeats and event batches on timers. It refuses
+  an answer whose framing is ambiguous, as Node's parser does, a
+  `Content-Length` or a chunk size written with a sign among them, and
+  speaks http only, as it carries no TLS. The swift adapter now hands
+  the library the request body, the SDK's signal and a way to build
+  the SDK's response, so every forwarded answer is read whole; an SDK
+  generated before W5.8 sends directly, with one warning, and fails
+  closed under `require` or at R2, until it is generated again. A
+  registration's `app` is the literal `name` in the nearest
+  `Package.swift`, read as text and never run. Each of 65 mutations
+  fails a test, and a script drove a generated taskpad SDK through the
+  real daemon. The same pull request fixes what the review of W4.2's
+  swift part found: the broker cached a resolved secret by instance,
+  so `warm` filled it for the first of the instances that share it
+  alone; it caches by secret name now, as the canonical does. Found
+  and left: a swift SDK's README still says its station library has
+  no front door (sdkgen-32), URLSession on Darwin is not tested, and an
+  `http` event's bytes come only from a declared length.
 - **W4.2, swift: swift takes Stage 5's tranche** (2026-12-10). swift
   validates `station.json` against the config shape at `open()` with
   voxgig/struct, which `Package.swift` names as `vendor/struct`, a
@@ -516,8 +552,8 @@ git push origin --delete chore/comment-policy \
   never read. Each now has a test, and the reader reads a `NAME` that
   follows `WriteMakefile(` on its line. perl went ahead of swift,
   dart, csharp and elixir, which each take their part of W4.2 first.
-  Found and left: no other port's suite holds a batch the proxy
-  answers 404.
+  Found and left: no other port's suite held a batch the proxy
+  answers 404, which swift's part has since ported.
 - **W5.8, java: java attaches to the proxy** (2026-12-09).
   `java/src/com/voxgig/station/Attach.java` holds the decisions the
   corpus runs, `ProxyLink.java` the link, and `Station.java` the

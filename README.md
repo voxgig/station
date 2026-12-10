@@ -23,7 +23,8 @@ the Go module by tag. The others are consumed from this repository.
 
 The proxy (D2) is written, in [`proxy/`](./proxy/), with
 `voxgig-station testkit`, the same daemon in deterministic mode, for
-the libraries' tests. On `main`, TypeScript and JavaScript attach to it; 0.6.0 is the release planned
+the libraries' tests. On `main`, TypeScript, JavaScript, Go, Python,
+Ruby, Java, Perl and Swift attach to it; 0.6.0 is the release planned
 to carry that. CI does not build it yet, so the suites that need the
 daemon skip there. Every other port runs in-process.
 
@@ -43,7 +44,7 @@ orientation; that directory is the authority.
 | Java | `java/` | sekreto java | unit, corpus (14 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
 | C# | `csharp/` | sekreto csharp | unit, corpus (9) | `sdk` grammar, named instances; front door pending |
-| Swift | `swift/` | env-only | unit, corpus (11) | full declarative front door |
+| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (14 sections) | full declarative front door |
 | Dart | `dart/` | env-only | unit, corpus (8) | `sdk` grammar; front door pending |
 | Elixir | `elixir/` | env-only | unit, corpus (8) | `sdk` grammar; front door pending |
 | Lua | `lua/` | env-only (vendored into SDKs) | unit, corpus (8) | `sdk` grammar; front door pending |
@@ -56,8 +57,8 @@ this table. Twelve ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
 feature management) and run the eleven sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
-Ruby, Java and Perl, which attach to the proxy, also run the wire's
-three; the other five pin them as pending until each has a wire
+Ruby, Java, Perl and Swift, which attach to the proxy, also run the
+wire's three; the other four pin them as pending until each has a wire
 client. C#, Dart, Elixir and Lua read the `sdk`/`api` instance
 grammar. Dart, Elixir and Lua run eight sections, and C# nine; the
 front door is their remaining tranche (see `spec/README.md`).
@@ -72,8 +73,8 @@ generates neither, so there both skip.
 
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference
-points). TypeScript, JavaScript, Go, Python, Ruby, Java and Perl
-attach to the proxy. Not built yet: attaching any other port, and the proxy features
+points). TypeScript, JavaScript, Go, Python, Ruby, Java, Perl
+and Swift attach to the proxy. Not built yet: attaching any other port, and the proxy features
 `proxy/README.md` lists as deferred.
 
 - [`docs/plan/`](./docs/plan/README.md) — the plan and its registers:
@@ -119,8 +120,8 @@ attach to the proxy. Not built yet: attaching any other port, and the proxy feat
   SDKs (solardemo plus the two test APIs below).
 - [`proxy/`](./proxy/) — the companion proxy daemon, `voxgig-station`
   (design D2, §8): the wire surface, proxy-side policy, capture, tap
-  and the MCP tools. TypeScript and JavaScript attach to it, and CI
-  does not build it yet; [`docs/plan/status.md`](./docs/plan/status.md)
+  and the MCP tools. TypeScript, JavaScript, Go, Python, Ruby, Java, Perl and
+  Swift attach to it, and CI does not build it yet; [`docs/plan/status.md`](./docs/plan/status.md)
   has its state.
 - [`spec/`](./spec/README.md) — the omni conformance corpus (the
   pure-contract sections; the SDK-machinery sections live in the

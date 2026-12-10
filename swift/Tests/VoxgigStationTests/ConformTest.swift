@@ -77,12 +77,207 @@ func given(_ val: OJson) -> SJson? {
   return plain.isnone ? nil : stationJson(plain)
 }
 
-let noWire = "no wire client yet: W5.8 attaches swift after its front door"
-let pending: [(String, String)] = [
-  ("degrade", noWire),
-  ("envelope", noWire),
-  ("redact", noWire),
-]
+// A section this port does not run, named with the reason.
+let pending: [(String, String)] = []
+
+func flag(_ val: OJson) -> Bool {
+  if case .bool(let set) = val {
+    return set
+  }
+  return false
+}
+
+func whole(_ val: OJson) -> Int {
+  return Int(val.asnum ?? 0)
+}
+
+func texts(_ val: OJson) -> [String] {
+  return (val.aslist ?? []).compactMap { $0.asstr }
+}
+
+func textMap(_ headers: [String: String]) -> OJson {
+  return .map(headers.keys.sorted().map { ($0, .str(headers[$0]!)) })
+}
+
+func fromHex(_ text: String) throws -> [UInt8] {
+  let digits = Array(text.utf8)
+  guard 0 == digits.count % 2 else {
+    throw OmniError("odd hex: \(text)")
+  }
+  return try stride(from: 0, to: digits.count, by: 2).map { at in
+    guard let byte = UInt8(String(decoding: digits[at..<at + 2], as: UTF8.self), radix: 16) else {
+      throw OmniError("not hex: \(text)")
+    }
+    return byte
+  }
+}
+
+func decision(_ next: Attach.Decision) -> OJson {
+  var out: [(String, OJson)] = []
+  if let then = next.then {
+    out.append(("then", .str(then)))
+  }
+  if let raise = next.raise {
+    out.append(("raise", .str(raise)))
+  }
+  if next.warn {
+    out.append(("warn", .bool(true)))
+  }
+  if next.detach {
+    out.append(("detach", .bool(true)))
+  }
+  return OJson.mapOf(out)
+}
+
+// The wire's decisions (station-attach.md). One entry shape per decision,
+// each named by its key.
+func degrade(_ entry: OJson) -> OJson {
+  if entry.has("open") {
+    let open = entry.get("open")
+    let opened = Attach.opening(
+      open.get("proxy").asstr ?? "", open.get("env").asstr, flag(open.get("token")))
+    var out: [(String, OJson)] = [("link", .str(opened.link))]
+    if let url = opened.url {
+      out.append(("url", .str(url)))
+    }
+    if let cause = opened.cause {
+      out.append(("cause", .str(cause)))
+    }
+    return OJson.mapOf(out)
+  }
+  if entry.has("probe") {
+    let probe = entry.get("probe")
+    let call = Attach.probeRequest(probe.get("token").asstr ?? "", probe.get("nonce").asstr ?? "")
+    return OJson.mapOf([
+      ("method", .str(call.method)), ("path", .str(call.path)), ("headers", textMap(call.headers)),
+    ])
+  }
+  if entry.has("handshake") {
+    let shake = entry.get("handshake")
+    let got = shake.get("health")
+    let health =
+      got.isnone
+      ? nil
+      : Attach.Health(
+        status: whole(got.get("status")), proof: got.get("proof").asstr, body: got.get("body").asstr)
+    let judged = Attach.verdict(
+      shake.get("token").asstr ?? "", shake.get("nonce").asstr ?? "", health)
+    var out: [(String, OJson)] = [("link", .str(judged.link))]
+    if let cause = judged.cause {
+      out.append(("cause", .str(cause)))
+    }
+    return OJson.mapOf(out)
+  }
+  if entry.has("route") {
+    let route = entry.get("route")
+    return decision(
+      Attach.route(
+        route.get("proxy").asstr ?? "", route.get("link").asstr ?? "",
+        route.get("rung").asstr ?? "", flag(route.get("live"))))
+  }
+  if entry.has("aside") {
+    let aside = entry.get("aside")
+    return decision(Attach.aside(aside.get("proxy").asstr ?? "", aside.get("rung").asstr ?? ""))
+  }
+  if entry.has("after") {
+    let after = entry.get("after")
+    let outcome: Attach.Outcome =
+      after.has("lost")
+      ? .lost(delivered: flag(after.get("lost").get("delivered")))
+      : .refused(after.get("refused").asstr ?? "")
+    return decision(
+      Attach.after(
+        after.get("proxy").asstr ?? "", after.get("rung").asstr ?? "",
+        whole(after.get("attempt")), outcome))
+  }
+  if entry.has("reprobe") {
+    let reprobe = entry.get("reprobe")
+    return .bool(Attach.reprobes(reprobe.get("proxy").asstr ?? "", flag(reprobe.get("ever"))))
+  }
+  var waits: [OJson] = []
+  var wait = Attach.backoffMin
+  while waits.count < whole(entry.get("backoff")) {
+    waits.append(.num(Double(wait)))
+    wait = Attach.nextBackoff(wait)
+  }
+  return .list(waits)
+}
+
+// A request as the SDK hands it over, or the proxy's answer as raw header
+// pairs. A body of bytes is spelled in hex.
+func envelope(_ entry: OJson) throws -> OJson {
+  if entry.has("answer") {
+    let answer = entry.get("answer")
+    let flat = (answer.get("headers").aslist ?? []).flatMap(texts)
+    switch Attach.answerOf(flat, answer.get("body").asstr) {
+    case .response(let status, let headers, let empty):
+      return OJson.mapOf([
+        (
+          "response",
+          OJson.mapOf([
+            ("status", .num(Double(status))),
+            ("headers", .list(headers.map { .list([.str($0.0), .str($0.1)]) })),
+            ("empty", .bool(empty)),
+          ])
+        )
+      ])
+    case .refused(let code, let message):
+      return OJson.mapOf([("refused", .str(code)), ("message", .str(message))])
+    case .lost:
+      return OJson.mapOf([("lost", OJson.mapOf([("delivered", .bool(true))]))])
+    }
+  }
+  let request = entry.get("request")
+  let raw = request.get("body")
+  let body: Attach.Body
+  if let coded = raw.get("hex").asstr {
+    body = .bytes(try fromHex(coded))
+  } else if let text = raw.asstr {
+    body = .text(text)
+  } else {
+    body = raw.isnone ? .empty : .other
+  }
+  var headers: [String: SJson] = [:]
+  for (name, value) in request.get("headers").asmap ?? [] {
+    headers[name] = stationJson(value)
+  }
+  guard
+    let sent = Attach.envelopeOf(
+      request.get("url").asstr ?? "", request.get("method").asstr, headers, body,
+      stationJson(request.get("carries")))
+  else {
+    return OJson.mapOf([("gap", .str("body"))])
+  }
+  let forward = Attach.forwardHeaders(
+    request.get("session").asstr ?? "", request.get("instance").asstr ?? "",
+    request.get("corr").asstr, request.get("grant").asstr, texts(request.get("redact")),
+    request.get("credential").asstr)
+  return OJson.mapOf([
+    ("headers", textMap(Attach.wireHeaders(request.get("token").asstr ?? "", "/v1/forward", forward))),
+    ("envelope", omniJson(sent)),
+  ])
+}
+
+func redact(_ entry: OJson) -> OJson {
+  var headers: [String: String] = [:]
+  for (name, value) in entry.get("headers").asmap ?? [] {
+    headers[name] = value.asstr
+  }
+  let put = Attach.placed(
+    entry.get("rung").asstr ?? "", entry.get("url").asstr ?? "", headers,
+    entry.get("placeholder").asstr ?? "", entry.get("value").asstr ?? "",
+    stationJson(entry.get("carries")))
+  if let gap = put.gap {
+    return OJson.mapOf([("gap", .str(gap))])
+  }
+  var out: [(String, OJson)] = [
+    ("headers", textMap(put.headers)), ("redact", .list(put.redact.map { .str($0) })),
+  ]
+  if let credential = put.credential {
+    out.append(("credential", .str(credential)))
+  }
+  return OJson.mapOf(out)
+}
 
 // One driver per section this port RUNS. testSectionsCovered holds the
 // table, with the pending pins, to exactly the corpus's sections.
@@ -207,10 +402,18 @@ func drivers() -> [(String, Subject)] {
     ("instanceref", instanceref),
     ("feature", feature),
     ("errors", errors),
+    ("degrade", { args in degrade(denull(args[0])) }),
+    ("envelope", { args in try envelope(denull(args[0])) }),
+    ("redact", { args in redact(args[0]) }),
   ]
 }
 
 final class ConformTest: XCTestCase {
+
+  override class func setUp() {
+    super.setUp()
+    isolateHome()
+  }
 
   func testStationConformance() throws {
     let R = try makeRunner(specfile(), Provider()).runner("station")

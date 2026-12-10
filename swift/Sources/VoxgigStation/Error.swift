@@ -93,3 +93,15 @@ public struct JsonError: Error, CustomStringConvertible {
 
   public var description: String { return message }
 }
+
+/// A forward through the proxy that failed as a direct send would have:
+/// cancelled, cut short, or lost after the API was asked.
+public struct TransportError: Error, CustomStringConvertible {
+  public let message: String
+
+  public init(_ message: String) {
+    self.message = message
+  }
+
+  public var description: String { return message }
+}

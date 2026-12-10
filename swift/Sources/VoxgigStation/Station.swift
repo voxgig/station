@@ -1,10 +1,10 @@
 // voxgig/station - one control surface for outbound integrations.
 //
-// The station library core, solo mode (station design D1): fully
-// functional in-process with no other component running. The proxy (D2)
-// is a deferred amplifier - `require` therefore fails on the operation
-// path (design 2.1/14), and `auto` degrades to solo with one warning
-// event.
+// The station library core (station design D1): fully functional
+// in-process with no other component running, and attached to the local
+// proxy (D2) when one answers the probe. `require` fails on the operation
+// path until it attaches (design 2.1/14), and `auto` runs solo with one
+// warning event naming the cause.
 //
 // A port of typescript/src/Station.ts + adapter.ts, which are canonical.
 // Swift is an inverted-binding target (design 3.1): the app constructs
@@ -126,6 +126,9 @@ public final class Station {
   var clients: [String: AnyObject] = [:]
   var aliasOf: [String: String] = [:]
   let requireProxy: Bool
+  let proxyMode: String
+  private(set) var link: ProxyLink? = nil
+  private var warned = Set<String>()
   var closed = false
   let gate = NSRecursiveLock()
 
@@ -134,8 +137,8 @@ public final class Station {
   /// Options (a Json map): `config` (an in-memory station.json - an
   /// explicit null means "no config file"), `folder` (where the
   /// station.json walk starts), `profile`, `proxy` ('auto' | 'off' |
-  /// 'require' | url - the proxy itself is deferred, so anything but
-  /// 'require' runs solo).
+  /// 'require' | url: where the link to the local proxy looks, and
+  /// whether an operation may run without it).
   public init(_ opts: Json? = nil) throws {
     let o = opts ?? .map([:])
 
@@ -157,11 +160,23 @@ public final class Station {
 
     let proxy = o.text("proxy") ?? "auto"
     requireProxy = "require" == proxy
+    proxyMode = "off" == proxy || "require" == proxy ? proxy : "auto"
 
-    if "auto" == proxy {
-      // The probe is deferred with the proxy itself; absence degrades to
-      // solo with a single warning event naming the cause (design 14).
-      warn(nil, "proxy absent (not found); running solo")
+    // The probe runs in the background (design 2.1); absence degrades to
+    // solo with a warning naming the cause (design 14), and `require`
+    // fails each operation instead.
+    if "off" != proxy {
+      let require = requireProxy
+      link = ProxyLink(proxy, Attach.appName(o.text("folder"))) { [weak self] cause in
+        self?.warn(
+          nil,
+          require
+            ? "proxy not attached (" + cause + "); every operation fails station_no_proxy until it is"
+            : "proxy absent (" + cause + "); running solo")
+      }
+      _ = buffer.tap { [weak self] ev in
+        self?.link?.queueEvent(ev, ev.get("plugin").asStr)
+      }
     }
 
     // Env-only honesty (design 2.2): a chain naming stores this port has
@@ -505,12 +520,13 @@ public final class Station {
     }
 
     let authActive = true == descriptor.get("auth").get("active").asBool
-    let rung = authActive ? "R1" : "none"
+    let rung = !authActive ? "none" : "proxy" == profilePlugin.get("resolve").asStr ? "R2" : "R1"
 
     registry[slug] = PluginEntry(
       slug: slug, descriptor: descriptor, rung: rung, client: client,
       warnings: warnings)
     order.append(slug)
+    link?.bind(slug, descriptor, declaredRef(slug))
 
     for warning in warnings {
       warn(slug, warning)
@@ -622,7 +638,7 @@ public final class Station {
         "rung": .str(entry.rung),
         "warnings": .list(entry.warnings.map { .str($0) }),
       ]
-      if "R1" == entry.rung {
+      if "none" != entry.rung {
         row["secretname"] = .str(secretnameOf(entry.slug))
       }
       return .map(row)
@@ -660,12 +676,16 @@ public final class Station {
       guard let entry = registry[slug] else { return nil }
       return .map(["slug": .str(entry.slug), "rung": .str(entry.rung)])
     }
-    return .map([
-      "mode": .str("solo"),
+    var out: [String: Json] = [
+      "mode": .str(link?.isAttached() ?? false ? "attached" : "solo"),
       "profile": profile.get("name"),
       "plugins": .list(plugins),
       "events": buffer.status(),
-    ])
+    ]
+    if let link = link {
+      out["proxy"] = link.status()
+    }
+    return .map(out)
   }
 
   public func redact(_ text: String) -> String {
@@ -676,9 +696,11 @@ public final class Station {
     broker.refresh()
   }
 
-  /// close(): flush (solo: nothing in flight), then warn of what
-  /// validation cannot see. A typo'd key silently configuring nothing is
-  /// the worst outcome for a secrets-and-policy file.
+  /// close(): warn of what validation cannot see, then flush the proxy's
+  /// queue and end its sessions. A typo'd key silently configuring
+  /// nothing is the worst outcome for a secrets-and-policy file. The link
+  /// is closed outside the gate, since its last flush waits on calls
+  /// that emit through it.
   public func close() {
     gate.lock()
     if !closed {
@@ -695,6 +717,8 @@ public final class Station {
       Station.ambientOpts = nil
     }
     Station.ambientGate.unlock()
+
+    link?.close()
   }
 
   // --- internals (shared with Binding) ---
@@ -743,6 +767,56 @@ public final class Station {
 
   func warn(_ plugin: String?, _ message: String) {
     emit(event("station", plugin, nil, ["meta": .map(["warn": .str(message)])]))
+  }
+
+  func warnOnce(_ name: String, _ message: String) {
+    gate.lock()
+    let first = warned.insert(name + "\u{0}" + message).inserted
+    gate.unlock()
+    if first {
+      emit(event("station", name, nil, [
+        "api": .str(Profile.refapi(name)), "meta": .map(["warn": .str(message)]),
+      ]))
+    }
+  }
+
+  // --- routing (docs/design/station-attach.md §6) ---
+
+  // A lost proxy is probed again first, and an operation that must wait
+  // for the probe waits once.
+  func routed(_ rung: String, _ live: Bool) -> Attach.Decision {
+    guard let link = link else {
+      return Attach.route(proxyMode, "off", rung, live)
+    }
+    link.poke()
+    let first = Attach.route(proxyMode, link.linkState(false), rung, live)
+    if "wait" != first.then {
+      return first
+    }
+    _ = link.attached(Attach.attachWait)
+    return Attach.route(proxyMode, link.linkState(true), rung, live)
+  }
+
+  func noProxyRequire(_ name: String, _ corr: String?) -> StationError {
+    let err = StationError(
+      "station_no_proxy", "proxy: \"require\" is set and no proxy is attached" + causeOf())
+    emitErr(name, corr, err)
+    return err
+  }
+
+  // Design 14: an R2 instance never falls back to the library's own chain.
+  func noProxyR2(_ name: String, _ corr: String?) -> StationError {
+    let err = StationError(
+      "station_no_proxy",
+      "instance \"" + name + "\" resolves its secret through the proxy "
+        + "(resolve: proxy), and no proxy is attached" + causeOf())
+    emitErr(name, corr, err)
+    return err
+  }
+
+  func causeOf() -> String {
+    let cause = link?.currentCause() ?? ""
+    return cause.isEmpty ? "" : " (" + cause + ")"
   }
 
   func emit(_ ev: Json) {

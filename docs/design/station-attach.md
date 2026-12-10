@@ -3,7 +3,7 @@
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
 against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
-to go, python, ruby, java and perl. The wire is [`station.md`](./station.md)
+to go, python, ruby, java, perl and swift. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -59,6 +59,10 @@ finds its answer. Only resolving the proxy's host name blocks, which
 the default `127.0.0.1` never needs. perl's core reads no TLS, so its
 link speaks http only, and an `https` URL reads as `not found: perl
 attaches over http only`.
+
+swift's link reads and writes HTTP/1.1 itself, over a socket, and
+carries no TLS, so an `https` URL reads as `not found: swift attaches
+over http only`.
 
 ## 2. Sessions
 
@@ -195,13 +199,18 @@ sent without a type `application/x-www-form-urlencoded`, and a POST,
 PUT or PATCH with no body an empty one, so ruby adds that type to
 both. The `HTTP::Tiny` a perl SDK sends through gives a body that is
 not empty `application/octet-stream`, so perl adds that type to such a
-body.
+body. A swift SDK's fetcher sends a body of text as `application/json`,
+and the `URLSession` it sends through gives the bytes of a POST sent
+without a type `application/x-www-form-urlencoded`, so swift adds those.
+That is `URLSession` on Linux; Darwin's is not tested.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
 the proxy's body, streamed. python, ruby and java stream only a `raw`
 answer, the one body their SDKs hand on unread, and read any other
-whole. perl reads every answer whole, as `HTTP::Tiny` does. The SDK
+whole. perl reads every answer whole, as `HTTP::Tiny` does, and swift
+reads every forwarded answer whole, since a swift adapter builds the
+SDK's response from a status, the headers and the bytes. The SDK
 sees a response that looks as though it had come straight from the
 API. A status that carries no body, such as 204 or 304, gets an empty
 one. A status that is not
@@ -276,12 +285,18 @@ Each is recorded, and each fails safe rather than leaking.
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
-   javascript, go, python, ruby, java and perl probe TCP only.
+   javascript, go, python, ruby, java, perl and swift probe TCP only.
+4. **An adapter that cannot hand its request over.** A swift library
+   builds no SDK response of its own: the generated adapter hands it a
+   function that does, beside the body it sends. An adapter generated
+   before W5.8 hands over neither, so its operations go directly, with
+   a warning, and fail `station_no_proxy` under `require` or R2.
+   Generating the SDK again closes it.
 
 ## 8. What the tests hold
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
-  go's, python's, ruby's, java's and perl's ports of it, start an in-process
+  go's, python's, ruby's, java's, perl's and swift's ports of it, start an in-process
   proxy that speaks protocol 1 and records what it receives. The
   suites pin:
   - the handshake and every degrade cause;
@@ -298,7 +313,7 @@ Each is recorded, and each fails safe rather than leaking.
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all seven ports, runs against the daemon in
+- **The real daemon.** A second suite, in all eight ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It
