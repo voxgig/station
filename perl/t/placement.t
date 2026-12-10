@@ -7,6 +7,10 @@ use warnings;
 
 use JSON::PP ();
 use Test::More;
+use File::Basename ();
+use File::Spec ();
+use lib File::Spec->catdir( File::Basename::dirname( File::Spec->rel2abs(__FILE__) ), 'lib' );
+use StationTestIsolate;
 
 use Voxgig::Station;
 use Voxgig::Station::Adapter qw(adapter_anchor);

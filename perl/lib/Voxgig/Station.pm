@@ -2,11 +2,9 @@ package Voxgig::Station;
 
 # voxgig/station - one control surface for outbound integrations.
 #
-# The station library core, solo mode (design D1): fully functional
-# in-process with no other component running. The proxy (D2) is a
-# deferred amplifier - `require` therefore fails on the operation path
-# (design station.md 2.1/14), and `auto` degrades to solo with one
-# warning event.
+# The station library core: fully functional in-process with no other
+# component running (design D1), and attached to the local proxy when one
+# answers (D2, station-attach.md, Station/ProxyLink.pm).
 #
 # A port of typescript/src/Station.ts, which is canonical. SDK-facing
 # seams follow the generated Perl SDKs' conventions: the transport is a
@@ -34,7 +32,7 @@ use utf8;
 use File::Basename ();
 use File::Spec ();
 use JSON::PP ();
-use Scalar::Util qw(blessed refaddr reftype);
+use Scalar::Util qw(blessed refaddr reftype weaken);
 use Time::HiRes ();
 
 our $VERSION = '0.5.0';
@@ -178,6 +176,8 @@ use Voxgig::Station::Secrets qw(placeholder_for substitute);
 use Voxgig::Station::Shape qw(normalize_config validate_config);
 use Voxgig::Station::Struct qw(mapkeys ordered_map);
 use Voxgig::Station::Adapter ();
+use Voxgig::Station::Attach ();
+use Voxgig::Station::ProxyLink ();
 
 use Exporter 'import';
 our @EXPORT_OK = qw(check_instance_name check_instance_tag instance_ref named_ref);
@@ -405,19 +405,31 @@ sub new {
 
     my $proxy = defined $opts->{proxy} ? $opts->{proxy} : 'auto';
     $self->{require_proxy} = ( 'require' eq $proxy ) ? 1 : 0;
+    $self->{proxy_mode} = ( 'off' eq $proxy || 'require' eq $proxy ) ? $proxy : 'auto';
+    $self->{warned} = {};
+    return $self if 'off' eq $proxy;
 
-    if ( 'auto' eq $proxy ) {
-
-        # The probe is deferred with the proxy itself; absence degrades
-        # to solo with a single warning event naming the cause (14).
-        $self->_emit(
+    # The probe settles at the next call into the station (2.1): absence
+    # warns once, naming the cause (14). The link must not keep the
+    # station alive.
+    my $require = $self->{require_proxy};
+    my $station = $self;
+    weaken($station);
+    my $warn = sub {
+        my ($cause) = @_;
+        return unless $station;
+        $station->_emit(
             {
                 t    => _now_ms(),
                 kind => 'station',
-                meta => { warn => 'proxy absent (not found); running solo' },
+                meta => { warn => _absent( $require, $cause ) },
             }
         );
-    }
+    };
+    my $link = Voxgig::Station::ProxyLink->new( $proxy, $warn,
+        Voxgig::Station::Attach::app_name( _first_non_empty( $opts->{folder} ) ) );
+    $self->{link} = $link;
+    $self->{buffer}->tap( sub { $link->queue_event( $_[0], $_[0]{plugin} ) } );
 
     return $self;
 }
@@ -742,7 +754,11 @@ sub _register {
       unless defined $secretname;
 
     my $auth_active = $descriptor->{auth}{active} ? 1 : 0;
-    my $rung        = $auth_active ? 'R1' : 'none';
+    my $via_proxy =
+         ref($profile_plugin) eq 'HASH'
+      && defined $profile_plugin->{resolve}
+      && 'proxy' eq $profile_plugin->{resolve};
+    my $rung = !$auth_active ? 'none' : $via_proxy ? 'R2' : 'R1';
     my $binding     = {
         plugin => $name,
         api    => $api,
@@ -769,6 +785,7 @@ sub _register {
         secretname => $auth_active ? $secretname : undef,
     };
     push @{ $self->{order} }, $name;
+    $self->{link}->bind( $name, $descriptor, $self->declared_ref($name) ) if $self->{link};
 
     for my $warning (@$warnings) {
         $self->_emit(
@@ -824,23 +841,16 @@ sub _hoist {
 sub _transport {
     my ( $self, $name, $inner, $fctx, $fullurl, $fetchdef ) = @_;
 
-    # Fail-closed means traffic (2.1): with the proxy deferred, `require`
-    # can never attach, so every operation fails here - the operation
-    # path, never the constructor.
-    if ( $self->{require_proxy} ) {
-        my $err = $self->_op_error( $fctx, 'station_no_proxy',
-            'proxy: "require" is set and no proxy is attached' );
-        $self->_emit_err( $name, $fctx, $err );
-        return ( undef, $err );
-    }
+    my $link  = $self->{link};
+    my $entry = $self->{registry}{$name};
+    my $rung  = defined $entry ? $entry->{rung} : 'none';
+    my $live  = _live($fctx);
 
-    my $entry       = $self->{registry}{$name};
-    my $placeholder = placeholder_for($name);
-    my $mode =
-      ( ref( $fctx->{client} ) && defined $fctx->{client}{mode} )
-      ? $fctx->{client}{mode}
-      : '';
-    my $live = ( 'live' eq $mode ) ? 1 : 0;
+    # Fail-closed means traffic (2.1): under `require` every operation
+    # waits, bounded, for attachment - the operation path, never the
+    # constructor.
+    return ( undef, $self->_no_proxy_require( $name, $fctx ) )
+      if $self->{require_proxy} && defined $self->_routed( $rung, $live )->{raise};
 
     # ONE RULE, ONE PLACE (7.5): the seam asks block_for, exactly as
     # registration did, so an imperative tagged instance gets its api's
@@ -852,8 +862,8 @@ sub _transport {
       : {};
 
     # Policy mode (design station.md 16): `block` is the kill switch, and
-    # record, replay and mock need the proxy solo mode lacks, so each
-    # fails closed here as `require` does.
+    # record, replay and mock need a proxy that serves them, so each fails
+    # closed here as `require` does.
     my $policy_mode = defined $policy->{mode} ? $policy->{mode} : 'live';
     if ( 'live' ne $policy_mode && $live ) {
         my $err =
@@ -861,9 +871,20 @@ sub _transport {
           ? $self->_op_error( $fctx, 'station_blocked',
                 'egress denied: plugin "' . $name
               . '" is policy mode "block", the kill switch (§16)' )
-          : $self->_op_error( $fctx, 'station_no_proxy',
-                'policy mode "' . $policy_mode . '" for plugin "' . $name
-              . '" needs an attached proxy, and none is attached' );
+          : $self->_op_error(
+            $fctx,
+            'station_no_proxy',
+            'policy mode "'
+              . $policy_mode
+              . '" for plugin "'
+              . $name
+              . '" needs '
+              . (
+                $link && $link->attached_now
+                ? 'a proxy that serves it, and the attached one does not'
+                : 'an attached proxy, and none is attached'
+              )
+          );
         $self->_emit_err( $name, $fctx, $err );
         return ( undef, $err );
     }
@@ -893,11 +914,75 @@ sub _transport {
     }
 
     my $senddef = $fetchdef;
-    my $sendurl = $fullurl;
-    my $placed  = 0;
     if ( defined $hosts && $live ) {
         $senddef = { %{ ref($senddef) eq 'HASH' ? $senddef : {} }, redirect => 'manual' };
     }
+
+    my $next = $self->_routed( $rung, $live );
+    if ( defined $next->{raise} ) {
+        return ( undef,
+              $self->{require_proxy}
+            ? $self->_no_proxy_require( $name, $fctx )
+            : $self->_no_proxy_r2( $name, $fctx ) );
+    }
+    return $self->_via_proxy( $link, $name, $entry, $inner, $fctx, $fullurl, $senddef )
+      if $link && 'forward' eq ( $next->{then} // '' );
+    return $self->_direct( $name, $entry, $inner, $fctx, $fullurl, $senddef );
+}
+
+# station-attach.md 1 and 4: how the operation goes, once a probe still in
+# flight has had its bounded wait.
+sub _routed {
+    my ( $self, $rung, $live ) = @_;
+    my $link = $self->{link};
+    return Voxgig::Station::Attach::route( $self->{proxy_mode}, 'off', $rung, $live )
+      unless $link;
+
+    $link->poke;
+    my $first =
+      Voxgig::Station::Attach::route( $self->{proxy_mode}, $link->link_state, $rung, $live );
+    return $first unless 'wait' eq ( $first->{then} // '' );
+
+    $link->attached( Voxgig::Station::Attach::ATTACH_WAIT() );
+    return Voxgig::Station::Attach::route( $self->{proxy_mode}, $link->link_state(1), $rung,
+        $live );
+}
+
+sub _no_proxy_require {
+    my ( $self, $name, $fctx ) = @_;
+    my $err = $self->_op_error( $fctx, 'station_no_proxy',
+        'proxy: "require" is set and no proxy is attached' . $self->_cause_of );
+    $self->_emit_err( $name, $fctx, $err );
+    return $err;
+}
+
+# 14: an R2 instance never falls back to the library's own chain.
+sub _no_proxy_r2 {
+    my ( $self, $name, $fctx ) = @_;
+    my $err = $self->_op_error( $fctx, 'station_no_proxy',
+            'instance "'
+          . $name
+          . '" resolves its secret through the proxy (resolve: proxy), and no proxy is attached'
+          . $self->_cause_of );
+    $self->_emit_err( $name, $fctx, $err );
+    return $err;
+}
+
+sub _cause_of {
+    my ($self) = @_;
+    my $cause = $self->{link} ? $self->{link}->current_cause : '';
+    return '' eq $cause ? '' : ' (' . $cause . ')';
+}
+
+sub _direct {
+    my ( $self, $name, $entry, $inner, $fctx, $fullurl, $senddef ) = @_;
+    my $live = _live($fctx);
+    return ( undef, $self->_no_proxy_r2( $name, $fctx ) )
+      if $live && defined $entry && 'R2' eq $entry->{rung};
+
+    my $placeholder = placeholder_for($name);
+    my $sendurl     = $fullurl;
+    my $placed      = 0;
 
     # Injection: at the last boundary, below every recording feature, and
     # never into mock transports (3.3) - in test/mock modes the
@@ -946,8 +1031,7 @@ sub _transport {
         }
     }
 
-    my $st = ref( $fctx->{'station$'} ) eq 'HASH' ? $fctx->{'station$'} : undef;
-    my $corr    = defined $st ? $st->{corr} : undef;
+    my $corr    = _corr_of($fctx);
     my $started = _now_ms();
 
     my ( $res, $err ) = eval { $inner->( $fctx, $sendurl, $senddef ) };
@@ -963,6 +1047,14 @@ sub _transport {
         return ( $res, $self->_scrubbed( $err, $placed ) );
     }
 
+    return ( $self->_responded( $name, $fctx, $corr, $fullurl, $senddef, $res, $started, $placed ),
+        undef );
+}
+
+# Design 6: the bytes a response declares, else the body it holds, read in
+# full by the SDK's transport.
+sub _responded {
+    my ( $self, $name, $fctx, $corr, $fullurl, $senddef, $res, $started, $placed ) = @_;
     my $status =
       ( ref($res) eq 'HASH' && defined $res->{status} && !ref $res->{status} )
       ? int( $res->{status} )
@@ -990,17 +1082,203 @@ sub _transport {
                 }
             );
         }
-        return ( $self->_scrubbed_response( $res, $placed ), $err );
+        return $self->_scrubbed_response( $res, $placed );
     }
 
-    my $bytes = 0;
-    if ( ref($res) eq 'HASH' && ref( $res->{headers} ) eq 'HASH' ) {
-        my $cl = $res->{headers}{'content-length'};
-        $bytes = int($cl) if defined $cl && !ref $cl && $cl =~ /^\d+/;
-    }
-    $self->_emit_http( $name, $corr, $fullurl, $senddef, $status, $started, $bytes );
+    $self->_emit_http( $name, $corr, $fullurl, $senddef, $status, $started, _bytes_of($res) );
+    return $res;
+}
 
-    return ( $res, $err );
+# The envelope (design 8.2, station-attach.md 4). A gap the wire cannot
+# carry goes direct with a warning, or refuses where that would leak.
+sub _via_proxy {
+    my ( $self, $link, $name, $entry, $inner, $fctx, $fullurl, $senddef ) = @_;
+    my $rung = defined $entry ? $entry->{rung} : 'none';
+    my $r2   = 'R2' eq $rung;
+    my $def  = ref($senddef) eq 'HASH' ? $senddef : {};
+
+    my $sideways = sub {
+        my ($why) = @_;
+        if ( defined Voxgig::Station::Attach::aside( $self->{proxy_mode}, $rung )->{raise} ) {
+            my $err = $self->_op_error( $fctx, 'station_no_proxy', $why );
+            $self->_emit_err( $name, $fctx, $err );
+            return ( undef, $err );
+        }
+        $self->_warn_once( $name, $why . '; it goes directly instead' );
+        return $self->_direct( $name, $entry, $inner, $fctx, $fullurl, $senddef );
+    };
+
+    my $session = $link->session($name);
+    return $sideways->(
+        'instance "' . $name . '" is not registered with the proxy' . $self->_cause_of )
+      unless $session;
+
+    my $value = '';
+    if ( 'R1' eq $rung ) {
+        $value = eval { $self->{broker}->value( $name, $entry->{secretname} ) };
+        if ( my $err = $@ ) {
+            $err = $self->_op_error_from( $fctx, $err );
+            $self->_emit_err( $name, $fctx, $err );
+            return ( undef, $err );
+        }
+    }
+
+    # The type HTTP::Tiny gives a body sent without one.
+    my $body = $def->{body};
+    my $implicit =
+      ( defined $body && !ref $body && length $body ) ? 'application/octet-stream' : undef;
+    my $corr    = _corr_of($fctx);
+    my $started = _now_ms();
+
+    # A grant comes only with a registration, so an approval given since
+    # the last one shows up only on the next.
+    $session = $link->renew($name) || $session
+      if $r2 && !defined $session->{binding}{grant};
+
+    my $attempt = 0;
+    while (1) {
+        $session = $link->renew($name) || $session if $r2 && $link->ageing($session);
+
+        # What a forward can carry is the binding's to say, and a renewal
+        # may change it.
+        my $carries = $session->{binding}{carries};
+        my $headers = ref( $def->{headers} ) eq 'HASH' ? { %{ $def->{headers} } } : {};
+        my $put     = Voxgig::Station::Attach::placed( $rung, $fullurl, $headers,
+            placeholder_for($name), $value, $carries );
+        if ( defined $put->{gap} ) {
+            return $sideways->( 'the credential of "'
+                  . $name
+                  . '" goes in the URL, where the proxy '
+                  . ( $r2 ? 'cannot place it' : 'would capture it' )
+                  . ' (station-attach.md §7)' );
+        }
+        $headers = $put->{headers};
+        $headers = { %$headers, 'content-type' => $implicit }
+          if defined $implicit && !defined _header_value( $headers, 'content-type' );
+        my $env = Voxgig::Station::Attach::envelope_of( $fullurl, $def->{method}, $headers, $body,
+            $carries );
+        if ( !defined $env ) {
+            return $sideways->( 'the request body of "'
+                  . $name . '" is '
+                  . (
+                    Voxgig::Station::Attach::carried( $carries, 'body' )
+                    ? 'neither text nor bytes'
+                    : 'not text'
+                  )
+                  . ', which the proxy cannot carry (station-attach.md §7)' );
+        }
+        my $secret = ( @{ $put->{redact} } || exists $put->{credential} ) ? 1 : 0;
+
+        if ( $r2 && !defined $session->{binding}{grant} ) {
+            my $state = $session->{binding}{state} // '';
+            my $err   = $self->_op_error(
+                $fctx,
+                'station_no_proxy',
+                'the proxy holds no grant for "'
+                  . $name
+                  . '": it reports state "'
+                  . $state
+                  . '" and resolve "'
+                  . ( $session->{binding}{resolve} // '' ) . '"'
+                  . (
+                    'pending' eq $state
+                    ? '; approve it with `voxgig-station approve ' . $name . '`'
+                    : ''
+                  )
+            );
+            $self->_emit_err( $name, $fctx, $err );
+            return ( undef, $err );
+        }
+
+        my $out = $link->forward(
+            $session, $corr, $env,
+            grant      => $r2 ? $session->{binding}{grant} : undef,
+            redact     => $put->{redact},
+            credential => $put->{credential},
+        );
+
+        return (
+            $self->_responded( $name, $fctx, $corr, $fullurl, $def, $out->{response}, $started ),
+            undef )
+          if $out->{response};
+
+        # The upstream answered, and its body was cut short, as a direct
+        # read may be.
+        if ( defined $out->{failed} ) {
+            $self->_emit_http( $name, $corr, $fullurl, $def, 0, $started, 0 );
+            $self->_emit_err( $name, $fctx, $out->{failed} );
+            return ( undef, $self->_scrubbed( $out->{failed}, $secret ) );
+        }
+
+        my $next = Voxgig::Station::Attach::after( $self->{proxy_mode}, $rung, $attempt, $out );
+        if ( 'renew' eq ( $next->{then} // '' ) ) {
+            my $fresh = $link->renew($name);
+            if ($fresh) {
+                $session = $fresh;
+                $attempt++;
+                next;
+            }
+            $next = Voxgig::Station::Attach::after( $self->{proxy_mode}, $rung, $attempt + 1, $out );
+        }
+        $link->lose(
+            $out->{lost}
+            ? 'lost: ' . $out->{message}
+            : 'refused: ' . $out->{refused}
+        ) if $next->{detach};
+        return $self->_direct( $name, $entry, $inner, $fctx, $fullurl, $senddef )
+          if 'direct' eq ( $next->{then} // '' );
+        return $self->_lost( $name, $fctx, $corr, $fullurl, $def, $started, $out, $next, $secret )
+          if $out->{lost};
+        return $self->_refused( $name, $fctx, $corr, $fullurl, $def, $started, $out, $next );
+    }
+}
+
+# A string error, as the SDK's own transport gives for a request that got
+# no answer.
+sub _lost {
+    my ( $self, $name, $fctx, $corr, $fullurl, $senddef, $started, $out, $next, $secret ) = @_;
+    $self->_emit_http( $name, $corr, $fullurl, $senddef, 0, $started, 0 );
+    if ( defined $next->{raise} ) {
+        my $err = $self->_op_error( $fctx, 'station_no_proxy',
+            'the proxy was lost during the operation (' . $out->{message} . ')' );
+        $self->_emit_err( $name, $fctx, $err );
+        return ( undef, $err );
+    }
+    my $err = 'proxy lost during the operation: ' . $out->{message};
+    $self->_emit_err( $name, $fctx, $err );
+    return ( undef, $self->_scrubbed( $err, $secret ) );
+}
+
+sub _refused {
+    my ( $self, $name, $fctx, $corr, $fullurl, $senddef, $started, $out, $next ) = @_;
+    my $message = $self->redact( defined $out->{message} ? "$out->{message}" : '' );
+    if ( !defined $next->{raise} ) {
+        $self->_emit_http( $name, $corr, $fullurl, $senddef, 0, $started, 0 );
+        $self->_emit_err( $name, $fctx, $message );
+        return ( undef, $message );
+    }
+    my $text =
+        $next->{detach} ? 'the proxy refused the operation (' . $out->{refused} . ': ' . $message . ')'
+      : $next->{raise} eq $out->{refused} ? $message
+      :                                     'the proxy refused a request this library built: ' . $message;
+    my $err = $self->_op_error( $fctx, $next->{raise}, $text );
+    $self->_emit_err( $name, $fctx, $err );
+    return ( undef, $err );
+}
+
+sub _warn_once {
+    my ( $self, $name, $warn ) = @_;
+    return if $self->{warned}{ $name . "\x00" . $warn }++;
+    $self->_emit(
+        {
+            t      => _now_ms(),
+            kind   => 'station',
+            plugin => $name,
+            api    => refapi($name),
+            meta   => { warn => $warn },
+        }
+    );
+    return;
 }
 
 # Op events from the hook bridge (design station.md 3 item 3).
@@ -1577,9 +1855,18 @@ sub warm {
             push @missed, $name;
             next;
         }
+
+        # R2 runs no chain here: warm means the proxy holds a grant for it.
+        my $block = $self->block_for($name);
+        if (   ( defined $entry && 'R2' eq $entry->{rung} )
+            || ( ref($block) eq 'HASH' && defined $block->{resolve} && 'proxy' eq $block->{resolve} ) )
+        {
+            push @{ $self->_granted( $name, $entry ) ? \@warmed : \@missed }, $name;
+            next;
+        }
+
         my $secretname = defined $entry ? $entry->{secretname} : undef;
         if ( !defined $secretname ) {
-            my $block = $self->block_for($name);
             $secretname =
               _first_non_empty( ref($block) eq 'HASH' ? $block->{secret} : undef );
             $secretname = secretname_default( $self->declared_ref($name) )
@@ -1672,8 +1959,10 @@ sub tap {
 
 sub status {
     my ($self) = @_;
-    return {
-        mode    => 'solo',
+    my $link = $self->{link};
+    $link->poke if $link;
+    my $out = {
+        mode    => ( $link && $link->attached_now ) ? 'attached' : 'solo',
         profile => $self->{profile}{name},
         # 7.1: the registry is keyed by INSTANCE, so a status page that
         # projects only `slug` shows two indistinguishable rows for
@@ -1692,6 +1981,8 @@ sub status {
         ],
         events => $self->{buffer}->status,
     };
+    $out->{proxy} = $link->status if $link;
+    return $out;
 }
 
 sub redact {
@@ -1705,8 +1996,8 @@ sub refresh_secrets {
     return;
 }
 
-# close: flush (solo: nothing in flight), then warn of what no instance
-# used.
+# close: a warning for what no instance used, then the proxy's queue
+# flushed and its sessions ended, bounded.
 sub close {
     my ($self) = @_;
     return if $self->{closed};
@@ -1717,6 +2008,7 @@ sub close {
     }
     $self->{closed} = 1;
     Voxgig::Station->_reset_if($self);
+    $self->{link}->close if $self->{link};
     return;
 }
 
@@ -1899,6 +2191,64 @@ sub _op_error_from {
         return $fctx->make_error( $err->code, $err->message );
     }
     return $err;
+}
+
+sub _granted {
+    my ( $self, $name, $entry ) = @_;
+    my $link = $self->{link};
+    return 0
+      if !$link
+      || !defined $entry
+      || !$link->attached( Voxgig::Station::Attach::ATTACH_WAIT() );
+    my $sess = $link->session($name);
+    return ( $sess && defined $sess->{binding}{grant} ) ? 1 : 0;
+}
+
+sub _absent {
+    my ( $require, $cause ) = @_;
+    return 'proxy absent (' . $cause . '); running solo' unless $require;
+    return 'proxy not attached (' . $cause
+      . '); every operation fails station_no_proxy until it is';
+}
+
+sub _live {
+    my ($fctx) = @_;
+    return 0 unless ref($fctx) && ref( $fctx->{client} );
+    my $mode = $fctx->{client}{mode};
+    return ( defined $mode && 'live' eq $mode ) ? 1 : 0;
+}
+
+sub _corr_of {
+    my ($fctx) = @_;
+    my $st = ref($fctx) ? $fctx->{'station$'} : undef;
+    return ref($st) eq 'HASH' ? $st->{corr} : undef;
+}
+
+# The first value a header has under any case of its name.
+sub _header_value {
+    my ( $headers, $name ) = @_;
+    return undef unless ref($headers) eq 'HASH';
+    for my $key ( sort keys %$headers ) {
+        my $value = $headers->{$key};
+        return $value if defined $value && lc($key) eq $name;
+    }
+    return undef;
+}
+
+# A declared Content-Length as parseInt reads it, else the octets of a body
+# the transport read whole.
+sub _bytes_of {
+    my ($res) = @_;
+    return 0 unless ref($res) eq 'HASH';
+    my $declared = _header_value( $res->{headers}, 'content-length' );
+    if ( defined $declared ) {
+        return ( !ref $declared && $declared =~ /\A\s*([+-]?[0-9]+)/ ) ? 0 + $1 : 0;
+    }
+    my $body = $res->{body};
+    return 0 unless defined $body && !ref $body;
+    my $octets = "$body";
+    utf8::encode($octets) if utf8::is_utf8($octets);
+    return length $octets;
 }
 
 sub _first_non_empty {

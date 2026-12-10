@@ -32,6 +32,8 @@ use File::Basename qw(dirname);
 use File::Spec;
 use JSON::PP ();
 use Test::More;
+use lib File::Spec->catdir( File::Basename::dirname( File::Spec->rel2abs(__FILE__) ), 'lib' );
+use StationTestIsolate;
 
 # Find the shared spec directory by walking up from this file.
 sub specfile {
@@ -77,6 +79,7 @@ use Voxgig::Station qw(instance_ref);
 use Voxgig::Station::Descriptor qw(
   canonical_serialize envtoken normalize_descriptor secretname_default
 );
+use Voxgig::Station::Attach ();
 use Voxgig::Station::Error qw(is_known_code);
 use Voxgig::Station::Feature qw(
   checkfeatures checkpin featuresources mergefeatures resolveorder
@@ -140,6 +143,66 @@ sub mergedorder {
     die 'station: no authored key order for feature entry: ' . $key
       unless defined $merged;
     return $merged;
+}
+
+# The `after` entry is its own outcome: `lost` or `refused` beside the rest.
+sub degrade {
+    my ($d) = @_;
+    if ( exists $d->{open} ) {
+        my $o = $d->{open};
+        return Voxgig::Station::Attach::opening( $o->{proxy}, $o->{env}, $o->{token} );
+    }
+    if ( exists $d->{probe} ) {
+        return Voxgig::Station::Attach::probe_request( $d->{probe}{token}, $d->{probe}{nonce} );
+    }
+    if ( exists $d->{handshake} ) {
+        my $h = $d->{handshake};
+        return Voxgig::Station::Attach::verdict( $h->{token}, $h->{nonce}, $h->{health} );
+    }
+    if ( exists $d->{route} ) {
+        my $r = $d->{route};
+        return Voxgig::Station::Attach::route( $r->{proxy}, $r->{link}, $r->{rung}, $r->{live} );
+    }
+    if ( exists $d->{aside} ) {
+        return Voxgig::Station::Attach::aside( $d->{aside}{proxy}, $d->{aside}{rung} );
+    }
+    if ( exists $d->{after} ) {
+        my $a = $d->{after};
+        return Voxgig::Station::Attach::after( $a->{proxy}, $a->{rung}, $a->{attempt}, $a );
+    }
+    if ( exists $d->{reprobe} ) {
+        return Voxgig::Station::Attach::reprobes( $d->{reprobe}{proxy}, $d->{reprobe}{ever} );
+    }
+
+    my @waits;
+    my $wait = Voxgig::Station::Attach::BACKOFF_MIN;
+    while ( @waits < $d->{backoff} ) {
+        push @waits, $wait;
+        $wait = Voxgig::Station::Attach::next_backoff($wait);
+    }
+    return \@waits;
+}
+
+sub envelope {
+    my ($d) = @_;
+    if ( exists $d->{answer} ) {
+        my $ans = $d->{answer};
+        return Voxgig::Station::Attach::answer_of( [ map { @$_ } @{ $ans->{headers} } ],
+            $ans->{body} );
+    }
+    my $r    = $d->{request};
+    my $body = $r->{body};
+    $body = pack( 'H*', $body->{hex} ) if ref($body) eq 'HASH';
+    my $sent = Voxgig::Station::Attach::envelope_of( $r->{url}, $r->{method}, $r->{headers},
+        $body, $r->{carries} );
+    return { gap => 'body' } unless defined $sent;
+
+    my $forward = Voxgig::Station::Attach::forward_headers( $r->{session}, $r->{instance},
+        $r->{corr}, $r->{grant}, $r->{redact}, $r->{credential} );
+    return {
+        headers  => Voxgig::Station::Attach::wire_headers( $r->{token}, '/v1/forward', $forward ),
+        envelope => $sent,
+    };
 }
 
 # One driver per section this port RUNS, keyed by the corpus section
@@ -250,17 +313,23 @@ my @DRIVERS = (
     ],
 
     [ errors => sub { return is_known_code( $_[0] ) } ],
+
+    [ degrade  => sub { return degrade( denull( $_[0] ) ) } ],
+    [ envelope => sub { return envelope( denull( $_[0] ) ) } ],
+    [
+        redact => sub {
+            my $d     = denull( $_[0] );
+            my $value = $d->{value};
+            return Voxgig::Station::Attach::placed( $d->{rung}, $d->{url}, $d->{headers},
+                $d->{placeholder}, defined $value ? $value : '', $d->{carries} );
+        }
+    ],
 );
 
 # The sections this port deliberately does NOT run, with the reason - an
 # entry here is a decision, not an omission, and the only sanctioned way
 # to not run one.
-my $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';
-my @PENDING = (
-    [ degrade  => $NO_WIRE ],
-    [ envelope => $NO_WIRE ],
-    [ redact   => $NO_WIRE ],
-);
+my @PENDING = ();
 
 plan tests => 1 + scalar(@DRIVERS);
 

@@ -1,9 +1,14 @@
 # station — Perl
 
 The Perl port of [station](../README.md): one control surface for
-outbound integrations. Solo mode only in v1 (the proxy wire client is
-deferred), per the design's tier table — perl is tier A for solo, with
-remote attachment via a local forwarding proxy when that lands.
+outbound integrations. It attaches to the local proxy as the canonical
+library does ([`station-attach.md`](../docs/design/station-attach.md)):
+with the daemon running, a live operation goes through it, and without
+one `auto` stays solo with one warning event and `require` fails
+operations closed with `station_no_proxy`. The link speaks HTTP/1.1 over
+core sockets, and having no thread to run on, it moves its probe,
+heartbeats, event batches and reprobes on at each call to the station,
+so attaching adds no dependency.
 
 ```sh
 make test                     # conformance corpus + focused unit tests
@@ -106,7 +111,9 @@ Vendoring.
 
 | | |
 |---|---|
-| `lib/Voxgig/Station.pm` | the core: ambient instance, ref canonicalization, instance-keyed registry, broker, transport middleware, the declarative front door |
+| `lib/Voxgig/Station.pm` | the core: ambient instance, ref canonicalization, instance-keyed registry, broker, transport middleware, the declarative front door, each operation's route, directly or through the proxy, and the bytes an `http` event counts |
+| `lib/Voxgig/Station/Attach.pm` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `lib/Voxgig/Station/ProxyLink.pm` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, each an exchange on a socket that never blocks |
 | `lib/Voxgig/Station/Ref.pm` | the ref grammar, and the wording of its two rules |
 | `lib/Voxgig/Station/Adapter.pm` | `feature_binding` (both entry paths) + the carried adapter |
 | `lib/Voxgig/Station/Descriptor.pm` | normalizer + canonical serializer + `envtoken`/`secretname_default` |
@@ -121,7 +128,11 @@ Vendoring.
 | `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto` |
 | `t/conform.t` | the shared conformance corpus, via voxgig/omni |
 | `t/station.t` | focused unit tests (binding, injection, policy, events, the declarative surface) |
-| `t/lib/StationTest*.pm` | loader fixtures: a package that self-registers, one the retrofit path reads, and one shaped as sdkgen generates an SDK without the station feature |
+| `t/attach.t` | attaching, against a fake proxy that speaks the wire (`t/lib/StationAttachKit.pm`), and the wire's framing, against a server written by hand |
+| `t/attach_daemon.t` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
+| `t/bytes.t` | the bytes an `http` event counts |
+| `t/lib/StationTest{Loadable,Retrofit,GenpadSDK}.pm` | loader fixtures: a package that self-registers, one the retrofit path reads, and one shaped as sdkgen generates an SDK without the station feature |
+| `t/lib/StationTestIsolate.pm` | a home of each suite's own, so no proxy, token file or user-level `station.json` on the machine takes part |
 
 ## Vendoring
 
@@ -157,7 +168,7 @@ file every port runs — through the Perl
 (and `SEKRETO_HOME`, `STRUCT_HOME`) if the checkouts are not siblings of
 this repository.
 
-The suite runs eleven of the corpus's fourteen sections, and WHICH ones is
+The suite runs all fourteen of the corpus's sections, and WHICH ones is
 not a matter of what happens to be written out by hand: `t/conform.t`
 declares a `@DRIVERS` table (section name -> subject) and a `@PENDING`
 table (section name -> the reason it is not run), REGISTERS the
@@ -169,9 +180,19 @@ the corpus and not picked up here fails loudly instead of silently not
 running, and a section dropped from `@DRIVERS` to make a red test go away
 must be moved to `@PENDING` with a written reason.
 
-`@PENDING` holds the wire's three sections, `degrade`, `envelope` and
-`redact`, which pin what a library decides when it attaches to the proxy,
-until W5.8 gives this port its wire client.
+`@PENDING` is empty: the wire's three sections, `degrade`, `envelope`
+and `redact`, run with the rest, since this port attaches to the proxy.
+
+Every suite loads `t/lib/StationTestIsolate.pm` before it builds a
+Station, which gives the process a home of its own: a Station opened
+with the default `proxy: "auto"` reads the token file under `HOME`, so
+without it a suite would attach to a daemon the developer runs.
+`t/attach.t` holds attaching against a fake proxy that speaks protocol 1
+and records what it receives, and `t/bytes.t` the bytes an `http` event
+counts. `t/attach_daemon.t` runs the daemon `make -C ../proxy build`
+builds, or the binary `STATION_PROXY_BIN` names, with `HOME` in a folder
+of its own, so the token it reads is the one that daemon wrote. It
+skips, naming why, without the binary.
 
 ## Perl notes
 
@@ -235,3 +256,37 @@ something rather than the design:
   `$station->options({...})` call is unchanged.
 - **Construction options are snake_case** here, matching the rest of the
   port: `repo_scoped`, not `repoScoped`.
+- **The link has no thread.** Every exchange with the proxy is a
+  socket that never blocks, moved on whenever the application calls the
+  station: an operation, `status()`, `warm()` or `close()`. So the
+  probe is in flight until a call finds its answer, and a heartbeat or
+  an events batch goes at the first call after it falls due. A process
+  that stops calling lets its sessions lapse, and the next call
+  registers again. An operation that needs the proxy waits for it, as
+  the canonical does. Only resolving the proxy's host name blocks,
+  which a numeric address such as the default `127.0.0.1` never needs.
+- **HTTP only.** Perl's core reads no TLS: `HTTP::Tiny` does only with
+  `IO::Socket::SSL`, which is not core. So an `https` proxy URL reads
+  as absence, and the warning names `not found: perl attaches over
+  http only`. The proxy listens on loopback, over http, by default.
+- **Reading HTTP/1.1 itself, the link refuses what Node's parser
+  refuses:** a repeated `Content-Length`, even one that agrees, a
+  `Content-Length` beside a `Transfer-Encoding`, a malformed
+  `Content-Length`, and a chunk size that is not hex or runs past
+  fifteen digits. A body whose final coding is not `chunked` runs to the
+  connection's end. A 1xx answer is passed over.
+- **Every answer is read whole**, as `HTTP::Tiny` reads it, so an `http`
+  event's `bytes` is a declared `Content-Length`, read as `parseInt`
+  reads it, else the UTF-8 octets of a body of text, and the event goes
+  at once. A body that is neither, such as the mock transport's, counts
+  none.
+- **A forwarded body gets the type `HTTP::Tiny` would give it.** A body
+  sent without a `Content-Type` goes from `HTTP::Tiny` as
+  `application/octet-stream`, so the envelope carries that type for a
+  body that is not empty.
+- **The `app` a registration names** is the `NAME` of the nearest
+  `Makefile.PL` up from the application root, the `folder` that
+  `open()` searches for `station.json`, without leaving its repository;
+  else the file name of the main script. A `Makefile.PL` is read as
+  text, never run, so a double-quoted `NAME` that interpolates is passed
+  over.
