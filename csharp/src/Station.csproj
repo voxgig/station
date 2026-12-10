@@ -13,21 +13,30 @@
     <Description>voxgig/station - one control surface for outbound integrations (solo mode).</Description>
   </PropertyGroup>
   <PropertyGroup>
-    <!-- voxgig/sekreto is the one library dependency the modem principle
-         allows (station design 10). NuGet has no package of it, so it is a
-         project reference to a checkout the Makefile finds. -->
+    <!-- voxgig/sekreto resolves secrets (station design 10). NuGet has no
+         package of it, so it is a project reference to a checkout the
+         Makefile finds. -->
     <SekretoPath Condition="'$(SekretoPath)' == ''">../../../sekreto/csharp/src/Sekreto.csproj</SekretoPath>
     <!-- sekreto's provider kinds moved out of its core onto voxgig/plugin
          (sekreto 43eb579), into a second assembly. The broker needs it:
          station must honour any kind a station.json names, and everything
          except dotenv/env/file/memory now lives here. -->
     <SekretoPluginsPath Condition="'$(SekretoPluginsPath)' == ''">../../../sekreto/csharp/plugins/SekretoPlugins.csproj</SekretoPluginsPath>
+    <!-- voxgig/struct checks station.json against the config shape at open
+         (station design 4, 9). NuGet's Voxgig.Struct, 0.1.0, predates the
+         $NOF validator the shape uses, so it is a checkout too. -->
+    <StructPath Condition="'$(StructPath)' == ''">../../../struct/csharp/VoxgigStruct.csproj</StructPath>
   </PropertyGroup>
   <!-- Private, so the package names no dependency NuGet cannot resolve. It
        carries the referenced assemblies in lib/ instead. -->
   <ItemGroup>
     <ProjectReference Include="$(SekretoPath)" PrivateAssets="all" />
     <ProjectReference Include="$(SekretoPluginsPath)" PrivateAssets="all" />
+    <ProjectReference Include="$(StructPath)" PrivateAssets="all" />
+  </ItemGroup>
+  <!-- A byte copy of spec/config-shape.json that `make sync-shape` writes. -->
+  <ItemGroup>
+    <EmbeddedResource Include="config-shape.json" LogicalName="config-shape.json" />
   </ItemGroup>
   <PropertyGroup>
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);StationCarriedAssemblies</TargetsForTfmSpecificBuildOutput>
@@ -41,7 +50,8 @@
     </ItemGroup>
   </Target>
   <!-- ref/ holds station alone, so a consumer compiles against station only:
-       an SDK that vendors sekreto's or plugin's source sees one copy of each. -->
+       an SDK that vendors struct's, sekreto's or plugin's source sees one
+       copy of each. -->
   <Target Name="StationCompileSurface">
     <ItemGroup>
       <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="ref/$(TargetFramework)" />

@@ -23,7 +23,7 @@ using Voxgig.Omni;
 using Voxgig.Sekreto;
 using Voxgig.Station;
 
-internal static class Program
+internal static partial class Program
 {
     private static string only;
     private static int passcount;
@@ -140,6 +140,84 @@ internal static class Program
 
     private static readonly Subject ERRORS = args => StationError.IsKnownCode(args[0]);
 
+    private static readonly Subject CONFIG = args =>
+        Shape.ValidateConfig(Shape.NormalizeConfig(args[0] is string text
+            ? Profile.ParseConfig(text)
+            : Denull(args[0])));
+
+    private static readonly Subject FEATURE = args =>
+    {
+        object vin = args[0];
+        if (null != Descriptor.GetProp(vin, "check"))
+        {
+            var faults = new List<object>();
+            foreach (Feature.Fault f in Feature.CheckFeatures(
+                Descriptor.AsMap(Denull(Descriptor.GetProp(vin, "check"))),
+                Map("features", Denull(Descriptor.GetProp(vin, "features")))))
+            {
+                var fault = Map("code", f.Code, "feature", f.Feature);
+                if (null != f.Key)
+                {
+                    fault["key"] = f.Key;
+                }
+                faults.Add(fault);
+            }
+            return faults;
+        }
+        if (null != Descriptor.GetProp(vin, "merged"))
+        {
+            List<Feature.Ordered> ordered = Feature.ResolveOrder(
+                Descriptor.AsMap(Denull(Descriptor.GetProp(vin, "merged"))));
+            Feature.CheckPin(ordered);
+            return ordered.ConvertAll(o => (object)o.Name);
+        }
+        return Feature.MergeFeatures(Feature.FeatureSources(
+            Denull(Descriptor.GetProp(vin, "base")),
+            Denull(Descriptor.GetProp(vin, "overlay")),
+            Convert.ToString(Descriptor.GetProp(vin, "api")),
+            Convert.ToString(Descriptor.GetProp(vin, "ref"))));
+    };
+
+    private sealed class Driver
+    {
+        public readonly string Name;
+        public readonly Subject Subject;
+
+        public Driver(string name, Subject subject)
+        {
+            Name = name;
+            Subject = subject;
+        }
+    }
+
+    // One driver per section this port RUNS; the per-section tests are
+    // registered from this table, and `sections-covered` holds it, with the
+    // pending pins, to exactly the corpus's sections.
+    private static readonly Driver[] DRIVERS =
+    {
+        new Driver("secretname", SECRETNAME),
+        new Driver("placeholder", PLACEHOLDER),
+        new Driver("substitute", SUBSTITUTE),
+        new Driver("descriptor", DESCRIPTOR),
+        new Driver("descriptorwarnings", DESCWARN),
+        new Driver("canonical", CANONICAL),
+        new Driver("config", CONFIG),
+        new Driver("instance", INSTANCE),
+        new Driver("instanceref", INSTANCEREF),
+        new Driver("feature", FEATURE),
+        new Driver("errors", ERRORS),
+    };
+
+    private const string NoWire = "no wire client yet: W5.8 attaches csharp after its front door";
+
+    // The sections this port does not run, each with its reason.
+    private static readonly string[][] PENDING =
+    {
+        new[] { "degrade", NoWire },
+        new[] { "envelope", NoWire },
+        new[] { "redact", NoWire },
+    };
+
     // --- harness ---
 
     private static void TestCase(string name, Action body)
@@ -250,22 +328,45 @@ internal static class Program
 
         RunPack R = Runner.MakeRunner(SpecFile("station.json")).Run("station");
 
-        // The shared corpus (design 13).
-        TestCase("secretname", () => R.RunSet(R.Set("secretname"), SECRETNAME));
-        TestCase("placeholder", () => R.RunSet(R.Set("placeholder"), PLACEHOLDER));
-        TestCase("substitute", () => R.RunSet(R.Set("substitute"), SUBSTITUTE));
-        TestCase("descriptor", () => R.RunSet(R.Set("descriptor"), DESCRIPTOR));
-        TestCase("descriptorwarnings", () => R.RunSet(R.Set("descriptorwarnings"), DESCWARN));
-        TestCase("canonical", () => R.RunSet(R.Set("canonical"), CANONICAL));
-        // The 3.3 merge, and the whole of this port's profile contract.
-        TestCase("instance", () => R.RunSet(R.Set("instance"), INSTANCE));
-        TestCase("instanceref", () => R.RunSet(R.Set("instanceref"), INSTANCEREF));
-        TestCase("errors", () => R.RunSet(R.Set("errors"), ERRORS));
+        // The shared corpus (design 13), registered from the table.
+        foreach (Driver driver in DRIVERS)
+        {
+            TestCase(driver.Name, () =>
+            {
+                object set = R.Set(driver.Name);
+                Check(null != set, "corpus section missing: " + driver.Name);
+                R.RunSet(set, driver.Subject);
+            });
+        }
+
+        // The guard reads the corpus file itself: the runner resolves a
+        // named section, so it cannot see one nobody named.
+        TestCase("sections-covered", () =>
+        {
+            var spec = Json.Parse(File.ReadAllText(SpecFile("station.json")));
+            var present = new List<string>(Descriptor.AsMap(Descriptor.GetProp(
+                Descriptor.GetProp(spec, "primary"), "station")).Keys);
+            Check(0 < present.Count, "spec has primary.station sections");
+            present.Sort(StringComparer.Ordinal);
+
+            var covered = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (Driver driver in DRIVERS)
+            {
+                Check(covered.Add(driver.Name), "one driver per section: " + driver.Name);
+            }
+            foreach (string[] pending in PENDING)
+            {
+                Check(covered.Add(pending[0]), "a pending section has no driver: " + pending[0]);
+            }
+            Check(string.Join(", ", present) == string.Join(", ", covered),
+                "corpus sections [" + string.Join(", ", present) + "] are covered by ["
+                + string.Join(", ", covered) + "]");
+        });
 
         // Focused unit cases: the mechanics the corpus cannot reach.
 
-        // This port runs no `config` section yet, so the raw-text cases it
-        // carries are pinned here.
+        // The corpus runs these through ParseConfig; the refusal LoadConfig
+        // raises names the file, which no corpus entry can.
         TestCase("config: an unpaired surrogate escape is refused", () =>
         {
             foreach (string literal in new[] {
@@ -1190,6 +1291,8 @@ internal static class Program
                 Check("station_no_proxy" == err.Code, "no proxy code");
             }
         });
+
+        DeclarativeCases();
 
         Console.WriteLine("\n" + passcount + " passed, " + failcount + " failed");
 

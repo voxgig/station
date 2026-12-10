@@ -3,10 +3,9 @@
 export DOTNET_CLI_TELEMETRY_OPTOUT = 1
 export DOTNET_NOLOGO = 1
 
-# voxgig/sekreto (the one library dependency, station design 10) and
-# voxgig/omni (the conformance runner) are sibling checkouts, not
-# published artifacts, and they may sit anywhere. Find them and point the
-# project references at them.
+# voxgig/sekreto (station design 10) and voxgig/omni (the conformance
+# runner) are sibling checkouts, not published artifacts, and they may sit
+# anywhere. Find them and point the project references at them.
 SEKRETO := $(shell \
   for d in "$$SEKRETO_HOME" ../../sekreto ../../../sekreto /workspace/sekreto /home/user/sekreto; do \
     if [ -n "$$d" ] && [ -f "$$d/spec/sekreto.json" ]; then \
@@ -33,35 +32,48 @@ PLUGIN := $(shell \
     fi; \
   done)
 
-# The three paths every dotnet invocation here carries: sekreto's core,
-# its plugins assembly (SekretoPlugins.All(), the chain a station.json
-# may name), and the plugin library both of those sit on.
-SEKPATHS = -p:SekretoPath=$(SEKRETO)/csharp/src/Sekreto.csproj \
-  -p:SekretoPluginsPath=$(SEKRETO)/csharp/plugins/SekretoPlugins.csproj \
-  -p:PluginPath=$(PLUGIN)/csharp/src/VoxgigPlugin.csproj
+# voxgig/struct checks station.json against the config shape when it
+# opens. NuGet's Voxgig.Struct, 0.1.0, predates the $NOF validator the
+# shape uses, so it is a checkout as well, found the same way.
+STRUCT := $(shell \
+  for d in "$$STRUCT_HOME" ../../struct ../../../struct /workspace/struct /home/user/struct; do \
+    if [ -n "$$d" ] && [ -f "$$d/csharp/VoxgigStruct.csproj" ]; then \
+      (cd "$$d" && pwd); break; \
+    fi; \
+  done)
 
-# The library references nothing but the BCL and sekreto. Only the
-# conformance suite needs omni.
+# The four paths every dotnet invocation here carries: sekreto's core,
+# its plugins assembly (SekretoPlugins.All(), the chain a station.json
+# may name), the plugin library both of those sit on, and struct.
+DEPPATHS = -p:SekretoPath=$(SEKRETO)/csharp/src/Sekreto.csproj \
+  -p:SekretoPluginsPath=$(SEKRETO)/csharp/plugins/SekretoPlugins.csproj \
+  -p:PluginPath=$(PLUGIN)/csharp/src/VoxgigPlugin.csproj \
+  -p:StructPath=$(STRUCT)/csharp/VoxgigStruct.csproj
+
+NEED_DEPS = \
+  test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }; \
+  test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }; \
+  test -n "$(STRUCT)" || { echo "station: voxgig/struct not found - set STRUCT_HOME" >&2; exit 1; }
+
+# The library references nothing but the BCL, sekreto and struct. Only
+# the conformance suite needs omni.
 build:
-	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
-	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }
-	dotnet build src -c Release -v q --nologo $(SEKPATHS)
+	@$(NEED_DEPS)
+	dotnet build src -c Release -v q --nologo $(DEPPATHS)
 
 test:
-	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
+	@$(NEED_DEPS)
 	@test -n "$(OMNI)" || { echo "station: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
-	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }
-	dotnet build test -v q --nologo $(SEKPATHS) -p:OmniPath=$(OMNI)/csharp/src/Omni.csproj
+	dotnet build test -v q --nologo $(DEPPATHS) -p:OmniPath=$(OMNI)/csharp/src/Omni.csproj
 	./test/bin/Debug/net8.0/stationtest
 
-# One package, Voxgig.Station, carrying sekreto's and plugin's assemblies, into
-# a local feed an application's nuget.config names. NuGet has neither library.
+# One package, Voxgig.Station, carrying sekreto's, plugin's and struct's
+# assemblies, into a local feed an application's nuget.config names.
 FEED ?= feed
 
 pack:
-	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
-	@test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }
-	dotnet pack src -c Release -v q --nologo -o $(FEED) $(SEKPATHS)
+	@$(NEED_DEPS)
+	dotnet pack src -c Release -v q --nologo -o $(FEED) $(DEPPATHS)
 
 install-check:
 	python3 ../tools/csharp-install-check.py
@@ -74,3 +86,4 @@ inspect:
 	@echo "sekreto: $(SEKRETO)"
 	@echo "omni: $(OMNI)"
 	@echo "plugin: $(PLUGIN)"
+	@echo "struct: $(STRUCT)"

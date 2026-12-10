@@ -200,12 +200,39 @@ def read_csproj(path):
     Text-scoped rather than parsed: semgrep blocks `xml.etree` repo-wide as an
     XXE risk, and `defusedxml` would be a new dependency for a threat that
     does not exist on committed repo content.
+
+    A `$(Name)` is read as every value the file gives that property, as well
+    as itself. station names its checkouts that way, and a default repointed
+    at omni read as the text `$(StructPath)`.
     """
     text = path.read_text(encoding='utf-8')
-    return [m.group(1) or m.group(2) for m in re.finditer(
+    props = {}
+    for m in re.finditer(r'<([A-Za-z_][\w.-]*)\b[^>]*>([^<]*)</\1\s*>', text):
+        props.setdefault(m.group(1), []).append(m.group(2).strip())
+    refs = [m.group(1) or m.group(2) for m in re.finditer(
         r'<(?:Package|Project)Reference\b[^>]*?\b(?:Include|Update)\s*='
         r'\s*(?:"([^"]*)"|\'([^\']*)\')',
         text, re.I)]
+    return [v for ref in refs for v in dict.fromkeys([ref] + _expand(ref, props))]
+
+
+def _expand(text, props, depth=8):
+    """Every string `text` becomes with each value its properties are given.
+
+    The depth bounds a property that refers to itself, as `$(NoWarn);NU5131`
+    does.
+    """
+    out, todo = [], [(text, depth)]
+    while todo:
+        cur, left = todo.pop()
+        m = next((m for m in re.finditer(r'\$\(([\w.-]+)\)', cur)
+                  if m.group(1) in props), None)
+        if m is None or 0 == left:
+            out.append(cur)
+            continue
+        for value in props[m.group(1)]:
+            todo.append((cur[:m.start()] + value + cur[m.end():], left - 1))
+    return out
 
 
 def read_pom(path):

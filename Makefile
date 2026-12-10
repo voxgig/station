@@ -76,10 +76,12 @@ test-c4:
 	cd typescript && STATION_REQUIRE_C4=1 npm run test-some --pattern=c4-plugin
 
 # spec/config-shape.json is the artifact every port reads. The
-# typescript, javascript, python and ruby packages ship no spec/, and
-# validateConfig runs at open(), not just under test, so each carries a
-# copy of its own: a module mirror in the npm ports, the file itself as
-# package data in python and ruby. Each port's suite fails on drift.
+# typescript, javascript, python, ruby, php, csharp and dart packages
+# ship no spec/, and validateConfig runs at open(), not just under test,
+# so each carries a copy of its own: a module mirror in the npm ports,
+# the file itself as package data in python, ruby and php and as an
+# embedded resource in csharp, and its text in a constant in dart. Each
+# port's suite fails on drift.
 sync-shape:
 	python3 tools/sync-shape.py
 

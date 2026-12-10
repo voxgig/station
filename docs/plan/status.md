@@ -1,7 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-10**. `main`'s last code change is W5.8's dart
-part, which has dart attach to the proxy, as typescript, javascript,
+Snapshot, **2026-12-10**. `main`'s last code change is W4.2's csharp
+part, which has csharp validate `station.json` against the config
+shape at `Open()`, with voxgig/struct taken from a checkout as its
+sekreto and plugin are, since NuGet's `Voxgig.Struct` has no `$NOF`,
+run the `config` and `feature` corpus sections and so eleven, pin the
+wire's three as pending behind a completeness guard, and carry the
+declarative front door. It is the third of W4.2's five ports, and
+csharp attaches next. Before it, W5.8's dart
+part had dart attach to the proxy, as typescript, javascript,
 go, python, ruby, java, perl and swift do, run the wire's three corpus
 sections and so all fourteen, and hold attach against a fake proxy and
 against the real daemon, where it renews a grant the testkit's clock
@@ -10,8 +17,7 @@ the canonical's is, so it takes no new dependency, and it accepts an
 `https` URL as well as an `http` one. The heartbeat's clock runs in an
 isolate of its own, as a periodic Dart timer would hold the program
 open for good where Node's is unreferenced, and `warm()` and `close()`
-now return a `Future`. csharp and elixir follow, each taking its part
-of W4.2 before it attaches. Before it, W2.17, which the review of
+now return a `Future`. Before it, W2.17, which the review of
 W4.2's dart part found, made a hoisted credential answer for its own
 instance alone, so `warm()` no longer reads every instance that shares
 a secret name as warmed when the first of them holds one. The thirteen
@@ -340,6 +346,14 @@ wrong status file is worse than none.**
   `version-check`, `omni-isolation` and `comments comments-test` pass.
   The comment gate reads no Dart; run on the three new files by name,
   it passes them.
+- **W4.2's csharp part, run here on its branch**, on .NET 8.0.134.
+  csharp's suite passes 75 tests, against struct's `main` at `a43afc1`
+  and against the pin, `358af9d`. A bogus section added to
+  `spec/station.json` fails its guard. 62 mutations were made against
+  the whole suite: 59 fail it, and three change nothing, as W4.2's row
+  says. `make csharp-install-check`, `version-check`, `omni-isolation`
+  and `comments comments-test` pass. The comment gate reads no C#; run
+  on the four new files and the new test file by name, it passes them.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -362,7 +376,7 @@ wrong status file is worse than none.**
 | rust | sekreto | 11, 3 pending | yes | yes | 62 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
-| csharp | sekreto | **9** | **no** | **no** | 45 pass | — |
+| csharp | sekreto | 11, 3 pending | yes | yes | 75 pass | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
 | elixir | env only | **8** | **no** | **no** | 50 pass | — |
@@ -417,16 +431,18 @@ end when its work does, and one against IPv6's loopback, which skips
 where `::1` cannot be bound; six of the link's own parts; three for an
 `http` event's bytes; and three against the daemon, which CI skips
 until it builds one. dart's runner now counts a skipped case apart
-from a passing one, as it had not.
+from a passing one, as it had not. W4.2 gives csharp the `config` and
+`feature` sections, a guard and the shape copy's test, and 26 tests
+hold the front door and the feature order, so it passes 75, where
+`main` had 45 before it (run).
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
 `instance`, `instanceref` and `errors`. elixir and lua lack
-`config`, `feature` and `instanceref`. csharp lacks `config` and
-`feature`: it took `instanceref` with W1.1, as swift did. All sixteen
-read the `sdk` grammar. The corpus has three more, the wire's:
+`config`, `feature` and `instanceref`. All sixteen read the `sdk`
+grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java, perl, swift and dart run them, and the other four
+python, ruby, java, perl, swift and dart run them, and the other five
 ports with a guard pin them as pending until each has a wire client, c
 and cpp for all of v1.
 
@@ -453,19 +469,19 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift and dart (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's and dart's suites run against a fake proxy and the real daemon. All nine renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, csharp and elixir, each after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift and dart (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's and dart's suites run against a fake proxy and the real daemon. All nine renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8: csharp, which has taken its part of W4.2, then elixir, after its part. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
 ## In flight
 
-**W4.2 is under way**: swift and dart have taken their parts, and
-csharp, elixir and lua follow, a pull request each.
+**W4.2 is under way**: swift, dart and csharp have taken their parts,
+and elixir and lua follow, a pull request each.
 
 **W5.8 is under way**: go, python, ruby, java, perl, swift and dart
-attach, php's part waits on the owner, and the rest of tier A, csharp
-and elixir, follows once each has taken its part of W4.2, a pull
-request each. Tier B follows: rust, then lua.
+attach, php's part waits on the owner, and the rest of tier A follows,
+a pull request each: csharp next, then elixir, once it has taken its
+part of W4.2. Tier B follows: rust, then lua.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -489,12 +505,13 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2, W4.8 and W2.17.
-2. **W4.2** and **W5.8** for csharp, then for elixir, in
+2. **W5.8** for csharp, then **W4.2** and **W5.8** for elixir, in
    `station.md` §2.2's order. The attach suite each port ports from
    typescript's drives `create` and `warm`, from the declarative front
    door, so each takes its part of W4.2 before it attaches. That is why
    perl, which had it, went first. go's, python's, ruby's, java's,
-   perl's, swift's and dart's attach parts are done. W5.3's testkit and
+   perl's, swift's and dart's attach parts are done, and so is
+   csharp's part of W4.2. W5.3's testkit and
    W5.4's corpus sections hold each, as they hold theirs. Tier B
    follows: rust, which needs no part of W4.2, then lua, after its
    part.
@@ -541,6 +558,29 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.2, csharp: csharp takes Stage 5's tranche** (2026-12-10).
+  csharp validates `station.json` against the config shape at
+  `Open()` with voxgig/struct, a private project reference to a
+  checkout `csharp/Makefile` finds, as it takes sekreto and plugin:
+  NuGet holds `Voxgig.Struct` 0.1.0 alone, which has no `$NOF`
+  (`struct-17`). The package `make pack` builds carries struct's
+  assembly, and `tools/omni_isolation.py` reads a project's property
+  defaults now, as it had not. The shape is embedded in the assembly
+  as a copy of `spec/config-shape.json`, which `make sync-shape`
+  writes and a test compares. `Feature.cs` merges, orders and checks
+  the features, `Factory.cs` holds the factory table, and
+  `Declarative.cs` carries the front door: `Station.Provide`, `Sdk`,
+  `Create`, `Instances`, `Features`, `FeaturesOf`, `Check` and `Warm`,
+  which takes W2.17's rule. The conformance suite runs eleven sections
+  from a table of drivers and pins the wire's three as pending, and
+  its guard holds both against the corpus. 75 tests pass, and 59 of 62
+  mutations fail the suite; the other three change nothing.
+  `package` is ignored with one warning per api at `Open()`, as in
+  rust, swift and dart. The broker caches a resolved value by secret
+  name now, and a `Plugins()` row names the instance and gives the api
+  as `slug`, as the canonical's do. Found and left: a csharp SDK's
+  README still says its station library has no front door
+  (`sdkgen-32`).
 - **W5.8, dart: dart attaches to the proxy** (2026-12-10).
   `dart/lib/src/attach.dart` holds the decisions the corpus runs,
   `proxylink.dart` the link, and `station.dart` the routing, so dart
@@ -595,8 +635,8 @@ git push origin --delete chore/comment-policy \
   door take the fix in one pull request, with the c, cpp and perl
   payloads; `station-declarative-config.md` §5.5 states the rule. No
   corpus section warms, so each port's suite pins it, and each fails
-  its pin with the check taken out. csharp, elixir and lua take the
-  rule with their part of W4.2.
+  its pin with the check taken out. elixir and lua take the rule with
+  their part of W4.2, as csharp has.
 - **W4.2, dart: dart takes Stage 5's tranche** (2026-12-10). dart
   validates `station.json` against the config shape at `open()` with
   voxgig/struct, which `pubspec.yaml` takes by git at the commit

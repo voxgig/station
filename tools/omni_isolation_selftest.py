@@ -74,6 +74,16 @@ MANIFEST = [
      "  spec.add_runtime_dependency(%q<voxgig_omni>.freeze, [\">= 0\"])\n"),
     ('csharp', 'csharp/src/Station.csproj', '</Project>',
      '<ItemGroup><PackageReference Include="Voxgig.Omni" Version="0.1.0" /></ItemGroup></Project>'),
+    # A reference by property: the Include says `$(StructPath)`, and only
+    # the default the file gives the property names omni. Then the same
+    # through a second property, which the first one's value refers to.
+    ('csharp', 'csharp/src/Station.csproj',
+     '../../../struct/csharp/VoxgigStruct.csproj</StructPath>',
+     '../../../omni/csharp/src/Runner.csproj</StructPath>'),
+    ('csharp', 'csharp/src/Station.csproj', '</Project>',
+     '<PropertyGroup><RunnerHome>../../../omni</RunnerHome>'
+     '<RunnerPath>$(RunnerHome)/csharp/src/Runner.csproj</RunnerPath></PropertyGroup>'
+     '<ItemGroup><ProjectReference Include="$(RunnerPath)" /></ItemGroup></Project>'),
     ('java', 'java/pom.xml', '<dependencies>',
      '<dependencies>\n    <dependency>\n      <groupId>com.voxgig</groupId>\n'
      '      <artifactId>omni-java</artifactId>\n      <version>0.1.0</version>\n    </dependency>'),
