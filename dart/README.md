@@ -1,19 +1,63 @@
 # station - Dart
 
 Dart port of the canonical TypeScript implementation
-(`typescript/src/`). Solo mode only in v1 (the proxy is a deferred
-amplifier): plugin registry, profiles, env-only secret broker with
-placeholder injection, bounded event ring + tap, descriptor normalizer
-and canonical serializer.
+([`../typescript`](../typescript)) of the station library core - solo
+mode ([design](../docs/design/station.md) D1): plugin registry,
+profiles, `station.json` validated against the config shape at
+`open()`, the env-only secret broker with placeholder injection, the
+descriptor normalizer + canonical serializer, the three-level feature
+merge and its order, the declarative front door, the bounded event
+ring + tap, and the transport middleware the generated station feature
+delegates to.
+
+It does not attach to the proxy: `proxy: "auto"` runs solo with one
+warning event, and `proxy: "require"` fails operations closed with
+`station_no_proxy`.
 
 ```sh
-make test        # dart run test/run.dart: unit suites + the
-                 # spec/station.json corpus through the sibling
-                 # voxgig/omni checkout (../../omni - Dart imports are
-                 # static, so the sibling layout is assumed)
-make build       # dart analyze
+make test           # pub get against a struct checkout, then dart run test/run.dart:
+                    # the unit suites, the front door, and the spec/station.json
+                    # corpus through the sibling voxgig/omni checkout (../../omni -
+                    # Dart imports are static, so the sibling layout is assumed)
+make build          # pub get, then dart analyze
 make install-check  # resolve from git by the entries under Install, use with no checkout
 ```
+
+## Dependencies
+
+voxgig/struct is this port's one dependency (design §9, §10), and it is
+a **runtime** dependency, not a test one: `validateConfig` runs at
+`open()`. A station port may take three, sekreto, struct and plugin.
+This one takes struct alone: there is no Dart sekreto port (see the
+notes below), and plugin arrives in its own turn
+(`docs/design/station-plugin-adoption.md`), so this port carries
+plugin's ref grammar and feature order itself.
+
+The `voxgig_struct` on pub.dev does not know the `$NOF` validator the
+config shape uses, so `pubspec.yaml` takes struct by git: the `dart/`
+directory of voxgig/struct, at the commit `python/pyproject.toml` pins.
+An application resolves that entry with station's (see Install). `make
+test` and `make build` point pub at a struct checkout instead, through
+a `pubspec_overrides.yaml` they write, finding the checkout by
+`$STRUCT_HOME`, then a sibling directory, then two fixed fallbacks, as
+the other ports take the checkout CI makes. Git ignores the override and
+the lock pub writes beside it.
+
+omni drives only the conformance suite, which imports its Dart runner
+from the sibling checkout by relative path. Nothing under `lib/` reaches
+it, and `make omni-isolation`, at the repository root, checks that
+`pubspec.yaml` never names it.
+
+### The config shape is a mirror
+
+`spec/config-shape.json` is the config grammar, as data, and the copy
+every port reads. A package cannot read `spec/`, and `validateConfig`
+runs at `open()`, so `lib/src/config_shape.dart` carries a **mirror** of
+it as a raw string. `make sync-shape`, at the repository root, rewrites
+the mirror, and refuses a shape holding a triple quote, which that
+string cannot carry. The corpus suite's `conform: shape mirror` compares
+the two and fails on drift. Never hand-edit the mirror: change
+`spec/config-shape.json` and re-run `make sync-shape`.
 
 ## Install
 
@@ -46,8 +90,8 @@ dependency_overrides:
 ```
 
 Without the override, pub stops: one package asks for station from git
-and another from pub.dev. The port declares no dependency, so neither
-entry needs a package server.
+and another from pub.dev. The port's one dependency, struct, is a git
+dependency too, so neither entry needs a package server.
 
 `make install-check` resolves the tree the commit `HEAD` names (or
 `REV`) by these entries with a fresh `PUB_CACHE` and no package server,
@@ -55,10 +99,12 @@ twice: alone, by the first, and beside a package standing in for a
 generated SDK, which names station as the feature does, by both. Pub
 must refuse the second without the override. It then uses station from
 a directory with no checkout in reach: a station.json that is not JSON
-is refused, the adapter binds through the ambient station, an
-environment secret is placed in the request and redacted, and station
-loads from pub's cache. It resolves the committed tree, so commit
-first. It needs git but no network, and is not part of `make test`.
+is refused, and so is one outside the config shape, by struct's
+validate; the adapter binds through the ambient station, an environment
+secret is placed in the request and redacted, and station and struct
+both load from pub's cache. It resolves the committed tree, so commit
+first. It needs GitHub, from which pub fetches struct at the pinned
+commit, but no package server, and is not part of `make test`.
 
 ## Use (inside a generated Dart SDK)
 
@@ -81,6 +127,12 @@ final st = Station.open();
 final pad = TaskpadSDK(st.options());
 ```
 
+`st.options(r'taskpad$eu', extra)` names the instance first: the SDK is
+constructed with that instance's block `options` and `base` under your
+own, one top-level key at a time, and the binding registers under
+`taskpad$eu`. A top-level `instance`, or an `as` that is a full ref,
+names it the same way.
+
 `adopt()` is the retrofit path for SDKs generated without the station
 feature - the library's carried adapter rides `options.extend` and the
 generated constructor's featureorder tolerance (sdkgen station.md 9.3):
@@ -89,17 +141,110 @@ generated constructor's featureorder tolerance (sdkgen station.md 9.3):
 final pad = station.adopt(TaskpadSDK.new, {'apikey': resident});
 ```
 
+## The declarative front door (design §6)
+
+`station.json` declares the instances; the application asks for one by
+name and station constructs it, wraps it and registers it:
+
+```dart
+import 'package:voxgig_station/voxgig_station.dart';
+
+// ONE LINE PER API - see "`package` is not honoured here" below.
+Station.provide('taskpad', Factory(taskpadConfig, TaskpadSDK.new));
+
+final st = Station.open();
+final pad = st.sdk('taskpad') as TaskpadSDK;   // constructed once, then cached
+```
+
+A factory is the **SDK's own embedded config plus a constructor**, not
+a bare constructor: station composes the ordered feature list *for* the
+constructor, so it needs the feature option schemas and transport roles
+before construction, and the config is the only thing that carries them
+that early. The descriptor is normalized at `provide` time, which is
+what lets `check()` validate every instance's feature config with
+nothing constructed. The same constructor with the same config object
+again is a no-op; any other for the same api is
+`station_factory_conflict`.
+
+`construct` takes station's options map, the form a generated
+constructor already accepts, so a tear-off serves; `sdk()` hands the
+client back as `dynamic`, and the caller casts. `taskpadConfig` stands
+for the SDK's embedded config, as a map, which the application passes:
+the generated adapter does not hand it over.
+
+| | |
+|---|---|
+| `st.sdk(name)` | construct on first ask, then CACHED by name |
+| `st.create(name, overrides)` | an UNCACHED client under an auto-assigned integer tag |
+| `st.instances()` | every DECLARED instance, sorted, with `active`, `live` and `rung` |
+| `st.plugins()` | every LIVE instance, auto-tagged entries included |
+| `st.features(filter)` | the fleet feature view: instance × feature, with provenance |
+| `st.featuresOf(name)` | one instance's merged features, order, and which level set each value |
+| `st.check()` | construct every active declared instance now, and report every failure |
+| `st.warm(names)` | resolve secrets, once per distinct secret name |
+| `st.options(name, extra)` | the inverted binding, with the instance name |
+
+`features('taskpad')` takes the text as an instance name or an api. A
+map filter names the `instance` (a name or an api) or the `api`, and its
+`feature` narrows the view to the instances that set that feature, and
+each row to it.
+
+The front door is synchronous: secrets here come from the process
+environment, a synchronous read. Instances that share one secret name
+cost one read between them.
+
+A config's feature maps keep the order they were written in, as Dart's
+maps keep insertion order, so §8.4's last tie-break, the declared order,
+holds here as it does in the canonical port.
+
+## `package` is not honoured here (design §6.3, and it is a divergence)
+
+Of §6.2's three paths to a factory this port has **one**:
+`Station.provide`, called by the application. Dart has no import by
+name at run time, so the loader (`api.<slug>.package`) cannot exist,
+and no module-init hook, so neither can self-registration.
+
+So `package` and `export` **stay in the grammar** - they are shape keys,
+the corpus validates configs carrying them, and one `station.json`
+serves a polyglot fleet - and are **ignored here, with one warning
+event per api at `open()`**, never an error. `station_no_factory` names
+the one remedy this port offers, and says plainly that `package` is not
+honoured. `station_sdk_load` stays in the §14 catalog (the `errors`
+section pins every code for every port) and is never raised.
+
 ## Layout
 
 | File | Contents |
 |---|---|
-| `lib/src/station.dart` | the core: ambient instance, registry, transport middleware + policy, events surface |
+| `lib/src/station.dart` | the core: ambient instance, registry, transport middleware, the front door, the events surface |
+| `lib/src/factory.dart` | `Factory`, and the process-global factory table behind `provide` (ports `factory.ts`) |
+| `lib/src/feature.dart` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `lib/src/ref.dart` | the instance ref grammar, and the registry key an SDK binds as (ports `ref.ts`) |
+| `lib/src/shape.dart` | `normalizeConfig` + `validateConfig`, over struct's validate (ports `shape.ts`) |
+| `lib/src/config_shape.dart` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `lib/src/adapter.dart` | featureBinding, wrap-position guard, the callable-class transport wrap, hook bridge, carried adapter |
 | `lib/src/descriptor.dart` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
-| `lib/src/profile.dart` | station.json lookup + profile resolution |
+| `lib/src/profile.dart` | station.json lookup, profile resolution, the design-3.3 instance merge |
 | `lib/src/secrets.dart` | the env-only broker (no Dart sekreto port - it says so) |
 | `lib/src/events.dart` | bounded ring + taps |
 | `lib/src/error.dart` | the station.md 14 error catalog |
+| `test/conform.dart` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
+| `test/declarative.dart` | the front door, against a stand-in SDK |
+| `test/station.dart` | unit cases the corpus cannot reach without an SDK |
+
+## Corpus completeness
+
+`test/conform.dart` carries two named tables: `DRIVERS`, the sections
+this port runs, and `PENDING`, the sections it deliberately does not,
+each with its reason. The section runs are derived from `DRIVERS`, so a
+section named there cannot silently fail to run, and `conform: sections
+covered` reads `spec/station.json` and asserts that the two tables
+together cover **exactly** the sections the corpus carries. A section
+added to the corpus and not picked up here fails loudly; a stale driver
+or a stale pending pin fails too.
+
+Eleven sections run. `PENDING` holds the wire's three, `degrade`,
+`envelope` and `redact`, until W5.8 gives this port a wire client.
 
 ## Notes
 
@@ -121,6 +266,3 @@ final pad = station.adopt(TaskpadSDK.new, {'apikey': resident});
 - The hook bridge keeps its per-operation correlation state in
   `ctx.out['station$']` - the per-op scratch map every generated
   Context carries (the same slot the java/csharp ports use).
-- Zero dependencies: `dart:io` + `dart:convert` only. The committed
-  `.dart_tool/package_config.json` makes `dart run` work offline with
-  no pub resolution.

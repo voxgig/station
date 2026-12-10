@@ -11,8 +11,10 @@ station by the requirement the sdkgen-station feature model writes, as the
 language pack's Package_dart writes it, and takes both entries: the override
 is what replaces that requirement. Without it, pub must refuse. Each resolves
 with a fresh PUB_CACHE and PUB_HOSTED_URL at a port nothing listens on, so no
-package server can answer.
+package server can answer; struct, station's one dependency, comes from GitHub
+at the commit dart/pubspec.yaml pins.
 """
+import glob
 import io
 import json
 import os
@@ -84,7 +86,7 @@ Never fail(String why) {
 
 Future<void> main(List<String> args) async {
   final bad = args[0];
-  final wants = {'voxgig_station': args[1], 'pad_sdk': args[2]};
+  final wants = {'voxgig_station': args[1], 'voxgig_struct': args[1], 'pad_sdk': args[2]};
   for (final name in wants.keys) {
     final lib = Uri.parse('package:' + name + '/' + name + '.dart');
     final where = (await Isolate.resolvePackageUri(lib))?.toFilePath() ?? '(nowhere)';
@@ -98,6 +100,28 @@ Future<void> main(List<String> args) async {
     fail('a station.json that is not JSON was not refused');
   } on StationError catch (err) {
     if ('station_config_invalid' != err.code || !err.message.contains('is not valid JSON')) {
+      fail('refused for the wrong reason: ' + err.message);
+    }
+  }
+
+  // struct's validate, as open() runs it.
+  try {
+    Station.open({
+      'config': {
+        'station': 1,
+        'profiles': {
+          'default': {
+            'sdk': {
+              'pad': {'bass': 1}
+            }
+          }
+        }
+      }
+    });
+    fail('a station.json outside the shape was not refused');
+  } on StationError catch (err) {
+    if ('station_config_invalid' != err.code ||
+        !err.message.contains('Unexpected keys at field profiles.default.sdk.pad: bass')) {
       fail('refused for the wrong reason: ' + err.message);
     }
   }
@@ -215,6 +239,29 @@ def feature_requirement(repo):
     return found.group(1)
 
 
+def struct_pin(repo):
+    """The url, ref and path dart/pubspec.yaml names for struct."""
+    with open(os.path.join(repo, 'dart', 'pubspec.yaml'), encoding='utf-8') as handle:
+        found = re.search(r'^  voxgig_struct:\n    git:\n      url: (\S+)\n      ref: (\S+)\n'
+                          r'      path: (\S+)\n', handle.read(), re.M)
+    if not found:
+        fail('dart/pubspec.yaml names no git source for voxgig_struct')
+    return found.groups()
+
+
+def struct_locked(pubcache, url, ref, path):
+    """struct as the lock records it, at the version its own pubspec declares
+    in the commit pub checked out."""
+    found = glob.glob(os.path.join(pubcache, 'git', '*-' + ref, path, 'pubspec.yaml'))
+    if 1 != len(found):
+        fail('pub holds %d checkouts of struct at %s' % (len(found), ref))
+    with open(found[0], encoding='utf-8') as handle:
+        declared = re.search(r'^version: (\S+)$', handle.read(), re.M)
+    return {'dependency': 'transitive',
+            'description': {'path': path, 'ref': ref, 'resolved-ref': ref, 'url': url},
+            'source': 'git', 'version': declared.group(1) if declared else None}
+
+
 def version(repo):
     with open(os.path.join(repo, 'VERSION'), encoding='utf-8') as handle:
         return handle.read().strip()
@@ -247,11 +294,12 @@ def lockfile(path):
     return tree.get('packages')
 
 
-def resolve(step, app, env, pubcache, want):
+def resolve(step, app, env, pubcache, want, struct):
     print('dart-install-check: ' + step, flush=True)
     got = pub_get(app, env, pubcache)
     if 0 != got.returncode:
         fail('pub could not ' + step + ':\n' + got.stdout + got.stderr)
+    want = dict(want, voxgig_struct=struct_locked(pubcache, *struct))
     packages = lockfile(os.path.join(app, 'pubspec.lock'))
     if want != packages:
         fail('pubspec.lock holds\n' + json.dumps(packages, indent=2, sort_keys=True)
@@ -286,6 +334,7 @@ def main():
         entry, override = (block.replace(STATION_GIT, 'url: ' + repo + '\n')
                            .replace('<commit>', local) for block in readme_entries(repo))
         requirement = feature_requirement(repo)
+        struct = struct_pin(repo)
         locked = {'dependency': 'direct main',
                   'description': {'path': 'dart', 'ref': local, 'resolved-ref': local, 'url': repo},
                   'source': 'git', 'version': version(repo)}
@@ -293,7 +342,7 @@ def main():
         alone = os.path.join(work, 'alone')
         write(os.path.join(alone, 'pubspec.yaml'), PUBSPEC % ('alone', entry))
         resolve('resolve station from the README\'s dependency entry alone', alone, env,
-                os.path.join(work, 'pub-alone'), {'voxgig_station': locked})
+                os.path.join(work, 'pub-alone'), {'voxgig_station': locked}, struct)
 
         app = os.path.join(work, 'app')
         sdk = os.path.join(app, 'sdk')
@@ -311,7 +360,7 @@ def main():
         write(os.path.join(app, 'pubspec.yaml'), PUBSPEC % ('app', deps + override))
         pubcache = os.path.join(work, 'pub')
         resolve('resolve station beside that SDK, with the override', app, env, pubcache,
-                {'pad_sdk': SDK_LOCKED, 'voxgig_station': locked})
+                {'pad_sdk': SDK_LOCKED, 'voxgig_station': locked}, struct)
 
         away = os.path.join(work, 'away')
         bad = os.path.join(work, 'bad')

@@ -88,11 +88,10 @@ MANIFEST = [
     ('java', 'java/deps/plugin/pom.xml', '<build>',
      '<dependencies><dependency><groupId>com.voxgig</groupId>'
      '<artifactId>omni-java</artifactId><version>0.1.0</version></dependency></dependencies>\n  <build>'),
-    # dart has no dependencies section at all, so its reader reads zero
-    # entries on the clean tree. This is what proves the reader works rather
-    # than merely finding nothing.
-    ('dart', 'dart/pubspec.yaml', 'environment:',
-     'dependencies:\n  voxgig_omni:\n    path: ../vendor/omni/dart\n\nenvironment:'),
+    # After struct, so the reader is shown to read past the first entry of
+    # the region.
+    ('dart', 'dart/pubspec.yaml', '      path: dart\n',
+     '      path: dart\n  voxgig_omni:\n    path: ../vendor/omni/dart\n'),
     # A path OVERRIDE, which is how omni would be wired in without touching
     # `dependencies` at all.
     ('dart', 'dart/pubspec.yaml', 'environment:',

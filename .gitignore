@@ -31,6 +31,10 @@ csharp/*/obj
 csharp/feed/
 swift/.build
 dart/.dart_tool
+# `make -C dart test` writes the override to a struct checkout, and pub
+# records that checkout's path in the lock.
+dart/pubspec_overrides.yaml
+dart/pubspec.lock
 elixir/_build
 elixir/deps
 *.o

@@ -45,7 +45,7 @@ orientation; that directory is the authority.
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
 | C# | `csharp/` | sekreto csharp | unit, corpus (9) | `sdk` grammar, named instances; front door pending |
 | Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (14 sections) | full declarative front door |
-| Dart | `dart/` | env-only | unit, corpus (8) | `sdk` grammar; front door pending |
+| Dart | `dart/` | env-only | unit, corpus (11) | full declarative front door |
 | Elixir | `elixir/` | env-only | unit, corpus (8) | `sdk` grammar; front door pending |
 | Lua | `lua/` | env-only (vendored into SDKs) | unit, corpus (8) | `sdk` grammar; front door pending |
 | Rust | `rust/` | sekreto rust | unit, corpus (11) | full declarative front door |
@@ -53,15 +53,15 @@ orientation; that directory is the authority.
 | C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (11) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises
-this table. Twelve ports carry the full front door
+this table. Thirteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
 feature management) and run the eleven sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
 Ruby, Java, Perl and Swift, which attach to the proxy, also run the
-wire's three; the other four pin them as pending until each has a wire
-client. C#, Dart, Elixir and Lua read the `sdk`/`api` instance
-grammar. Dart, Elixir and Lua run eight sections, and C# nine; the
-front door is their remaining tranche (see `spec/README.md`).
+wire's three; the other five pin them as pending until each has a wire
+client. C#, Elixir and Lua read the `sdk`/`api` instance grammar.
+Elixir and Lua run eight sections, and C# nine; the front door is
+their remaining tranche (see `spec/README.md`).
 
 CI runs every port's unit and corpus suites. The end-to-end suites run
 against real generated SDKs: `make fixtures` generates them into

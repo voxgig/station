@@ -11,17 +11,19 @@
 // path cannot come from OMNI_HOME).
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import '../../../omni/dart/lib/omni.dart';
 
+import '../lib/src/config_shape.dart';
 import '../lib/voxgig_station.dart';
 
-// Find the shared spec by walking up from the working directory.
-String specfile() {
+// Find a shared spec file by walking up from the working directory.
+String specfile([String name = 'station.json']) {
   var dir = Directory.current.absolute.path;
   for (var step = 0; step < 8; step++) {
-    final cand = '$dir/spec/station.json';
+    final cand = '$dir/spec/$name';
     if (File(cand).existsSync()) {
       return cand;
     }
@@ -31,7 +33,7 @@ String specfile() {
     }
     dir = parent;
   }
-  throw OmniError('station: spec not found: station.json');
+  throw OmniError('station: spec not found: $name');
 }
 
 // Spec nulls arrive as omni's NULLMARK sentinel; restore them so the
@@ -94,20 +96,90 @@ dynamic INSTANCE(List<dynamic> args) {
   return instanceOptions(blockOf(profile, ref), denull(vin['opts']));
 }
 
+dynamic CONFIG(List<dynamic> args) {
+  final vin = args[0];
+  return validateConfig(
+      normalizeConfig(vin is String ? parseConfig(vin) : denull(vin)));
+}
+
+dynamic FEATURE(List<dynamic> args) {
+  final vin = args[0];
+  if (null != vin['check']) {
+    return [
+      for (final f in checkfeatures(
+          denull(vin['check']), {'features': denull(vin['features'])}))
+        {'code': f.code, 'feature': f.feature, if (null != f.key) 'key': f.key}
+    ];
+  }
+  if (null != vin['merged']) {
+    final ordered = resolveorder(denull(vin['merged']));
+    checkpin(ordered);
+    return [for (final o in ordered) o.name];
+  }
+  return mergefeatures(featuresources(denull(vin['base']),
+      denull(vin['overlay']), vin['api'].toString(), vin['ref'].toString()));
+}
+
+// The 6.1 `as` rule: pure over (api, opts), so it is corpus-shaped even
+// though it decides a registry key.
+dynamic INSTANCEREF(List<dynamic> args) {
+  final vin = args[0];
+  return instanceRef(vin['api'].toString(), denull(vin['opts']));
+}
+
 dynamic ERRORS(List<dynamic> args) => isKnownCode(args[0]);
+
+// One driver per section this port RUNS. `conform: sections covered` holds
+// the table, with the pending pins, to exactly the corpus's sections.
+final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
+  'secretname': SECRETNAME,
+  'placeholder': PLACEHOLDER,
+  'substitute': SUBSTITUTE,
+  'descriptor': DESCRIPTOR,
+  'descriptorwarnings': DESCRIPTORWARNINGS,
+  'canonical': CANONICAL,
+  'config': CONFIG,
+  'instance': INSTANCE,
+  'feature': FEATURE,
+  'instanceref': INSTANCEREF,
+  'errors': ERRORS,
+};
+
+// A section this port does not run, named with the reason.
+const String NO_WIRE = 'no wire client yet: W5.8 attaches dart after its front door';
+const Map<String, String> PENDING = {
+  'degrade': NO_WIRE,
+  'envelope': NO_WIRE,
+  'redact': NO_WIRE,
+};
 
 // Register the corpus sections with the shared harness (test/run.dart).
 void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
   final R = makeRunner(specfile()).runner('station');
 
-  testcase('conform: secretname', () => R.runset(R.set('secretname'), SECRETNAME));
-  testcase('conform: placeholder', () => R.runset(R.set('placeholder'), PLACEHOLDER));
-  testcase('conform: substitute', () => R.runset(R.set('substitute'), SUBSTITUTE));
-  testcase('conform: descriptor', () => R.runset(R.set('descriptor'), DESCRIPTOR));
-  testcase('conform: descriptorwarnings',
-      () => R.runset(R.set('descriptorwarnings'), DESCRIPTORWARNINGS));
-  testcase('conform: canonical', () => R.runset(R.set('canonical'), CANONICAL));
-  // The 3.3 merge, and the whole of this port's profile contract.
-  testcase('conform: instance', () => R.runset(R.set('instance'), INSTANCE));
-  testcase('conform: errors', () => R.runset(R.set('errors'), ERRORS));
+  DRIVERS.forEach((name, driver) {
+    testcase('conform: $name', () => R.runset(R.set(name), driver));
+  });
+
+  testcase('conform: sections covered', () {
+    final spec = jsonDecode(File(specfile()).readAsStringSync());
+    final present = [
+      for (final k in (spec['primary']['station'] as Map).keys) '$k'
+    ]..sort();
+    final covered = [...DRIVERS.keys, ...PENDING.keys]..sort();
+    if (present.join(',') != covered.join(',')) {
+      throw 'sections in spec/station.json $present vs sections run or '
+          'pinned pending $covered';
+    }
+  });
+
+  // The shape is mirrored into the library by `make sync-shape`, since a
+  // package carries no spec/.
+  testcase('conform: shape mirror', () {
+    final file = File(specfile('config-shape.json')).readAsStringSync();
+    if (configShapeText != file) {
+      throw 'lib/src/config_shape.dart differs from spec/config-shape.json: '
+          'run `make sync-shape`';
+    }
+  });
 }

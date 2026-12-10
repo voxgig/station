@@ -53,6 +53,8 @@ station), `DECISION NEEDED`.
 | | | `ruby/voxgig_station.gemspec`, since W3.4 | no version: an application's Gemfile takes a git pin of `358af9d`, the checkpoint | RubyGems 0.1.1, which predates `$NOF` (`struct-14`) |
 | | | `php/composer.json`, since W3.5 | no version: an application's `composer.json` declares struct as an archive of `358af9d`, the checkpoint, at 0.1.3, its `php/VERSION` | not on Packagist (`struct-4`) |
 | | | `java/pom.xml`, since W3.6 | `com.voxgig:struct-java` 0.1.1, which struct's own pom builds from an archive of `358af9d`, the checkpoint, that `java/README.md` names | Maven Central 0.1.0, which predates `$NOF` (`struct-15`) |
+| | | `swift/Package.swift`, since W4.2 | no version: a path dependency on `swift/vendor/struct`, a link `swift/Makefile` makes to a checkout (`STRUCT_HOME`, or a sibling), so the port runs the commit that checkout holds, `main` in CI | no Swift registry |
+| | | `dart/pubspec.yaml`, since W4.2 | a git pin of `358af9d`, the checkpoint `sdk-20261125-1959-0`, for an application. The suite takes a checkout (`STRUCT_HOME`, or a sibling) by a `pubspec_overrides.yaml` that `make -C dart deps` writes, so CI's lane runs `main` | pub.dev 0.2.2, which lacks `$NOF` (`struct-16`) |
 | **voxgig/plugin** | library, in typescript and go; sekreto's dependency; the C4 corpus | `build.yml` checkout | **unpinned** until `plugin-ci-pin.patch` is applied, which pins `721de3a`, the commit of `typescript/v0.2.0` (W8.2) | `main` is `8605cdc`, which differs from that tag only in comments and documents |
 | | | `typescript/package.json` | `^0.2.0`, locked 0.2.0: extensions since W8.6, and the ref grammar and feature order since W8.2; the option ladder waits on `plugin-8` (W8.7) | npm 0.2.0 |
 | | | `go/go.mod`, since W8.3 | `v0.2.0`: the ref grammar, the feature order and the option ladder. sekreto's requirement rises to it | `go/v0.2.0` |
@@ -106,7 +108,7 @@ row, and the npm and Go columns, were read on 2026-12-04.
 | **station** | 0.5.0, and `-js` 0.5.0 | v0.5.0 | — | — | — | — | — | — | — | — |
 | **sdkgen-station** | — | | | | | | | | | |
 | **sekreto** | 0.3.1, and `-js` 0.2.1 | — | — | — | —, read on 2026-12-05 | —, read on 2026-12-05 | —, read on 2026-12-04 | —, read on 2026-12-04 | | |
-| **struct** | 0.5.1, and `-js` 0.3.1 | v0.3.1 | 0.1.0, read on 2026-12-04 | 0.1.1, read on 2026-12-04 | 0.2.1, read on 2026-12-05 | yes | `struct-java` 0.1.0, read on 2026-12-04 | — | yes | yes |
+| **struct** | 0.5.1, and `-js` 0.3.1 | v0.3.1 | 0.1.0, read on 2026-12-04 | 0.1.1, read on 2026-12-04 | 0.2.1, read on 2026-12-05 | yes | `struct-java` 0.1.0, read on 2026-12-04 | — | yes | 0.2.2, read on 2026-12-10 |
 | **plugin** | 0.2.0, and `-js` 0.2.0 | v0.2.0 | — | — | —, read on 2026-12-05 | —, read on 2026-12-05 | —, read on 2026-12-04 | —, read on 2026-12-04 | | |
 | **omni** | 0.2.0 | v0.2.0 | | | | | | | | |
 
@@ -221,6 +223,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 | struct-13 | A PyPI release of `voxgig-struct` that carries `$NOF` | — | NOT FILED | Found by W3.3 on 2026-12-04. PyPI holds `voxgig-struct` 0.1.0 only, released 2026-06-18, before `$NOF`, so station's python refuses every valid `station.json` with it (run). `python/pyproject.toml` pins struct by git at the checkpoint until a release carries `$NOF`. struct's `main` declares 0.2.0. |
 | struct-14 | A RubyGems release of `voxgig_struct` that carries `$NOF` | — | NOT FILED | Found by W3.4 on 2026-12-04. RubyGems holds `voxgig_struct` 0.1.1, released 2026-09-03, which has `$ONE` and no `$NOF` (read). The checkpoint `sdk-20261125-1959-0` declares 0.1.1 as well, so one version names two trees, and no bound in station's gemspec tells them apart. An application's Gemfile takes struct by git at the checkpoint until a release carries `$NOF`. |
 | struct-15 | A Maven Central release of `struct-java` that carries `$NOF` | — | NOT FILED | Found by W3.6 on 2026-12-04. Maven Central holds `com.voxgig:struct-java` 0.1.0 only, released 2026-06-30, whose `Struct` has `$ONE` and no `$NOF` (read). struct's `java/pom.xml` declares 0.1.1 at the checkpoint and at `9c05abb`, `main` that day. `make -C java install` builds the checkpoint's by struct's own pom, its tests, checkstyle and spotbugs skipped, into the local repository, where station's pom finds 0.1.1. |
+| struct-16 | A pub.dev release of `voxgig_struct` that carries `$NOF` | — | NOT FILED | Found by W4.2's dart part on 2026-12-10. pub.dev holds `voxgig_struct` 0.2.1 and 0.2.2, the latter released 2026-09-03, whose library has `$ONE` and no `$NOF` (read). The checkpoint `sdk-20261125-1959-0` declares 0.2.2 as well, so one version names two trees, and struct's `main` declares 0.3.0. `dart/pubspec.yaml` takes struct by git at the checkpoint until a release carries `$NOF`. |
 
 
 ## voxgig/plugin

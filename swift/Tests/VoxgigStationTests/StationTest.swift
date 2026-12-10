@@ -564,8 +564,8 @@ final class StationTest: XCTestCase {
     XCTAssertNil(binding.corrOf("ctx1"), "correlation closed")
   }
 
-  // This port runs no `config` section yet, so the raw-text cases it
-  // carries are pinned here.
+  // The corpus runs these through parseConfig; the refusal loadConfig
+  // raises names the file, which no corpus entry can.
   func testAnUnpairedSurrogateEscapeIsRefused() throws {
     let literals = [
       #""joplin$a\ud800""#, #""x\uDC00y""#, #""\ud83d\ud83d""#, #""\ude00\ud83d""#,

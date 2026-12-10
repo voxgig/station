@@ -218,6 +218,10 @@ every language, and can ship in 0.3.x:
 - Found during W8.1, with no issue yet: a `station.json` key that is
   not a canonical ref is half applied, its `base` reaching the SDK and
   its `secret` not, in typescript and javascript (W2.16).
+- Found by the review of W4.2's dart part, with no issue yet:
+  `warm()` reads every instance that shares a secret name as warmed
+  when the first of them holds a hoisted credential, in every port
+  with the front door (W2.17).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
