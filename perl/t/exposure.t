@@ -8,6 +8,10 @@ use warnings;
 use Data::Dumper ();
 use Scalar::Util qw(blessed reftype);
 use Test::More;
+use File::Basename ();
+use File::Spec ();
+use lib File::Spec->catdir( File::Basename::dirname( File::Spec->rel2abs(__FILE__) ), 'lib' );
+use StationTestIsolate;
 
 use Voxgig::Station;
 

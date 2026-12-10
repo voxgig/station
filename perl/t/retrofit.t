@@ -14,6 +14,8 @@ use File::Spec;
 use HTTP::Tiny ();
 use JSON::PP ();
 use Test::More;
+use lib File::Spec->catdir( File::Basename::dirname( File::Spec->rel2abs(__FILE__) ), 'lib' );
+use StationTestIsolate;
 
 my $HERE = dirname( File::Spec->rel2abs(__FILE__) );
 

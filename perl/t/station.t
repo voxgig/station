@@ -23,6 +23,7 @@ use Test::More;
 # `package` does - the point of the check being that a config file can
 # only name something the ordinary module path already reaches.
 use lib File::Spec->catdir( dirname( File::Spec->rel2abs(__FILE__) ), 'lib' );
+use StationTestIsolate;
 
 use Voxgig::Station;
 use Voxgig::Station::Error qw(is_known_code);

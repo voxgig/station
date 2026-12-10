@@ -93,8 +93,15 @@ sub structmod {
 }
 
 sub struct_clone    { structmod(); return Voxgig::Struct::clone( $_[0] ) }
-sub struct_parse    { structmod(); return Voxgig::Struct::parse_json( $_[0] ) }
 sub struct_validate { structmod(); return Voxgig::Struct::validate( @_ ) }
+
+# struct's reader warns as well as dying on text that is not JSON, and
+# every caller here reports the failure itself.
+sub struct_parse {
+    structmod();
+    local $SIG{__WARN__} = sub { };
+    return Voxgig::Struct::parse_json( $_[0] );
+}
 
 # An insertion-ordered map: struct's own tied hash, so a station map and
 # a struct map are the same kind of thing and `clone` keeps the order.

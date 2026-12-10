@@ -1,14 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-09**. `main`'s last code change is W5.8's java
-part: java attaches to the proxy, as typescript, javascript, go,
-python and ruby do, runs the wire's three corpus sections and so all
-fourteen, and holds attach against a fake proxy and against the real
-daemon, where it renews a grant the testkit's clock expires. It
-carries the fix the review of ruby's part found: in ruby, closing a
-body from the SDK's own transport while a read waited on it waited
-for that read. php's part waits on the owner's choice of how php
-attaches between requests. Before it, W5.8's ruby part had ruby
+Snapshot, **2026-12-10**. `main`'s last code change is W5.8's perl
+part: perl attaches to the proxy, as typescript, javascript, go,
+python, ruby and java do, runs the wire's three corpus sections and
+so all fourteen, and holds attach against a fake proxy and against
+the real daemon, where it renews a grant the testkit's clock expires.
+Its link has no thread: each exchange with the proxy is a socket that
+never blocks, moved on at each call to the station. perl went ahead
+of swift, dart, csharp and elixir, which each take their part of W4.2
+first. php's part waits on the owner's choice of how php attaches
+between requests. Before it, W5.8's java part had java attach the
+same way, with the fix the review of ruby's part found: in ruby,
+closing a body from the SDK's own transport while a read waited on it
+waited for that read. Before it, W5.8's ruby part had ruby
 attach the same way, with the two fixes the review of python's part
 found, and W5.8's python and go parts had python and go attach.
 Before it, W3.2's last step had the
@@ -257,6 +261,21 @@ wrong status file is worse than none.**
   `comments comments-test` pass. ruby's fix, on the same branch:
   ruby's nine suites pass 196 tests, and the old cut fails the new
   test.
+- **W5.8's perl part, run here on its branch**, on Perl 5.38.2.
+  With the daemon built, perl's suites pass 169 tests in the nine
+  files that need no generated SDK, the conformance suite's fourteen
+  sections among them; without it the daemon suite's three skip.
+  Against the SDKs `make fixtures` generated, carrying the payload
+  `make vendor-refresh` writes, the quickstart suite passes 13 and the
+  retrofit suite 3, and a script drove that taskpad SDK through the
+  real daemon: six operations, each captured under its `corr`, and the
+  key in no capture or event. The attach, bytes and daemon suites
+  passed 20 runs in a row. 18 mutations of `Attach.pm`'s decisions
+  each failed a wire section, and 41 of 42 of the code the new tests
+  hold each failed one of them; the one that survives is equivalent
+  ("Recently settled" says why). `make vendor-check`,
+  `version-check`, `omni-isolation` and `comments comments-test`
+  pass.
 - **`make release-plan`** reports every port released at 0.4.0: each
   tag is on `8639364`, and npm built both packages from it.
 
@@ -271,7 +290,7 @@ wrong status file is worse than none.**
 | python | sekreto | 14 | yes | yes | 126 pass | — |
 | ruby | sekreto | 14 | yes | yes | 93 and 12 pass | — |
 | php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
-| perl | sekreto | 11, 3 pending | yes | yes | 89 pass | vendored into SDKs |
+| perl | sekreto | 14 | yes | yes | 89 pass | vendored into SDKs |
 | java (kotlin rides it) | sekreto | 14 | yes | yes | 75 pass | — |
 | rust | sekreto | 11, 3 pending | yes | yes | 62 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
@@ -312,6 +331,11 @@ a raw answer the proxy relays, 18 of the link's own parts, its HTTP
 framing against fixed bytes among them, one for a registration's
 `app`, nine for an `http` event's bytes, and three against the
 daemon. CI's java lane runs all four of its suites, and the daemon's
+three skip likewise. W5.8 gives perl the wire's three sections and 66
+tests: 40 against a fake proxy, 18 of the link's own parts, its HTTP
+framing against fixed bytes among them, one for a registration's
+`app`, four for an `http` event's bytes, and three against the
+daemon. CI's perl lane runs every suite in `t/`, and the daemon's
 three skip likewise.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
@@ -321,9 +345,9 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 and `feature`: they took `instanceref` with W1.1. All sixteen read the
 `sdk` grammar. The corpus has three more, the wire's: `degrade`,
 `envelope` and `redact` (W5.4). typescript, javascript, go, python,
-ruby and java run them, and the other five ports with a guard pin
-them as pending until each has a wire client, c and cpp for all of
-v1.
+ruby, java and perl run them, and the other four ports with a guard
+pin them as pending until each has a wire client, c and cpp for all
+of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -348,15 +372,16 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby and java (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's and java's suites run against a fake proxy and the real daemon. All six renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, swift next. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java and perl (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's and perl's suites run against a fake proxy and the real daemon. All seven renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8, swift, dart, csharp and elixir, each after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
 ## In flight
 
-**W5.8 is under way**: go, python, ruby and java attach, php's part
-waits on the owner, and the rest of tier A is next, swift first, a
-pull request each.
+**W5.8 is under way**: go, python, ruby, java and perl attach, php's
+part waits on the owner, and the rest of tier A, swift, dart, csharp
+and elixir, follows once each has taken its part of W4.2, a pull
+request each.
 
 **W3.2 is done**, and takes effect in SDKs generated on the sdkgen
 release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
@@ -380,10 +405,15 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 1. **W3.8**'s swift part, once the owner chooses where its manifest
    lives (below). csharp's, elixir's and dart's parts are done, and so
    are W3.9, W3.2 and W4.8.
-2. **W5.8**'s swift part, then the rest of tier A in `station.md`
-   §2.2's order: dart, csharp, elixir and perl. go's, python's,
-   ruby's and java's are done. W5.3's testkit and W5.4's corpus
-   sections hold each, as they hold theirs.
+2. **W4.2** and then **W5.8** for swift, then for dart, csharp and
+   elixir, in `station.md` §2.2's order. The attach suite each port
+   ports from typescript's drives `create` and `warm`, from the
+   declarative front door, which none of the four has, so each takes
+   its part of W4.2 before it attaches. That is why perl, which has
+   it, went first. go's, python's, ruby's, java's and
+   perl's attach parts are done. W5.3's testkit and W5.4's corpus
+   sections hold each, as they hold theirs. Tier B follows: rust,
+   which needs no part of W4.2, then lua, after its part.
 3. **W5.8**'s php part, once the owner chooses how php attaches
    between requests (below).
 
@@ -427,6 +457,31 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, perl: perl attaches to the proxy** (2026-12-10).
+  `perl/lib/Voxgig/Station/Attach.pm` holds the decisions the corpus
+  runs, `ProxyLink.pm` the link, and `Station.pm` the routing, so perl
+  runs all fourteen corpus sections with no new dependency. The link
+  has no thread: each exchange with the proxy is a socket that never
+  blocks, moved on at each call to the station, so a heartbeat or a
+  batch of events goes at the first call after it falls due, and a
+  process that stops calling lets its sessions lapse and registers
+  again at its next call. It speaks HTTP/1.1 over core sockets,
+  refuses an answer whose framing is ambiguous, as Node's parser does,
+  and speaks http only, since Perl's core reads no TLS (`station.md`
+  §2.2). Every answer is read whole, as `HTTP::Tiny` reads one, so
+  the perl adapter needs no change. A registration's `app` is the
+  `NAME` of the nearest `Makefile.PL`, read as text and never run.
+  One of 42 mutations survives, and it is equivalent: it drops the R2
+  guard in `direct()`, and the route refuses a live R2 operation
+  before `direct()` on every path, as in ruby and java. Two survived
+  at first: no test answered a batch of events with 404, which no
+  port's suite does, and the test of the walk's boundary passed
+  whichever way the walk went, since its one-line `Makefile.PL` was
+  never read. Each now has a test, and the reader reads a `NAME` that
+  follows `WriteMakefile(` on its line. perl went ahead of swift,
+  dart, csharp and elixir, which each take their part of W4.2 first.
+  Found and left: no other port's suite holds a batch the proxy
+  answers 404.
 - **W5.8, java: java attaches to the proxy** (2026-12-09).
   `java/src/com/voxgig/station/Attach.java` holds the decisions the
   corpus runs, `ProxyLink.java` the link, and `Station.java` the
