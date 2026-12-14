@@ -380,6 +380,7 @@ export class ProxyLink {
   private queueRef: (string | undefined)[] = []
   private drops = 0
   private flushing: Promise<void> | null = null
+  private closing = false
   private flushTimer: NodeJS.Timeout | null = null
   private beatTimer: NodeJS.Timeout | null = null
   private beatEvery = 0
@@ -535,11 +536,16 @@ export class ProxyLink {
   async close(): Promise<void> {
     if ('closed' === this.state) { return }
     const was = this.state
+    this.closing = true
     this.stopTimers()
     if ('attached' === was) {
       const work = (async () => {
         await this.flush()
-        await Promise.all(Array.from(this.sessions.values()).map((s) => this.end(s.id)))
+        // A registration still in flight ends its own session.
+        await Promise.all([
+          ...Array.from(this.sessions.values()).map((s) => this.end(s.id)),
+          ...Array.from(this.registering.values()),
+        ])
       })()
       await race(work.then(() => true), CLOSE_WAIT, false)
     }
@@ -645,7 +651,10 @@ export class ProxyLink {
     const s: ProxySession = {
       id: parsed.session, ref, instance: known.instance, binding: parsed.binding || {}, at: Date.now(),
     }
-    if ('attached' !== this.state) { return null }
+    if ('attached' !== this.state || this.closing) {
+      await this.end(s.id)
+      return null
+    }
     this.sessions.set(ref, s)
     this.startBeat()
     this.scheduleFlush()
@@ -661,7 +670,9 @@ export class ProxyLink {
   }
 
   private scheduleFlush(): void {
-    if (null != this.flushTimer || 'attached' !== this.state || 0 === this.queue.length) { return }
+    if (this.closing || null != this.flushTimer || 'attached' !== this.state || 0 === this.queue.length) {
+      return
+    }
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null
       void this.flush()
@@ -670,7 +681,8 @@ export class ProxyLink {
   }
 
   private async flush(): Promise<void> {
-    if (null != this.flushing) { return this.flushing }
+    // What was queued behind a batch in flight goes once that batch settles.
+    while (null != this.flushing) { await this.flushing }
     this.flushing = this.sendQueued().finally(() => { this.flushing = null })
     return this.flushing
   }

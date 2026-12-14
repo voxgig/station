@@ -14,7 +14,7 @@ already use (`doc/plan/` there), so that the family reads one way.
 | [`progress.md`](progress.md) | The plan register: one row per item, with its status and the evidence for it. Every open issue and pull request is mapped to a row. | **In the same commit as the work it records.** |
 | [`upstream.md`](upstream.md) | The upstream register: what station pins of each dependency, one row per thing station needs from another repository, and the asks not yet filed. | An upstream issue is filed, moves or closes; a pin moves. |
 | [`status.md`](status.md) | The snapshot: the per-port matrix, what is in flight, what to pick up first, and what waits on a human. | At the end of a working session. |
-| [`handover.md`](handover.md) | What a session that ended in the middle of an item leaves for the next one: how far the item got and how to finish it, what has moved since `status.md` was written, and how a session lands work here. | A session ends with work it could not land. It is deleted once that work has merged and `status.md` has been refreshed. |
+| `handover.md`, when there is one | What a session that ended in the middle of an item leaves for the next one: how far the item got and how to finish it, what has moved since `status.md` was written, and how a session lands work here. | A session ends with work it could not land. It is deleted once that work has merged and `status.md` has been refreshed. |
 | [`patch/`](patch/README.md) | Workflow changes, each written as a patch and committed to `main` for a maintainer to apply. | A workflow change is ready, or one has been applied. |
 
 ## The rules

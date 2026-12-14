@@ -21,11 +21,16 @@ const VALUE = 'sk_live_attach_1'
 
 // opts.stall names paths answered with headers and a body that never
 // ends; opts.hold counts forwards, from 1, never answered at all.
+// opts.delay answers the milliseconds to wait before answering a request,
+// given its path, its body and its count on that path from 1; a stop cuts
+// the wait short.
 function fakeProxy(opts = {}, port = 0) {
   const seen = []
   const cut = []
   let sessions = 0
   let forwards = 0
+  const counts = new Map()
+  const waits = new Set()
   const server = Http.createServer((req, res) => {
     const parts = []
     req.on('data', (c) => parts.push(c))
@@ -33,57 +38,67 @@ function fakeProxy(opts = {}, port = 0) {
       const body = Buffer.concat(parts).toString('utf8')
       const url = new URL(req.url || '/', 'http://x')
       seen.push({ method: req.method || '', path: url.pathname, headers: req.headers, body })
-      const json = (status, v, extra = []) => {
-        res.writeHead(status, [['Content-Type', 'application/json'], ...extra].flat())
-        if (true === opts.stall?.includes(url.pathname)) {
-          res.on('close', () => cut.push(url.pathname))
-          return res.write(JSON.stringify(v).slice(0, 4))
-        }
-        res.end(JSON.stringify(v))
+      const n = (counts.get(url.pathname) ?? 0) + 1
+      counts.set(url.pathname, n)
+      const ms = opts.delay?.(url.pathname, body, n) ?? 0
+      if (0 < ms) {
+        const wait = setTimeout(() => { waits.delete(wait); answer(req, res, url, body) }, ms)
+        return waits.add(wait)
       }
-
-      if ('/v1/health' === url.pathname) {
-        const nonce = url.searchParams.get('nonce') || ''
-        const mode = opts.proof ?? 'good'
-        const extra = 'none' === mode ? []
-          : 'latin1' === mode ? [['Station-Proof', 'é'.repeat(64)]]
-            : [['Station-Proof', Crypto.createHmac('sha256', 'good' === mode ? TOKEN : 'not-the-token')
-              .update(nonce).digest('hex')]]
-        return json(200, { ok: true, protocol: 1 }, extra)
-      }
-      if ('Bearer ' + TOKEN !== req.headers.authorization || '1' !== req.headers['station-protocol']) {
-        return json(401, { error: { code: 'station_token_allow', message: 'no' } })
-      }
-      if ('/v1/register' === url.pathname) {
-        sessions++
-        const binding = 'function' === typeof opts.binding ? opts.binding(sessions) : opts.binding
-        return json(200, {
-          session: 's' + sessions,
-          binding: binding ?? { state: 'approved', resolve: 'library', ttlSeconds: 300 },
-        })
-      }
-      if ('/v1/events' === url.pathname) {
-        return json(200, { accepted: body.split('\n').filter((l) => '' !== l).length })
-      }
-      if ('/v1/session' === url.pathname) {
-        return json(200, { ok: true, removed: true })
-      }
-      if ('/v1/forward' === url.pathname) {
-        forwards++
-        if (true === opts.hold?.includes(forwards)) { return }
-        const env = JSON.parse(body)
-        const a = null != opts.forward ? opts.forward(env, req.headers, forwards) : {
-          status: 200,
-          headers: [['Station-Status', '201'], ['Station-Up-Content-Type', 'application/json'],
-            ['Station-Up-X-Rep', 'a'], ['Station-Up-X-Rep', 'b']],
-          body: JSON.stringify({ echo: env.url }),
-        }
-        res.writeHead(a.status, (a.headers ?? []).flat())
-        return res.end(a.body ?? '')
-      }
-      json(404, { error: { code: 'station_no_route', message: url.pathname } })
+      answer(req, res, url, body)
     })
   })
+  const answer = (req, res, url, body) => {
+    const json = (status, v, extra = []) => {
+      res.writeHead(status, [['Content-Type', 'application/json'], ...extra].flat())
+      if (true === opts.stall?.includes(url.pathname)) {
+        res.on('close', () => cut.push(url.pathname))
+        return res.write(JSON.stringify(v).slice(0, 4))
+      }
+      res.end(JSON.stringify(v))
+    }
+
+    if ('/v1/health' === url.pathname) {
+      const nonce = url.searchParams.get('nonce') || ''
+      const mode = opts.proof ?? 'good'
+      const extra = 'none' === mode ? []
+        : 'latin1' === mode ? [['Station-Proof', 'é'.repeat(64)]]
+          : [['Station-Proof', Crypto.createHmac('sha256', 'good' === mode ? TOKEN : 'not-the-token')
+            .update(nonce).digest('hex')]]
+      return json(200, { ok: true, protocol: 1 }, extra)
+    }
+    if ('Bearer ' + TOKEN !== req.headers.authorization || '1' !== req.headers['station-protocol']) {
+      return json(401, { error: { code: 'station_token_allow', message: 'no' } })
+    }
+    if ('/v1/register' === url.pathname) {
+      sessions++
+      const binding = 'function' === typeof opts.binding ? opts.binding(sessions) : opts.binding
+      return json(200, {
+        session: 's' + sessions,
+        binding: binding ?? { state: 'approved', resolve: 'library', ttlSeconds: 300 },
+      })
+    }
+    if ('/v1/events' === url.pathname) {
+      return json(200, { accepted: body.split('\n').filter((l) => '' !== l).length })
+    }
+    if ('/v1/session' === url.pathname) {
+      return json(200, { ok: true, removed: true })
+    }
+    if ('/v1/forward' === url.pathname) {
+      forwards++
+      if (true === opts.hold?.includes(forwards)) { return }
+      const env = JSON.parse(body)
+      const a = null != opts.forward ? opts.forward(env, req.headers, forwards) : {
+        status: 200,
+        headers: [['Station-Status', '201'], ['Station-Up-Content-Type', 'application/json'],
+          ['Station-Up-X-Rep', 'a'], ['Station-Up-X-Rep', 'b']],
+        body: JSON.stringify({ echo: env.url }),
+      }
+      res.writeHead(a.status, (a.headers ?? []).flat())
+      return res.end(a.body ?? '')
+    }
+    json(404, { error: { code: 'station_no_route', message: url.pathname } })
+  }
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => {
       const port = server.address().port
@@ -92,6 +107,8 @@ function fakeProxy(opts = {}, port = 0) {
         seen,
         cut,
         stop: () => new Promise((done) => {
+          for (const wait of waits) { clearTimeout(wait) }
+          waits.clear()
           server.closeAllConnections()
           server.close(() => done())
         }),
@@ -134,6 +151,13 @@ async function until(check, ms = 3000) {
     if (Date.now() > end) { throw new Error('condition not met in ' + ms + 'ms') }
     await new Promise((r) => setTimeout(r, 10))
   }
+}
+
+// The paths of the http events posted to /v1/events, in the order posted.
+function postedPaths(fake) {
+  return fake.seen.filter((s) => '/v1/events' === s.path)
+    .flatMap((s) => s.body.split('\n').filter((l) => '' !== l).map((l) => JSON.parse(l)))
+    .filter((e) => 'http' === e.kind).map((e) => e.http.path)
 }
 
 function warns(st) {
@@ -618,6 +642,29 @@ describe('attach', () => {
     finally { await fake.stop() }
   })
 
+  test('a raw success with no body reaches the SDK as its fetcher gives one', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      forward: (env) => ({ status: 200, headers: [['Station-Status', env.url.split('/').pop()]], body: '' }),
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send, direct } = bound(st, 'acme')
+      for (const status of [204, 205, 304]) {
+        const res = await send('http://api.test/raw/' + status)
+        equal(res.status, status)
+        equal(res.body, null)
+        equal(await res.text(), '')
+      }
+      const http = st.events().filter((e) => 'http' === e.kind).map((e) => [e.http.status, e.http.bytes])
+      deepStrictEqual(http, [[204, 0], [205, 0], [304, 0]])
+      equal(direct.length, 0, 'nothing went direct')
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
   test('warm() never resolves an R2 secret in process', async () => {
     withToken(null)
     const st = new Station({
@@ -715,6 +762,59 @@ describe('attach', () => {
       await until(() => 2 <= fake.seen.filter((s) =>
         '/v1/events' === s.path && '' === s.body && 's1' === s.headers['station-session']).length, 2000)
       await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('close sends the events queued behind a batch in flight', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      delay: (path, body) => '/v1/events' === path && body.includes('/one') ? 400 : 0,
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send } = bound(st, 'acme')
+      await (await send('http://api.test/one')).text()
+      await until(() => postedPaths(fake).includes('/one'))
+      await (await send('http://api.test/two')).text()
+      await st.close()
+      deepStrictEqual(postedPaths(fake), ['/one', '/two'])
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a session that registers while the link closes is ended', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ delay: (path, _body, n) => '/v1/register' === path && 2 === n ? 200 : 0 })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      bound(st, 'acme')
+      await until(() => 1 === st.status().proxy.sessions.length)
+      bound(st, 'beta')
+      await until(() => 2 === fake.seen.filter((s) => '/v1/register' === s.path).length)
+      await st.close()
+      const ended = fake.seen.filter((s) => '/v1/session' === s.path)
+      deepStrictEqual(ended.map((s) => [s.method, s.headers['station-session']]).sort(),
+        [['DELETE', 's1'], ['DELETE', 's2']])
+    }
+    finally { await fake.stop() }
+  })
+
+  test('an event queued while the link closes starts no flush', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ delay: (path) => '/v1/session' === path ? 600 : 0 })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      const { send } = bound(st, 'acme')
+      await until(() => 0 < st.status().proxy.sessions.length)
+      const closing = st.close()
+      await until(() => fake.seen.some((s) => '/v1/session' === s.path))
+      await (await send('http://api.test/late')).text()
+      await closing
+      ok(!postedPaths(fake).includes('/late'), postedPaths(fake).join(' '))
     }
     finally { await fake.stop() }
   })

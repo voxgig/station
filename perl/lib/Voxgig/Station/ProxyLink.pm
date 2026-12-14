@@ -229,7 +229,9 @@ sub close {
         my $until = _mono() + CLOSE_WAIT;
         $self->_until( $until, sub { !$self->{posting} } );
         $self->_flush;
-        $self->_until( $until, sub { !$self->{posting} } );
+
+        # A registration still in flight settles first, so its session is ended too.
+        $self->_until( $until, sub { !$self->{posting} && !%{ $self->{registering} } } );
         my @ending = map { $self->_end_session( $_->{id} ) } $self->_ordered;
         $self->_until( $until, sub { !grep { !$_->{done} } @ending } );
     }
@@ -269,8 +271,11 @@ sub forward {
     return $answer if defined $answer->{refused};
     my $status = $answer->{response}{status};
     my $up     = _header_map( $answer->{response}{headers} );
-    return { response => _fetched( $status, $up, '' ), status => $status }
-      if $answer->{response}{empty};
+    if ( $answer->{response}{empty} ) {
+        # As HTTP::Tiny leaves one: no body for a 204 or a 304, an empty one for a 205.
+        my $none = $status =~ /\A[23]04\z/ ? undef : '';
+        return { response => _fetched( $status, $up, $none ), status => $status };
+    }
     return { failed => _describe( $ex->{error} ) } if $ex->{error};
     return { response => _fetched( $status, $up, $ex->{body} ), status => $status };
 }
@@ -502,7 +507,7 @@ sub _posted {
 # link: an idle process lets its sessions lapse, and a lapsed one re-registers.
 sub _start_beat {
     my ($self) = @_;
-    return unless 'attached' eq $self->{state};
+    return if $self->{closing} || 'attached' ne $self->{state};
     my $every = 60_000;
     for my $sess ( values %{ $self->{sessions} } ) {
         my $ttl = $sess->{binding}{ttlSeconds};
@@ -674,7 +679,7 @@ sub _number {
 sub _fetched {
     my ( $status, $headers, $raw ) = @_;
     my ( $parsed, $unreadable ) = ( undef, 0 );
-    if ( $raw =~ /\S/ ) {
+    if ( defined $raw && $raw =~ /\S/ ) {
         $unreadable = 1
           unless eval { $parsed = Voxgig::Station::Struct::struct_parse($raw); 1 };
     }

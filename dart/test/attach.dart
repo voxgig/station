@@ -75,6 +75,10 @@ Answer refusal(int status, String code, String message) => Answer(
 
 typedef Forward = Answer Function(Map env, Map<String, String> headers, int n);
 
+// The milliseconds to wait before answering a request, given its path, its
+// body and its count on that path from 1; a stop cuts the wait short.
+typedef Delay = int Function(String path, String body, int n);
+
 const Map<int, String> _reasons = {
   200: 'OK',
   400: 'Bad Request',
@@ -94,15 +98,27 @@ class FakeProxy {
   final List<String> _silent;
   final int Function(int n)? _events;
   final Answer? Function(int n)? _register;
+  final Delay? _delay;
   final List<Seen> seen = [];
   final List<String> cut = [];
   final Set<Socket> _open = {};
+  final Map<String, int> _counts = {};
+  final Set<Timer> _waits = {};
   int _sessions = 0;
   int _forwards = 0;
   int _batches = 0;
 
-  FakeProxy._(this._server, this._proof, this._binding, this._forward,
-      this._stall, this._cutShort, this._silent, this._events, this._register);
+  FakeProxy._(
+      this._server,
+      this._proof,
+      this._binding,
+      this._forward,
+      this._stall,
+      this._cutShort,
+      this._silent,
+      this._events,
+      this._register,
+      this._delay);
 
   static Future<FakeProxy> start(
       {String proof = 'good',
@@ -113,12 +129,13 @@ class FakeProxy {
       List<String> silent = const [],
       int Function(int n)? events,
       Answer? Function(int n)? register,
+      Delay? delay,
       int port = 0,
       InternetAddress? host}) async {
     final server =
         await ServerSocket.bind(host ?? InternetAddress.loopbackIPv4, port);
     final fake = FakeProxy._(server, proof, binding, forward, stall, cutShort,
-        silent, events, register);
+        silent, events, register, delay);
     server.listen(fake._accept, onError: (Object _) {});
     return fake;
   }
@@ -134,7 +151,25 @@ class FakeProxy {
           if (path == s.path) s
       ];
 
+  // The paths of the http events posted to /v1/events, in the order posted.
+  List<String> postedPaths() {
+    final out = <String>[];
+    for (final c in calls('/v1/events')) {
+      for (final line in c.body.split('\n')) {
+        final ev = '' == line ? null : jsonDecode(line);
+        if (ev is Map && 'http' == ev['kind']) {
+          out.add(ev['http']['path'] as String);
+        }
+      }
+    }
+    return out;
+  }
+
   Future<void> stop() async {
+    for (final wait in _waits) {
+      wait.cancel();
+    }
+    _waits.clear();
     await _server.close();
     final open = _open.toList();
     _open.clear();
@@ -168,10 +203,22 @@ class FakeProxy {
       }
       answered = true;
       seen.add(req);
+      final n = _counts[req.path] = (_counts[req.path] ?? 0) + 1;
       if (_stall.contains(req.path) || _silent.contains(req.path)) {
         stalled = req.path;
       }
-      if (!_silent.contains(req.path)) {
+      if (_silent.contains(req.path)) {
+        return;
+      }
+      final ms = _delay?.call(req.path, req.body, n) ?? 0;
+      if (0 < ms) {
+        late final Timer wait;
+        wait = Timer(Duration(milliseconds: ms), () {
+          _waits.remove(wait);
+          _answer(socket, req);
+        });
+        _waits.add(wait);
+      } else {
         _answer(socket, req);
       }
     }, onError: (Object _) => gone(), onDone: gone, cancelOnError: true);
@@ -410,6 +457,7 @@ class Scope {
       List<String> silent = const [],
       int Function(int n)? events,
       Answer? Function(int n)? register,
+      Delay? delay,
       int port = 0,
       InternetAddress? host}) async {
     final fake = await FakeProxy.start(
@@ -421,6 +469,7 @@ class Scope {
         silent: silent,
         events: events,
         register: register,
+        delay: delay,
         port: port,
         host: host);
     _fakes.add(fake);
@@ -450,8 +499,8 @@ class Scope {
 
 // --- a bound client, as the generated SDK binds one ---
 
-Map<String, dynamic> acmeConfig() => jsonDecode(
-        '{"main":{"slug":"acme","name":"acme","version":"1.0.0"},'
+Map<String, dynamic> acmeConfig([String slug = 'acme']) => jsonDecode(
+        '{"main":{"slug":"$slug","name":"$slug","version":"1.0.0"},'
         '"options":{"auth":{"prefix":"Bearer "},"server":{}},"entity":{}}')
     as Map<String, dynamic>;
 
@@ -491,7 +540,11 @@ class Bound {
   }
 }
 
-Bound bound(Station st, {String key = VALUE, String corr = 'c1', dynamic inner}) {
+Bound bound(Station st,
+    {String key = VALUE,
+    String corr = 'c1',
+    dynamic inner,
+    String slug = 'acme'}) {
   final direct = <Map<String, dynamic>>[];
   final client = FakeClient();
   client.features.add(FakeFeature('station'));
@@ -505,7 +558,7 @@ Bound bound(Station st, {String key = VALUE, String corr = 'c1', dynamic inner})
       client: client,
       utility: utility,
       options: <String, dynamic>{'apikey': key, 'feature': <String, dynamic>{}},
-      config: acmeConfig());
+      config: acmeConfig(slug));
   featureBinding(ctx, {'station': st, 'calleropts': <String, dynamic>{}});
   return Bound(ctx, corr, direct);
 }
@@ -1679,6 +1732,57 @@ Future<void> main(List<String> args) async {
     await st.close();
     eq(proxyOf(st)['state'], 'closed', 'closed');
     eq(fake.calls('/v1/session').length, 1, 'the session ended');
+  });
+
+  attach('close sends the events queued behind a batch in flight', (s) async {
+    s.withToken(TOKEN);
+    final fake = await s.fake(
+        delay: (path, body, n) =>
+            '/v1/events' == path && body.contains('/one') ? 400 : 0);
+    final st = s.station({'config': null, 'proxy': fake.url});
+    await until(() => attached(st));
+    final b = bound(st);
+    await until(() => hasSessions(st));
+    await b.send('http://api.test/one');
+    await until(() => fake.postedPaths().contains('/one'));
+    await b.send('http://api.test/two');
+    await st.close();
+    deq(fake.postedPaths(), ['/one', '/two'], 'posted');
+  });
+
+  attach('a session that registers while the link closes is ended', (s) async {
+    s.withToken(TOKEN);
+    final fake = await s.fake(
+        delay: (path, body, n) => '/v1/register' == path && 2 == n ? 200 : 0);
+    final st = s.station({'config': null, 'proxy': fake.url});
+    await until(() => attached(st));
+    bound(st);
+    await until(() => hasSessions(st));
+    bound(st, slug: 'beta');
+    await until(() => 2 == fake.calls('/v1/register').length);
+    await st.close();
+    deq(
+        [
+          for (final c in fake.calls('/v1/session'))
+            '${c.method} ${c.headers['station-session']}'
+        ]..sort(),
+        ['DELETE s1', 'DELETE s2'],
+        'both sessions ended');
+  });
+
+  attach('an event queued while the link closes starts no flush', (s) async {
+    s.withToken(TOKEN);
+    final fake = await s.fake(
+        delay: (path, body, n) => '/v1/session' == path ? 600 : 0);
+    final st = s.station({'config': null, 'proxy': fake.url});
+    await until(() => attached(st));
+    final b = bound(st);
+    await until(() => hasSessions(st));
+    final closing = st.close();
+    await until(() => fake.calls('/v1/session').isNotEmpty);
+    await b.send('http://api.test/late');
+    await closing;
+    check(!fake.postedPaths().contains('/late'), 'no flush carries /late');
   });
 
   attach('a proxy answer with no upstream status is a lost proxy', (s) async {

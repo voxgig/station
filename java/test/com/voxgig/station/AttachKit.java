@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -294,12 +295,19 @@ final class AttachKit {
     Reply answer(Map<String, Object> env, Seen req, int n);
   }
 
+  @FunctionalInterface
+  interface Delay {
+    int ms(String path, String body, int n);
+  }
+
   /**
    * proof is good (the default), none, wrong or latin1. stall names paths
    * answered with headers and a body that never ends; trickle, paths whose
    * body comes a byte at a time, each sooner than a socket timeout; hold,
    * forwards counted from 1 that are never answered; closes, an answer that
-   * closes its connection. Otherwise a connection stays open until the
+   * closes its connection; delay, the milliseconds to wait before answering
+   * a request, given its path, its body and its count on that path from 1,
+   * a wait a stop cuts short. Otherwise a connection stays open until the
    * client ends it, so an open one is one the client still holds.
    */
   static final class FakeProxy {
@@ -310,14 +318,17 @@ final class AttachKit {
     Set<String> trickle = new HashSet<>();
     Set<Integer> hold = new HashSet<>();
     boolean closes;
+    Delay delay;
     int port;
     String url;
 
     private final Object mu = new Object();
     private final List<Seen> seen = new ArrayList<>();
+    private final Map<String, Integer> counts = new HashMap<>();
     private final List<String> cut = new ArrayList<>();
     private final Set<Socket> conns = new HashSet<>();
     private final CountDownLatch released = new CountDownLatch(1);
+    private final CountDownLatch stopping = new CountDownLatch(1);
     private int sessions;
     private int forwards;
     private boolean stopped;
@@ -344,6 +355,7 @@ final class AttachKit {
         stopped = true;
         open = new ArrayList<>(conns);
       }
+      stopping.countDown();
       released.countDown();
       shut(server);
       for (Socket conn : open) {
@@ -379,6 +391,20 @@ final class AttachKit {
       synchronized (mu) {
         return new ArrayList<>(seen);
       }
+    }
+
+    /** The paths of the http events posted to /v1/events, in the order posted. */
+    List<String> postedPaths() {
+      List<String> out = new ArrayList<>();
+      for (Seen call : calls("/v1/events")) {
+        for (String line : call.body.split("\n")) {
+          Object ev = line.isEmpty() ? null : Json.parse(line);
+          if (ev instanceof Map && "http".equals(((Map<String, Object>) ev).get("kind"))) {
+            out.add((String) httpOf((Map<String, Object>) ev).get("path"));
+          }
+        }
+      }
+      return out;
     }
 
     boolean wasCut(String path) {
@@ -447,8 +473,14 @@ final class AttachKit {
     private boolean handle(Socket conn, InputStream in, Request req) throws IOException {
       Seen call = new Seen(req.method, req.path, req.query, req.pairs,
           new String(req.body, StandardCharsets.UTF_8));
+      int count;
       synchronized (mu) {
         seen.add(call);
+        count = counts.merge(req.path, 1, Integer::sum);
+      }
+      int ms = null == delay ? 0 : delay.ms(req.path, call.body, count);
+      if (0 < ms && cutShort(ms)) {
+        return false;
       }
       OutputStream out = conn.getOutputStream();
 
@@ -499,6 +531,16 @@ final class AttachKit {
         default:
           return send(conn, in, out, req.path, 404, jsonPairs(),
               wireFailure("station_no_route", req.path).getBytes(StandardCharsets.UTF_8));
+      }
+    }
+
+    // Whether a stop cut the wait short.
+    private boolean cutShort(int ms) {
+      try {
+        return stopping.await(ms, TimeUnit.MILLISECONDS);
+      } catch (InterruptedException err) {
+        Thread.currentThread().interrupt();
+        return true;
       }
     }
 
@@ -798,7 +840,11 @@ final class AttachKit {
 
   /** acme bound to the station; what goes around the proxy answers "direct". */
   static Harness boundAcme(Station st, List<Direct> direct) {
-    return new Harness(st, "acme", (fullurl, fetchdef) -> {
+    return boundNamed(st, "acme", direct);
+  }
+
+  static Harness boundNamed(Station st, String slug, List<Direct> direct) {
+    return new Harness(st, slug, (fullurl, fetchdef) -> {
       synchronized (direct) {
         direct.add(new Direct(fullurl, fetchdef));
       }

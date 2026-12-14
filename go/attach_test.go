@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,9 @@ type fakeOpts struct {
 	// Each answer closes its connection, so the library holds none when the
 	// proxy stops and its next request dials, as it would long after.
 	closes bool
+	// The milliseconds to wait before answering a request, given its path,
+	// its body and its count on that path from 1. A stop cuts the wait short.
+	delay func(path string, body string, n int) int
 }
 
 type fakeProxy struct {
@@ -70,11 +74,14 @@ type fakeProxy struct {
 	cut      []string
 	sessions int
 	forwards int
+	counts   map[string]int
+	stopping chan struct{}
+	stopOnce sync.Once
 }
 
 func startFake(t *testing.T, opts fakeOpts, port int) *fakeProxy {
 	t.Helper()
-	fake := &fakeProxy{opts: opts}
+	fake := &fakeProxy{opts: opts, counts: map[string]int{}, stopping: make(chan struct{})}
 	fake.server = httptest.NewUnstartedServer(http.HandlerFunc(fake.handle))
 	fake.server.Config.SetKeepAlivesEnabled(!opts.closes)
 	if 0 != port {
@@ -92,6 +99,7 @@ func startFake(t *testing.T, opts fakeOpts, port int) *fakeProxy {
 }
 
 func (fake *fakeProxy) stop() {
+	fake.stopOnce.Do(func() { close(fake.stopping) })
 	fake.server.CloseClientConnections()
 	fake.server.Close()
 }
@@ -131,6 +139,25 @@ func (fake *fakeProxy) wasCut(path string) bool {
 	return false
 }
 
+// The paths of the http events posted to /v1/events, in the order posted.
+func (fake *fakeProxy) postedPaths() []string {
+	out := []string{}
+	for _, call := range fake.calls("/v1/events") {
+		for _, line := range strings.Split(call.body, "\n") {
+			var ev struct {
+				Kind string `json:"kind"`
+				HTTP struct {
+					Path string `json:"path"`
+				} `json:"http"`
+			}
+			if nil == json.Unmarshal([]byte(line), &ev) && "http" == ev.Kind {
+				out = append(out, ev.HTTP.Path)
+			}
+		}
+	}
+	return out
+}
+
 func hmacHex(key string, text string) string {
 	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte(text))
@@ -151,7 +178,21 @@ func (fake *fakeProxy) handle(w http.ResponseWriter, r *http.Request) {
 	for _, one := range fake.opts.stall {
 		stalls = stalls || path == one
 	}
+	fake.counts[path]++
+	n := fake.counts[path]
 	fake.mu.Unlock()
+
+	if nil != fake.opts.delay {
+		if ms := fake.opts.delay(path, string(raw), n); 0 < ms {
+			select {
+			case <-time.After(time.Duration(ms) * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			case <-fake.stopping:
+				return
+			}
+		}
+	}
 
 	answer := func(status int, value any, extra ...[2]string) {
 		w.Header().Set("Content-Type", "application/json")
@@ -274,6 +315,11 @@ func (log *directLog) at(i int) directCall {
 // what goes around the proxy answers "direct".
 func boundAcme(t *testing.T, st *station.Station) (*harness, *directLog) {
 	t.Helper()
+	return boundNamed(t, st, "acme")
+}
+
+func boundNamed(t *testing.T, st *station.Station, slug string, streams ...func(any) bool) (*harness, *directLog) {
+	t.Helper()
 	log := &directLog{}
 	base := func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
 		log.mu.Lock()
@@ -281,7 +327,13 @@ func boundAcme(t *testing.T, st *station.Station) (*harness, *directLog) {
 		log.mu.Unlock()
 		return map[string]any{"status": 200, "headers": map[string]any{}, "body": "direct"}, nil
 	}
-	return bindOne(t, st, "acme", []string{"station"}, base, ""), log
+	return bindOne(t, st, slug, []string{"station"}, base, "", streams...), log
+}
+
+// acme again, with every operation taking its success body raw.
+func boundRawAcme(t *testing.T, st *station.Station) (*harness, *directLog) {
+	t.Helper()
+	return boundNamed(t, st, "acme", func(any) bool { return true })
 }
 
 func (h *harness) send(opctx any, fullurl string, def map[string]any) (any, error) {
@@ -976,8 +1028,57 @@ func TestAttachAStatusWithNoBodyGetsAnEmptyOne(t *testing.T) {
 	until(t, "attached", 3000, attachedOf(st))
 	h, _ := boundAcme(t, st)
 	res := mustSend(t, h, "http://api.test/x", map[string]any{"method": "DELETE"})
-	if 204 != res["status"] || "" != bodyText(t, res) {
-		t.Fatalf("response %v", res)
+	parsed, read := res["json"].(func() any)
+	if 204 != res["status"] || "" != res["body"] || !read || nil != parsed() {
+		t.Fatalf("read whole, as the fetcher reads an answer that is not raw: %v", res)
+	}
+}
+
+func TestAttachARawSuccessReachesTheSDKUnread(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundRawAcme(t, st)
+	res := mustSend(t, h, "http://api.test/x", nil)
+	if _, is := res["body"].(io.Reader); !is || 201 != res["status"] {
+		t.Fatalf("a raw success is left unread, as the fetcher leaves it: %v", res)
+	}
+	if _, has := res["json"]; has {
+		t.Fatalf("with no json: %v", res)
+	}
+	if `{"echo":"http://api.test/x"}` != bodyText(t, res) {
+		t.Fatalf("body %v", res)
+	}
+}
+
+func TestAttachARawSuccessWithNoBodyIsAnEmptyStream(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{forward: func(env map[string]any, _ http.Header, _ int) proxyAnswer {
+		status := env["url"].(string)[len("http://api.test/raw/"):]
+		return proxyAnswer{status: 200, headers: [][2]string{{"Station-Status", status}}}
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, direct := boundRawAcme(t, st)
+	for _, status := range []int{204, 205, 304} {
+		res := mustSend(t, h, "http://api.test/raw/"+strconv.Itoa(status), nil)
+		if _, is := res["body"].(io.Reader); !is || status != res["status"] {
+			t.Fatalf("an empty raw success is left unread, as the fetcher leaves it: %v", res)
+		}
+		if _, has := res["json"]; has {
+			t.Fatalf("with no json: %v", res)
+		}
+		if "" != bodyText(t, res) {
+			t.Fatalf("body %v", res)
+		}
+	}
+	want := [][2]int64{{204, 0}, {205, 0}, {304, 0}}
+	if got := sizes(st); !reflect.DeepEqual(want, got) {
+		t.Fatalf("http events %v, want %v", got, want)
+	}
+	if 0 != direct.count() {
+		t.Fatal("nothing goes direct")
 	}
 }
 
@@ -1084,6 +1185,86 @@ func TestAttachHeartbeatsKeepAnIdleSessionInsideAShortTTL(t *testing.T) {
 		}
 		return 2 <= beats
 	})
+}
+
+func TestAttachCloseSendsTheEventsQueuedBehindABatchInFlight(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{delay: func(path string, body string, _ int) int {
+		if "/v1/events" == path && strings.Contains(body, "/one") {
+			return 400
+		}
+		return 0
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	mustSend(t, h, "http://api.test/one", nil)
+	until(t, "the first batch", 3000, func() bool {
+		for _, path := range fake.postedPaths() {
+			if "/one" == path {
+				return true
+			}
+		}
+		return false
+	})
+	mustSend(t, h, "http://api.test/two", nil)
+	st.Close()
+	if got := fake.postedPaths(); !reflect.DeepEqual([]string{"/one", "/two"}, got) {
+		t.Fatalf("posted %v", got)
+	}
+}
+
+func TestAttachASessionThatRegistersWhileTheLinkClosesIsEnded(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{delay: func(path string, _ string, n int) int {
+		if "/v1/register" == path && 2 == n {
+			return 200
+		}
+		return 0
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	boundNamed(t, st, "beta")
+	until(t, "the second registration", 3000, func() bool { return 2 == len(fake.calls("/v1/register")) })
+	st.Close()
+	ended := []string{}
+	for _, call := range fake.calls("/v1/session") {
+		ended = append(ended, call.method+" "+call.headers.Get("Station-Session"))
+	}
+	sort.Strings(ended)
+	if !reflect.DeepEqual([]string{"DELETE s1", "DELETE s2"}, ended) {
+		t.Fatalf("sessions ended %v", ended)
+	}
+}
+
+func TestAttachAnEventQueuedWhileTheLinkClosesStartsNoFlush(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{delay: func(path string, _ string, _ int) int {
+		if "/v1/session" == path {
+			return 600
+		}
+		return 0
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	h, _ := boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	closed := make(chan struct{})
+	go func() {
+		st.Close()
+		close(closed)
+	}()
+	until(t, "the close's end of the session", 3000, func() bool { return 0 < len(fake.calls("/v1/session")) })
+	mustSend(t, h, "http://api.test/late", nil)
+	<-closed
+	for _, path := range fake.postedPaths() {
+		if "/late" == path {
+			t.Fatalf("posted %v", fake.postedPaths())
+		}
+	}
 }
 
 func TestAttachACreateCloneRegistersAsTheDeclaredInstance(t *testing.T) {

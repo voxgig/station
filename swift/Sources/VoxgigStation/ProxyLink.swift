@@ -105,6 +105,7 @@ final class ProxyLink {
   private var queue: [(line: String, ref: String?)] = []
   private var drops: Int64 = 0
   private var flushing: Pending<Bool>?
+  private var closing = false
   private var flushTimer: Token?
   private var beat: Beat?
 
@@ -261,6 +262,7 @@ final class ProxyLink {
       if "closed" == state {
         return nil
       }
+      closing = true
       stopTimersLocked()
       return state
     }
@@ -271,7 +273,12 @@ final class ProxyLink {
       let done = Pending<Bool>()
       ProxyLink.spawn {
         self.flush()
+        let inFlight = self.locked { Array(self.registering.values) }
         self.eachSession { self.end($0) }
+        // A registration still in flight ends its own session.
+        for one in inFlight {
+          _ = one.wait()
+        }
         done.complete(true)
       }
       _ = done.wait(Attach.closeWait, false)
@@ -424,7 +431,7 @@ final class ProxyLink {
       if "solo" == answer.link {
         return failedLocked(answer.cause ?? "")
       }
-      if "closed" == state {
+      if "closed" == state || closing {
         return false
       }
       state = "attached"
@@ -478,14 +485,14 @@ final class ProxyLink {
 
     let text = String(decoding: reply.body, as: UTF8.self)
     let parsed = (try? Json.parse(text)) ?? .null
-    return locked {
+    let (made, orphan): (Session?, String?) = locked {
       guard 200 == reply.status, let id = parsed.get("session").asStr else {
         let code = Attach.wireError(text)?.code ?? "status \(reply.status)"
         loseLocked("register refused: " + code)
-        return nil
+        return (nil, nil)
       }
-      if "attached" != state {
-        return nil
+      if "attached" != state || closing {
+        return (nil, id)
       }
       seq += 1
       let s = Session(
@@ -494,8 +501,12 @@ final class ProxyLink {
       sessions[ref] = s
       startBeatLocked()
       scheduleFlushLocked()
-      return s
+      return (s, nil)
     }
+    if let orphan = orphan {
+      end(orphan)
+    }
+    return made
   }
 
   private func end(_ id: String) {
@@ -506,7 +517,7 @@ final class ProxyLink {
   // --- the event queue ---
 
   private func scheduleFlushLocked() {
-    guard nil == flushTimer, "attached" == state, !queue.isEmpty else {
+    guard !closing, nil == flushTimer, "attached" == state, !queue.isEmpty else {
       return
     }
     let timer = Token()
@@ -529,18 +540,17 @@ final class ProxyLink {
     }
   }
 
+  // What was queued behind a batch in flight goes once that batch settles.
   private func flush() {
     let mine = Pending<Bool>()
-    let current: Pending<Bool>? = locked {
+    while let current = locked({ () -> Pending<Bool>? in
       let current = flushing
       if nil == current {
         flushing = mine
       }
       return current
-    }
-    if let current = current {
+    }) {
       _ = current.wait()
-      return
     }
     sendQueued()
     locked { () -> Void in flushing = nil }

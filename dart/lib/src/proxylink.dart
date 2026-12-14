@@ -75,6 +75,7 @@ class ProxyLink {
   List<String?> _queueRef = [];
   int _drops = 0;
   Future<void>? _flushing;
+  bool _closing = false;
   Timer? _flushTimer;
   _Beat? _beat;
   num _beatEvery = 0;
@@ -272,11 +273,16 @@ class ProxyLink {
       return;
     }
     final was = state;
+    _closing = true;
     _stopTimers();
     if ('attached' == was) {
       Future<bool> work() async {
         await _flush();
-        await Future.wait([for (final s in _sessions.values) _end(s.id)]);
+        // A registration still in flight ends its own session.
+        await Future.wait([
+          for (final s in _sessions.values) _end(s.id),
+          ..._registering.values,
+        ]);
         return true;
       }
 
@@ -416,7 +422,8 @@ class ProxyLink {
             ? Map<String, dynamic>.from(binding)
             : <String, dynamic>{},
         _now());
-    if ('attached' != state) {
+    if ('attached' != state || _closing) {
+      await _end(s.id);
       return null;
     }
     _sessions[ref] = s;
@@ -436,7 +443,10 @@ class ProxyLink {
   }
 
   void _scheduleFlush() {
-    if (null != _flushTimer || 'attached' != state || _queue.isEmpty) {
+    if (_closing ||
+        null != _flushTimer ||
+        'attached' != state ||
+        _queue.isEmpty) {
       return;
     }
     _flushTimer = Timer(const Duration(milliseconds: FLUSH_DELAY), () {
@@ -445,10 +455,10 @@ class ProxyLink {
     });
   }
 
-  Future<void> _flush() {
-    final running = _flushing;
-    if (null != running) {
-      return running;
+  Future<void> _flush() async {
+    // What was queued behind a batch in flight goes once that batch settles.
+    while (null != _flushing) {
+      await _flushing;
     }
     final work = _sendQueued().whenComplete(() => _flushing = null);
     _flushing = work;

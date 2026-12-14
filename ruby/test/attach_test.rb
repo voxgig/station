@@ -424,8 +424,39 @@ class AttachTest < AttachCase
     h, = bound_acme(st)
     res = must(h, 'http://api.test/x', { 'method' => 'DELETE' })
     assert_equal 204, res['status']
-    assert_equal '', body_text(res)
+    assert_nil res['body'], 'Net::HTTP reads no body for a 204'
+    assert_nil res['json'].call
     assert_equal [0], http_events(st).map { |e| e['http']['bytes'] }
+  end
+
+  def test_a_raw_success_with_no_body_reaches_the_sdk_as_its_fetcher_gives_one
+    _fake, st, h, direct, opctx = raw_operation(forward: lambda do |env, _req, _n|
+      [200, [['Station-Status', env['url'].split('/').last]], '']
+    end)
+    [204, 205, 304].each do |status|
+      res = must(h, 'http://api.test/raw/' + status.to_s, nil, opctx)
+      assert_equal status, res['status']
+      assert_nil res['body'], 'read whole, as the fetcher reads every body'
+      assert_nil res['json'].call
+    end
+    assert_equal [[204, 0], [205, 0], [304, 0]],
+                 http_events(st).map { |e| [e['http']['status'], e['http']['bytes']] }
+    assert_equal 0, direct.length
+  end
+
+  def test_a_raw_answer_streams_under_400_and_is_read_whole_from_it
+    _fake, _st, h, direct, opctx = raw_operation(forward: lambda do |env, _req, _n|
+      status = env['url'].split('/').last
+      [200, [['Station-Status', status], %w[Station-Up-Content-Type application/json]], '{"status":' + status + '}']
+    end)
+    moved = must(h, 'http://api.test/raw/302', nil, opctx)
+    refute moved.key?('json')
+    refute_kind_of String, moved['body']
+    assert_equal '{"status":302}', body_text(moved)
+    refused = must(h, 'http://api.test/raw/400', nil, opctx)
+    assert_equal '{"status":400}', refused['body']
+    assert_equal({ 'status' => 400 }, refused['json'].call)
+    assert_equal 0, direct.length
   end
 
   def raw_operation(**opts)
@@ -447,6 +478,7 @@ class AttachTest < AttachCase
     fake, st, h, direct, opctx = raw_operation
     res = must(h, 'http://api.test/x', nil, opctx)
     assert_equal 201, res['status']
+    refute res.key?('json')
     assert_operator 1, :<=, fake.open_connections, 'the relayed answer holds its connection'
     body = res['body']
     out = body.read(4)
@@ -759,6 +791,48 @@ class AttachTest < AttachCase
     assert_equal 1, fake.calls('/v1/session').length
     assert_operator took, :<, 2.0, 'close waits no longer than its bound'
     assert_equal 'closed', st.status['proxy']['state']
+  end
+
+  def test_close_sends_the_events_queued_behind_a_batch_in_flight
+    with_token(ATTACH_TOKEN)
+    fake = start_fake(delay: ->(path, body, _n) { '/v1/events' == path && body.include?('/one') ? 400 : 0 })
+    st = attach_station(proxy: fake.url)
+    attached(st)
+    h, = bound_acme(st)
+    a_session(st)
+    must(h, 'http://api.test/one')
+    wait_until('the first batch', 3000) { fake.posted_paths.include?('/one') }
+    must(h, 'http://api.test/two')
+    st.close
+    assert_equal %w[/one /two], fake.posted_paths
+  end
+
+  def test_a_session_that_registers_while_the_link_closes_is_ended
+    with_token(ATTACH_TOKEN)
+    fake = start_fake(delay: ->(path, _body, n) { '/v1/register' == path && 2 == n ? 200 : 0 })
+    st = attach_station(proxy: fake.url)
+    attached(st)
+    bound_acme(st)
+    a_session(st)
+    bound_named(st, 'beta')
+    wait_until('the second registration', 3000) { 2 == fake.calls('/v1/register').length }
+    st.close
+    assert_equal [%w[DELETE s1], %w[DELETE s2]],
+                 fake.calls('/v1/session').map { |c| [c.method, c.get('Station-Session')] }.sort
+  end
+
+  def test_an_event_queued_while_the_link_closes_starts_no_flush
+    with_token(ATTACH_TOKEN)
+    fake = start_fake(delay: ->(path, _body, _n) { '/v1/session' == path ? 600 : 0 })
+    st = attach_station(proxy: fake.url)
+    attached(st)
+    h, = bound_acme(st)
+    a_session(st)
+    closing = Thread.new { st.close }
+    wait_until("the close's end of the session", 3000) { !fake.calls('/v1/session').empty? }
+    must(h, 'http://api.test/late')
+    closing.join
+    refute_includes fake.posted_paths, '/late'
   end
 end
 

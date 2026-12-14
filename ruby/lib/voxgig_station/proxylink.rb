@@ -667,6 +667,7 @@ module VoxgigStation
       @queue = []
       @drops = 0
       @flushing = nil
+      @closing = false
       @flush_timer = nil
       @beat = nil
       @beat_every = 0
@@ -793,6 +794,7 @@ module VoxgigStation
       was = locked do
         next nil if 'closed' == @state
 
+        @closing = true
         stop_timers_locked
         @state
       end
@@ -802,7 +804,10 @@ module VoxgigStation
         done = Pending.new
         spawn do
           flush
+          registering = locked { @registering.values }
           each_session { |sid| end_session(sid) }
+          # A registration still in flight ends its own session.
+          registering.each(&:wait)
         ensure
           done.settle(true)
         end
@@ -857,7 +862,7 @@ module VoxgigStation
       upheaders = header_map(answer['response']['headers'])
       if answer['response']['empty']
         ex.close
-        return { 'response' => fetched(status, upheaders, ''.b), 'status' => status }
+        return { 'response' => fetched(status, upheaders, nil), 'status' => status }
       end
       if streams && status < 400
         return { 'status' => status,
@@ -985,7 +990,7 @@ module VoxgigStation
                                               'proof' => Attach.header(raw, 'station-proof') })
       locked do
         next failed_locked(answer['cause']) if 'solo' == answer['link']
-        next false if 'closed' == @state
+        next false if 'closed' == @state || @closing
 
         @state = 'attached'
         @cause = ''
@@ -1033,8 +1038,8 @@ module VoxgigStation
         lose('register refused: ' + (failure.nil? ? 'status ' + status.to_s : failure['code']))
         return nil
       end
-      locked do
-        next nil unless 'attached' == @state
+      made = locked do
+        next nil if 'attached' != @state || @closing
 
         sess = Session.new(sid, ref, known['instance'], binding_of(parsed['binding']), ProxyLink.mono)
         @sessions[ref] = sess
@@ -1042,6 +1047,8 @@ module VoxgigStation
         schedule_flush_locked
         sess
       end
+      end_session(sid) if made.nil?
+      made
     end
 
     def end_session(sid)
@@ -1051,7 +1058,7 @@ module VoxgigStation
     end
 
     def schedule_flush_locked
-      return if !@flush_timer.nil? || 'attached' != @state || @queue.empty?
+      return if @closing || !@flush_timer.nil? || 'attached' != @state || @queue.empty?
 
       timer = Object.new
       @flush_timer = timer
@@ -1067,14 +1074,19 @@ module VoxgigStation
       end
     end
 
+    # What was queued behind a batch in flight goes once that batch settles.
     def flush
       mine = Pending.new
-      flushing = locked do
-        current = @flushing
-        @flushing = mine if current.nil?
-        current
+      loop do
+        flushing = locked do
+          current = @flushing
+          @flushing = mine if current.nil?
+          current
+        end
+        break if flushing.nil?
+
+        flushing.wait
       end
-      return flushing.wait unless flushing.nil?
 
       begin
         send_queued
@@ -1209,7 +1221,7 @@ module VoxgigStation
     def fetched(status, headers, raw)
       parsed = nil
       unreadable = false
-      unless raw.strip.empty?
+      unless raw.nil? || raw.strip.empty?
         begin
           parsed = JSON.parse(raw)
         rescue StandardError

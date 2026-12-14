@@ -15,6 +15,7 @@ import static com.voxgig.station.AttachKit.attachedOf;
 import static com.voxgig.station.AttachKit.batchesWith;
 import static com.voxgig.station.AttachKit.bodyText;
 import static com.voxgig.station.AttachKit.boundAcme;
+import static com.voxgig.station.AttachKit.boundNamed;
 import static com.voxgig.station.AttachKit.carriesBinding;
 import static com.voxgig.station.AttachKit.check;
 import static com.voxgig.station.AttachKit.checkeq;
@@ -490,13 +491,38 @@ public final class AttachTest {
       Harness h = boundAcme(st, new ArrayList<>());
       Map<String, Object> res = h.must("http://api.test/x", map("method", "DELETE"), null);
       checkeq(res.get("status"), 204, "status");
-      checkeq(bodyText(res), "", "empty body");
+      checkeq(res.get("body"), "", "read whole, as the fetcher reads an answer that is not raw");
+      checkeq(((Supplier<Object>) res.get("json")).get(), null, "no json");
+    });
+
+    t.test("a raw success with no body reaches the sdk as its fetcher gives one", () -> {
+      Raw r = raw(t, f -> f.forward = (env, req, n) -> reply(200, "", "Station-Status",
+          ((String) env.get("url")).substring(((String) env.get("url")).lastIndexOf('/') + 1)));
+      for (int status : new int[] {204, 205}) {
+        Map<String, Object> res = r.h.must("http://api.test/raw/" + status, null, r.op);
+        checkeq(res.get("status"), status, "status");
+        check(!res.containsKey("json"), status + ": no json");
+        check(res.get("body") instanceof InputStream, status + ": a stream, as the fetcher "
+            + "leaves a raw success under 300");
+        checkeq(bodyText(res), "", status + ": empty");
+      }
+      Map<String, Object> res = r.h.must("http://api.test/raw/304", null, r.op);
+      checkeq(res.get("status"), 304, "status");
+      checkeq(res.get("body"), "", "304: read whole, as the fetcher reads it");
+      checkeq(((Supplier<Object>) res.get("json")).get(), null, "304: no json");
+      List<List<Object>> seen = new ArrayList<>();
+      for (Map<String, Object> event : httpEvents(r.st)) {
+        seen.add(List.of(httpOf(event).get("status"), httpOf(event).get("bytes")));
+      }
+      checkeq(seen, List.of(List.of(204, 0), List.of(205, 0), List.of(304, 0)), "events");
+      checkeq(r.direct.size(), 0, "none direct");
     });
 
     t.test("a raw answer reaches the sdk as a stream it reads in parts", () -> {
       Raw r = raw(t, null);
       Map<String, Object> res = r.h.must("http://api.test/x", null, r.op);
       checkeq(res.get("status"), 201, "status");
+      check(!res.containsKey("json"), "no json");
       check(1 <= r.fake.openConnections(), "the relayed answer holds its connection");
       InputStream body = (InputStream) res.get("body");
       byte[] four = body.readNBytes(4);
@@ -830,6 +856,56 @@ public final class AttachTest {
       st.close();
       checkeq(proxyOf(st).get("state"), "closed", "closed");
       checkeq(fake.calls("/v1/session").size(), 1, "the session ended");
+    });
+
+    t.test("close sends the events queued behind a batch in flight", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> f.delay = (path, body, n) ->
+          "/v1/events".equals(path) && body.contains("/one") ? 400 : 0);
+      Station st = t.station(fake.url, null, null, null);
+      until("attached", 3000, attachedOf(st));
+      Harness h = boundAcme(st, new ArrayList<>());
+      until("a session", 3000, sessionsOf(st));
+      h.must("http://api.test/one");
+      until("the first batch", 3000, () -> fake.postedPaths().contains("/one"));
+      h.must("http://api.test/two");
+      st.close();
+      checkeq(fake.postedPaths(), List.of("/one", "/two"), "posted");
+    });
+
+    t.test("a session that registers while the link closes is ended", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> f.delay = (path, body, n) ->
+          "/v1/register".equals(path) && 2 == n ? 200 : 0);
+      Station st = t.station(fake.url, null, null, null);
+      until("attached", 3000, attachedOf(st));
+      boundAcme(st, new ArrayList<>());
+      until("a session", 3000, sessionsOf(st));
+      boundNamed(st, "beta", new ArrayList<>());
+      until("the second registration", 3000, () -> 2 == fake.calls("/v1/register").size());
+      st.close();
+      List<String> ended = new ArrayList<>();
+      for (Seen call : fake.calls("/v1/session")) {
+        ended.add(call.method + " " + call.get("station-session"));
+      }
+      Collections.sort(ended);
+      checkeq(ended, List.of("DELETE s1", "DELETE s2"), "both sessions ended");
+    });
+
+    t.test("an event queued while the link closes starts no flush", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> f.delay = (path, body, n) ->
+          "/v1/session".equals(path) ? 600 : 0);
+      Station st = t.station(fake.url, null, null, null);
+      until("attached", 3000, attachedOf(st));
+      Harness h = boundAcme(st, new ArrayList<>());
+      until("a session", 3000, sessionsOf(st));
+      Thread closing = new Thread(st::close);
+      closing.start();
+      until("the close's end of the session", 3000, () -> !fake.calls("/v1/session").isEmpty());
+      h.must("http://api.test/late");
+      closing.join();
+      check(!fake.postedPaths().contains("/late"), "no flush carries /late");
     });
   }
 

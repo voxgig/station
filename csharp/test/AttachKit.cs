@@ -237,6 +237,8 @@ internal static partial class Program
     // connection, and in Silent is never answered. Hold names forwards, counted from 1,
     // never answered. Closes ends each connection after its answer, else the client ends
     // it. Register and Events answer the nth call: a null Reply or 200 is the usual.
+    // Delay gives the milliseconds to wait before answering a request, from its path, its
+    // body and its count on that path from 1; a stop cuts the wait short.
     private sealed class FakeProxy
     {
         public string Proof = "good";
@@ -244,6 +246,7 @@ internal static partial class Program
         public Func<Dictionary<string, object>, Seen, int, Reply> Forward;
         public Func<int, Reply> Register;
         public Func<int, int> Events;
+        public Func<string, string, int, int> Delay;
         public readonly HashSet<string> Stall = new HashSet<string>();
         public readonly HashSet<string> Trickle = new HashSet<string>();
         public readonly HashSet<string> CutShort = new HashSet<string>();
@@ -256,9 +259,11 @@ internal static partial class Program
 
         private readonly object mu = new object();
         private readonly List<Seen> seen = new List<Seen>();
+        private readonly Dictionary<string, int> counts = new Dictionary<string, int>();
         private readonly List<string> cut = new List<string>();
         private readonly HashSet<Socket> conns = new HashSet<Socket>();
         private readonly ManualResetEventSlim released = new ManualResetEventSlim(false);
+        private readonly ManualResetEventSlim stopping = new ManualResetEventSlim(false);
         private int sessions;
         private int forwards;
         private int batches;
@@ -292,6 +297,7 @@ internal static partial class Program
                 stopped = true;
                 open = new List<Socket>(conns);
             }
+            stopping.Set();
             released.Set();
             acceptor.Join(5000);
             Shut(server);
@@ -321,6 +327,24 @@ internal static partial class Program
             {
                 return new List<Seen>(seen);
             }
+        }
+
+        /// <summary>The paths of the http events posted to /v1/events, in the order posted.</summary>
+        public List<string> PostedPaths()
+        {
+            var out_ = new List<string>();
+            foreach (Seen call in Calls("/v1/events"))
+            {
+                foreach (string line in call.Body.Split('\n'))
+                {
+                    if (0 < line.Length && Json.Parse(line) is Dictionary<string, object> ev
+                        && "http".Equals(ev.GetValueOrDefault("kind")))
+                    {
+                        out_.Add((string)HttpOf(ev)["path"]);
+                    }
+                }
+            }
+            return out_;
         }
 
         public bool WasCut(string path)
@@ -432,9 +456,16 @@ internal static partial class Program
         private bool Handle(Socket conn, NetworkStream stream, Request req)
         {
             var call = new Seen(req.Method, req.Path, req.Query, req.Pairs, Encoding.UTF8.GetString(req.Body));
+            int count;
             lock (mu)
             {
                 seen.Add(call);
+                count = counts[req.Path] = counts.GetValueOrDefault(req.Path) + 1;
+            }
+            int ms = null == Delay ? 0 : Delay(req.Path, call.Body, count);
+            if (0 < ms && stopping.Wait(ms))
+            {
+                return false;
             }
             if (Silent.Contains(req.Path))
             {
@@ -880,7 +911,12 @@ internal static partial class Program
     /// <summary>acme bound to the station; what goes around the proxy answers "direct".</summary>
     private static Harness BoundAcme(Station st, List<Direct> direct)
     {
-        return new Harness(st, "acme", (fullurl, fetchdef) =>
+        return BoundNamed(st, "acme", direct);
+    }
+
+    private static Harness BoundNamed(Station st, string slug, List<Direct> direct)
+    {
+        return new Harness(st, slug, (fullurl, fetchdef) =>
         {
             lock (direct)
             {
