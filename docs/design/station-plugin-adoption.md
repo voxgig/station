@@ -1,15 +1,15 @@
 # Taking voxgig/plugin: what each port replaces
 
 **Status:** W8.1, written 2026-11-30, measured on the canonical at
-`51c2eb3` against `@voxgig/plugin` 0.2.0. W8.2 took the canonical's
-ref grammar and feature order onto the library on 2026-12-02; its
-option ladder waits on plugin (§3.3, W8.7). W8.3 put go on all three on
-2026-12-04; javascript's two wait on its CI lane linking plugin-js. The
-owner ruled on 2026-11-11 that station's ports replace their native
-implementation of what plugin defines with plugin's port of their
-language (D-2026-11-11-4). This
-note says what that replaces, what stays station's, what it costs, and
-the order the ports go in. W8.2 onwards does it. The live state is in
+`51c2eb3` against `@voxgig/plugin` 0.2.0. W8.2 took the canonical's ref
+grammar and feature order onto the library on 2026-12-02, and W8.7 its
+option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
+three on 2026-12-04; javascript's two wait on its CI lane linking
+plugin-js. The owner ruled on 2026-11-11 that station's ports replace
+their native implementation of what plugin defines with plugin's port
+of their language (D-2026-11-11-4). This note says what that replaces,
+what stays station's, what it costs, and the order the ports go in.
+W8.2 onwards does it. The live state is in
 [`docs/plan/`](../plan/README.md).
 
 [`station-and-plugin.md`](./station-and-plugin.md) is the agreed model
@@ -146,7 +146,9 @@ could not see it. Plugin's python and go ports copy only their
 language's maps and lists, and keep anything else as given. By ruling
 (D-2026-12-02-1), the ladder moves to W8.7, after plugin's typescript
 port does the same and is released (`plugin-8`). A canonical test now
-pins the SDK receiving such a value as given.
+pins the SDK receiving such a value as given. Plugin 0.3.0 keeps such a
+value as given in every port, and W8.7 put the ladder on it with that
+test passing.
 
 ### 3.4 Lifecycle: nothing to replace
 
@@ -317,7 +319,8 @@ The spike is then the starting point, and three things finish W8.2:
    as a patch.
 
 W8.2 landed the grammar and the order with the first and third. The
-second belongs to the ladder, and moved with it to W8.7 (§3.3).
+second belongs to the ladder, and moved with it to W8.7 (§3.3), which
+landed it and moved the third's pin to 0.3.0's tag.
 
 After W8.2, C4 answers a different question, as D-2026-11-11-4 said it
 would: whether station drives the library correctly. Its `ref` section

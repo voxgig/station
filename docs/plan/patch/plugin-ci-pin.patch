@@ -1,24 +1,24 @@
-From 53dde4c0ba2d620051049a7b5578f6a122e4fe1b Mon Sep 17 00:00:00 2001
+From bdc79719056b0c46f3e4f323d976a79b4e516ff2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 2 Dec 2026 00:23:19 +0000
+Date: Mon, 14 Dec 2026 21:54:39 +0000
 Subject: [PATCH] CI: pin plugin to the release the typescript port installs
 
-W8.2 puts the typescript port on @voxgig/plugin 0.2.0, so the C4 suite
-now runs plugin's corpus against the library through station. The
-checkout it reads the corpus from floated on plugin's main, which only
-made sense while C4 tested station's own code. Pin it to
-typescript/v0.2.0, the release npm resolves, and move the pin with the
-dependency. Between that tag and plugin's current main every source
-change is a comment, so no lane changes behaviour.
+W8.7 puts the typescript port on @voxgig/plugin 0.3.0, and since W8.2
+the C4 suite runs plugin's corpus against the library through station.
+The checkout it reads the corpus from floats on plugin's main, which
+only made sense while C4 tested station's own code. Pin it to
+typescript/v0.3.0, the release npm resolves, and move the pin with the
+dependency. plugin's main is that tag today, so no lane changes
+behaviour.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
+Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
 ---
  .github/workflows/build.yml | 8 +++++---
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..984aeaa 100644
+index b240a16..89d708c 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
 @@ -6,9 +6,10 @@
@@ -39,7 +39,7 @@ index b240a16..984aeaa 100644
        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
          with:
            repository: voxgig/plugin
-+          ref: 721de3a1bb5ac879b5c118dd9fc55c474a8730c4 # typescript/v0.2.0
++          ref: 2202a61452b0d253b77372c8bfffa8e3b6231d94 # typescript/v0.3.0
            path: plugin
        # struct is the validation dependency Stage 5's tranches take
        # (declarative §9): each port consumes its own language's port

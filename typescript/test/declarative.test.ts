@@ -5,6 +5,7 @@ import { deepStrictEqual, equal, notEqual, ok, throws } from 'node:assert'
 import { Station } from '../src/Station'
 import { camelify, checkPackage, factoryFromModule } from '../src/loader'
 import { provide, provided, resetFactories } from '../src/factory'
+import { resolveProfile } from '../src/profile'
 
 // What a generated SDK reads from sdkgen's list form: the entries by name.
 function byname(feature: any): any {
@@ -200,6 +201,45 @@ describe('declarative-front-door', () => {
     ok(agent === sdk.options.nested.agent)
     equal('hi', sdk.options.agent.hello())
     st.close()
+  })
+
+  test('an overlay\'s policy, agent and options replace what lies under them, never widen it', () => {
+    const resolved = resolveProfile({
+      station: 1, profiles: {
+        default: {
+          api: { stripe: { policy: { mode: 'live', budget: { rps: 5 } }, agent: { write: true },
+            options: { a: 1, n: { x: 1 } } } },
+          sdk: { stripe: { policy: { hosts: ['a.example'] } } },
+        },
+        live: {
+          api: { stripe: { options: { n: { y: 2 } } } },
+          sdk: { stripe: { policy: { mode: 'record' }, agent: {} } },
+        },
+      },
+    } as any, 'live')
+    const block: any = resolved.sdk.stripe
+    deepStrictEqual(block.policy, { mode: 'record' })
+    deepStrictEqual(block.agent, {})
+    deepStrictEqual(block.options, { n: { y: 2 } })
+  })
+
+  test('a profile resolved without validation passes over a block that is not a map', () => {
+    const resolved = resolveProfile({
+      station: 1, profiles: {
+        default: { api: { stripe: 'x' }, sdk: { stripe: { base: 'https://b.example' } } },
+        live: { sdk: { stripe: ['y'] } },
+      },
+    } as any, 'live')
+    const block: any = resolved.sdk.stripe
+    equal('https://b.example', block.base)
+    equal(true, block.active)
+  })
+
+  test('a profile resolved without validation still refuses such a key with station\'s error', () => {
+    throws(() => resolveProfile({ station: 1, profiles: { default: { sdk: { 'bad key': {} } } } } as any,
+      'default'), /^StationError: station_instance_api: profile "default" sdk "bad key"/)
+    throws(() => resolveProfile({ station: 1, profiles: { default: { api: { 'a b': {} } } } } as any,
+      'default'), /^StationError: station_instance_api: profile "default" api "a b"/)
   })
 
   test('check() turns deferred errors into one visible failure', () => {
