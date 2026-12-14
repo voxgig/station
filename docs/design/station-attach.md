@@ -3,7 +3,9 @@
 **Status:** W5.5, typescript first, and W5.10 closes two of its gaps
 against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
-to go, python, ruby, java, perl, swift, dart and csharp. The wire is [`station.md`](./station.md)
+to go, python, ruby, java, perl, swift, dart and csharp. W2.19 repairs
+the close in each of them, and gives each port's empty answer the
+shape its SDK's fetcher gives. The wire is [`station.md`](./station.md)
 §8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -117,10 +119,13 @@ before an R2 operation once two thirds of `grantTtlSeconds` have
 passed, and once more when the proxy answers `station_grant_expired`.
 Re-registering ends the old session with `DELETE /v1/session`.
 
-`close()` flushes the events still queued and ends every session, at
-most 1 second in all. It returns a promise for that work. The solo
-part of close still happens at once, so a caller that does not await
-it sees what it saw before.
+`close()` flushes the events still queued, those queued behind a
+batch in flight included, and ends every session, one that registers
+while it closes included, at most 1 second in all. No timer starts
+once it has begun, so an event queued after its last flush is not
+sent. It returns a promise for that work. The solo part of close still
+happens at once, so a caller that does not await it sees what it saw
+before.
 
 ## 3. Events
 
@@ -228,21 +233,30 @@ with no type, so csharp adds that type to text sent without one.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
-the proxy's body, streamed. python, ruby, java and csharp stream only a
-`raw` answer, the one body their SDKs hand on unread, and read any other
-whole; csharp decodes a whole answer's text as the `HttpContent` its SDK
-reads through does. perl reads every answer whole, as `HTTP::Tiny` does,
+the proxy's body, streamed. go and python stream only a `raw` answer
+under 400, as their SDKs' fetchers hand one on unread, and java and
+csharp only a `raw` success under 300, as theirs do; each reads any
+other whole, and csharp decodes a whole answer's text as the
+`HttpContent` its SDK reads through does. ruby streams a `raw` answer
+under 400 that has a body, though its SDK's fetcher reads every body
+whole, as the raw codec reads an IO and counts the bytes as it reads
+them. perl reads every answer whole, as `HTTP::Tiny` does,
 and swift reads every forwarded answer whole, since a swift adapter
 builds the SDK's response from a status, the headers and the bytes. dart
 reads every forwarded answer whole too, and shapes it as a dart SDK's
 fetcher shapes the answer it reads, which is always whole. The SDK sees
 a response that looks as though it had come straight from the API. A
 status that carries no body, such as 204 or 304, gets an empty one, in
-the shape the SDK's own fetcher gives it: in csharp a `raw` success
-with no body is an empty stream, as its SDK's fetcher gives one for
-every `raw` success, and W2.19 reads each other port's against its
-own fetcher. A status that is not digits alone, or is outside 200 to 599, cannot be
-carried, and the operation fails as a direct send would when the API's
+the shape the SDK's own fetcher gives it. Where the port streams the
+answer, it is the empty stream that fetcher gives: `fetch`'s `Response`
+with a null body in typescript and javascript, `http.NoBody` in go, an
+empty `BytesIO` in python, and an empty `InputStream` in java and
+`Stream` in csharp. Read whole, it is empty text, but in ruby, whose
+SDK's `Net::HTTP` reads no body for a 204, a 205 or a 304, it is a
+`nil` body with a `json` that answers `nil`, and in perl it is `undef`
+for a 204 or a 304, as `HTTP::Tiny` leaves each. A status that is not
+digits alone, or is outside 200 to 599, cannot be carried, and the
+operation fails as a direct send would when the API's
 answer is lost. An answer with no `Station-Status` is the proxy's own:
 its error body is mapped as §5 says, and an answer with neither is not
 the proxy speaking, so the library detaches as for no answer.

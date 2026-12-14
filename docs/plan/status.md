@@ -1,20 +1,28 @@
 # Status: where the next session starts
 
-Read [`handover.md`](handover.md) first. It is dated 2026-12-14, says
-what has moved since this snapshot, and carries W2.19, whose first
-attempt was lost before it was committed.
-
-Snapshot, **2026-12-10**. `main`'s last code change is W2.18, which
-the review of W4.2's csharp part found. `featuresOf()` now answers for
-an instance `create()` tagged with the features of the instance it was
-made from, and `create()` checks the features a call passes as it
-checks those in `station.json`, so a misspelled one raises
-`station_feature_unknown` rather than building a client without it.
-All fourteen ports with the declarative front door take both fixes,
-each pinned by its own suite. The same pull request makes the two
-repairs the review of W5.8's csharp part asked of csharp's link, and
-records the two gaps that review found in the canonical's link as
-W2.19. Before it, W5.8's csharp part had csharp attach to the proxy,
+Snapshot, **2026-12-14**. `main`'s last code change is W2.19, which
+the review of W5.8's csharp part found. A link's `close()` now sends
+what was queued behind a batch in flight, ends a session that
+registers while it closes, and starts no timer once it has begun, in
+every port with a wire client: typescript, javascript, go, python,
+ruby, java, perl, swift, dart and csharp. Each link also gives an
+empty answer in the shape its own SDK's fetcher gives, which moved
+go's, python's, ruby's, java's and perl's. No corpus section runs the
+link, so each port's suite pins both. Two upstream facts moved since
+2026-12-10: plugin released 0.3.0 on 2026-12-12, which W8.7 waited
+on, and sdkgen 4.62.0 carries voxgig/sdkgen#605 and
+voxgig/sdkgen#614, so W3.2 takes effect in SDKs generated on it or
+later. Before W2.19, W2.18, which the review of W4.2's csharp part
+found, had `featuresOf()` answer for an instance `create()` tagged
+with the features of the instance it was made from, and `create()`
+check the features a call passes as it checks those in
+`station.json`, so a misspelled one raises `station_feature_unknown`
+rather than building a client without it. All fourteen ports with the
+declarative front door take both fixes, each pinned by its own suite.
+The same pull request made the two repairs the review of W5.8's
+csharp part asked of csharp's link, and recorded the gaps that review
+found in the canonical's link as W2.19. Before it, W5.8's csharp part
+had csharp attach to the proxy,
 as typescript, javascript, go, python, ruby, java, perl, swift and
 dart do, run the wire's three corpus sections and so all fourteen, and
 hold attach against a fake proxy and against the real daemon, where it
@@ -396,6 +404,15 @@ wrong status file is worse than none.**
   twelfth changes nothing, as W5.8's row says. With them, csharp's
   suite passes 162 tests and skips the IPv6 case. `make vendor-check`,
   `version-check`, `omni-isolation` and `comments comments-test` pass.
+- **W2.19, run here on its branch.** Each of the ten ports with a wire
+  client passes its whole suite, and its attach suite, or the tests
+  W2.19 adds, passed ten runs in a row. The close's mutations, seven in
+  each threaded port and six in those on one event loop, and the empty
+  answer's four in go, python, ruby and java, each fail the attach
+  suite, except the probe's, which survives in the six threaded ports,
+  as W2.19's row says. perl's six fail it too. The daemon was not
+  built, so the daemon suites skip. `make vendor-check`,
+  `version-check`, `omni-isolation` and `comments comments-test` pass.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -530,10 +547,10 @@ csharp attach, php's part waits on the owner, and the rest of tier A
 follows: elixir, once it has taken its part of W4.2. Tier B follows:
 rust, then lua.
 
-**W3.2 is done**, and takes effect in SDKs generated on the sdkgen
-release that carries voxgig/sdkgen#605 and voxgig/sdkgen#614. sdkgen's
-latest, 4.60.0, carries neither, and writes each dependency as it did
-before. That release is the owner's.
+**W3.2 is done**, and takes effect in SDKs generated on sdkgen 4.62.0
+or later: voxgig/sdkgen#605 was first released in 4.61.0, and
+voxgig/sdkgen#614 in 4.62.0. An SDK generated on an earlier sdkgen
+writes each dependency as it did before.
 
 **W9 and W10 are complete**: W9.7, likeness
 as the live test, merged on 2026-11-30, and W10's exit holds (see
@@ -549,26 +566,60 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W2.19**, the link's flush and close, in the canonical and then
-   in every port with a wire client, with each port's empty raw
-   success read against its own SDK's fetcher. The review of W5.8's
-   csharp part found it, and the replies on voxgig/station#164 say a
-   following pull request carries it.
-2. **W3.8**'s swift part, once the owner chooses where its manifest
-   lives (below). csharp's, elixir's and dart's parts are done, and so
-   are W3.9, W3.2, W4.8, W2.17 and W2.18.
-3. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
+1. **W8.7**, which waited only on plugin's release: typescript moves
+   `@voxgig/plugin` from `^0.2.0` to `^0.3.0` and takes its option
+   ladder from `resolveoptions`. go still pins `v0.2.0`.
+2. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
    of W4.2 before it attaches. That is why perl, which had it, went
    first. go's, python's, ruby's, java's, perl's, swift's, dart's and
    csharp's attach parts are done. W5.3's testkit and W5.4's corpus
-   sections hold each, as they hold theirs. Tier B follows: rust,
-   which needs no part of W4.2, then lua, after its part.
-4. **W5.8**'s php part, once the owner chooses how php attaches
-   between requests (below).
+   sections hold each, as they hold theirs.
+3. Tier B: rust's attach, which needs no part of W4.2, then lua's
+   part of W4.2 and its attach.
+4. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6, W5.9,
+   W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+5. **W3.8**'s swift part and **W5.8**'s php part, once the owner
+   chooses where the Swift manifest lives and how php attaches
+   between requests (below). csharp's, elixir's and dart's parts of
+   W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18 and W2.19.
 
-W3.8's swift part and W5.8's php part wait on the owner.
+Each lands in its own pull request, under D-2026-12-04-1.
+
+
+## How a session lands an item
+
+`AGENTS.md` carries the repository's rules. These are the working
+habits beside them:
+
+- **One item per pull request**, from the session's branch to `main`.
+  Its `progress.md` row moves in the same commit.
+- **D-2026-12-04-1 lets a session merge its own pull request**, once
+  CI is green and no P1 finding is open. Anything that needs the owner
+  is recorded and passed over.
+- **Codex reviews each new pull request on its own.** After a push
+  that answers a finding, comment `@codex review` to ask again. Check
+  a finding before acting on it, fix a P1 before merging, reply to a
+  P2 once, and resolve only the threads a push has answered.
+- **GitHub's GraphQL refuses a session's token**, so `gh pr` and the
+  other porcelain commands fail. Use `gh api` with REST: merge with
+  `PUT repos/voxgig/station/pulls/<n>/merge`, giving
+  `merge_method=merge` and the head's full 40-character `sha`. The
+  checks are under `commits/<sha>/check-runs`.
+- **Run one heavy job at a time.** The attach suites carry timing
+  tests, which can fail when another build shares the machine.
+- **The comment gate reads only `.ts`, `.go`, `.rs`, `.aon` and
+  `.aontu`** (`SOURCE_EXTS` in `tools/comment-gate.cjs`). In every
+  other port, follow `COMMENT-POLICY.md` by hand.
+- **A fresh container needs its sibling checkouts** before the suites
+  run: omni, sekreto, plugin and struct, beside this one or named by
+  `OMNI_HOME`, `SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`. Check
+  each toolchain with `command -v`, rather than trusting what an
+  earlier container had.
+- **Commit and push before a long run.** A container can be replaced
+  without warning, and work that exists only on its disk goes with it,
+  as W2.19's first attempt did.
 
 
 ## Blocked on a human
@@ -584,10 +635,18 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
 | CI for voxgig/sdkgen-validpack | It has no workflow, and a session cannot push one. Until one is applied from a patch, each change there rests on runs recorded in its pull request. | W9.2 to W9.6 |
-| Review [plugin#46], apply its workflow patch, then release plugin | It keeps a class instance in an option as given, in each plugin port that copied one (`plugin-8`). It also moves plugin's CI onto Ubuntu 26.04, as the owner chose on 2026-12-03, and its `swift` check stays red until the patch in its `patch/` is applied. The release is the owner's, and W8.7 waits on it. | W8.7 |
 | Rule on seneca-station again (DEC-7) | It was parked until 0.3.0, which is released | C.3 |
 | Merge the three SDKs W9.7 regenerated | [joplin-sdk#5], [notion-sdk#9] and [obsidian-sdk#5]. Their go-cli and go-mcp lanes need the SDK's Go module tagged at `go/v0.0.1`, or a job that builds through `make`, and php needs station on Packagist. A session can neither push a tag nor change a workflow. | W3.13, `sdk-1` |
 
+
+The other `BLOCKED` rows wait on work, not on the owner: W4.4 on
+W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
+§18 asks for, and W7.3 on `sdkgen-10` and `sdkgen-11`. Every release
+is the owner's: the next is 0.6.0, the attach release
+(D-2026-12-04-1), and `make release-plan` shows nothing to do until
+`make version-set` moves `VERSION`. `upstream.md` holds asks not filed
+yet, among them `struct-16`, `struct-17`, `sdkgen-32` and `sdkgen-33`.
+Filing one is outward-facing, so ask the owner first.
 
 **The eleven branches to delete.** Each is merged, so nothing is lost:
 every commit is on `main`, or is the head of a merged pull request.
@@ -608,6 +667,23 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.19: the link's flush, its close, and an empty answer**
+  (2026-12-14). A flush that found a batch in flight waited for it and
+  returned, so `close()` could drop the events queued behind it, and a
+  registration that settled during a close could start the heartbeat
+  again and leave its session. Now a close sends what was queued
+  behind a batch in flight, ends every session, one that registers
+  while it closes included, and starts no timer once it has begun
+  (`station-attach.md` §2). The canonical had both gaps, so every port
+  with a wire client takes the fix, perl the second alone, as its
+  close already waited out a batch in flight. Each link also gives an
+  empty answer in the shape its own SDK's fetcher gives (§4): go's and
+  python's a raw answer under 400 as an empty stream, java's a raw
+  success under 300, ruby's every empty answer as a `nil` body, and
+  perl's `undef` for a 204 or a 304. No corpus section runs the link,
+  so each port's suite pins it. The first attempt was lost with its
+  container before it was committed, and was written again from the
+  handover it left, which goes with this change.
 - **W2.18: the front door's feature sources** (2026-12-10).
   `featuresOf()` read the `sdk` level under the name it was given, so
   it answered for an instance `create()` tagged without the features
@@ -1349,7 +1425,6 @@ git push origin --delete chore/comment-policy \
   embedded config as a map, which the generated dart adapter does not
   hand over. The README says the application passes it.
 
-[plugin#46]: https://github.com/voxgig/plugin/pull/46
 [#24]: https://github.com/voxgig/station/issues/24
 [#27]: https://github.com/voxgig/station/issues/27
 [#63]: https://github.com/voxgig/station/issues/63
