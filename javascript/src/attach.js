@@ -304,6 +304,7 @@ class ProxyLink {
     this.queueRef = []
     this.drops = 0
     this.flushing = null
+    this.closing = false
     this.flushTimer = null
     this.beatTimer = null
     this.beatEvery = 0
@@ -451,11 +452,16 @@ class ProxyLink {
   async close() {
     if ('closed' === this.state) { return }
     const was = this.state
+    this.closing = true
     this.stopTimers()
     if ('attached' === was) {
       const work = (async () => {
         await this.flush()
-        await Promise.all(Array.from(this.sessions.values()).map((s) => this.end(s.id)))
+        // A registration still in flight ends its own session.
+        await Promise.all([
+          ...Array.from(this.sessions.values()).map((s) => this.end(s.id)),
+          ...Array.from(this.registering.values()),
+        ])
       })()
       await race(work.then(() => true), CLOSE_WAIT, false)
     }
@@ -561,7 +567,10 @@ class ProxyLink {
     const s = {
       id: parsed.session, ref, instance: known.instance, binding: parsed.binding || {}, at: Date.now(),
     }
-    if ('attached' !== this.state) { return null }
+    if ('attached' !== this.state || this.closing) {
+      await this.end(s.id)
+      return null
+    }
     this.sessions.set(ref, s)
     this.startBeat()
     this.scheduleFlush()
@@ -577,7 +586,9 @@ class ProxyLink {
   }
 
   scheduleFlush() {
-    if (null != this.flushTimer || 'attached' !== this.state || 0 === this.queue.length) { return }
+    if (this.closing || null != this.flushTimer || 'attached' !== this.state || 0 === this.queue.length) {
+      return
+    }
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null
       void this.flush()
@@ -586,7 +597,8 @@ class ProxyLink {
   }
 
   async flush() {
-    if (null != this.flushing) { return this.flushing }
+    // What was queued behind a batch in flight goes once that batch settles.
+    while (null != this.flushing) { await this.flushing }
     this.flushing = this.sendQueued().finally(() => { this.flushing = null })
     return this.flushing
   }
