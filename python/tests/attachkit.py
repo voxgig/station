@@ -118,10 +118,12 @@ class FakeProxy:
     answered with headers and a body that never ends; trickle, paths whose
     body comes a byte at a time, each sooner than a socket timeout; hold,
     forwards counted from 1 that are never answered; closes, an answer that
-    closes its connection."""
+    closes its connection; delay, the milliseconds to wait before answering
+    a request, given its path, its body and its count on that path from 1,
+    a wait a stop cuts short."""
 
     def __init__(self, proof='good', binding=None, forward=None, stall=(),
-                 trickle=(), hold=(), closes=False, port=0):
+                 trickle=(), hold=(), closes=False, delay=None, port=0):
         self.proof = proof
         self.binding = binding
         self.forward = forward
@@ -129,6 +131,9 @@ class FakeProxy:
         self.trickle = tuple(trickle)
         self.hold = tuple(hold)
         self.closes = closes
+        self.delay = delay
+        self._counts = {}
+        self._stopping = threading.Event()
         self._mu = threading.Lock()
         self._seen = []
         self._cut = []
@@ -150,6 +155,7 @@ class FakeProxy:
                 return
             self._stopped = True
             conns = list(self._conns)
+        self._stopping.set()
         self._released.set()
         self.server.shutdown()
         for conn in conns:
@@ -167,6 +173,18 @@ class FakeProxy:
     def all(self):
         with self._mu:
             return list(self._seen)
+
+    def posted_paths(self):
+        """The paths of the http events posted to /v1/events, in the order
+        posted."""
+        out = []
+        for call in self.calls('/v1/events'):
+            for line in call.body.split('\n'):
+                if line:
+                    ev = json.loads(line)
+                    if 'http' == ev.get('kind'):
+                        out.append(ev['http']['path'])
+        return out
 
     def was_cut(self, path):
         with self._mu:
@@ -243,6 +261,13 @@ class FakeProxy:
         with self._mu:
             self._seen.append(Seen(req.command, path, list(req.headers.items()),
                                    raw.decode('utf-8', 'replace')))
+            self._counts[path] = self._counts.get(path, 0) + 1
+            n = self._counts[path]
+        ms = 0 if self.delay is None else self.delay(
+            path, raw.decode('utf-8', 'replace'), n)
+        if 0 < ms and self._stopping.wait(ms / 1000):
+            req.close_connection = True
+            return
 
         def answer(status, value, extra=()):
             data = json.dumps(value, separators=(',', ':')).encode('utf-8')
@@ -390,13 +415,17 @@ class Harness:
 def bound_acme(st):
     """acme bound to the station; what goes around the proxy answers
     "direct"."""
+    return bound_named(st, 'acme')
+
+
+def bound_named(st, slug):
     direct = []
 
     def base(fctx, fullurl, fetchdef):
         direct.append({'url': fullurl, 'def': fetchdef})
         return {'status': 200, 'statusText': 'OK', 'headers': {},
                 'json': lambda: None, 'body': 'direct'}, None
-    return Harness(st, 'acme', base), direct
+    return Harness(st, slug, base), direct
 
 
 def body_text(res):

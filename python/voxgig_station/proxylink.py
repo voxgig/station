@@ -6,6 +6,7 @@
 import contextlib
 import errno
 import http.client
+import io
 import json
 import os
 import socket
@@ -77,6 +78,7 @@ class ProxyLink:
         self._queue = []
         self._drops = 0
         self._flushing = None
+        self._closing = False
         self._flush_timer = None
         self._beat = None
         self._beat_every = 0
@@ -213,6 +215,7 @@ class ProxyLink:
             if 'closed' == self.state:
                 return
             was = self.state
+            self._closing = True
             self._stop_timers_locked()
         if 'attached' == was:
             done = threading.Event()
@@ -220,7 +223,12 @@ class ProxyLink:
             def finish():
                 try:
                     self._flush()
+                    with self._locked():
+                        registering = list(self._registering.values())
                     self._each_session(self._end)
+                    # A registration still in flight ends its own session.
+                    for pending in registering:
+                        pending.wait()
                 finally:
                     done.set()
 
@@ -271,16 +279,16 @@ class ProxyLink:
             return answer
         status = answer['response']['status']
         upheaders = _header_map(answer['response']['headers'])
+        streamed = streams and status < 400
         if answer['response']['empty']:
             exchange.close()
+            if streamed:
+                return {'response': _unread(status, upheaders, io.BytesIO(b'')),
+                        'status': status}
             return {'response': _fetched(status, upheaders, b''), 'status': status}
-        if streams and status < 400:
-            return {'status': status, 'response': {
-                'status': status,
-                'statusText': http.client.responses.get(status) or 'OK',
-                'headers': upheaders,
-                'body': _RelayedBody(exchange),
-            }}
+        if streamed:
+            return {'response': _unread(status, upheaders, _RelayedBody(exchange)),
+                    'status': status}
         try:
             text = exchange.read_whole()
         except Exception as e:
@@ -379,7 +387,7 @@ class ProxyLink:
         with self._locked():
             if 'solo' == answer['link']:
                 return self._failed_locked(answer['cause'])
-            if 'closed' == self.state:
+            if 'closed' == self.state or self._closing:
                 return False
             self.state = 'attached'
             self.cause = ''
@@ -433,14 +441,17 @@ class ProxyLink:
                 failure['code'] if failure is not None else 'status ' + str(status)))
             return None
         with self._locked():
-            if 'attached' != self.state:
-                return None
-            s = ProxySession(sid, ref, known['instance'],
-                             _binding_of(parsed.get('binding')))
-            self._sessions[ref] = s
-            self._start_beat_locked()
-            self._schedule_flush_locked()
-            return s
+            orphan = 'attached' != self.state or self._closing
+            if not orphan:
+                s = ProxySession(sid, ref, known['instance'],
+                                 _binding_of(parsed.get('binding')))
+                self._sessions[ref] = s
+                self._start_beat_locked()
+                self._schedule_flush_locked()
+        if orphan:
+            self._end(sid)
+            return None
+        return s
 
     def _end(self, sid):
         try:
@@ -450,8 +461,8 @@ class ProxyLink:
             pass
 
     def _schedule_flush_locked(self):
-        if self._flush_timer is not None or 'attached' != self.state or \
-                0 == len(self._queue):
+        if self._closing or self._flush_timer is not None or \
+                'attached' != self.state or 0 == len(self._queue):
             return
 
         def fire():
@@ -467,13 +478,16 @@ class ProxyLink:
         timer.start()
 
     def _flush(self):
-        with self._locked():
-            flushing = self._flushing
+        # What was queued behind a batch in flight goes once that batch
+        # settles.
+        while True:
+            with self._locked():
+                flushing = self._flushing
+                if flushing is None:
+                    self._flushing = mine = _Pending()
             if flushing is None:
-                self._flushing = mine = _Pending()
-        if flushing is not None:
+                break
             flushing.wait()
-            return
         try:
             self._send_queued()
         finally:
@@ -734,6 +748,17 @@ def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value
+
+
+def _unread(status, headers, body):
+    """A raw success as the SDK's own fetcher leaves one: unread, with no
+    json."""
+    return {
+        'status': status,
+        'statusText': http.client.responses.get(status) or 'OK',
+        'headers': headers,
+        'body': body,
+    }
 
 
 def _fetched(status, headers, raw):

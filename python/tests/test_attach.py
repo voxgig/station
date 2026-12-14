@@ -26,6 +26,7 @@ from attachkit import (
     attached_of,
     body_text,
     bound_acme,
+    bound_named,
     carries_binding,
     env_of,
     events_hold,
@@ -402,7 +403,25 @@ class TestAttach(AttachCase):
         h, _ = bound_acme(st)
         res = self.must(h, 'http://api.test/x', {'method': 'DELETE'})
         self.assertEqual(204, res['status'])
-        self.assertEqual('', body_text(res))
+        self.assertEqual('', res['body'], 'read whole, as the fetcher reads '
+                         'an answer that is not raw')
+        self.assertIsNone(res['json']())
+
+    def test_a_raw_success_with_no_body_is_an_empty_stream(self):
+        fake, st, h, direct, opctx = self.raw_operation(
+            forward=lambda env, headers, n: (
+                200, [('Station-Status', env['url'].rsplit('/', 1)[1])], ''))
+        for status in (204, 205, 304):
+            res = self.must(h, 'http://api.test/raw/' + str(status), None, opctx)
+            self.assertEqual(status, res['status'])
+            self.assertNotIn('json', res)
+            self.assertFalse(isinstance(res['body'], str),
+                             'left unread, as the fetcher leaves a raw success')
+            self.assertEqual('', body_text(res))
+        self.assertEqual([[204, 0], [205, 0], [304, 0]],
+                         [[e['http']['status'], e['http']['bytes']]
+                          for e in http_events(st)])
+        self.assertEqual(0, len(direct))
 
     def raw_operation(self, **opts):
         self.with_token(ATTACH_TOKEN)
@@ -419,6 +438,7 @@ class TestAttach(AttachCase):
         fake, st, h, direct, opctx = self.raw_operation()
         res = self.must(h, 'http://api.test/x', None, opctx)
         self.assertEqual(201, res['status'])
+        self.assertNotIn('json', res)
         self.assertLessEqual(1, fake.open_connections(),
                              'the relayed answer holds its connection')
         body = res['body']
@@ -573,6 +593,51 @@ class TestAttach(AttachCase):
         self.until('two heartbeats', 2000, lambda: 2 <= len([
             c for c in fake.calls('/v1/events')
             if '' == c.body and 's1' == c.get('Station-Session')]))
+
+    def test_close_sends_the_events_queued_behind_a_batch_in_flight(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(delay=lambda path, body, n: 400 if (
+            '/v1/events' == path and '/one' in body) else 0)
+        st = self.attach_station(proxy=fake.url)
+        self.until('attached', 3000, attached_of(st))
+        h, _ = bound_acme(st)
+        self.until('a session', 3000, sessions_of(st))
+        self.must(h, 'http://api.test/one')
+        self.until('the first batch', 3000, lambda: '/one' in fake.posted_paths())
+        self.must(h, 'http://api.test/two')
+        st.close()
+        self.assertEqual(['/one', '/two'], fake.posted_paths())
+
+    def test_a_session_that_registers_while_the_link_closes_is_ended(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(delay=lambda path, body, n: 200 if (
+            '/v1/register' == path and 2 == n) else 0)
+        st = self.attach_station(proxy=fake.url)
+        self.until('attached', 3000, attached_of(st))
+        bound_acme(st)
+        self.until('a session', 3000, sessions_of(st))
+        bound_named(st, 'beta')
+        self.until('the second registration', 3000,
+                   lambda: 2 == len(fake.calls('/v1/register')))
+        st.close()
+        self.assertEqual([('DELETE', 's1'), ('DELETE', 's2')], sorted(
+            (c.method, c.get('Station-Session')) for c in fake.calls('/v1/session')))
+
+    def test_an_event_queued_while_the_link_closes_starts_no_flush(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(
+            delay=lambda path, body, n: 600 if '/v1/session' == path else 0)
+        st = self.attach_station(proxy=fake.url)
+        self.until('attached', 3000, attached_of(st))
+        h, _ = bound_acme(st)
+        self.until('a session', 3000, sessions_of(st))
+        closing = threading.Thread(target=st.close)
+        closing.start()
+        self.until("the close's end of the session", 3000,
+                   lambda: 0 < len(fake.calls('/v1/session')))
+        self.must(h, 'http://api.test/late')
+        closing.join()
+        self.assertNotIn('/late', fake.posted_paths())
 
     def test_a_create_clone_registers_as_the_declared_instance(self):
         self.with_token(ATTACH_TOKEN)
