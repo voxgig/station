@@ -73,12 +73,14 @@ end
 # answered with headers and the first bytes of a body that never ends;
 # trickle, paths whose body comes a byte at a time; hold, forwards counted
 # from 1 that are never answered; closes, an answer that closes its
-# connection, as a server does when asked to.
+# connection, as a server does when asked to; delay, the milliseconds to
+# wait before answering a request, given its path, its body and its count
+# on that path from 1, a wait a stop cuts short.
 class FakeProxy
   attr_reader :port, :url
 
   def initialize(proof: 'good', binding: nil, forward: nil, stall: [], trickle: [],
-                 hold: [], closes: false, port: 0)
+                 hold: [], closes: false, delay: nil, port: 0)
     @proof = proof
     @binding = binding
     @forward = forward
@@ -86,9 +88,12 @@ class FakeProxy
     @trickle = trickle
     @hold = hold
     @closes = closes
+    @delay = delay
     @mu = Mutex.new
     @released = false
     @release_cv = ConditionVariable.new
+    @stop_cv = ConditionVariable.new
+    @counts = Hash.new(0)
     @seen = []
     @cut = []
     @sessions = 0
@@ -106,6 +111,7 @@ class FakeProxy
       next nil if @stopped
 
       @stopped = true
+      @stop_cv.broadcast
       @conns.keys
     end
     return if conns.nil?
@@ -134,6 +140,14 @@ class FakeProxy
 
   def all
     @mu.synchronize { @seen.dup }
+  end
+
+  # The paths of the http events posted to /v1/events, in the order posted.
+  def posted_paths
+    calls('/v1/events').flat_map do |call|
+      call.body.split("\n").reject(&:empty?).map { |line| JSON.parse(line) }
+          .select { |event| 'http' == event['kind'] }.map { |event| event['http']['path'] }
+    end
   end
 
   def was_cut(path)
@@ -183,10 +197,13 @@ class FakeProxy
   def handle(conn, req)
     uri = URI.parse(req.target)
     path = uri.path
-    @mu.synchronize do
-      @seen << Seen.new(req.method, path, req.pairs,
-                        req.body.dup.force_encoding(Encoding::UTF_8).scrub)
+    body = req.body.dup.force_encoding(Encoding::UTF_8).scrub
+    n = @mu.synchronize do
+      @seen << Seen.new(req.method, path, req.pairs, body)
+      @counts[path] += 1
     end
+    ms = @delay.nil? ? 0 : @delay.call(path, body, n)
+    return false if ms.positive? && !waited(ms)
 
     if '/v1/health' == path
       nonce = URI.decode_www_form(uri.query.to_s).to_h['nonce'].to_s
@@ -217,6 +234,20 @@ class FakeProxy
       forward(conn, req, path)
     else
       answer(conn, path, 404, wire_failure('station_no_route', path))
+    end
+  end
+
+  # Whether the wait ran its course: a stop cuts it short.
+  def waited(ms)
+    stop = Process.clock_gettime(Process::CLOCK_MONOTONIC) + ms / 1000.0
+    @mu.synchronize do
+      until @stopped
+        left = stop - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return true if left <= 0
+
+        @stop_cv.wait(@mu, left)
+      end
+      false
     end
   end
 
@@ -393,12 +424,16 @@ end
 
 # acme bound to the station; what goes around the proxy answers "direct".
 def bound_acme(st)
+  bound_named(st, 'acme')
+end
+
+def bound_named(st, slug)
   direct = []
   base = lambda do |_fctx, fullurl, fetchdef|
     direct << { 'url' => fullurl, 'def' => fetchdef }
     [{ 'status' => 200, 'statusText' => 'OK', 'headers' => {}, 'json' => -> {}, 'body' => 'direct' }, nil]
   end
-  [Harness.new(st, 'acme', base), direct]
+  [Harness.new(st, slug, base), direct]
 end
 
 def body_text(res)
