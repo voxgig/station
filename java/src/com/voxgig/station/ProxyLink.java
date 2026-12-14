@@ -214,6 +214,7 @@ final class ProxyLink {
   private final ArrayDeque<String[]> queue = new ArrayDeque<>();
   private long drops;
   private CompletableFuture<Void> flushing;
+  private boolean closing;
   private Timer flushTimer;
   private Beat beat;
 
@@ -438,6 +439,7 @@ final class ProxyLink {
         return;
       }
       was = state;
+      closing = true;
       stopTimersLocked();
     } finally {
       unlock();
@@ -448,7 +450,18 @@ final class ProxyLink {
       spawn(() -> {
         try {
           flush();
+          List<CompletableFuture<Session>> inFlight;
+          lock.lock();
+          try {
+            inFlight = new ArrayList<>(registering.values());
+          } finally {
+            unlock();
+          }
           eachSession(this::end);
+          // A registration still in flight ends its own session.
+          for (CompletableFuture<Session> one : inFlight) {
+            settled(one);
+          }
         } finally {
           done.complete(null);
         }
@@ -504,18 +517,16 @@ final class ProxyLink {
       return Forwarded.refused(answer.code, answer.message);
     }
     Map<String, Object> upheaders = headerMap(answer.headers);
+    // As the SDK's own fetcher: a raw success is a stream, anything else is read whole.
+    boolean asStream = streams && answer.status < 300;
     if (answer.empty) {
       ex.close();
-      return Forwarded.response(answer.status, fetched(answer.status, upheaders, new byte[0]));
+      return Forwarded.response(answer.status, asStream
+          ? unread(answer.status, upheaders, InputStream.nullInputStream())
+          : fetched(answer.status, upheaders, new byte[0]));
     }
-    // As the SDK's own fetcher: a raw success is a stream, anything else is read whole.
-    if (streams && answer.status < 300) {
-      Map<String, Object> out = new LinkedHashMap<>();
-      out.put("status", answer.status);
-      out.put("statusText", statusText(answer.status));
-      out.put("headers", upheaders);
-      out.put("body", new Relayed(ex));
-      return Forwarded.response(answer.status, out);
+    if (asStream) {
+      return Forwarded.response(answer.status, unread(answer.status, upheaders, new Relayed(ex)));
     }
     byte[] text;
     try {
@@ -639,7 +650,7 @@ final class ProxyLink {
       if ("solo".equals(answer.link)) {
         return failedLocked(answer.cause);
       }
-      if ("closed".equals(state)) {
+      if ("closed".equals(state) || closing) {
         return false;
       }
       state = "attached";
@@ -710,6 +721,7 @@ final class ProxyLink {
     String text = new String(reply.body, StandardCharsets.UTF_8);
     Object parsed = Attach.parseJson(text);
     Object id = Descriptor.getprop(parsed, "session");
+    Session s = null;
     lock.lock();
     try {
       if (200 != reply.status || !(id instanceof String)) {
@@ -718,18 +730,20 @@ final class ProxyLink {
             + (null == failure ? "status " + reply.status : failure[0]));
         return null;
       }
-      if (!"attached".equals(state)) {
-        return null;
+      if ("attached".equals(state) && !closing) {
+        s = new Session((String) id, ref, one.instance,
+            new Binding(Descriptor.getprop(parsed, "binding")), System.nanoTime(), ++seq);
+        sessions.put(ref, s);
+        startBeatLocked();
+        scheduleFlushLocked();
       }
-      Session s = new Session((String) id, ref, one.instance,
-          new Binding(Descriptor.getprop(parsed, "binding")), System.nanoTime(), ++seq);
-      sessions.put(ref, s);
-      startBeatLocked();
-      scheduleFlushLocked();
-      return s;
     } finally {
       unlock();
     }
+    if (null == s) {
+      end((String) id);
+    }
+    return s;
   }
 
   private void end(String id) {
@@ -743,7 +757,7 @@ final class ProxyLink {
   // --- the event queue ---
 
   private void scheduleFlushLocked() {
-    if (null != flushTimer || !"attached".equals(state) || queue.isEmpty()) {
+    if (closing || null != flushTimer || !"attached".equals(state) || queue.isEmpty()) {
       return;
     }
     Timer timer = new Timer();
@@ -765,22 +779,24 @@ final class ProxyLink {
     flush();
   }
 
+  // What was queued behind a batch in flight goes once that batch settles.
   private void flush() {
     CompletableFuture<Void> mine = new CompletableFuture<>();
     CompletableFuture<Void> current;
-    lock.lock();
-    try {
-      current = flushing;
-      if (null == current) {
-        flushing = mine;
+    do {
+      lock.lock();
+      try {
+        current = flushing;
+        if (null == current) {
+          flushing = mine;
+        }
+      } finally {
+        unlock();
       }
-    } finally {
-      unlock();
-    }
-    if (null != current) {
-      settled(current);
-      return;
-    }
+      if (null != current) {
+        settled(current);
+      }
+    } while (null != current);
     try {
       sendQueued();
     } finally {
@@ -1030,6 +1046,16 @@ final class ProxyLink {
       Object have = out.get(pair[0]);
       out.put(pair[0], null == have ? pair[1] : have + ", " + pair[1]);
     }
+    return out;
+  }
+
+  /** A raw success as the SDK's own fetcher leaves one: a stream, with no json. */
+  static Map<String, Object> unread(int status, Map<String, Object> headers, InputStream body) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("status", status);
+    out.put("statusText", statusText(status));
+    out.put("headers", headers);
+    out.put("body", body);
     return out;
   }
 
