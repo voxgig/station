@@ -781,6 +781,57 @@ final class AttachTest: XCTestCase {
     XCTAssertEqual("closed", proxyOf(st).get("state").asStr)
     XCTAssertEqual(1, fake.calls("/v1/session").count, "the session ended")
   }
+
+  func testCloseSendsTheEventsQueuedBehindABatchInFlight() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.delay = { path, body, _ in "/v1/events" == path && body.contains("/one") ? 400 : 0 }
+    }
+    let st = try attachStation(fake.url)
+    try until("attached", 3000) { isAttached(st) }
+    let acme = try Acme(st)
+    try until("a session", 3000) { hasSessions(st) }
+    _ = try acme.send("http://api.test/one")
+    try until("the first batch", 3000) { fake.postedPaths().contains("/one") }
+    _ = try acme.send("http://api.test/two")
+    st.close()
+    XCTAssertEqual(["/one", "/two"], fake.postedPaths())
+  }
+
+  func testASessionThatRegistersWhileTheLinkClosesIsEnded() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.delay = { path, _, n in "/v1/register" == path && 2 == n ? 200 : 0 }
+    }
+    let st = try attachStation(fake.url)
+    try until("attached", 3000) { isAttached(st) }
+    _ = try Acme(st)
+    try until("a session", 3000) { hasSessions(st) }
+    _ = try Acme(st, slug: "beta")
+    try until("the second registration", 3000) { 2 == fake.calls("/v1/register").count }
+    st.close()
+    XCTAssertEqual(
+      ["DELETE s1", "DELETE s2"],
+      fake.calls("/v1/session").map { $0.method + " " + ($0.get("station-session") ?? "") }.sorted())
+  }
+
+  func testAnEventQueuedWhileTheLinkClosesStartsNoFlush() throws {
+    withToken(attachToken)
+    let fake = try self.fake { $0.delay = { path, _, _ in "/v1/session" == path ? 600 : 0 } }
+    let st = try attachStation(fake.url)
+    try until("attached", 3000) { isAttached(st) }
+    let acme = try Acme(st)
+    try until("a session", 3000) { hasSessions(st) }
+    let closed = DispatchSemaphore(value: 0)
+    ProxyLink.spawn {
+      st.close()
+      closed.signal()
+    }
+    try until("the close's end of the session", 3000) { !fake.calls("/v1/session").isEmpty }
+    _ = try acme.send("http://api.test/late")
+    closed.wait()
+    XCTAssertFalse(fake.postedPaths().contains("/late"))
+  }
 }
 
 /// The wire's framing, against a server written by hand.

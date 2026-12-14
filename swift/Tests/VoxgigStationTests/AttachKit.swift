@@ -332,7 +332,9 @@ enum Net {
 }
 
 /// A proxy that speaks the wire: it proves the token, registers, takes
-/// events, and forwards by echoing the envelope's url.
+/// events, and forwards by echoing the envelope's url. delay gives the
+/// milliseconds to wait before answering a request, from its path, its body
+/// and its count on that path from 1; a stop cuts the wait short.
 final class FakeProxy {
   var proof = "good"
   var binding: ((Int) -> String)? = nil
@@ -343,11 +345,13 @@ final class FakeProxy {
   var cuts: Set<String> = []
   var hold: Set<Int> = []
   var closes = false
+  var delay: ((String, String, Int) -> Int)? = nil
   var port: UInt16 = 0
   private(set) var url = ""
 
   private let mu = NSLock()
   private var seen: [Seen] = []
+  private var counts: [String: Int] = [:]
   private var cut: [String] = []
   private var conns: Set<Int32> = []
   private var sessions = 0
@@ -396,6 +400,18 @@ final class FakeProxy {
 
   func all() -> [Seen] {
     return locked { seen }
+  }
+
+  /// The paths of the http events posted to /v1/events, in the order posted.
+  func postedPaths() -> [String] {
+    return calls("/v1/events").flatMap { call in
+      call.body.split(separator: "\n").compactMap { line -> String? in
+        guard let ev = try? jsonObject(String(line)), "http" == ev["kind"] as? String else {
+          return nil
+        }
+        return (ev["http"] as? [String: Any])?["path"] as? String
+      }
+    }
   }
 
   func wasCut(_ path: String) -> Bool {
@@ -463,7 +479,14 @@ final class FakeProxy {
 
   // Whether the answer went whole.
   private func handle(_ conn: Int32, _ req: Seen) -> Bool {
-    locked { seen.append(req) }
+    let n: Int = locked {
+      seen.append(req)
+      counts[req.path, default: 0] += 1
+      return counts[req.path] ?? 0
+    }
+    if let ms = delay?(req.path, req.body, n), 0 < ms, !waited(ms) {
+      return false
+    }
     let json = [("Content-Type", "application/json")]
 
     if "/v1/health" == req.path {
@@ -507,6 +530,18 @@ final class FakeProxy {
     default:
       return answer(conn, req.path, 404, json, wireFailure("station_no_route", req.path))
     }
+  }
+
+  // Whether the wait ran its course: a stop cuts it short.
+  private func waited(_ ms: Int) -> Bool {
+    let end = Date().addingTimeInterval(Double(ms) / 1000)
+    while Date() < end {
+      if locked({ stopped }) {
+        return false
+      }
+      pause(10)
+    }
+    return true
   }
 
   private func forwarded(_ conn: Int32, _ req: Seen) -> Bool {
@@ -643,9 +678,9 @@ final class Acme {
   private let gate = NSLock()
   private var sent: [Direct] = []
 
-  init(_ st: Station, _ fopts: SJson = .map([:])) throws {
+  init(_ st: Station, _ fopts: SJson = .map([:]), slug: String = "acme") throws {
     let client = Client()
-    guard let made = try st.featureBinding(client, ["station"], acmeConfig(), .map([:]), fopts, "")
+    guard let made = try st.featureBinding(client, ["station"], acmeConfig(slug), .map([:]), fopts, "")
     else {
       throw KitError("acme was bound already")
     }
