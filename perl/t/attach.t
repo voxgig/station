@@ -800,6 +800,64 @@ attach_case 'close ends a session and bounds its wait' => sub {
     is( $st->status->{proxy}{state}, 'closed', 'the link is closed' );
 };
 
+attach_case 'close sends the events queued behind a batch in flight' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        delay => sub {
+            my ( $path, $body ) = @_;
+            return '/v1/events' eq $path && index( $body, '/one' ) >= 0 ? 400 : 0;
+        }
+    );
+    my $st = attach_station( proxy => $fake->url );
+    attached($st);
+    my ($h) = bound_acme($st);
+    a_session($st);
+    must( $h, 'http://api.test/one' );
+    wait_until( 'the first batch', 3000, sub { grep { '/one' eq $_ } @{ $fake->posted_paths } } );
+    must( $h, 'http://api.test/two' );
+    $st->close;
+    is_deeply( $fake->posted_paths, [ '/one', '/two' ], 'what was queued behind the batch is sent' );
+};
+
+attach_case 'a session that registers while the link closes is ended' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake( delay => sub { '/v1/register' eq $_[0] && 2 == $_[2] ? 200 : 0 } );
+    my $st   = attach_station( proxy => $fake->url );
+    attached($st);
+    bound_acme($st);
+    a_session($st);
+    bound_named( $st, 'beta' );
+    wait_until( 'the second registration', 3000, sub { 2 == count_of( $fake, '/v1/register' ) } );
+    $st->close;
+    is_deeply(
+        [ sort map { $_->method . ' ' . $_->get('Station-Session') } $fake->calls('/v1/session') ],
+        [ 'DELETE s1', 'DELETE s2' ],
+        'both sessions are ended'
+    );
+};
+
+# perl's close runs in the caller's thread, so no event can be queued during
+# it; a registration that settles then is what could start a timer.
+attach_case 'a session that registers while the link closes starts no heartbeat' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        binding => sub { { state => 'approved', resolve => 'library', ttlSeconds => 2 == $_[0] ? 0.03 : 300 } },
+        delay   => sub {
+            my ( $path, undef, $n ) = @_;
+            return '/v1/register' eq $path && 2 == $n ? 200 : '/v1/session' eq $path ? 300 : 0;
+        },
+    );
+    my $st = attach_station( proxy => $fake->url );
+    attached($st);
+    bound_acme($st);
+    a_session($st);
+    bound_named( $st, 'beta' );
+    wait_until( 'the second registration', 3000, sub { 2 == count_of( $fake, '/v1/register' ) } );
+    $st->close;
+    is( count_of( $fake, '/v1/session' ), 2, 'both sessions are ended' );
+    is( scalar( grep { '' eq $_->body } $fake->calls('/v1/events') ), 0, 'and no heartbeat is sent' );
+};
+
 # app_name: the Makefile.PL the canonical's package.json stands for.
 subtest 'app_name' => sub {
     my $top = File::Temp::tempdir( 'station-app-XXXXXX', TMPDIR => 1, CLEANUP => 1 );

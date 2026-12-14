@@ -229,7 +229,9 @@ sub close {
         my $until = _mono() + CLOSE_WAIT;
         $self->_until( $until, sub { !$self->{posting} } );
         $self->_flush;
-        $self->_until( $until, sub { !$self->{posting} } );
+
+        # A registration still in flight settles first, so its session is ended too.
+        $self->_until( $until, sub { !$self->{posting} && !%{ $self->{registering} } } );
         my @ending = map { $self->_end_session( $_->{id} ) } $self->_ordered;
         $self->_until( $until, sub { !grep { !$_->{done} } @ending } );
     }
@@ -505,7 +507,7 @@ sub _posted {
 # link: an idle process lets its sessions lapse, and a lapsed one re-registers.
 sub _start_beat {
     my ($self) = @_;
-    return unless 'attached' eq $self->{state};
+    return if $self->{closing} || 'attached' ne $self->{state};
     my $every = 60_000;
     for my $sess ( values %{ $self->{sessions} } ) {
         my $ttl = $sess->{binding}{ttlSeconds};

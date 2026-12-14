@@ -32,7 +32,7 @@ use constant {
 our @EXPORT = qw(
   ATTACH_TOKEN ATTACH_VALUE via_proxy carries_binding always wire_failure
   write_token uri_component sdk_config
-  bound_acme body_text warns warns_with http_events env_of events_hold
+  bound_acme bound_named body_text warns warns_with http_events env_of events_hold
   attach_case cleanup set_env with_token start_fake attach_station
   wait_until attached solo a_session must station_error flunk mono
 );
@@ -93,6 +93,11 @@ sub sdk_config {
 # acme bound to the station; what goes around the proxy answers "direct".
 sub bound_acme {
     my ($st) = @_;
+    return bound_named( $st, 'acme' );
+}
+
+sub bound_named {
+    my ( $st, $slug ) = @_;
     my @direct;
     my $base = sub {
         my ( $fctx, $fullurl, $fetchdef ) = @_;
@@ -101,7 +106,7 @@ sub bound_acme {
             { status => 200, statusText => 'OK', headers => {}, json => sub { undef }, body => 'direct' },
             undef );
     };
-    return ( StationAttachKit::Harness->new( $st, 'acme', $base ), \@direct );
+    return ( StationAttachKit::Harness->new( $st, $slug, $base ), \@direct );
 }
 
 sub body_text {
@@ -368,8 +373,10 @@ sub get {
 # proof is good (the default), none, wrong or latin1; stall names paths whose
 # body never ends, trickle those sent a byte at a time. binding($n) answers the
 # nth registration, events($n) the nth batch with its status, and forward($env,
-# $req, $n) the nth forward with [status, pairs, body]. Each connection is
-# served by a process of its own, which records the request before it answers.
+# $req, $n) the nth forward with [status, pairs, body]. delay($path, $body, $n)
+# gives the milliseconds to wait before answering the nth request on a path.
+# Each connection is served by a process of its own, which records the request
+# before it answers.
 package StationAttachKit::Fake;
 
 use Fcntl qw(:flock O_CREAT O_RDWR);
@@ -451,6 +458,17 @@ sub calls {
     return grep { $path eq $_->path } $self->all;
 }
 
+# The paths of the http events posted to /v1/events, in order.
+sub posted_paths {
+    my ($self) = @_;
+    my @lines = map { grep { '' ne $_ } split /\n/, $_->body } $self->calls('/v1/events');
+    return [
+        map { $_->{http}{path} }
+        grep { ref($_) eq 'HASH' && 'http' eq ( $_->{kind} // '' ) }
+        map { my $line = $_; eval { $READ->decode($line) } } @lines
+    ];
+}
+
 sub was_cut {
     my ( $self, $path ) = @_;
     open( my $fh, '<', File::Spec->catfile( $self->{dir}, 'cut' ) ) or return 0;
@@ -498,6 +516,11 @@ sub _serve {
     my $req = _read_request($conn) or return;
     my ( $path, $query ) = split /\?/, $req->{target}, 2;
     $self->_record( $req, $path );
+    if ( $self->{delay} ) {
+        ( my $key = $path ) =~ s/\W/_/g;
+        my $ms = $self->{delay}->( $path, $req->{body}, $self->_count( 'path' . $key ) );
+        Time::HiRes::sleep( $ms / 1000 ) if $ms;
+    }
 
     # Not a proxy but the API behind one: `api` gives [pairs] and text.
     return $self->_respond( $conn, $path, 200, $self->{api}->($req) ) if $self->{api};
