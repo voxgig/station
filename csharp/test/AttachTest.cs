@@ -1202,6 +1202,54 @@ internal static partial class Program
             Eq(fake.Calls("/v1/session").Count, 1, "the session ended");
         });
 
+        TestCase("attach: close sends the events queued behind a batch in flight", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f => f.Delay = (path, body, n) =>
+                "/v1/events" == path && body.Contains("/one", StringComparison.Ordinal) ? 400 : 0);
+            Station st = AttachStation(fake.Url, null, null, null);
+            Until("attached", 3000, AttachedOf(st));
+            Harness h = BoundAcme(st, new List<Direct>());
+            Until("a session", 3000, SessionsOf(st));
+            h.Must("http://api.test/one");
+            Until("the first batch", 3000, () => fake.PostedPaths().Contains("/one"));
+            h.Must("http://api.test/two");
+            st.Close();
+            Eq(fake.PostedPaths(), Vals("/one", "/two"), "posted");
+        });
+
+        TestCase("attach: a session that registers while the link closes is ended", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f => f.Delay = (path, body, n) => "/v1/register" == path && 2 == n ? 200 : 0);
+            Station st = AttachStation(fake.Url, null, null, null);
+            Until("attached", 3000, AttachedOf(st));
+            BoundAcme(st, new List<Direct>());
+            Until("a session", 3000, SessionsOf(st));
+            BoundNamed(st, "beta", new List<Direct>());
+            Until("the second registration", 3000, () => 2 == fake.Calls("/v1/register").Count);
+            st.Close();
+            List<string> ended = fake.Calls("/v1/session").Select(call => call.Method + " " + call.Get("station-session"))
+                .OrderBy(one => one, StringComparer.Ordinal).ToList();
+            Eq(ended, Vals("DELETE s1", "DELETE s2"), "both sessions ended");
+        });
+
+        TestCase("attach: an event queued while the link closes starts no flush", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f => f.Delay = (path, body, n) => "/v1/session" == path ? 600 : 0);
+            Station st = AttachStation(fake.Url, null, null, null);
+            Until("attached", 3000, AttachedOf(st));
+            Harness h = BoundAcme(st, new List<Direct>());
+            Until("a session", 3000, SessionsOf(st));
+            var closing = new Thread(st.Close);
+            closing.Start();
+            Until("the close's end of the session", 3000, () => 0 < fake.Calls("/v1/session").Count);
+            h.Must("http://api.test/late");
+            closing.Join();
+            Check(!fake.PostedPaths().Contains("/late"), "no flush carries /late");
+        });
+
         TestCase("attach: a program that attaches ends when its own work does", () =>
         {
             WithToken(AttachToken);

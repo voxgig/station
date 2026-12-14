@@ -233,6 +233,7 @@ namespace Voxgig.Station
         private readonly Queue<string[]> queue = new Queue<string[]>();
         private long drops;
         private TaskCompletionSource<bool> flushing;
+        private bool closing;
         private Timer flushTimer;
         private Beat beat;
 
@@ -398,6 +399,7 @@ namespace Voxgig.Station
                 {
                     return null;
                 }
+                closing = true;
                 StopTimersLocked();
                 return state;
             });
@@ -413,7 +415,14 @@ namespace Voxgig.Station
                     try
                     {
                         Flush();
+                        var inFlight = Locked(() =>
+                            new List<TaskCompletionSource<ProxySession>>(registering.Values));
                         EachSession(End);
+                        // A registration still in flight ends its own session.
+                        foreach (TaskCompletionSource<ProxySession> one in inFlight)
+                        {
+                            one.Task.Wait();
+                        }
                     }
                     finally
                     {
@@ -641,7 +650,7 @@ namespace Voxgig.Station
                 {
                     return FailedLocked(answer.Cause);
                 }
-                if ("closed" == state)
+                if ("closed" == state || closing)
                 {
                     return false;
                 }
@@ -715,7 +724,8 @@ namespace Voxgig.Station
             string text = Encoding.UTF8.GetString(reply.Body);
             object parsed = Attach.ParseJson(text);
             object id = Descriptor.GetProp(parsed, "session");
-            return Locked(() =>
+            string orphan = null;
+            ProxySession made = Locked(() =>
             {
                 if (200 != reply.Status || !(id is string sid))
                 {
@@ -723,8 +733,9 @@ namespace Voxgig.Station
                     LoseLocked("register refused: " + (null == failure ? "status " + reply.Status : failure[0]));
                     return null;
                 }
-                if ("attached" != state)
+                if ("attached" != state || closing)
                 {
+                    orphan = sid;
                     return null;
                 }
                 var s = new ProxySession(sid, @ref, one.Instance,
@@ -734,6 +745,11 @@ namespace Voxgig.Station
                 ScheduleFlushLocked();
                 return s;
             });
+            if (null != orphan)
+            {
+                End(orphan);
+            }
+            return made;
         }
 
         private void End(string id)
@@ -753,7 +769,7 @@ namespace Voxgig.Station
 
         private void ScheduleFlushLocked()
         {
-            if (null != flushTimer || "attached" != state || 0 == queue.Count)
+            if (closing || null != flushTimer || "attached" != state || 0 == queue.Count)
             {
                 return;
             }
@@ -782,23 +798,28 @@ namespace Voxgig.Station
             }
         }
 
+        // What was queued behind a batch in flight goes once that batch settles.
         private void Flush()
         {
             TaskCompletionSource<bool> mine = Future<bool>();
-            TaskCompletionSource<bool> current = Locked(() =>
+            TaskCompletionSource<bool> current;
+            do
             {
-                TaskCompletionSource<bool> have = flushing;
-                if (null == have)
+                current = Locked(() =>
                 {
-                    flushing = mine;
+                    TaskCompletionSource<bool> have = flushing;
+                    if (null == have)
+                    {
+                        flushing = mine;
+                    }
+                    return have;
+                });
+                if (null != current)
+                {
+                    current.Task.Wait();
                 }
-                return have;
-            });
-            if (null != current)
-            {
-                current.Task.Wait();
-                return;
             }
+            while (null != current);
             try
             {
                 SendQueued();
