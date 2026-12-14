@@ -139,6 +139,7 @@ type proxyLink struct {
 	queueRef   []string
 	drops      int
 	flushing   *pending[struct{}]
+	closing    bool
 	flushTimer *time.Timer
 	beatStop   chan struct{}
 	beatEvery  time.Duration
@@ -358,6 +359,7 @@ func (link *proxyLink) close() {
 		return
 	}
 	was := link.state
+	link.closing = true
 	link.stopTimersLocked()
 	link.unlock()
 
@@ -365,7 +367,17 @@ func (link *proxyLink) close() {
 		done := make(chan struct{})
 		go func() {
 			link.flush()
+			link.mu.Lock()
+			registering := make([]*pending[*proxySession], 0, len(link.registering))
+			for _, r := range link.registering {
+				registering = append(registering, r)
+			}
+			link.unlock()
 			link.eachSession(link.end)
+			// A registration still in flight ends its own session.
+			for _, r := range registering {
+				r.wait()
+			}
 			close(done)
 		}()
 		timer := time.NewTimer(millis(CloseWait))
@@ -440,19 +452,20 @@ func (link *proxyLink) forward(s *proxySession, corr string, env *Envelope, gran
 		return forwardOutcome{kind: "refused", refused: answer.Code, message: answer.Message}
 	}
 	upheaders := headerMap(answer.Headers)
+	streamed := streams && answer.Status < 400
 	if answer.Empty {
 		res.Body.Close()
 		settled()
+		if streamed {
+			return forwardOutcome{kind: "response", status: answer.Status,
+				response: unread(answer.Status, upheaders, http.NoBody)}
+		}
 		return forwardOutcome{kind: "response", status: answer.Status,
 			response: fetched(answer.Status, upheaders, nil)}
 	}
-	if streams && answer.Status < 400 {
-		return forwardOutcome{kind: "response", status: answer.Status, response: map[string]any{
-			"status":     answer.Status,
-			"statusText": http.StatusText(answer.Status),
-			"headers":    upheaders,
-			"body":       &relayedBody{ReadCloser: res.Body, cancel: func() { cancel(nil) }},
-		}}
+	if streamed {
+		return forwardOutcome{kind: "response", status: answer.Status, response: unread(answer.Status,
+			upheaders, &relayedBody{ReadCloser: res.Body, cancel: func() { cancel(nil) }})}
 	}
 	text, err := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -527,7 +540,7 @@ func (link *proxyLink) probeOnce(token string) bool {
 	if "solo" == answer.Link {
 		return link.failedLocked(answer.Cause)
 	}
-	if "closed" == link.state {
+	if "closed" == link.state || link.closing {
 		return false
 	}
 
@@ -581,6 +594,12 @@ func (link *proxyLink) register(ref string) *proxySession {
 	status, _, text, err := link.call("POST", "/v1/register",
 		map[string]string{"content-type": "application/json"}, []byte(body), CallTimeout)
 
+	orphan := ""
+	defer func() {
+		if "" != orphan {
+			link.end(orphan)
+		}
+	}()
 	link.mu.Lock()
 	defer link.unlock()
 	if nil != err {
@@ -598,7 +617,8 @@ func (link *proxyLink) register(ref string) *proxySession {
 		link.loseLocked("register refused: " + code)
 		return nil
 	}
-	if "attached" != link.state {
+	if "attached" != link.state || link.closing {
+		orphan = id
 		return nil
 	}
 	link.seq++
@@ -617,7 +637,7 @@ func (link *proxyLink) end(id string) {
 }
 
 func (link *proxyLink) scheduleFlushLocked() {
-	if nil != link.flushTimer || "attached" != link.state || 0 == len(link.queue) {
+	if link.closing || nil != link.flushTimer || "attached" != link.state || 0 == len(link.queue) {
 		return
 	}
 	var timer *time.Timer
@@ -634,13 +654,14 @@ func (link *proxyLink) scheduleFlushLocked() {
 	link.flushTimer = timer
 }
 
+// What was queued behind a batch in flight goes once that batch settles.
 func (link *proxyLink) flush() {
 	link.mu.Lock()
-	if nil != link.flushing {
+	for nil != link.flushing {
 		flushing := link.flushing
 		link.unlock()
 		flushing.wait()
-		return
+		link.mu.Lock()
 	}
 	flushing := newPending[struct{}]()
 	link.flushing = flushing
@@ -968,6 +989,16 @@ func fetched(status int, headers map[string]any, body []byte) map[string]any {
 		"json":       func() any { return parsed },
 		"body":       string(body),
 		"unreadable": unreadable,
+	}
+}
+
+// A raw success as the SDK's own fetcher leaves one: unread, with no json.
+func unread(status int, headers map[string]any, body io.Reader) map[string]any {
+	return map[string]any{
+		"status":     status,
+		"statusText": http.StatusText(status),
+		"headers":    headers,
+		"body":       body,
 	}
 }
 

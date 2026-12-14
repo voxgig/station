@@ -53,9 +53,11 @@ type harness struct {
 }
 
 // bindOne runs the adapter's Init-time translation against a station,
-// mirroring the generated tm/go template exactly.
+// mirroring the generated tm/go template exactly. streams, when given, says
+// whether an operation takes its success body raw, as the template reads it
+// from the operation's point.
 func bindOne(t *testing.T, st *station.Station, slug string,
-	names []string, base station.TransportFunc, resident string) *harness {
+	names []string, base station.TransportFunc, resident string, streams ...func(any) bool) *harness {
 	t.Helper()
 
 	client := &fakeClient{mode: "live", fetcher: base}
@@ -68,7 +70,7 @@ func bindOne(t *testing.T, st *station.Station, slug string,
 	options["feature"].(map[string]any)["station"] = fopts
 
 	inner := client.fetcher
-	binding := station.Bind(&station.BindSpec{
+	spec := &station.BindSpec{
 		Client:       client,
 		Config:       fakeConfig(slug, "FakeSDK", true),
 		SDKOptions:   options,
@@ -81,7 +83,11 @@ func bindOne(t *testing.T, st *station.Station, slug string,
 		SetFetch: func(next station.TransportFunc) {
 			client.fetcher = next
 		},
-	})
+	}
+	for _, each := range streams {
+		spec.Streams = each
+	}
+	binding := station.Bind(spec)
 
 	return &harness{client: client, options: options, binding: binding}
 }
