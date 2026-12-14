@@ -529,9 +529,36 @@ attach_case 'a status with no body gets an empty one' => sub {
     attached($st);
     my ($h) = bound_acme($st);
     my $res = must( $h, 'http://api.test/x', { method => 'DELETE' } );
-    is( $res->{status},   204, 'the upstream status' );
-    is( body_text($res), '',  'an empty body' );
+    is( $res->{status}, 204, 'the upstream status' );
+    is( $res->{body}, undef, 'no body, as HTTP::Tiny reads none for a 204' );
+    is( $res->{json}->(), undef, 'no json' );
     is_deeply( [ map { $_->{http}{bytes} } @{ http_events($st) } ], [0], 'no bytes counted' );
+};
+
+attach_case 'a raw success with no body reaches the sdk as its fetcher gives one' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        forward => sub {
+            my ($env) = @_;
+            my ($status) = $env->{url} =~ m{/(\d+)\z};
+            return [ 200, [ [ 'Station-Status', $status ] ], '' ];
+        }
+    );
+    my $st = attach_station( proxy => $fake->url );
+    attached($st);
+    my ( $h, $direct ) = bound_acme($st);
+    my $opctx = $h->op( { response => { kind => 'raw' } } );
+    $h->start($opctx);
+    my %body = ( 204 => undef, 205 => '', 304 => undef );
+    for my $status ( 204, 205, 304 ) {
+        my $res = must( $h, 'http://api.test/raw/' . $status, undef, $opctx );
+        is( $res->{status}, $status, "$status: the upstream status" );
+        is( $res->{body}, $body{$status}, "$status: the body HTTP::Tiny leaves" );
+        is( $res->{json}->(), undef, "$status: no json" );
+    }
+    is_deeply( [ map { [ $_->{http}{status}, $_->{http}{bytes} ] } @{ http_events($st) } ],
+        [ [ 204, 0 ], [ 205, 0 ], [ 304, 0 ] ], 'one event of no bytes each' );
+    is( scalar @$direct, 0, 'none direct' );
 };
 
 attach_case 'warm never resolves an r2 secret in process' => sub {

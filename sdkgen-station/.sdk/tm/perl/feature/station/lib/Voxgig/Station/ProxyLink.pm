@@ -269,8 +269,11 @@ sub forward {
     return $answer if defined $answer->{refused};
     my $status = $answer->{response}{status};
     my $up     = _header_map( $answer->{response}{headers} );
-    return { response => _fetched( $status, $up, '' ), status => $status }
-      if $answer->{response}{empty};
+    if ( $answer->{response}{empty} ) {
+        # As HTTP::Tiny leaves one: no body for a 204 or a 304, an empty one for a 205.
+        my $none = $status =~ /\A[23]04\z/ ? undef : '';
+        return { response => _fetched( $status, $up, $none ), status => $status };
+    }
     return { failed => _describe( $ex->{error} ) } if $ex->{error};
     return { response => _fetched( $status, $up, $ex->{body} ), status => $status };
 }
@@ -674,7 +677,7 @@ sub _number {
 sub _fetched {
     my ( $status, $headers, $raw ) = @_;
     my ( $parsed, $unreadable ) = ( undef, 0 );
-    if ( $raw =~ /\S/ ) {
+    if ( defined $raw && $raw =~ /\S/ ) {
         $unreadable = 1
           unless eval { $parsed = Voxgig::Station::Struct::struct_parse($raw); 1 };
     }
