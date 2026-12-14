@@ -1,5 +1,9 @@
 # Status: where the next session starts
 
+Read [`handover.md`](handover.md) first. It is dated 2026-12-14, says
+what has moved since this snapshot, and carries W2.19, whose first
+attempt was lost before it was committed.
+
 Snapshot, **2026-12-10**. `main`'s last code change is W2.18, which
 the review of W4.2's csharp part found. `featuresOf()` now answers for
 an instance `create()` tagged with the features of the instance it was
