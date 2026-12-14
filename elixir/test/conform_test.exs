@@ -17,8 +17,11 @@ defmodule Voxgig.Station.ConformTest do
 
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
+  alias Voxgig.Station.Feature
   alias Voxgig.Station.Profile
+  alias Voxgig.Station.Ref
   alias Voxgig.Station.Secrets
+  alias Voxgig.Station.Shape
 
   defp omnihome do
     here = __DIR__
@@ -53,6 +56,10 @@ defmodule Voxgig.Station.ConformTest do
       Code.require_file(Path.join([omni, "elixir", f]))
     end)
 
+    # The config section validates with struct, which a generated SDK
+    # supplies in an application.
+    Voxgig.Station.TestStruct.load()
+
     runner = Voxgig.Omni.Runner.make_runner(specfile(), %{})
     {:ok, pack: runner.("station", nil)}
   end
@@ -70,78 +77,125 @@ defmodule Voxgig.Station.ConformTest do
     end
   end
 
-  test "secretname", %{pack: pack} do
-    pack.runset.(pack.set.("secretname"), fn args ->
-      vin = hd(args)
-      secretname = Descriptor.secretname_default(vin["slug"])
+  # One driver per section this port RUNS. `conform: sections covered`
+  # holds the list, with the pending pins, to exactly the corpus's sections.
+  @drivers [
+    "secretname",
+    "placeholder",
+    "substitute",
+    "descriptor",
+    "descriptorwarnings",
+    "canonical",
+    "config",
+    "instance",
+    "feature",
+    "instanceref",
+    "errors"
+  ]
 
-      %{
-        "envtoken" => Descriptor.envtoken(vin["slug"]),
-        "secretname" => secretname,
-        "envkey" => Secrets.envkey(secretname)
-      }
-    end)
+  @no_wire "no wire client yet: W5.8 attaches elixir after its part of W4.2"
+
+  # A section this port does not run, named with the reason.
+  @pending %{"degrade" => @no_wire, "envelope" => @no_wire, "redact" => @no_wire}
+
+  for section <- @drivers do
+    test "conform: " <> section, %{pack: pack} do
+      section = unquote(section)
+      pack.runset.(pack.set.(section), &driver(section, &1))
+    end
   end
 
-  test "placeholder", %{pack: pack} do
-    pack.runset.(pack.set.("placeholder"), fn args ->
-      Secrets.placeholder_for(hd(args))
-    end)
+  test "conform: sections covered" do
+    spec = Voxgig.Station.Json.parse(File.read!(specfile()))
+    present = spec["primary"]["station"] |> Map.keys() |> Enum.sort()
+    covered = Enum.sort(@drivers ++ Map.keys(@pending))
+
+    assert present == covered,
+           "sections in spec/station.json #{inspect(present)} vs sections run or " <>
+             "pinned pending #{inspect(covered)}"
   end
 
-  test "substitute", %{pack: pack} do
-    pack.runset.(pack.set.("substitute"), fn args ->
-      vin = hd(args)
-
-      {url, headers} =
-        Secrets.substitute(vin["url"], vin["headers"], vin["placeholder"], vin["value"])
-
-      %{"url" => url, "headers" => headers}
-    end)
+  # The shape is copied into the library by `make sync-shape`, since a
+  # package carries no spec/.
+  test "conform: shape copy" do
+    assert File.read!(Path.expand("../../spec/config-shape.json", __DIR__)) == Shape.shape_text(),
+           "lib/voxgig/station/config-shape.json differs from spec/config-shape.json: " <>
+             "run `make sync-shape`"
   end
 
-  test "descriptor", %{pack: pack} do
-    pack.runset.(pack.set.("descriptor"), fn args ->
-      vin = hd(args)
-      {descriptor, _warnings} = Descriptor.normalize(vin["config"], vin["feature"])
-      descriptor
-    end)
+  defp driver("secretname", [vin | _]) do
+    secretname = Descriptor.secretname_default(vin["slug"])
+
+    %{
+      "envtoken" => Descriptor.envtoken(vin["slug"]),
+      "secretname" => secretname,
+      "envkey" => Secrets.envkey(secretname)
+    }
   end
 
-  test "descriptorwarnings", %{pack: pack} do
-    pack.runset.(pack.set.("descriptorwarnings"), fn args ->
-      vin = hd(args)
-      {_descriptor, warnings} = Descriptor.normalize(vin["config"], vin["feature"])
-      length(warnings)
-    end)
+  defp driver("placeholder", [vin | _]), do: Secrets.placeholder_for(vin)
+
+  defp driver("substitute", [vin | _]) do
+    {url, headers} =
+      Secrets.substitute(vin["url"], vin["headers"], vin["placeholder"], vin["value"])
+
+    %{"url" => url, "headers" => headers}
   end
 
-  test "canonical", %{pack: pack} do
-    pack.runset.(pack.set.("canonical"), fn args ->
-      Descriptor.canonical_serialize(denull(hd(args)))
-    end)
+  defp driver("descriptor", [vin | _]) do
+    {descriptor, _warnings} = Descriptor.normalize(vin["config"], vin["feature"])
+    descriptor
   end
 
-  # The 3.3 merge, and the whole of this port's profile contract. A
-  # `ref` asks for the options that named instance is constructed with.
-  test "instance", %{pack: pack} do
-    pack.runset.(pack.set.("instance"), fn args ->
-      vin = hd(args)
-      profile = Profile.resolve(denull(vin["config"]), vin["profile"])
-
-      case vin["ref"] do
-        ref when is_binary(ref) ->
-          Profile.instance_options(Profile.block_of(profile, ref), denull(vin["opts"]))
-
-        _ ->
-          profile
-      end
-    end)
+  defp driver("descriptorwarnings", [vin | _]) do
+    {_descriptor, warnings} = Descriptor.normalize(vin["config"], vin["feature"])
+    length(warnings)
   end
 
-  test "errors", %{pack: pack} do
-    pack.runset.(pack.set.("errors"), fn args ->
-      Error.known_code?(hd(args))
-    end)
+  defp driver("canonical", [vin | _]), do: Descriptor.canonical_serialize(denull(vin))
+
+  # The 3.3 merge. A `ref` asks for the options that named instance is
+  # constructed with.
+  defp driver("instance", [vin | _]) do
+    profile = Profile.resolve(denull(vin["config"]), vin["profile"])
+
+    case vin["ref"] do
+      ref when is_binary(ref) ->
+        Profile.instance_options(Profile.block_of(profile, ref), denull(vin["opts"]))
+
+      _ ->
+        profile
+    end
   end
+
+  defp driver("config", [vin | _]) do
+    raw = if is_binary(vin), do: Profile.parse_config(vin), else: denull(vin)
+    Shape.validate_config(Shape.normalize_config(raw))
+  end
+
+  defp driver("feature", [vin | _]) do
+    cond do
+      nil != vin["check"] ->
+        for f <- Feature.check(denull(vin["check"]), %{"features" => denull(vin["features"])}) do
+          row = %{"code" => f.code, "feature" => f.feature}
+          if nil == f.key, do: row, else: Map.put(row, "key", f.key)
+        end
+
+      nil != vin["merged"] ->
+        ordered = Feature.resolve_order(denull(vin["merged"]))
+        Feature.check_pin(ordered)
+        Enum.map(ordered, & &1.name)
+
+      true ->
+        Feature.merge(
+          Feature.sources(denull(vin["base"]), denull(vin["overlay"]), vin["api"], vin["ref"])
+        )
+    end
+  end
+
+  # The 6.1 `as` rule: pure over (api, opts), so it is corpus-shaped even
+  # though it decides a registry key.
+  defp driver("instanceref", [vin | _]), do: Ref.instance_ref(vin["api"], denull(vin["opts"]))
+
+  defp driver("errors", [vin | _]), do: Error.known_code?(vin)
 end

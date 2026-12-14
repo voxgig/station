@@ -2117,11 +2117,11 @@ disagree:
   (§2.2). Exit unchanged: the §11 quickstarts and the
   §12 agent transcript both real.
 - **Phase 2 — breadth and depth:** the library breadth has largely
-  landed — go, py, rb, php, perl, java, rust, c, cpp, swift, dart and
-  csharp beside ts/js, all fourteen carrying the declarative front door,
-  green in CI: the ten that attach to the proxy run all fourteen corpus
-  sections, and php, rust, c and cpp the eleven that need no wire
-  client, the wire's three pending. elixir and lua are on the
+  landed — go, py, rb, php, perl, java, rust, c, cpp, swift, dart,
+  csharp and elixir beside ts/js, all fifteen carrying the declarative
+  front door, green in CI: the ten that attach to the proxy run all
+  fourteen corpus sections, and php, rust, elixir, c and cpp the eleven
+  that need no wire client, the wire's three pending. lua is on the
   `sdk` grammar and green in CI on eight corpus sections, the front
   door still to come
   (`spec/README.md`; scala and clojure wait for Phase 3 behind their

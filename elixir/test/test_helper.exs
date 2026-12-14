@@ -31,3 +31,6 @@ defmodule Voxgig.Station.TestStruct do
     end
   end
 end
+
+# open() validates a config with struct, which a generated SDK supplies.
+Voxgig.Station.TestStruct.load()

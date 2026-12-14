@@ -53,6 +53,7 @@ defmodule Voxgig.Station.Adapter do
   alias Voxgig.Station
   alias Voxgig.Station.Error
   alias Voxgig.Station.Profile
+  alias Voxgig.Station.Ref
   alias Voxgig.Station.Secrets
 
   alias Voxgig.Struct, as: S
@@ -61,12 +62,16 @@ defmodule Voxgig.Station.Adapter do
 
   # Inverted binding (design station.md 3.1): the plain options node a
   # generated constructor already accepts - the caller's opts plus the
-  # activation entry carrying the handle.
-  def binding_options(station, extra \\ nil) do
+  # activation entry carrying the handle. A name takes its block's options
+  # under the caller's.
+  def binding_options(station, extra \\ nil, name \\ nil) do
     extra_node = to_node(extra)
-    base = if S.ismap(extra_node), do: S.clone(extra_node), else: S.jm([])
-    activate(base, station, if(S.ismap(extra_node), do: extra_node, else: S.jm([])))
-    base
+    given = if S.ismap(extra_node), do: S.clone(extra_node), else: S.jm([])
+    if nil != name, do: S.setprop(given, "instance", name)
+    calleropts = declared(station, given)
+    out = S.clone(calleropts)
+    activate(out, station, calleropts)
+    station_keys(out)
   end
 
   # connect/adopt options: the activation entry PLUS the carried adapter
@@ -113,17 +118,7 @@ defmodule Voxgig.Station.Adapter do
   def named_ref(opts) do
     entry = station_entry(S.getprop(opts, "feature"))
     pick = fn key -> Enum.find([S.getprop(opts, key), S.getprop(entry, key)], &textual?/1) end
-    explicit = pick.("instance")
-    as = pick.("as")
-
-    ref =
-      cond do
-        nil != explicit -> explicit
-        nil != as and String.contains?(as, "$") -> as
-        true -> nil
-      end
-
-    if is_binary(ref), do: String.trim_trailing(ref, "$"), else: nil
+    Ref.named_ref(%{"instance" => pick.("instance"), "as" => pick.("as")})
   end
 
   defp textual?(val), do: is_binary(val) and "" != val
@@ -255,16 +250,13 @@ defmodule Voxgig.Station.Adapter do
 
       guard_position(client)
 
-      fopts_secret = if S.ismap(fopts), do: S.getprop(fopts, "secret"), else: nil
+      ident =
+        if S.ismap(fopts),
+          do: Map.new(["as", "instance", "secret"], &{&1, S.getprop(fopts, &1)}),
+          else: %{}
 
       {binding, profile_plugin} =
-        Station.register(
-          station,
-          client,
-          plain(S.getprop(ctx, "config")),
-          plain(S.getprop(options, "feature")),
-          fopts_secret
-        )
+        Station.register(station, client, plain(S.getprop(ctx, "config")), ident)
 
       slug = binding.plugin
 

@@ -27,9 +27,7 @@ defmodule Voxgig.Station.Error do
     "station_open_conflict",
     "station_bound_twice",
 
-    # Declarative config (design 6.4). Only the reference ports raise
-    # the config-validation codes so far (Stage 1); the catalog is
-    # repo-wide, so every port knows them.
+    # Declarative config (design 6.4).
     "station_config_invalid",
     "station_config_secret",
     "station_secret_collision",

@@ -32,11 +32,15 @@
 # Voxgig.Station.Secrets for the exact refusal semantics.
 
 defmodule Voxgig.Station do
+  alias Voxgig.Station.Adapter
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Events
+  alias Voxgig.Station.Factory
+  alias Voxgig.Station.Feature
   alias Voxgig.Station.Profile
   alias Voxgig.Station.Secrets
+  alias Voxgig.Station.Shape
 
   @table :voxgig_station_state
   @ambient_key {__MODULE__, :ambient}
@@ -108,17 +112,22 @@ defmodule Voxgig.Station do
     config =
       if Map.has_key?(o, "config"), do: o["config"], else: Profile.load_config(o["folder"])
 
+    if nil != config, do: Shape.validate_config(Shape.normalize_config(config))
+
     profile = Profile.resolve(config, Profile.select(o["profile"]))
     proxy = if nil != o["proxy"], do: o["proxy"], else: "auto"
 
     state = %{
       opts: o,
+      raw: config,
       profile: profile,
       require_proxy: "require" == proxy,
       closed: false,
       registry: %{},
       order: [],
-      secret_override: %{},
+      clients: %{},
+      alias_of: %{},
+      descriptors: %{},
       broker: Secrets.broker(),
       buffer: Events.buffer()
     }
@@ -159,7 +168,37 @@ defmodule Voxgig.Station do
         })
     end
 
+    warn_packages(station, profile)
     station
+  end
+
+  # `package` stays in the grammar, so one config serves a polyglot fleet,
+  # and this port says once per api at open that it ignores it.
+  defp warn_packages(station, profile) do
+    blocks = Map.merge(mapof(profile["api"]), mapof(profile["sdk"]))
+
+    blocks
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.filter(fn ref -> textual?(mapof(blocks[ref])["package"]) end)
+    |> Enum.map(&Profile.refapi/1)
+    |> Enum.uniq()
+    |> Enum.each(fn api ->
+      emit(station, %{
+        "t" => now_ms(),
+        "kind" => "station",
+        "plugin" => api,
+        "api" => api,
+        "meta" => %{
+          "warn" =>
+            "`package` is not honoured in the Elixir port: Mix compiles a " <>
+              "dependency in, with nothing to load by package name. api \"" <>
+              api <>
+              "\" must arrive by Station.provide (§6.3); everything else in " <>
+              "this config still applies"
+        }
+      })
+    end)
   end
 
   defp normalize_opts(nil), do: %{}
@@ -204,7 +243,7 @@ defmodule Voxgig.Station do
   # construction: too late for the block's options to reach the SDK.
   defp warn_unapplied(station, client, options) do
     entry = bound_entry(station, client)
-    declared = if nil == entry, do: nil, else: (block_for(station, entry.slug) || %{})["options"]
+    declared = if nil == entry, do: nil, else: (block_for(station, entry.name) || %{})["options"]
 
     missed =
       if is_map(declared),
@@ -215,27 +254,32 @@ defmodule Voxgig.Station do
       emit(station, %{
         "t" => now_ms(),
         "kind" => "station",
-        "plugin" => entry.slug,
+        "plugin" => entry.name,
+        "api" => entry.api,
         "meta" => %{
           "warn" =>
             "instance \"" <>
-              entry.slug <>
+              entry.name <>
               "\" declares options [" <>
               Enum.join(Enum.sort(missed), ", ") <>
               "] that reach the SDK only when the instance is named before " <>
-              "construction; pass { instance: \"" <> entry.slug <> "\" }"
+              "construction; pass { instance: \"" <> entry.name <> "\" }"
         }
       })
     end
   end
 
   # Inverted binding: the plain options map a generated constructor
-  # already accepts - the handle and the activation entry; the profile's
-  # per-plugin base is applied by the adapter at init (caller opts still
-  # win).
-  def options(station, extra \\ nil) do
-    Voxgig.Station.Adapter.binding_options(station, extra)
-  end
+  # already accepts. `options(st, "name", extra)` names the instance, which
+  # takes its block's options and base under the caller's (3.5); an
+  # unnamed one gets its profile base at registration, where the api is
+  # known.
+  def options(station, name_or_extra \\ nil, extra \\ nil)
+
+  def options(station, name, extra) when is_binary(name),
+    do: Adapter.binding_options(station, extra, name)
+
+  def options(station, extra, nil), do: Adapter.binding_options(station, extra, nil)
 
   # --- registration (design station.md 3 item 1, called by the adapter) ---
 
@@ -251,67 +295,73 @@ defmodule Voxgig.Station do
   def bound_entry(station, client) do
     state = state!(station)
 
-    Enum.find_value(state.order, fn slug ->
-      entry = state.registry[slug]
+    Enum.find_value(state.order, fn name ->
+      entry = state.registry[name]
       if nil != client and entry.client == client, do: entry, else: nil
     end)
   end
 
+  # `ident` carries the station entry's `as`, `instance` and `secret`: an
+  # instance named before construction registers under its ref (design
+  # 7.5), and a bare binding under the descriptor's slug.
   @doc false
-  def register(station, client, config, active_features, fopts_secret) do
+  def register(station, client, config, ident) do
+    {descriptor, warnings} = describe(station, config)
     state = state!(station)
+    api = descriptor["slug"]
+    name = Voxgig.Station.Ref.instance_ref(api, ident)
 
-    {descriptor, warnings} = Descriptor.normalize(config, active_features)
-    slug = descriptor["slug"]
-
-    if Map.has_key?(state.registry, slug) do
+    if Map.has_key?(state.registry, name) do
       Error.fail(
         "station_bound_twice",
-        "plugin \"" <>
-          slug <>
-          "\" is already registered; binding one client twice is an error (§10.2)"
+        "instance \"" <>
+          name <> "\" is already registered; binding one client twice is an error (§10.2)"
       )
     end
 
-    profile_plugin = state.profile["sdk"][slug]
+    declared = declared_ref(state, name)
+    block = Profile.block_of(state.profile, declared)
 
     # Secret name precedence: the feature option (in-code, design
-    # station.md 9 config.options.secret) beats the profile, which beats
-    # the descriptor default.
-    fopts_secret = if is_binary(fopts_secret) and fopts_secret != "", do: fopts_secret, else: nil
-
+    # station.md 9 config.options.secret) beats the block, which beats the
+    # default derived from the declared instance.
     secretname =
-      first_non_empty([fopts_secret, profile_plugin && profile_plugin["secret"]]) ||
-        descriptor["auth"]["secretname"]
+      first_non_empty([mapof(ident)["secret"], mapof(block)["secret"]]) ||
+        Descriptor.secretname_default(declared)
 
     auth_active = true == descriptor["auth"]["active"]
     rung = if auth_active, do: "R1", else: "none"
 
     binding = %{
-      plugin: slug,
-      placeholder: if(auth_active, do: Secrets.placeholder_for(slug), else: nil),
+      plugin: name,
+      api: api,
+      placeholder: if(auth_active, do: Secrets.placeholder_for(name), else: nil),
       secretname: if(auth_active, do: secretname, else: nil),
       rung: rung
     }
 
-    entry = %{slug: slug, descriptor: descriptor, rung: rung, client: client, warnings: warnings}
+    entry = %{
+      name: name,
+      api: api,
+      descriptor: descriptor,
+      rung: rung,
+      client: client,
+      warnings: warnings,
+      secretname: if(auth_active, do: secretname, else: nil)
+    }
 
     put!(station, %{
       state
-      | registry: Map.put(state.registry, slug, entry),
-        order: state.order ++ [slug],
-        secret_override:
-          if(nil != fopts_secret,
-            do: Map.put(state.secret_override, slug, fopts_secret),
-            else: state.secret_override
-          )
+      | registry: Map.put(state.registry, name, entry),
+        order: state.order ++ [name]
     })
 
     Enum.each(warnings, fn warning ->
       emit(station, %{
         "t" => now_ms(),
         "kind" => "station",
-        "plugin" => slug,
+        "plugin" => name,
+        "api" => api,
         "meta" => %{"warn" => warning}
       })
     end)
@@ -319,7 +369,8 @@ defmodule Voxgig.Station do
     emit(station, %{
       "t" => now_ms(),
       "kind" => "construct",
-      "plugin" => slug,
+      "plugin" => name,
+      "api" => api,
       "meta" => %{
         "name" => descriptor["name"],
         "version" => descriptor["version"],
@@ -327,18 +378,36 @@ defmodule Voxgig.Station do
       }
     })
 
-    {binding, profile_plugin}
+    {binding, block}
+  end
+
+  # One descriptor per api, shared by every instance of it (design
+  # station-declarative-config.md 7.4): it describes the api, not any use of it.
+  defp describe(station, config) do
+    state = state!(station)
+    slug = mapof(mapof(config)["main"])["slug"]
+
+    case textual?(slug) and state.descriptors[slug] do
+      {_, _} = hit ->
+        hit
+
+      _ ->
+        {descriptor, _} = out = Descriptor.normalize(config, nil)
+        put!(station, %{state | descriptors: Map.put(state.descriptors, descriptor["slug"], out)})
+        out
+    end
   end
 
   @doc false
-  def hoist(station, slug, value) do
+  def hoist(station, name, value) do
     state = state!(station)
-    put!(station, %{state | broker: Secrets.hoist(state.broker, slug, value)})
+    put!(station, %{state | broker: Secrets.hoist(state.broker, name, value)})
 
     emit(station, %{
       "t" => now_ms(),
       "kind" => "station",
-      "plugin" => slug,
+      "plugin" => name,
+      "api" => Profile.refapi(name),
       "meta" => %{
         "warn" =>
           "a resident credential was hoisted into the broker and replaced " <>
@@ -356,31 +425,26 @@ defmodule Voxgig.Station do
   def require_proxy?(station), do: state!(station).require_proxy
 
   @doc false
-  def plugin_entry(station, slug), do: state!(station).registry[slug]
+  def plugin_entry(station, name), do: state!(station).registry[name]
 
+  # The block that governs an instance, read by registration and the
+  # transport alike: an auto-tagged instance keeps its declared one's.
   @doc false
-  def profile_plugin(station, slug), do: state!(station).profile["sdk"][slug]
-
-  @doc false
-  def block_for(station, ref), do: Profile.block_of(state!(station).profile, ref)
-
-  # Resolve the plugin's secret value through the env-only broker,
-  # re-applying the name precedence on every call (override beats
-  # profile beats descriptor default) - the canonical middleware's rule.
-  @doc false
-  def secret_value(station, slug) do
+  def block_for(station, name) do
     state = state!(station)
-    entry = state.registry[slug]
-    profile_plugin = state.profile["sdk"][slug]
+    Profile.block_of(state.profile, declared_ref(state, name))
+  end
 
-    name =
-      first_non_empty([
-        state.secret_override[slug],
-        profile_plugin && profile_plugin["secret"]
-      ]) ||
-        (entry && entry.descriptor["auth"]["secretname"])
+  defp declared_ref(state, name), do: Map.get(state.alias_of, name, name)
 
-    case Secrets.value(state.broker, state.profile["providers"], slug, name) do
+  # Resolve an instance's secret through the env-only broker: a hoisted
+  # value by instance, else one cached or resolved by its secret name.
+  @doc false
+  def secret_value(station, name) do
+    state = state!(station)
+    secretname = secretname_of(state, name)
+
+    case Secrets.value(state.broker, state.profile["providers"], name, secretname) do
       {:ok, value, broker} ->
         put!(station, %{state!(station) | broker: broker})
         {:ok, value}
@@ -390,32 +454,373 @@ defmodule Voxgig.Station do
     end
   end
 
+  defp secretname_of(state, name) do
+    entry = state.registry[name]
+    declared = declared_ref(state, name)
+
+    (entry && entry.secretname) ||
+      first_non_empty([mapof(Profile.block_of(state.profile, declared))["secret"]]) ||
+      Descriptor.secretname_default(declared)
+  end
+
+  # --- the factory table and construction from the config (design
+  # station-declarative-config.md 6.2, 6.4) ---
+
+  # `construct` is the generated module, or a function of the options;
+  # `config` is the SDK's embedded config, which carries the feature
+  # option schemas before anything is constructed.
+  def provide(api, config, construct), do: Factory.provide(api, config, construct)
+
+  def factory_for(api), do: Factory.factory_for(api)
+
+  def provided, do: Factory.provided()
+
+  def reset_factories, do: Factory.reset()
+
+  def sdk(station, name) do
+    case state!(station).clients do
+      %{^name => client} ->
+        client
+
+      _ ->
+        client = build(station, name, nil, nil)
+        state = state!(station)
+        put!(station, %{state | clients: Map.put(state.clients, name, client)})
+        client
+    end
+  end
+
+  # `overrides` are the per-call options, `feature` among them.
+  def create(station, name, overrides \\ nil),
+    do: build(station, name, autotag(station, name), overrides)
+
+  # A declared ref reserves its name whether or not it has been built, so a
+  # tag a profile declares is never assigned to another client.
+  defp autotag(station, name) do
+    state = state!(station)
+    api = Profile.refapi(name)
+    declared = mapof(state.profile["sdk"])
+
+    Stream.iterate(1, &(&1 + 1))
+    |> Stream.map(&(api <> "$" <> Integer.to_string(&1)))
+    |> Enum.find(&(not Map.has_key?(state.registry, &1) and not Map.has_key?(declared, &1)))
+  end
+
+  defp build(station, name, as, overrides) do
+    if closed?(station), do: Error.fail("station_no_plugin", "station is closed")
+
+    declared = mapof(state!(station).profile["sdk"])
+    block = declared[name]
+
+    if not (is_map(block) and not is_struct(block)) do
+      Error.fail(
+        "station_no_instance",
+        "no declared instance \"" <>
+          to_string(name) <>
+          "\"; declared: [" <> Enum.join(Enum.sort(Map.keys(declared)), ", ") <> "]"
+      )
+    end
+
+    if false == block["active"] do
+      Error.fail(
+        "station_instance_inactive",
+        "instance \"" <>
+          name <>
+          "\" is declared with `active: false`, which bars it from running " <>
+          "while keeping it visible in instances()"
+      )
+    end
+
+    entry = resolve_factory(Profile.refapi(name))
+    overrides = strmap(overrides)
+
+    # Per-call features join the merge last (3.3 step 9). Station's own
+    # entry is placed by the activation, so no config can switch off its
+    # reader; a caller's per-call entry rides on it.
+    extra = Feature.featuremap(overrides["feature"])
+    own = extra["station"]
+    merged = Feature.merge([features_of(station, name)["merged"], Map.delete(extra, "station")])
+
+    case Feature.check(merged, entry.descriptor) do
+      [] -> :ok
+      [first | _] = faults -> Error.fail(first.code, Feature.fault_messages(faults))
+    end
+
+    feature =
+      merged
+      |> Feature.resolve_order()
+      |> Enum.reject(&("station" == &1.name))
+      |> Feature.compose()
+
+    feature = if is_map(own), do: feature ++ [Map.put(own, "name", "station")], else: feature
+
+    if nil != as and as != name do
+      state = state!(station)
+      put!(station, %{state | alias_of: Map.put(state.alias_of, as, name)})
+    end
+
+    # The instance name reaches the adapter as on the imperative path (7.5).
+    opts =
+      block
+      |> Profile.instance_options(overrides)
+      |> Map.put("feature", feature)
+      |> Map.put("instance", as || name)
+
+    Factory.construct(entry, Adapter.construct_options(station, opts))
+  end
+
+  defp resolve_factory(api) do
+    case Factory.factory_for(api) do
+      nil ->
+        Error.fail(
+          "station_no_factory",
+          "no factory for api \"" <>
+            api <>
+            "\"; call Station.provide(\"" <>
+            api <>
+            "\", config, construct) with the generated package's embedded " <>
+            "config and its module. `package` is not honoured in the Elixir " <>
+            "port: Mix compiles a dependency in, with nothing to load by " <>
+            "package name and no module-init hook for a package to " <>
+            "self-register from (§6.3)"
+        )
+
+      entry ->
+        entry
+    end
+  end
+
+  # --- features (design station-declarative-config.md 8) ---
+
+  @levels ["feature", "api", "sdk"]
+
+  def features_of(station, name) do
+    state = state!(station)
+    ref = declared_ref(state, name)
+    pname = state.profile["name"]
+    profiles = mapof(mapof(state.raw)["profiles"])
+    base = mapof(profiles["default"])
+    overlay = if "default" == pname, do: %{}, else: mapof(profiles[pname])
+    sources = Feature.sources(base, overlay, Profile.refapi(ref), ref)
+
+    levels =
+      Enum.map(@levels, &("default." <> &1)) ++ Enum.map(@levels, &(pname <> "." <> &1))
+
+    from =
+      sources
+      |> Enum.zip(levels)
+      |> Enum.reduce(%{}, fn {src, level}, from ->
+        Enum.reduce(mapof(src), from, fn {fname, entry}, from ->
+          if is_map(entry) and not is_struct(entry),
+            do:
+              Map.put(
+                from,
+                fname,
+                Map.merge(Map.get(from, fname, %{}), Map.new(entry, fn {k, _} -> {k, level} end))
+              ),
+            else: from
+        end)
+      end)
+
+    {merged, from} =
+      budget(
+        Feature.merge(sources),
+        from,
+        mapof(mapof(block_for(station, name))["policy"])["budget"]
+      )
+
+    # station is never in the merge, as feature.station is reserved, but it
+    # joins the order so its pinned place is checked and reported.
+    ordered = Feature.resolve_order(Map.put(merged, "station", %{"active" => true}))
+    Feature.check_pin(ordered)
+    %{"ordered" => Enum.map(ordered, & &1.name), "merged" => merged, "from" => from}
+  end
+
+  # A block's budget is the SDK's ratelimit feature, configured by station:
+  # an SDK without one fails as an unknown feature.
+  defp budget(merged, from, budget) when is_map(budget) and not is_struct(budget) do
+    pairs = [{"active", true}, {"rate", budget["rps"]}, {"burst", budget["concurrency"]}]
+    set = for {key, val} <- pairs, nil != val, do: {key, val}
+    entry = Map.merge(mapof(merged["ratelimit"]), Map.new(set))
+
+    into =
+      Map.merge(
+        Map.get(from, "ratelimit", %{}),
+        Map.new(set, fn {k, _} -> {k, "policy.budget"} end)
+      )
+
+    {Map.put(merged, "ratelimit", entry), Map.put(from, "ratelimit", into)}
+  end
+
+  defp budget(merged, from, _), do: {merged, from}
+
+  # A string filter is loose: an instance name or an api.
+  def features(station, filter \\ nil) do
+    loose = is_binary(filter)
+    f = if loose, do: %{}, else: strmap(filter)
+    instance = if loose, do: filter, else: f["instance"]
+    api = if loose, do: filter, else: f["api"]
+
+    rows =
+      for row <- instances(station),
+          nil == instance or row["name"] == instance or row["api"] == instance,
+          loose or nil == api or row["api"] == api do
+        Map.merge(
+          %{"instance" => row["name"], "api" => row["api"]},
+          features_of(station, row["name"])
+        )
+      end
+
+    case f["feature"] do
+      nil ->
+        rows
+
+      want ->
+        for row <- rows, nil != row["merged"][want] do
+          %{
+            "instance" => row["instance"],
+            "api" => row["api"],
+            "ordered" => Enum.filter(row["ordered"], &(&1 == want)),
+            "merged" => %{want => row["merged"][want]},
+            "from" => %{want => Map.get(row["from"], want, %{})}
+          }
+        end
+    end
+  end
+
+  def instances(station) do
+    state = state!(station)
+    declared = mapof(state.profile["sdk"])
+
+    for name <- declared |> Map.keys() |> Enum.sort() do
+      entry = state.registry[name]
+
+      %{
+        "name" => name,
+        "api" => Profile.refapi(name),
+        "active" => false != mapof(declared[name])["active"],
+        "live" => nil != entry,
+        "rung" => if(nil == entry, do: "none", else: entry.rung),
+        "block" => declared[name]
+      }
+    end
+  end
+
+  # The feature checker runs first, where a factory is provided, so a
+  # fault is reported with nothing constructed.
+  def check(station) do
+    {ok, failed} =
+      instances(station)
+      |> Enum.filter(&(true == &1["active"]))
+      |> Enum.reduce({[], []}, fn row, {ok, failed} ->
+        case check_one(station, row) do
+          :ok -> {[row["name"] | ok], failed}
+          fault -> {ok, [fault | failed]}
+        end
+      end)
+
+    %{"ok" => Enum.reverse(ok), "failed" => Enum.reverse(failed)}
+  end
+
+  defp check_one(station, %{"name" => name, "api" => api}) do
+    faults =
+      case Factory.factory_for(api) do
+        nil -> []
+        entry -> Feature.check(features_of(station, name)["merged"], entry.descriptor)
+      end
+
+    case faults do
+      [] ->
+        sdk(station, name)
+        :ok
+
+      [first | _] ->
+        %{"name" => name, "code" => first.code, "message" => Feature.fault_messages(faults)}
+    end
+  rescue
+    err in Error -> %{"name" => name, "code" => err.code, "message" => Exception.message(err)}
+    err -> %{"name" => name, "message" => Exception.message(err)}
+  end
+
+  # Resolve secrets now, once per distinct secret name: a hoisted
+  # credential answers for its own instance alone, and a name nobody
+  # declared or registered is a miss, not a lookup.
+  def warm(station, names \\ nil) do
+    wanted = names || for row <- instances(station), true == row["active"], do: row["name"]
+    state = state!(station)
+    declared = mapof(state.profile["sdk"])
+
+    {warmed, missed, plan} =
+      Enum.reduce(wanted, {[], [], []}, fn name, {warmed, missed, plan} ->
+        cond do
+          not Map.has_key?(state.registry, name) and not Map.has_key?(declared, name) ->
+            {warmed, [name | missed], plan}
+
+          Secrets.hoisted?(state.broker, name) ->
+            {[name | warmed], missed, plan}
+
+          true ->
+            {warmed, missed, [{name, secretname_of(state, name)} | plan]}
+        end
+      end)
+
+    groups = plan |> Enum.reverse() |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+
+    {warmed, missed} =
+      Enum.reduce(groups, {warmed, missed}, fn {secretname, group}, {warmed, missed} ->
+        case secret_resolve(station, hd(group), secretname) do
+          :ok -> {group ++ warmed, missed}
+          :error -> {warmed, group ++ missed}
+        end
+      end)
+
+    %{"warmed" => Enum.sort(warmed), "missed" => Enum.sort(missed)}
+  end
+
+  defp secret_resolve(station, name, secretname) do
+    state = state!(station)
+
+    case Secrets.value(state.broker, state.profile["providers"], name, secretname) do
+      {:ok, _value, broker} ->
+        put!(station, %{state!(station) | broker: broker})
+        :ok
+
+      {:error, _err} ->
+        :error
+    end
+  end
+
   # --- the query/observe surface (design station.md 3.2, 6) ---
 
+  # Every LIVE instance, auto-tagged ones included; `slug` names the api.
   def plugins(station) do
     state = state!(station)
 
-    Enum.map(state.order, fn slug ->
-      entry = state.registry[slug]
+    Enum.map(state.order, fn name ->
+      entry = state.registry[name]
 
-      %{
-        "slug" => entry.slug,
+      row = %{
+        "name" => entry.name,
+        "api" => entry.api,
+        "slug" => entry.api,
         "descriptor" => entry.descriptor,
         "rung" => entry.rung,
         "warnings" => entry.warnings
       }
+
+      if nil != entry.secretname, do: Map.put(row, "secretname", entry.secretname), else: row
     end)
   end
 
-  def descriptor_of(station, slug) do
+  def descriptor_of(station, name) do
     state = state!(station)
 
-    case state.registry[slug] do
+    case state.registry[name] do
       nil ->
         Error.fail(
           "station_no_plugin",
           "unknown plugin \"" <>
-            to_string(slug) <> "\"; known: [" <> Enum.join(state.order, ", ") <> "]"
+            to_string(name) <> "\"; known: [" <> Enum.join(state.order, ", ") <> "]"
         )
 
       entry ->
@@ -423,8 +828,8 @@ defmodule Voxgig.Station do
     end
   end
 
-  def canonical_descriptor(station, slug) do
-    Descriptor.canonical_serialize(descriptor_of(station, slug))
+  def canonical_descriptor(station, name) do
+    Descriptor.canonical_serialize(descriptor_of(station, name))
   end
 
   def events(station), do: Events.events(state!(station).buffer)
@@ -451,8 +856,9 @@ defmodule Voxgig.Station do
       "mode" => "solo",
       "profile" => state.profile["name"],
       "plugins" =>
-        Enum.map(state.order, fn slug ->
-          %{"slug" => slug, "rung" => state.registry[slug].rung}
+        Enum.map(state.order, fn name ->
+          entry = state.registry[name]
+          %{"name" => name, "api" => entry.api, "slug" => entry.api, "rung" => entry.rung}
         end),
       "events" => Events.status(state.buffer)
     }
@@ -494,11 +900,12 @@ defmodule Voxgig.Station do
   defp unused(state) do
     sdk = state.profile["sdk"] || %{}
     refs = sdk |> Map.keys() |> Enum.sort()
+    built = MapSet.new(Map.keys(state.registry), &declared_ref(state, &1))
     apis = MapSet.new(Map.keys(state.registry) ++ refs, &Profile.refapi/1)
 
     instances =
       for ref <- refs,
-          not Map.has_key?(state.registry, ref),
+          not MapSet.member?(built, ref),
           false != (sdk[ref] || %{})["active"],
           do: "declared instance \"" <> ref <> "\" was never built"
 
@@ -547,6 +954,7 @@ defmodule Voxgig.Station do
           "t" => started,
           "kind" => "http",
           "plugin" => slug,
+          "api" => Profile.refapi(slug),
           "http" => %{
             "method" => if(is_binary(method) and method != "", do: method, else: "GET"),
             "host" => host,
@@ -579,7 +987,16 @@ defmodule Voxgig.Station do
 
     emit(
       station,
-      with_corr(%{"t" => now_ms(), "kind" => "error", "plugin" => slug, "err" => ev_err}, corr)
+      with_corr(
+        %{
+          "t" => now_ms(),
+          "kind" => "error",
+          "plugin" => slug,
+          "api" => Profile.refapi(slug),
+          "err" => ev_err
+        },
+        corr
+      )
     )
   end
 
@@ -589,7 +1006,16 @@ defmodule Voxgig.Station do
   def op_event(station, slug, corr, op) do
     emit(
       station,
-      with_corr(%{"t" => now_ms(), "kind" => "op", "plugin" => slug, "op" => op}, corr)
+      with_corr(
+        %{
+          "t" => now_ms(),
+          "kind" => "op",
+          "plugin" => slug,
+          "api" => Profile.refapi(slug),
+          "op" => op
+        },
+        corr
+      )
     )
   end
 
@@ -658,6 +1084,20 @@ defmodule Voxgig.Station do
   end
 
   defp put!({:station, id}, state), do: :ets.insert(@table, {id, state})
+
+  defp textual?(v), do: is_binary(v) and "" != v
+
+  defp mapof(v) when is_map(v) and not is_struct(v), do: v
+  defp mapof(_), do: %{}
+
+  # Options and filters arrive as string-keyed maps or keyword lists.
+  defp strmap(v) when is_map(v) and not is_struct(v),
+    do: Map.new(v, fn {k, x} -> {to_string(k), x} end)
+
+  defp strmap(v) when is_list(v) and [] != v,
+    do: if(Keyword.keyword?(v), do: strmap(Map.new(v)), else: %{})
+
+  defp strmap(_), do: %{}
 
   defp first_non_empty(vals) do
     Enum.find(vals, fn v -> is_binary(v) and v != "" end)
