@@ -493,48 +493,9 @@ subtest 'no injection into mock transports' => sub {
     is( scalar @{ events_of( $st, 'http' ) }, 1, 'mock attempt recorded' );
 };
 
-subtest 'http event path keeps the request escapes' => sub {
+subtest 'http event userinfo runs to the last @' => sub {
     reset_env();
-    my @cases = (
-        [
-            'https://h/vault/projects%2Flaunch%20plan.md', 'h',
-            '/vault/projects%2Flaunch%20plan.md'
-        ],
-        [ 'https://h', 'h', '/' ],
-        [
-            '/vault/projects%2Flaunch%20plan.md?x=1', '',
-            '/vault/projects%2Flaunch%20plan.md?x=1'
-        ],
-    );
-    my $st = Voxgig::Station->new( { config => undef } );
-    my $b = bind_client( $st, sub { return ( okres(), undef ) } );
-    $b->{client}{mode} = 'test';
-    for my $case (@cases) {
-        $b->{utility}{fetcher}
-          ->( $b->{ctx}, $case->[0], { method => 'GET', headers => {} } );
-    }
-    is_deeply(
-        [ map { [ $_->{http}{host}, $_->{http}{path} ] } @{ events_of( $st, 'http' ) } ],
-        [ map { [ $_->[1], $_->[2] ] } @cases ],
-        'host and path of each request'
-    );
-};
-
-subtest 'http event host reads as URL.host does' => sub {
-    reset_env();
-    my @cases = (
-        [ 'https://h:443/x',     'h',          '/x' ],
-        [ 'http://h:80/x',       'h',          '/x' ],
-        [ 'https://h:8443/x',    'h:8443',     '/x' ],
-        [ 'https://u:p@h/x',     'h',          '/x' ],
-        [ 'https://u:p@ss@h/x',  'h',          '/x' ],
-        [ 'http://[::1]:8080/x', '[::1]:8080', '/x' ],
-        [ 'http://[::1]/x',      '[::1]',      '/x' ],
-        [ 'https://H/x',         'h',          '/x' ],
-        [ 'https://h:/x',        'h',          '/x' ],
-        [ 'https://h:0443/x',    'h',          '/x' ],
-        [ 'https://h:08443/x',   'h:8443',     '/x' ],
-    );
+    my @cases = ( [ 'https://u:p@ss@h/x', 'h', '/x' ], );
     my $st = Voxgig::Station->new( { config => undef } );
     my $b = bind_client( $st, sub { return ( okres(), undef ) } );
     $b->{client}{mode} = 'test';
@@ -877,27 +838,6 @@ subtest 'a query-placed credential reaches the wire, and nothing else' => sub {
 
     sub with { my ( $self, $slot, $val ) = @_; $self->{$slot} = $val; return $self }
 }
-
-subtest 'one failed operation emits one op event' => sub {
-    reset_env();
-    my $st = Voxgig::Station->new( { config => undef } );
-    my $b  = bind_client( $st, sub { return ( okres(), undef ) } );
-
-    # PreDone sees the error result; the pipeline then throws it.
-    $b->{ctx}{op}     = { entity => 'note', name => 'load' };
-    $b->{ctx}{result} = { ok     => 0 };
-    $b->{feature}->PrePoint( $b->{ctx} );
-    $b->{feature}->PreDone( $b->{ctx} );
-    $b->{feature}->PreUnexpected( $b->{ctx} );
-    $b->{feature}->PreUnexpected( $b->{ctx} );
-
-    my @op = grep { 'op' eq $_->{kind} } @{ $st->events };
-    is_deeply( [ map { $_->{op}{outcome} } @op ], ['err'], 'one op event' );
-
-    $b->{feature}->PreUnexpected( { op => { entity => 'note', name => 'load' } } );
-    is( scalar( grep { 'op' eq $_->{kind} } @{ $st->events } ), 1,
-        'an operation station never opened emits nothing' );
-};
 
 subtest 'a transport error quoting the URL is scrubbed' => sub {
     reset_env();

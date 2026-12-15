@@ -140,6 +140,72 @@ internal static partial class Program
 
     private static readonly Subject ERRORS = args => StationError.IsKnownCode(args[0]);
 
+    private static readonly Subject EVENT = args =>
+        EventsOf((IDictionary<string, object>)Denull(args[0]));
+
+    // One instance of a fake SDK, solo: one request through its transport, or
+    // one operation through its hooks, as the generated feature calls them. The
+    // events of that kind, less clock and corr.
+    private static List<object> EventsOf(IDictionary<string, object> vin)
+    {
+        Station st = MemoryStation(Map(), null);
+        string plugin = TextAt(vin, "plugin");
+        var options = st.Options(Map());
+        st.FeatureBinding(new object(), new List<string> { "station" }, null,
+            SdkConfig(plugin, plugin), options,
+            Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
+
+        string kind = vin.ContainsKey("http") ? "http" : "op";
+        if ("http" == kind)
+        {
+            var http = MapAt(vin, "http");
+            st.Transport(plugin, TextAt(http, "url"), Map("method", TextAt(http, "method")),
+                false, null, (url, def) => Map("status", 200));
+        }
+        else
+        {
+            var op = MapAt(vin, "op");
+            string corr = null;
+            long? start = null;
+            foreach (string stage in TextsOf(At(op, "stages")))
+            {
+                string[] hook = stage.Split(':');
+                if ("PrePoint" == hook[0])
+                {
+                    corr = st.NextCorr();
+                    start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                }
+                else
+                {
+                    st.OpEvent(plugin, corr, start, TextAt(op, "entity"), TextAt(op, "name"),
+                        "PreDone" == hook[0] ? hook[1] : "unexpected");
+                }
+            }
+        }
+
+        string[] keys = "http" == kind
+            ? new[] { "method", "host", "path", "status" }
+            : new[] { "entity", "op", "outcome" };
+        var shown = new List<object>();
+        foreach (var ev in st.Events())
+        {
+            if (!kind.Equals(ev.GetValueOrDefault("kind")))
+            {
+                continue;
+            }
+            var body = Descriptor.AsMap(ev[kind]);
+            var part = new Dictionary<string, object>();
+            foreach (string key in keys)
+            {
+                part[key] = body.GetValueOrDefault(key);
+            }
+            shown.Add(Map("kind", kind, "plugin", ev.GetValueOrDefault("plugin"),
+                "api", ev.GetValueOrDefault("api"), kind, part));
+        }
+        st.Close();
+        return shown;
+    }
+
     private static readonly Subject CONFIG = args =>
         Shape.ValidateConfig(Shape.NormalizeConfig(args[0] is string text
             ? Profile.ParseConfig(text)
@@ -430,6 +496,7 @@ internal static partial class Program
         new Driver("instanceref", INSTANCEREF),
         new Driver("feature", FEATURE),
         new Driver("errors", ERRORS),
+        new Driver("event", EVENT),
         new Driver("degrade", DEGRADE),
         new Driver("envelope", ENVELOPE),
         new Driver("redact", REDACT),
@@ -1205,37 +1272,6 @@ internal static partial class Program
             Check(caught.Message.Contains("[redacted]"), "scrub marker: " + caught.Message);
         });
 
-        TestCase("hooks: one failed operation emits one op event", () =>
-        {
-            Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "real-key-3"), null);
-            Bind(st, new object(), st.Options(Map()));
-
-            // PreDone sees the error result; the pipeline then throws it.
-            string corr = st.NextCorr();
-            long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            st.OpEvent("test-plug", corr, start, "note", "load", "err");
-            st.OpEvent("test-plug", corr, start, "note", "load", "unexpected");
-            st.OpEvent("test-plug", corr, start, "note", "load", "unexpected");
-
-            var outcomes = new List<string>();
-            foreach (var ev in st.Events())
-            {
-                if ("op".Equals(ev["kind"]))
-                {
-                    outcomes.Add((string)((IDictionary<string, object>)ev["op"])["outcome"]);
-                }
-            }
-            Check("err" == string.Join(",", outcomes), "one op event: " + string.Join(",", outcomes));
-
-            st.OpEvent("test-plug", null, null, "note", "load", "unexpected");
-            int count = 0;
-            foreach (var ev in st.Events())
-            {
-                count += "op".Equals(ev["kind"]) ? 1 : 0;
-            }
-            Check(1 == count, "an operation station never opened emits nothing");
-        });
-
         TestCase("transport: no injection into mock transports", () =>
         {
             Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "real-key-3"), null);
@@ -1250,79 +1286,6 @@ internal static partial class Program
                 });
             Check("[station:test-plug]".Equals(sent[0]),
                 "placeholder rides through untouched in mock mode");
-        });
-
-        TestCase("transport: the http event's path keeps the request's escapes", () =>
-        {
-            Station st = MemoryStation(Map(), null);
-            Bind(st, new object(), st.Options(Map()));
-            string[][] cases =
-            {
-                new[] { "https://h/vault/projects%2Flaunch%20plan.md", "h",
-                    "/vault/projects%2Flaunch%20plan.md" },
-                new[] { "https://h", "h", "/" },
-                new[] { "/vault/projects%2Flaunch%20plan.md?x=1", "",
-                    "/vault/projects%2Flaunch%20plan.md?x=1" },
-            };
-            var want = new List<string>();
-            foreach (var c in cases)
-            {
-                st.Transport("test-plug", c[0], Map("method", "GET"), false, null,
-                    (url, def) => Map("status", 200));
-                want.Add(c[1] + " " + c[2]);
-            }
-            var got = new List<string>();
-            foreach (var ev in st.Events())
-            {
-                if ("http".Equals(ev.GetValueOrDefault("kind")))
-                {
-                    var hm = Descriptor.AsMap(ev["http"]);
-                    got.Add(hm["host"] + " " + hm["path"]);
-                }
-            }
-            string gotText = string.Join(" | ", got);
-            string wantText = string.Join(" | ", want);
-            Check(wantText == gotText, "host and path of each request\n  got:  "
-                + gotText + "\n  want: " + wantText);
-        });
-
-        TestCase("transport: the http event's host reads as URL.host does", () =>
-        {
-            Station st = MemoryStation(Map(), null);
-            Bind(st, new object(), st.Options(Map()));
-            string[][] cases =
-            {
-                new[] { "https://h:443/x", "h", "/x" },
-                new[] { "http://h:80/x", "h", "/x" },
-                new[] { "https://h:8443/x", "h:8443", "/x" },
-                new[] { "https://u:p@h/x", "h", "/x" },
-                new[] { "http://[::1]:8080/x", "[::1]:8080", "/x" },
-                new[] { "http://[::1]/x", "[::1]", "/x" },
-                new[] { "https://H/x", "h", "/x" },
-                new[] { "https://h:/x", "h", "/x" },
-                new[] { "https://h:0443/x", "h", "/x" },
-                new[] { "https://h:08443/x", "h:8443", "/x" },
-            };
-            var want = new List<string>();
-            foreach (var c in cases)
-            {
-                st.Transport("test-plug", c[0], Map("method", "GET"), false, null,
-                    (url, def) => Map("status", 200));
-                want.Add(c[1] + " " + c[2]);
-            }
-            var got = new List<string>();
-            foreach (var ev in st.Events())
-            {
-                if ("http".Equals(ev.GetValueOrDefault("kind")))
-                {
-                    var hm = Descriptor.AsMap(ev["http"]);
-                    got.Add(hm["host"] + " " + hm["path"]);
-                }
-            }
-            string gotText = string.Join(" | ", got);
-            string wantText = string.Join(" | ", want);
-            Check(wantText == gotText, "host and path of each request\n  got:  "
-                + gotText + "\n  want: " + wantText);
         });
 
         TestCase("transport: an http event keeps no userinfo of a URL reported whole", () =>
@@ -1340,7 +1303,7 @@ internal static partial class Program
                 {
                     var hm = Descriptor.AsMap(ev["http"]);
                     string shown = hm["host"] + " " + hm["path"];
-                    Check(!shown.Contains("s3cret") && !shown.Contains("u:p@"), shown);
+                    Check(!shown.Contains("s3cret") && !shown.Contains("@"), shown);
                 }
             }
         });

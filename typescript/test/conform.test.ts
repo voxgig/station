@@ -28,7 +28,8 @@ import {
   blockOf, instanceOptions, parseConfig, resolveProfile,
 } from '../src/profile'
 import { normalizeConfig, validateConfig } from '../src/shape'
-import { instanceRef } from '../src/Station'
+import { Station, instanceRef } from '../src/Station'
+import { featureBinding } from '../src/adapter'
 import { omnihome, specfile } from '../src/omnihome'
 
 // omni is a sibling checkout, not a published package (yet).
@@ -106,6 +107,8 @@ const DRIVERS: Record<string, (vin: any) => any> = {
 
   errors: (code) => isKnownCode(code),
 
+  event: (vin) => eventsOf(denull(vin)),
+
   // The wire's decisions (station-attach.md). One driver, one entry shape per
   // decision, each named by its key.
   degrade: (vin) => {
@@ -147,6 +150,46 @@ const DRIVERS: Record<string, (vin: any) => any> = {
   },
 
   redact: (vin) => placed(vin.rung, vin.url, vin.headers, vin.placeholder, vin.value ?? '', vin.carries),
+}
+
+// One instance of a fake SDK, solo: one request through its transport, or one
+// operation through its hooks. The events of that kind, less clock and corr.
+async function eventsOf(vin: any): Promise<any[]> {
+  const st = new Station({ config: null })
+  const client: any = { _features: [{ name: 'station' }], _mode: 'test' }
+  const ctx: any = {
+    client,
+    utility: { fetcher: async () => ({ status: 200 }) },
+    options: { feature: {} },
+    config: {
+      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
+      options: { server: {} },
+      entity: {},
+    },
+  }
+  const binding: any = featureBinding(ctx, { station: st })
+  const kind = null != vin.http ? 'http' : 'op'
+  if (null != vin.http) {
+    await ctx.utility.fetcher({ client }, vin.http.url, { method: vin.http.method })
+  } else {
+    const opctx: any = { op: { entity: vin.op.entity, name: vin.op.name } }
+    for (const stage of vin.op.stages) {
+      const [hook, outcome] = stage.split(':')
+      if (null != outcome) { opctx.result = { ok: 'ok' === outcome } }
+      binding[hook](opctx)
+    }
+  }
+  const events = st.events().filter((e: any) => kind === e.kind).map((e: any) => 'http' === kind
+    ? {
+      kind: e.kind, plugin: e.plugin, api: e.api,
+      http: { method: e.http.method, host: e.http.host, path: e.http.path, status: e.http.status },
+    }
+    : {
+      kind: e.kind, plugin: e.plugin, api: e.api,
+      op: { entity: e.op.entity, op: e.op.op, outcome: e.op.outcome },
+    })
+  st.close()
+  return events
 }
 
 // A section this port does not run, named with the reason.

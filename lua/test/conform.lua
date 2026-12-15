@@ -246,6 +246,54 @@ local function envelope_driver(vin)
   }))
 end
 
+-- One instance of a fake SDK, solo: one request through its transport, or one
+-- operation through its hooks. The events of that kind, less clock and corr.
+local function event_driver(vin)
+  local d = tostation(vin, false)
+  local station = st.new({ config = st.NULL, proxy = 'off' })
+  local options = { apikey = '', feature = { station = { active = true } } }
+  local utility = { fetcher = function()
+    return { status = 200, headers = { ['content-length'] = '0' } }, nil
+  end }
+  local client = { mode = 'test', features = {}, options = options }
+  local ctx = { client = client, utility = utility, options = options, config = {
+    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
+    feature = {}, options = {}, entity = {},
+  } }
+  local adapter = st.adapter_feature(station)
+  client.features[1] = adapter
+  adapter:init(ctx, options.feature.station)
+
+  local kind = d.http and 'http' or 'op'
+  if d.http then
+    utility.fetcher({ client = client }, d.http.url, { method = d.http.method, headers = {} })
+  else
+    local opctx = { op = { entity = d.op.entity, name = d.op.name } }
+    for _, stage in ipairs(d.op.stages) do
+      local hook, outcome = stage:match('^([^:]+):?(.*)$')
+      if outcome ~= '' then
+        opctx.result = { ok = outcome == 'ok' }
+      end
+      adapter._binding[hook](opctx)
+    end
+  end
+
+  local keys = kind == 'http' and { 'method', 'host', 'path', 'status' }
+    or { 'entity', 'op', 'outcome' }
+  local shown = st.list({})
+  for _, ev in ipairs(station:events()) do
+    if ev.kind == kind then
+      local body = st.map({})
+      for _, key in ipairs(keys) do
+        body[key] = ev[kind][key]
+      end
+      shown[#shown + 1] = st.map({ kind = kind, plugin = ev.plugin, api = ev.api, [kind] = body })
+    end
+  end
+  station:close()
+  return toomni(shown)
+end
+
 -- One driver per section this port RUNS, registered by iterating this
 -- table; `sections-covered` holds it, with PENDING, to the corpus.
 local DRIVERS = {
@@ -319,6 +367,8 @@ local DRIVERS = {
   { 'errors', function(code)
     return st.known_code(code)
   end },
+
+  { 'event', event_driver },
 
   { 'degrade', degrade_driver },
   { 'envelope', envelope_driver },

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 
@@ -292,6 +293,10 @@ var (
 		return station.IsKnownCode(code), nil
 	})
 
+	EVENT = omni.Subject(func(args ...any) (any, error) {
+		return eventsOf(denullmap(args[0]))
+	})
+
 	DEGRADE = omni.Subject(func(args ...any) (any, error) {
 		return plain(degrade(denullmap(args[0]))), nil
 	})
@@ -319,6 +324,84 @@ var (
 		return plain(out), nil
 	})
 )
+
+type fakeSDK struct{ fetcher station.TransportFunc }
+
+// One instance of a fake SDK, solo: one request through its transport, or one
+// operation through its hooks. The events of that kind, less clock and corr.
+func eventsOf(in map[string]any) (any, error) {
+	st, err := station.New(&station.Options{NoConfig: true})
+	if nil != err {
+		return nil, err
+	}
+	defer st.Close()
+
+	slug := textat(in, "plugin")
+	client := &fakeSDK{fetcher: func(any, string, map[string]any) (any, error) {
+		return map[string]any{"status": 200, "headers": map[string]any{"content-length": "0"}}, nil
+	}}
+	inner := client.fetcher
+	fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
+	binding := station.Bind(&station.BindSpec{
+		Client: client,
+		Config: map[string]any{
+			"main":    map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"},
+			"options": map[string]any{},
+			"entity":  map[string]any{},
+		},
+		SDKOptions:   map[string]any{"feature": map[string]any{"station": fopts}},
+		FeatureOpts:  fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return "test" },
+		Fetch: func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+			return inner(opctx, fullurl, fetchdef)
+		},
+		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+	})
+
+	kind := "op"
+	if http := entrymap(in["http"]); nil != http {
+		kind = "http"
+		_, err := client.fetcher(nil, textat(http, "url"),
+			map[string]any{"method": textat(http, "method")})
+		if nil != err {
+			return nil, err
+		}
+	} else {
+		op := entrymap(in["op"])
+		opctx := &struct{ int }{}
+		info := station.OpInfo{Entity: textat(op, "entity"), Op: textat(op, "name")}
+		for _, stage := range texts(op["stages"]) {
+			hook, outcome, _ := strings.Cut(stage, ":")
+			switch hook {
+			case "PrePoint":
+				binding.PrePoint(opctx)
+			case "PreDone":
+				info.Outcome = outcome
+				binding.PreDone(opctx, info)
+			case "PreUnexpected":
+				binding.PreUnexpected(opctx, info)
+			}
+		}
+	}
+
+	out := []any{}
+	for _, ev := range st.Events() {
+		if kind != ev.Kind {
+			continue
+		}
+		shown := map[string]any{"kind": ev.Kind, "plugin": ev.Plugin, "api": ev.API}
+		if "http" == kind {
+			shown["http"] = map[string]any{"method": ev.HTTP.Method, "host": ev.HTTP.Host,
+				"path": ev.HTTP.Path, "status": ev.HTTP.Status}
+		} else {
+			shown["op"] = map[string]any{"entity": ev.Op.Entity, "op": ev.Op.Op,
+				"outcome": ev.Op.Outcome}
+		}
+		out = append(out, shown)
+	}
+	return plain(out), nil
+}
 
 // omni compares maps, lists and numbers only in the types JSON decodes to.
 func plain(value any) any {
@@ -506,6 +589,7 @@ var DRIVERS = []struct {
 	{"instanceref", INSTANCEREF},
 	{"feature", FEATURE},
 	{"errors", ERRORS},
+	{"event", EVENT},
 	{"degrade", DEGRADE},
 	{"envelope", ENVELOPE},
 	{"redact", REDACT},

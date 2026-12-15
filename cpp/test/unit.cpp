@@ -166,34 +166,6 @@ int main(int argc, char** argv) {
     check(1 == seen, "untap stops delivery");
   });
 
-  testcase("emit-http-path-keeps-the-request-escapes", [] {
-    const std::vector<std::vector<std::string>> cases = {
-        {"https://h/vault/projects%2Flaunch%20plan.md", "h",
-         "/vault/projects%2Flaunch%20plan.md"},
-        {"https://h", "h", "/"},
-        {"/vault/projects%2Flaunch%20plan.md?x=1", "",
-         "/vault/projects%2Flaunch%20plan.md?x=1"},
-    };
-    vs::StationOptions opts;
-    opts.has_config = true;
-    opts.proxy = "off";
-    vs::Station st(opts);
-    for (const auto& c : cases) {
-      st.emit_http("vault", "", c[0], "GET", 200, vs::now_ms(), 0);
-    }
-    std::vector<vs::Jval> http;
-    for (const auto& ev : st.events()) {
-      if ("http" == ev.get("kind").str_or("")) {
-        http.push_back(ev.get("http"));
-      }
-    }
-    check(cases.size() == http.size(), "one http event per request");
-    for (size_t i = 0; i < cases.size() && i < http.size(); i++) {
-      checkeq(http[i].get("host").str_or(""), cases[i][1], cases[i][0] + " host");
-      checkeq(http[i].get("path").str_or(""), cases[i][2], cases[i][0] + " path");
-    }
-  });
-
   testcase("transport-error-nested-chain", [] {
     vs::StationOptions opts;
     opts.has_config = true;
@@ -286,19 +258,9 @@ int main(int argc, char** argv) {
     }
   });
 
-  testcase("emit-http-host-reads-as-url-host", [] {
+  testcase("emit-http-userinfo-to-last-at", [] {
     const std::vector<std::vector<std::string>> cases = {
-        {"https://h:443/x", "h", "/x"},
-        {"http://h:80/x", "h", "/x"},
-        {"https://h:8443/x", "h:8443", "/x"},
-        {"https://u:p@h/x", "h", "/x"},
         {"https://u:p@ss@h/x", "h", "/x"},
-        {"http://[::1]:8080/x", "[::1]:8080", "/x"},
-        {"http://[::1]/x", "[::1]", "/x"},
-        {"https://H/x", "h", "/x"},
-        {"https://h:/x", "h", "/x"},
-        {"https://h:0443/x", "h", "/x"},
-        {"https://h:08443/x", "h:8443", "/x"},
     };
     vs::StationOptions opts;
     opts.has_config = true;

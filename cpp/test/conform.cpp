@@ -223,6 +223,61 @@ const omni::Subject ERRORS = [](const std::vector<omni::Json>& args) {
   return omni::Json::boolean(vs::known_code(args[0].strval));
 };
 
+// One instance, solo, driven as the generated SDK's bridge drives it: one
+// request through its transport, or one operation through its hooks. The
+// events of that kind, less clock and corr.
+const omni::Subject EVENT = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::string plugin = vin.get("plugin").strval;
+  std::string kind = vin.has("http") ? "http" : "op";
+  vs::StationOptions opts;
+  opts.has_config = true;
+  opts.proxy = "off";
+  vs::Station st(opts);
+
+  if ("http" == kind) {
+    omni::Json http = vin.get("http");
+    st.emit_http(plugin, "", http.get("url").strval, http.get("method").strval, 200,
+                 vs::now_ms(), 0);
+  } else {
+    omni::Json op = vin.get("op");
+    std::string corr;
+    for (const auto& stage : op.get("stages").listval) {
+      size_t colon = stage.strval.find(':');
+      std::string hook = stage.strval.substr(0, colon);
+      if ("PrePoint" == hook) {
+        corr = st.open_op();
+      } else if ("PreDone" == hook || "PreUnexpected" == hook) {
+        std::string outcome = "PreUnexpected" == hook ? "unexpected"
+                              : std::string::npos == colon ? ""
+                                                           : stage.strval.substr(colon + 1);
+        st.op_event(plugin, corr, op.get("entity").strval, op.get("name").strval, outcome, 0);
+      }
+    }
+  }
+
+  std::vector<std::string> keys = "http" == kind
+                                      ? std::vector<std::string>{"method", "host", "path", "status"}
+                                      : std::vector<std::string>{"entity", "op", "outcome"};
+  omni::Json shown = omni::Json::list();
+  for (const auto& ev : st.events()) {
+    if (kind != ev.get("kind").str_or("")) {
+      continue;
+    }
+    omni::Json row = omni::Json::map();
+    omni::Json part = omni::Json::map();
+    row.set("kind", omni::Json::str(kind));
+    row.set("plugin", to_omni(ev.get("plugin")));
+    row.set("api", to_omni(ev.get("api")));
+    for (const auto& key : keys) {
+      part.set(key, to_omni(ev.get(kind).get(key)));
+    }
+    row.set(kind, part);
+    shown.push(row);
+  }
+  return shown;
+};
+
 // Design 4.2's pipeline, and the whole of this port's config contract:
 // the entry is a RAW config in, and either the normalized output or the
 // expected error out. THE TWO STEPS ARE ONE PIPELINE - a port that split
@@ -310,6 +365,7 @@ const DriverRow DRIVERS[] = {
     {"instanceref", &INSTANCEREF},
     {"feature", &FEATURE},
     {"errors", &ERRORS},
+    {"event", &EVENT},
 };
 
 // The sections this port deliberately does NOT run, with the reason - a

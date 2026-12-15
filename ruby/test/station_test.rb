@@ -580,28 +580,6 @@ class TestStation < Minitest::Test
     end
   end
 
-  def test_one_failed_operation_emits_one_op_event
-    st = VoxgigStation::Station.new('config' => nil)
-    b = bind(st, ->(_c, _u, _d) { [okres, nil] })
-
-    # PreDone sees the error result; the pipeline then throws it.
-    b[:ctx].op = FakeOp.new('note', 'load')
-    b[:ctx].result = FakeResult.new(false)
-    b[:feature].PrePoint(b[:ctx])
-    b[:feature].PreDone(b[:ctx])
-    b[:feature].PreUnexpected(b[:ctx])
-    b[:feature].PreUnexpected(b[:ctx])
-
-    op = st.events.select { |e| 'op' == e['kind'] }
-    assert_equal ['err'], op.map { |e| e['op']['outcome'] }
-
-    unopened = FakeCtx.new(b[:ctx].client, b[:utility], {}, CONFIG)
-    unopened.op = FakeOp.new('note', 'load')
-    b[:feature].PreUnexpected(unopened)
-    assert_equal 1, st.events.count { |e| 'op' == e['kind'] },
-      'an operation station never opened emits nothing'
-  end
-
   def test_no_injection_into_mock_transports
     ENV['GNARLY_PETS_APIKEY'] = 'never-on-mock'
     st = VoxgigStation::Station.new('config' => nil)
@@ -621,49 +599,6 @@ class TestStation < Minitest::Test
     assert_equal 1, st.events.count { |e| 'http' == e['kind'] }
   end
 
-  def test_http_event_path_keeps_the_request_escapes
-    cases = [
-      ['https://h/vault/projects%2Flaunch%20plan.md', 'h',
-       '/vault/projects%2Flaunch%20plan.md'],
-      ['https://h', 'h', '/'],
-      ['/vault/projects%2Flaunch%20plan.md?x=1', '',
-       '/vault/projects%2Flaunch%20plan.md?x=1'],
-    ]
-    st = VoxgigStation::Station.new('config' => nil)
-    b = bind(st, ->(_c, _u, _d) { [okres, nil] })
-    b[:client].mode = 'test'
-    cases.each do |url, _host, _path|
-      b[:utility].fetcher.call(b[:ctx], url, 'method' => 'GET', 'headers' => {})
-    end
-    http = st.events.select { |e| 'http' == e['kind'] }.map { |e| e['http'] }
-    assert_equal(cases.map { |_url, host, path| [host, path] },
-                 http.map { |h| [h['host'], h['path']] })
-  end
-
-  def test_http_event_host_reads_as_url_host
-    cases = [
-      ['https://h:443/x', 'h', '/x'],
-      ['http://h:80/x', 'h', '/x'],
-      ['https://h:8443/x', 'h:8443', '/x'],
-      ['https://u:p@h/x', 'h', '/x'],
-      ['http://[::1]:8080/x', '[::1]:8080', '/x'],
-      ['http://[::1]/x', '[::1]', '/x'],
-      ['https://H/x', 'h', '/x'],
-      ['https://h:/x', 'h', '/x'],
-      ['https://h:0443/x', 'h', '/x'],
-      ['https://h:08443/x', 'h:8443', '/x'],
-    ]
-    st = VoxgigStation::Station.new('config' => nil)
-    b = bind(st, ->(_c, _u, _d) { [okres, nil] })
-    b[:client].mode = 'test'
-    cases.each do |url, _host, _path|
-      b[:utility].fetcher.call(b[:ctx], url, 'method' => 'GET', 'headers' => {})
-    end
-    http = st.events.select { |e| 'http' == e['kind'] }.map { |e| e['http'] }
-    assert_equal(cases.map { |_url, host, path| [host, path] },
-                 http.map { |h| [h['host'], h['path']] })
-  end
-
   def test_http_event_keeps_no_userinfo_of_a_url_reported_whole
     assert_equal 'https://h x/y', VoxgigStation.without_userinfo('https://u:s3cret@h x/y')
     assert_equal 'https://h:99999/x', VoxgigStation.without_userinfo('https://u:p@h:99999/x')
@@ -678,7 +613,7 @@ class TestStation < Minitest::Test
     end
     shown = JSON.generate(st.events.select { |e| 'http' == e['kind'] }.map { |e| e['http'] })
     refute_includes shown, 's3cret'
-    refute_includes shown, 'u:p@'
+    refute_includes shown, '@'
   end
 
   def test_status_0_is_a_transport_failure

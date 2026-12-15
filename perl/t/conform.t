@@ -76,6 +76,7 @@ use Voxgig::Omni::Util qw(NULLMARK islist ismap);
 # SEKRETO_HOME, or the sibling checkout); Voxgig::Station::Struct locates
 # voxgig/struct the same way, lazily.
 use Voxgig::Station qw(instance_ref);
+use Voxgig::Station::Adapter qw(adapter_feature);
 use Voxgig::Station::Descriptor qw(
   canonical_serialize envtoken normalize_descriptor secretname_default
 );
@@ -208,6 +209,59 @@ sub envelope {
 # One driver per section this port RUNS, keyed by the corpus section
 # name. A LIST OF PAIRS rather than a hash, because a perl hash has no
 # order and the table is meant to read in the order the sections do.
+# One instance of a fake SDK, solo: one request through its transport, or one
+# operation through its hooks. The events of that kind, less clock and corr.
+sub events_of {
+    my ($vin)   = @_;
+    my $station = Voxgig::Station->new( { config => undef } );
+    my $options = { apikey => '', feature => { station => { active => 1 } } };
+    my $client  = { mode => 'test', features => [], options => $options };
+    my $utility = {
+        fetcher => sub {
+            return ( { status => 200, headers => { 'content-length' => '0' } }, undef );
+        }
+    };
+    my $config = {
+        main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
+        feature => {},
+        options => {},
+        entity  => {},
+    };
+    my $ctx =
+      { client => $client, utility => $utility, options => $options, config => $config };
+    my $feature = adapter_feature( $station, {} );
+    push @{ $client->{features} }, $feature;
+    $feature->init( $ctx, { active => 1 } );
+
+    my $kind = defined $vin->{http} ? 'http' : 'op';
+    if ( 'http' eq $kind ) {
+        $utility->{fetcher}
+          ->( $ctx, $vin->{http}{url}, { method => $vin->{http}{method}, headers => {} } );
+    }
+    else {
+        my $opctx = { op => { entity => $vin->{op}{entity}, name => $vin->{op}{name} } };
+        for my $stage ( @{ $vin->{op}{stages} } ) {
+            my ( $hook, $outcome ) = split /:/, $stage;
+            $opctx->{result} = { ok => ( 'ok' eq $outcome ? 1 : 0 ) } if defined $outcome;
+            $feature->$hook($opctx);
+        }
+    }
+
+    my @shown;
+    for my $e ( grep { $kind eq $_->{kind} } @{ $station->events } ) {
+        my @keys = 'http' eq $kind ? qw(method host path status) : qw(entity op outcome);
+        push @shown,
+          {
+            kind   => $e->{kind},
+            plugin => $e->{plugin},
+            api    => $e->{api},
+            $kind  => { map { $_ => $e->{$kind}{$_} } @keys },
+          };
+    }
+    $station->close;
+    return \@shown;
+}
+
 my @DRIVERS = (
     [
         secretname => sub {
@@ -313,6 +367,8 @@ my @DRIVERS = (
     ],
 
     [ errors => sub { return is_known_code( $_[0] ) } ],
+
+    [ event => sub { return events_of( denull( $_[0] ) ) } ],
 
     [ degrade  => sub { return degrade( denull( $_[0] ) ) } ],
     [ envelope => sub { return envelope( denull( $_[0] ) ) } ],

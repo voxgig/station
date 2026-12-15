@@ -5068,6 +5068,494 @@
      }
     ]
    },
+   "event": {
+    "set": [
+     {
+      "doc": true,
+      "id": "event#http-path-keeps-escapes",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h/vault/projects%2Flaunch%20plan.md"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/vault/projects%2Flaunch%20plan.md",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-empty-path-reads-slash",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-path-keeps-semicolon",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h/vault/a;b"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/vault/a;b",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-query-is-not-path",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h/x?q=a%20b"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-relative-reference-is-path",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "/vault/projects%2Flaunch%20plan.md?x=1"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "",
+         "method": "GET",
+         "path": "/vault/projects%2Flaunch%20plan.md?x=1",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-https-default-port-dropped",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h:443/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-http-default-port-dropped",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "http://h:80/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-other-port-kept",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h:8443/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h:8443",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-empty-port-dropped",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h:/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-port-read-as-number",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h:0443/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-port-read-as-number-kept",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://h:08443/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h:8443",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-userinfo-dropped",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://u:p@h/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-ipv6-in-brackets",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "http://[::1]/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "[::1]",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-ipv6-in-brackets-with-port",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "http://[::1]:8080/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "[::1]:8080",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-host-lower-case",
+      "in": {
+       "http": {
+        "method": "GET",
+        "url": "https://H/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "GET",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#http-method-as-sent",
+      "in": {
+       "http": {
+        "method": "POST",
+        "url": "https://h/x"
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "http": {
+         "host": "h",
+         "method": "POST",
+         "path": "/x",
+         "status": 200
+        },
+        "kind": "http",
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#op-one-failed-operation-emits-one",
+      "in": {
+       "op": {
+        "entity": "note",
+        "name": "load",
+        "stages": [
+         "PrePoint",
+         "PreDone:err",
+         "PreUnexpected",
+         "PreUnexpected"
+        ]
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "kind": "op",
+        "op": {
+         "entity": "note",
+         "op": "load",
+         "outcome": "err"
+        },
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#op-ok",
+      "in": {
+       "op": {
+        "entity": "note",
+        "name": "load",
+        "stages": [
+         "PrePoint",
+         "PreDone:ok"
+        ]
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "kind": "op",
+        "op": {
+         "entity": "note",
+         "op": "load",
+         "outcome": "ok"
+        },
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#op-first-terminal-stage-wins",
+      "in": {
+       "op": {
+        "entity": "note",
+        "name": "load",
+        "stages": [
+         "PrePoint",
+         "PreUnexpected",
+         "PreDone:ok"
+        ]
+       },
+       "plugin": "vault"
+      },
+      "out": [
+       {
+        "api": "vault",
+        "kind": "op",
+        "op": {
+         "entity": "note",
+         "op": "load",
+         "outcome": "unexpected"
+        },
+        "plugin": "vault"
+       }
+      ]
+     },
+     {
+      "doc": true,
+      "id": "event#op-never-opened-emits-nothing",
+      "in": {
+       "op": {
+        "entity": "note",
+        "name": "load",
+        "stages": [
+         "PreUnexpected",
+         "PreDone:err"
+        ]
+       },
+       "plugin": "vault"
+      },
+      "out": []
+     }
+    ]
+   },
    "feature": {
     "set": [
      {

@@ -55,6 +55,8 @@ from voxgig_omni import NULLMARK, makeRunner  # noqa: E402
 from voxgig_sekreto import envkey  # noqa: E402
 
 from voxgig_station import (  # noqa: E402
+    Station,
+    adapter_feature,
     block_of,
     canonical_serialize,
     check_features,
@@ -206,6 +208,60 @@ def _redact(vin):
                   '' if value is None else value, d.get('carries'))
 
 
+class _Fake:
+    """The slice of an SDK's client, context or operation the binding reads."""
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+
+
+# One instance of a fake SDK, solo: one request through its transport, or
+# one operation through its hooks. The events of that kind, less clock and
+# corr.
+def _event(vin):
+    d = denull(vin)
+    station = Station({'config': None})
+    client = _Fake(mode='test', features=[])
+    utility = _Fake(fetcher=lambda fctx, fullurl, fetchdef: (
+        {'status': 200, 'headers': {'content-length': '0'}}, None))
+    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
+                       'version': '1.0.0', 'target': 'py'},
+              'feature': {}, 'options': {}, 'entity': {}}
+    ctx = _Fake(client=client, utility=utility, options={'apikey': ''},
+                config=config, op=None, entity=None, result=None)
+    adapter = adapter_feature(station, None)
+    client.features.append(adapter)
+    adapter.init(ctx, {'active': True})
+
+    kind = 'op' if d.get('http') is None else 'http'
+    if 'http' == kind:
+        utility.fetcher(ctx, d['http']['url'],
+                        {'method': d['http']['method'], 'headers': {}})
+    else:
+        op = d['op']
+        opctx = _Fake(op=_Fake(entity=op['entity'], name=op['name']),
+                      entity=None, result=None)
+        for stage in op['stages']:
+            hook, _, outcome = stage.partition(':')
+            if outcome:
+                opctx.result = _Fake(ok='ok' == outcome, err=None)
+            getattr(adapter, hook)(opctx)
+
+    shown = []
+    for e in station.events():
+        if kind != e['kind']:
+            continue
+        if 'http' == kind:
+            body = {'http': {k: e['http'][k]
+                             for k in ('method', 'host', 'path', 'status')}}
+        else:
+            body = {'op': {k: e['op'][k] for k in ('entity', 'op', 'outcome')}}
+        shown.append({'kind': e['kind'], 'plugin': e['plugin'],
+                      'api': e['api'], **body})
+    station.close()
+    return shown
+
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and the completeness guard closes
@@ -244,6 +300,8 @@ DRIVERS = {
     'instanceref': lambda vin: instance_ref(vin['api'], vin['opts']),
 
     'errors': is_known_code,
+
+    'event': _event,
 
     'degrade': _degrade,
 

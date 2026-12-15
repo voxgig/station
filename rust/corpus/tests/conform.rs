@@ -1,4 +1,5 @@
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,10 +11,11 @@ use voxgig_station::attach::{
     probe_request, reprobes, route, verdict, wire_headers, Health, BACKOFF_MIN,
 };
 use voxgig_station::{
-    block_of, canonical_serialize, check_features, check_pin, envtoken, feature_names,
+    bind, block_of, canonical_serialize, check_features, check_pin, envtoken, feature_names,
     feature_sources, instance_options, instance_ref, is_known_code, jget, jlist, jmap, jstr, jtext,
     merge_features, normalize_config, normalize_descriptor, parse_config, placeholder_for,
-    resolve_order, resolve_profile, secretname_default, validate_config, Body, Json,
+    resolve_order, resolve_profile, secretname_default, validate_config, BindSpec, Body, Json,
+    Station, StationOptions,
 };
 
 // Find the shared spec by walking up from this crate (the station repo
@@ -136,6 +138,97 @@ fn unhex(hex: &str) -> Vec<u8> {
 
 fn text_map(entries: BTreeMap<String, String>) -> Json {
     Json::Map(entries.into_iter().map(|(name, text)| (name, jtext(text))).collect())
+}
+
+// One instance of a fake SDK, solo: one request through its transport, or one
+// operation through its hooks, as the generated feature calls them. The events
+// of that kind, less clock and corr.
+fn events_of(vin: &Json) -> Json {
+    Station::reset();
+    let station = Station::open(StationOptions {
+        proxy: Some("off".to_string()),
+        ..StationOptions::no_config()
+    });
+    let plugin = jstr(vin, "plugin");
+    let client: Rc<dyn Any> = Rc::new(());
+    let main = voxgig_station::jobj(vec![
+        ("name", jtext(plugin.as_str())),
+        ("slug", jtext(plugin.as_str())),
+        ("version", jtext("1.0.0")),
+        ("target", jtext("rust")),
+    ]);
+    let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
+    let bound = bind(BindSpec {
+        client,
+        config: voxgig_station::jobj(vec![("main", main)]),
+        feature_names: vec!["station".to_string()],
+        active_features: voxgig_station::jobj(vec![("station", active.clone())]),
+        feature_opts: active,
+        options_base: String::new(),
+        config_base: String::new(),
+        resident_apikey: String::new(),
+    })
+    .expect("bound");
+
+    let kind = match jget(vin, "http") {
+        Some(http) => {
+            bound.binding.done_ok(
+                None,
+                &jstr(http, "method"),
+                &jstr(http, "url"),
+                voxgig_station::now_ms(),
+                200,
+                0,
+            );
+            "http"
+        }
+        None => {
+            let op = jget(vin, "op").cloned().unwrap_or(Json::Null);
+            for stage in texts_at(&op, "stages").unwrap_or_default() {
+                match stage.split_once(':') {
+                    Some((_, outcome)) => {
+                        bound.binding.op_done("op", &jstr(&op, "entity"), &jstr(&op, "name"), outcome)
+                    }
+                    None if "PrePoint" == stage => bound.binding.op_start("op"),
+                    None => bound.binding.op_done(
+                        "op",
+                        &jstr(&op, "entity"),
+                        &jstr(&op, "name"),
+                        "unexpected",
+                    ),
+                }
+            }
+            "op"
+        }
+    };
+
+    let mut shown = vec![];
+    for ev in station.events().into_iter().filter(|ev| kind == ev.kind) {
+        let body = match (&ev.http, &ev.op) {
+            (Some(http), _) => voxgig_station::jobj(vec![
+                ("method", jtext(http.method.as_str())),
+                ("host", jtext(http.host.as_str())),
+                ("path", jtext(http.path.as_str())),
+                ("status", Json::Num(http.status as f64)),
+            ]),
+            (_, Some(op)) => voxgig_station::jobj(vec![
+                ("entity", jtext(op.entity.as_str())),
+                ("op", jtext(op.op.as_str())),
+                ("outcome", jtext(op.outcome.as_str())),
+            ]),
+            _ => Json::Null,
+        };
+        let text = |val: &Option<String>| val.clone().map(jtext).unwrap_or(Json::Null);
+        shown.push(voxgig_station::jobj(vec![
+            ("kind", jtext(kind)),
+            ("plugin", text(&ev.plugin)),
+            ("api", text(&ev.api)),
+            (kind, body),
+        ]));
+    }
+    station.close();
+    Station::reset();
+    Json::List(shown)
 }
 
 // One driver per section this port RUNS, keyed by the corpus section
@@ -424,6 +517,7 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("instanceref", instanceref),
         ("feature", feature),
         ("errors", errors),
+        ("event", Rc::new(|args: &[OJson]| Ok(s2o(&events_of(&o2s(&args[0])))))),
         ("degrade", degrade),
         ("envelope", envelope),
         ("redact", redact),

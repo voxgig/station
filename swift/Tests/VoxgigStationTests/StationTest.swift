@@ -644,25 +644,6 @@ final class StationTest: XCTestCase {
     }
   }
 
-  func testOneFailedOperationEmitsOneOpEvent() throws {
-    let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
-
-    // PreDone sees the error result; the pipeline then throws it.
-    binding.opStart("ctx9")
-    binding.opDone("ctx9", "note", "load", "err")
-    binding.opDone("ctx9", "note", "load", "unexpected")
-    binding.opDone("ctx9", "note", "load", "unexpected")
-
-    let outcomes = st.events().filter { "op" == $0.get("kind").asStr }
-      .map { $0.get("op").get("outcome").asStr ?? "" }
-    XCTAssertEqual(["err"], outcomes, "one op event")
-
-    binding.opDone("never-opened", "note", "load", "unexpected")
-    XCTAssertEqual(1, st.events().filter { "op" == $0.get("kind").asStr }.count,
-      "an operation station never opened emits nothing")
-  }
-
   func testTransportPlacesAQueryCredentialEncodedAndNothingElse() throws {
     setenv("TEST_PLUG_APIKEY", "tok!en 1", 1)
     let st = try memStation()
@@ -771,44 +752,12 @@ final class StationTest: XCTestCase {
     XCTAssertFalse(sawInjected, "placeholder rides through untouched in mock mode")
   }
 
-  func testTransportHttpEventPathKeepsTheRequestEscapes() throws {
+  func testTransportHttpEventUserinfoRunsToTheLastAt() throws {
     let st = try memStation()
     let binding = (try bind(st, NSObject()))!.binding
 
     let cases = [
-      ("https://h/vault/projects%2Flaunch%20plan.md", "h", "/vault/projects%2Flaunch%20plan.md"),
-      ("https://h", "h", "/"),
-      ("/vault/projects%2Flaunch%20plan.md?x=1", "", "/vault/projects%2Flaunch%20plan.md?x=1"),
-    ]
-    for (url, _, _) in cases {
-      _ = try binding.transport(
-        nil, false, url, "GET", [:], { _, _, _ in true }, { _ in (200, 0) })
-    }
-
-    var got: [String] = []
-    for ev in st.events() where "http" == ev.get("kind").asStr {
-      let http = ev.get("http")
-      got.append((http.get("host").asStr ?? "") + " " + (http.get("path").asStr ?? ""))
-    }
-    XCTAssertEqual(cases.map { $0.1 + " " + $0.2 }, got, "host and path of each request")
-  }
-
-  func testTransportHttpEventHostReadsAsURLHost() throws {
-    let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
-
-    let cases = [
-      ("https://h:443/x", "h", "/x"),
-      ("http://h:80/x", "h", "/x"),
-      ("https://h:8443/x", "h:8443", "/x"),
-      ("https://u:p@h/x", "h", "/x"),
       ("https://u:p@ss@h/x", "h", "/x"),
-      ("http://[::1]:8080/x", "[::1]:8080", "/x"),
-      ("http://[::1]/x", "[::1]", "/x"),
-      ("https://H/x", "h", "/x"),
-      ("https://h:/x", "h", "/x"),
-      ("https://h:0443/x", "h", "/x"),
-      ("https://h:08443/x", "h:8443", "/x"),
     ]
     for (url, _, _) in cases {
       _ = try binding.transport(

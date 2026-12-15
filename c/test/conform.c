@@ -394,6 +394,82 @@ static omni_result subject_errors(omni_subject *self, omni_json **args, size_t n
   return out;
 }
 
+/* One instance, solo, driven as the generated SDK's bridge drives it: one
+   request through its transport, or one operation through its hooks. The
+   events of that kind, less clock and corr. */
+static omni_result subject_event(omni_subject *self, omni_json **args, size_t nargs) {
+  static const char *const HTTPKEYS[] = {"method", "host", "path", "status", NULL};
+  static const char *const OPKEYS[] = {"entity", "op", "outcome", NULL};
+  omni_result out = {NULL, NULL};
+  omni_json *vin = 0 < nargs ? args[0] : NULL;
+  const char *plugin = omni_strval(omni_map_get(vin, "plugin"));
+  omni_json *http = omni_map_get(vin, "http");
+  const char *kind = NULL != http && OMNI_MAP == http->type ? "http" : "op";
+  const char *const *keys = NULL != http && OMNI_MAP == http->type ? HTTPKEYS : OPKEYS;
+  omni_json *shown = omni_list(POOL);
+  vxstn_open_opts opts;
+  vxstn_station *st;
+  vxstn_val *events;
+  size_t i, k;
+  (void)self;
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  st = vxstn_station_new(&opts, NULL);
+
+  if (HTTPKEYS == keys) {
+    vxstn_emit_http(st, plugin, NULL, omni_strval(omni_map_get(http, "method")),
+                    omni_strval(omni_map_get(http, "url")), 200, vxstn_now_ms(), 0);
+  } else {
+    omni_json *op = omni_map_get(vin, "op");
+    omni_json *stages = omni_map_get(op, "stages");
+    const char *entity = omni_strval(omni_map_get(op, "entity"));
+    const char *name = omni_strval(omni_map_get(op, "name"));
+    char *corr = NULL;
+    for (i = 0; NULL != stages && OMNI_LIST == stages->type && i < stages->listlen; i++) {
+      const char *stage = omni_strval(stages->list[i]);
+      if (NULL == stage) {
+        continue;
+      }
+      if (0 == strcmp(stage, "PrePoint")) {
+        free(corr);
+        corr = vxstn_next_corr(st);
+      } else if (0 == strncmp(stage, "PreDone:", 8)) {
+        vxstn_emit_op(st, plugin, corr, entity, name,
+                      vxstn_outcome(true, false, 0 == strcmp(stage + 8, "ok")), 0);
+      } else if (0 == strcmp(stage, "PreUnexpected")) {
+        vxstn_emit_op(st, plugin, corr, entity, name, "unexpected", 0);
+      }
+    }
+    free(corr);
+  }
+
+  events = vxstn_events(st);
+  for (i = 0; i < events->len; i++) {
+    const vxstn_val *e = events->items[i];
+    const vxstn_val *detail = vxstn_map_get(e, kind);
+    omni_json *row;
+    omni_json *part;
+    if (0 != strcmp(kind, vxstn_strval(vxstn_map_get(e, "kind")))) {
+      continue;
+    }
+    row = omni_map(POOL);
+    part = omni_map(POOL);
+    omni_map_set(row, "kind", omni_str(POOL, kind));
+    omni_map_set(row, "plugin", to_omni(vxstn_map_get(e, "plugin")));
+    omni_map_set(row, "api", to_omni(vxstn_map_get(e, "api")));
+    for (k = 0; NULL != keys[k]; k++) {
+      omni_map_set(part, keys[k], to_omni(vxstn_map_get(detail, keys[k])));
+    }
+    omni_map_set(row, kind, part);
+    omni_list_push(shown, row);
+  }
+  vxstn_val_free(events);
+  vxstn_station_free(st);
+  out.val = shown;
+  return out;
+}
+
 static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json **, size_t)) {
   omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
   subject->call = call;
@@ -430,6 +506,7 @@ static const driver_row DRIVERS[] = {
     {"instanceref", subject_instanceref},
     {"feature", subject_feature},
     {"errors", subject_errors},
+    {"event", subject_event},
 };
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))

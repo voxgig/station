@@ -52,7 +52,7 @@ the same file every port runs — through the JavaScript
 your omni checkout is not a sibling of this repository. The suite
 carries a completeness guard: the sections it runs plus its explicit
 PENDING list must exactly cover the sections in the spec, so a corpus
-section silently not running is a failure, not a gap. All fourteen
+section silently not running is a failure, not a gap. All fifteen
 sections run, the wire's three, `degrade`, `envelope` and `redact`,
 among them, since this port attaches to the proxy, so PENDING is
 empty.
