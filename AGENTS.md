@@ -105,8 +105,8 @@ step, and there is nothing to regenerate.
 
 `spec/README.md` carries the honest coverage count. typescript, the
 canonical port, javascript, go, python, ruby, java, perl, swift, dart,
-csharp and elixir run all fourteen sections. Four more run the eleven
-that need no wire client and pin the wire's three (`degrade`,
+csharp, elixir and rust run all fourteen sections. Three more run the
+eleven that need no wire client and pin the wire's three (`degrade`,
 `envelope`, `redact`) as pending until each has one; all fifteen carry
 a completeness guard. lua runs eight, with no guard. Read it before
 adding a section.

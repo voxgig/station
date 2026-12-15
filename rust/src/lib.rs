@@ -1,4 +1,5 @@
 
+pub mod attach;
 pub mod binding;
 pub mod descriptor;
 pub mod error;
@@ -9,13 +10,17 @@ pub mod instance;
 pub mod jsonx;
 pub mod loader;
 pub mod profile;
+pub mod proxylink;
 pub mod secrets;
 pub mod shape;
 pub mod station;
 
 pub use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
-pub use crate::binding::{bind, hostname, BindSpec, Binding, Bound, TransportPlan};
+pub use crate::attach::Body;
+pub use crate::binding::{
+    bind, hostname, BindSpec, Binding, Bound, Call, Failure, Relayed, TransportPlan, Way,
+};
 pub use crate::descriptor::{canonical_serialize, envtoken, normalize_descriptor, secretname_default};
 pub use crate::error::{is_known_code, StationError};
 pub use crate::events::{ErrEvent, EventBuffer, HttpEvent, OpEvent, StationEvent, TapFn};

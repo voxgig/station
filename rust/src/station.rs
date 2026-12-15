@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
+use crate::attach::{app_name, route, ATTACH_WAIT};
 use crate::descriptor::{canonical_serialize, normalize_descriptor, secretname_default};
 use crate::error::{is_known_code, StationError};
 use crate::events::{ErrEvent, EventBuffer, StationEvent, TapFn};
@@ -17,6 +18,7 @@ use crate::feature::{
 };
 use crate::instance::{instance_ref, named_ref};
 use crate::jsonx::{jget, jobj, jstr, jtext, jtextof, now_ms};
+use crate::proxylink::ProxyLink;
 use crate::profile::{
     block_of, config_scope, instance_options, load_config, refapi, resolve_profile,
     select_profile, ResolvedProfile,
@@ -222,6 +224,12 @@ pub struct Station {
     alias_of: RefCell<BTreeMap<String, String>>,
     descriptor_cache: RefCell<BTreeMap<String, (Json, Vec<String>)>>,
     require_proxy: bool,
+    /// `off`, `require`, or `auto` for every other value, a URL included.
+    proxy_mode: String,
+    link: RefCell<Option<ProxyLink>>,
+    /// The link's last status, kept once close() has ended it.
+    link_status: RefCell<Option<Json>>,
+    warned: RefCell<BTreeSet<(String, String)>>,
     closed: Cell<bool>,
 }
 
@@ -312,19 +320,30 @@ impl Station {
             alias_of: RefCell::new(BTreeMap::new()),
             descriptor_cache: RefCell::new(BTreeMap::new()),
             require_proxy: "require" == proxy,
+            proxy_mode: if "off" == proxy || "require" == proxy {
+                proxy.clone()
+            } else {
+                "auto".to_string()
+            },
+            link: RefCell::new(None),
+            link_status: RefCell::new(None),
+            warned: RefCell::new(BTreeSet::new()),
             closed: Cell::new(false),
         });
 
-        if "auto" == proxy {
-            station.emit(StationEvent {
-                t: now_ms(),
-                kind: "station".to_string(),
-                meta: Some(jobj(vec![(
-                    "warn",
-                    jtext("proxy absent (not found); running solo"),
-                )])),
-                ..Default::default()
-            });
+        // The probe runs in the background (§2.1); absence degrades to solo
+        // with a warning naming the cause (§14), and `require` fails each
+        // operation instead.
+        let root = match &station.opts.folder {
+            Some(folder) => folder.clone(),
+            None => std::env::current_dir().unwrap_or_default(),
+        };
+        let root = std::fs::canonicalize(&root).unwrap_or(root);
+        if let Some((link, cause)) = ProxyLink::start(&proxy, app_name(&root)) {
+            *station.link.borrow_mut() = Some(link);
+            if let Some(cause) = cause {
+                station.warn_link(&cause);
+            }
         }
 
         station.warn_packages();
@@ -457,7 +476,12 @@ impl Station {
             jget(&descriptor, "auth").and_then(|a| jget(a, "active")),
             Some(Json::Bool(true))
         );
-        let rung = if auth_active { "R1" } else { "none" };
+        let via_proxy = "proxy" == jstr(&block, "resolve");
+        let rung = match (auth_active, via_proxy) {
+            (false, _) => "none",
+            (true, false) => "R1",
+            (true, true) => "R2",
+        };
         if !auth_active {
             secretname = String::new();
         }
@@ -478,6 +502,9 @@ impl Station {
         self.registry
             .borrow_mut()
             .insert(name.clone(), entry.clone());
+        if let Some(link) = self.link.borrow().as_ref() {
+            link.bind(&name, &entry.descriptor, &self.declared_ref(&name));
+        }
 
         for warn in &warnings {
             self.emit(StationEvent {
@@ -1048,6 +1075,18 @@ impl Station {
                 continue;
             }
 
+            // R2 runs no chain here: warm means the proxy holds a grant for it.
+            let r2 = live.as_ref().is_some_and(|entry| "R2" == entry.rung)
+                || "proxy" == jstr(&self.block_for(&name), "resolve");
+            if r2 {
+                if live.is_some() && self.granted(&name) {
+                    out.warmed.push(name);
+                } else {
+                    out.missed.push(name);
+                }
+                continue;
+            }
+
             // A hoisted credential answers for its own instance alone, so
             // it stays out of the lookup a secret name shares.
             if self.broker.hoisted(&name) {
@@ -1148,6 +1187,7 @@ impl Station {
     }
 
     pub fn events(&self) -> Vec<StationEvent> {
+        self.settle_link();
         self.buffer.events()
     }
 
@@ -1160,6 +1200,12 @@ impl Station {
     }
 
     pub fn status(&self) -> Json {
+        self.settle_link();
+        let proxy = match self.link.borrow().as_ref() {
+            Some(link) => Some(link.status()),
+            None => self.link_status.borrow().clone(),
+        };
+        let attached = proxy.as_ref().is_some_and(|proxy| "attached" == jstr(proxy, "state"));
         let (buffered, dropped) = self.buffer.status();
         let plugins: Vec<Json> = self
             .registry
@@ -1174,8 +1220,8 @@ impl Station {
                 ])
             })
             .collect();
-        jobj(vec![
-            ("mode", jtext("solo")),
+        let mut out = vec![
+            ("mode", jtext(if attached { "attached" } else { "solo" })),
             ("profile", jtext(self.profile.name.clone())),
             ("plugins", Json::List(plugins)),
             (
@@ -1185,7 +1231,11 @@ impl Station {
                     ("dropped", Json::Num(dropped as f64)),
                 ]),
             ),
-        ])
+        ];
+        if let Some(proxy) = proxy {
+            out.push(("proxy", proxy));
+        }
+        jobj(out)
     }
 
     pub fn redact(&self, text: &str) -> String {
@@ -1196,13 +1246,15 @@ impl Station {
         self.broker.refresh();
     }
 
-    /// close(): flush (solo: nothing in flight), then warn of what
-    /// validation cannot see. An ASSIGNED tag counts for the instance it
-    /// stands for, which is what `declared_ref` is.
+    /// close(): warn of what validation cannot see, then flush the events
+    /// still queued for the proxy and end its sessions, within the link's
+    /// bound. An ASSIGNED tag counts for the instance it stands for, which
+    /// is what `declared_ref` is.
     pub fn close(self: &Rc<Station>) {
         if self.closed.get() {
             return;
         }
+        self.settle_link();
         for warn in self.unused() {
             self.emit(StationEvent {
                 t: now_ms(),
@@ -1221,6 +1273,10 @@ impl Station {
                 *ambient.borrow_mut() = None;
             }
         });
+        let link = self.link.borrow_mut().take();
+        if let Some(link) = link {
+            *self.link_status.borrow_mut() = Some(link.close());
+        }
     }
 
     /// A declared instance nothing built, and an api block whose
@@ -1256,7 +1312,159 @@ impl Station {
     }
 
     pub(crate) fn emit(&self, ev: StationEvent) {
+        self.settle_link();
+        let queued = self
+            .link
+            .borrow()
+            .is_some()
+            .then(|| (canonical_serialize(&ev.to_json()), ev.plugin.clone()));
         self.buffer.emit(ev);
+        if let (Some((line, reference)), Some(link)) = (queued, self.link.borrow().as_ref()) {
+            link.queue_event(line, reference);
+        }
+    }
+
+    // --- the proxy, for the binding's transport (station-attach.md) ---
+
+    pub(crate) fn proxy_mode(&self) -> &str {
+        &self.proxy_mode
+    }
+
+    pub(crate) fn link(&self) -> std::cell::Ref<'_, Option<ProxyLink>> {
+        self.link.borrow()
+    }
+
+    // The link lives on threads of its own, and this station on the one
+    // that opened it, so the causes it falls solo for are warned of here.
+    pub(crate) fn settle_link(&self) {
+        let causes = match self.link.borrow().as_ref() {
+            Some(link) => link.take_warnings(),
+            None => return,
+        };
+        for cause in causes {
+            self.warn_link(&cause);
+        }
+    }
+
+    fn warn_link(&self, cause: &str) {
+        let warn = if self.require_proxy {
+            format!(
+                "proxy not attached ({}); every operation fails station_no_proxy until it is",
+                cause
+            )
+        } else {
+            format!("proxy absent ({}); running solo", cause)
+        };
+        self.emit(StationEvent {
+            t: now_ms(),
+            kind: "station".to_string(),
+            meta: Some(jobj(vec![("warn", jtext(warn))])),
+            ..Default::default()
+        });
+    }
+
+    /// A lost proxy is probed again first (station-attach.md §6), and an
+    /// operation that must wait for the probe waits once.
+    pub(crate) fn routed(&self, rung: &str, live: bool) -> Json {
+        let decided = {
+            let link = self.link.borrow();
+            match link.as_ref() {
+                None => route(&self.proxy_mode, "off", rung, live),
+                Some(link) => {
+                    let first = route(&self.proxy_mode, &link.link_state(false), rung, live);
+                    if "wait" == jstr(&first, "then") {
+                        link.attached(ATTACH_WAIT);
+                        route(&self.proxy_mode, &link.link_state(true), rung, live)
+                    } else {
+                        first
+                    }
+                }
+            }
+        };
+        self.settle_link();
+        decided
+    }
+
+    pub(crate) fn cause_of(&self) -> String {
+        let cause = match self.link.borrow().as_ref() {
+            Some(link) => link.cause(),
+            None => String::new(),
+        };
+        if cause.is_empty() {
+            cause
+        } else {
+            format!(" ({})", cause)
+        }
+    }
+
+    pub(crate) fn warn_once(&self, name: &str, warn: &str) {
+        let fresh = self
+            .warned
+            .borrow_mut()
+            .insert((name.to_string(), warn.to_string()));
+        if fresh {
+            self.emit(StationEvent {
+                t: now_ms(),
+                kind: "station".to_string(),
+                plugin: Some(name.to_string()),
+                api: Some(refapi(name)),
+                meta: Some(jobj(vec![("warn", jtext(warn))])),
+                ..Default::default()
+            });
+        }
+    }
+
+    pub(crate) fn no_proxy_require(&self, name: &str, corr: Option<String>) -> StationError {
+        let err = StationError::new(
+            "station_no_proxy",
+            format!(
+                "proxy: \"require\" is set and no proxy is attached{}",
+                self.cause_of()
+            ),
+        );
+        self.emit_err(name, corr, &err);
+        err
+    }
+
+    /// §14: an R2 instance never falls back to the library's own chain.
+    pub(crate) fn no_proxy_r2(&self, name: &str, corr: Option<String>) -> StationError {
+        let err = StationError::new(
+            "station_no_proxy",
+            format!(
+                "instance \"{}\" resolves its secret through the proxy (resolve: proxy), \
+                 and no proxy is attached{}",
+                name,
+                self.cause_of()
+            ),
+        );
+        self.emit_err(name, corr, &err);
+        err
+    }
+
+    /// An error event with no catalog code: a transport's own failure.
+    pub(crate) fn emit_failure(&self, name: &str, corr: Option<String>, message: &str) {
+        self.emit(StationEvent {
+            t: now_ms(),
+            kind: "error".to_string(),
+            plugin: Some(name.to_string()),
+            api: Some(refapi(name)),
+            corr,
+            err: Some(ErrEvent {
+                code: None,
+                message: self.redact(message),
+            }),
+            ..Default::default()
+        });
+    }
+
+    fn granted(&self, name: &str) -> bool {
+        let link = self.link.borrow();
+        match link.as_ref() {
+            Some(link) if link.attached(ATTACH_WAIT) => link
+                .session(name, ATTACH_WAIT)
+                .is_some_and(|session| session.binding.grant.is_some()),
+            _ => false,
+        }
     }
 }
 

@@ -6,9 +6,11 @@ use std::rc::Rc;
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
+use crate::attach::{after_forward, aside, carried, envelope_of, placed, Body, ATTACH_WAIT};
 use crate::error::StationError;
 use crate::events::{HttpEvent, OpEvent, StationEvent};
-use crate::jsonx::{jstr, now_ms};
+use crate::jsonx::{jget, jstr, jtext, now_ms};
+use crate::proxylink::{Forwarded, ProxyLink, Session};
 use crate::secrets::{placeholder_for, substitute};
 use crate::station::{policy_allow, policy_hosts, policy_mode, PluginEntry, Station};
 
@@ -81,6 +83,50 @@ impl TransportPlan {
     }
 }
 
+/// A request as the adapter hands it to `send`.
+pub struct Call<'a> {
+    /// Whether the base transport is the real one: mock modes ride through
+    /// untouched, so real credentials never enter in-memory mock stores.
+    pub live: bool,
+    pub fullurl: &'a str,
+    pub method: &'a str,
+    pub headers: &'a BTreeMap<String, String>,
+    pub body: Body<'a>,
+}
+
+/// The way one request goes.
+pub enum Way {
+    /// Send it with the base transport, placed and headed as the
+    /// TransportPlan says, then report it with done_ok or done_err.
+    Direct(TransportPlan),
+    /// The proxy relayed the upstream's answer. Shape it as the SDK's
+    /// fetcher shapes one, then report it with done_ok or done_err.
+    Relayed(Relayed),
+    /// The operation fails; its events are emitted.
+    Failed(Failure),
+}
+
+#[derive(Clone, Debug)]
+pub struct Relayed {
+    pub status: i64,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub started: i64,
+    /// What http.bytes records: the declared Content-Length, else the body.
+    pub bytes: i64,
+}
+
+#[derive(Clone, Debug)]
+pub enum Failure {
+    /// A catalog code.
+    Station(StationError),
+    /// The transport failed, as a direct send may.
+    Transport(String),
+    /// The answer's body was cut short, as a direct read may be.
+    Body(String),
+}
+
 /// The bound station side the adapter forwards its hooks and transport
 /// calls to.
 pub struct Binding {
@@ -151,7 +197,7 @@ pub fn bind(spec: BindSpec) -> Option<Bound> {
     let allow = policy_allow(&block);
 
     let placeholder = placeholder_for(&name);
-    let auth_active = "R1" == entry.rung;
+    let auth_active = "R1" == entry.rung || "R2" == entry.rung;
 
     if auth_active {
         let resident = &spec.resident_apikey;
@@ -215,6 +261,9 @@ impl Binding {
     }
 
 
+    /// The direct way alone, for an adapter generated before the proxy's
+    /// envelope: an operation the proxy would carry goes directly instead,
+    /// with one warning, or fails where that is not allowed.
     pub fn prepare(
         &self,
         corr: Option<String>,
@@ -222,19 +271,48 @@ impl Binding {
         fullurl: &str,
         headers: &BTreeMap<String, String>,
     ) -> Result<TransportPlan, StationError> {
-        if self.station.require_proxy() {
-            let err = StationError::new(
-                "station_no_proxy",
-                "proxy: \"require\" is set and no proxy is attached",
-            );
-            self.station.emit_err(&self.name, corr, &err);
-            return Err(err);
+        let call = Call {
+            live,
+            fullurl,
+            method: "",
+            headers,
+            body: Body::Other,
+        };
+        match self.transport(corr, &call, false) {
+            Way::Direct(plan) => Ok(plan),
+            Way::Failed(Failure::Station(err)) => Err(err),
+            Way::Failed(Failure::Transport(message)) | Way::Failed(Failure::Body(message)) => {
+                Err(StationError::new("station_no_proxy", message))
+            }
+            Way::Relayed(_) => Err(StationError::new(
+                "station_protocol",
+                "a relayed answer reached an adapter that cannot take one",
+            )),
+        }
+    }
+
+    /// The way one request goes: directly, by a TransportPlan, or through
+    /// the proxy's envelope (design §8.2, station-attach.md §4).
+    pub fn send(&self, corr: Option<String>, call: &Call) -> Way {
+        self.transport(corr, call, true)
+    }
+
+    fn transport(&self, corr: Option<String>, call: &Call, relays: bool) -> Way {
+        let station = &self.station;
+        let rung = self.entry.rung.as_str();
+        let live = call.live;
+
+        // Fail-closed means traffic (§2.1): under `require` every operation
+        // waits, bounded, for attachment - the operation path, never the
+        // constructor.
+        if station.require_proxy() && jget(&station.routed(rung, live), "raise").is_some() {
+            return Way::Failed(Failure::Station(station.no_proxy_require(&self.name, corr)));
         }
 
-        let block = self.station.block_for(&self.name);
+        let block = station.block_for(&self.name);
 
-        // `block` is §16's kill switch; record, replay and mock need the
-        // proxy solo mode lacks, so each fails closed here as `require` does.
+        // `block` is §16's kill switch; record, replay and mock need a proxy
+        // that serves them, so each fails closed here.
         let mode = policy_mode(&block);
         if "live" != mode && live {
             let err = if "block" == mode {
@@ -246,23 +324,29 @@ impl Binding {
                     ),
                 )
             } else {
+                let attached = station.link().as_ref().is_some_and(|link| link.is_attached());
                 StationError::new(
                     "station_no_proxy",
                     format!(
-                        "policy mode \"{}\" for plugin \"{}\" needs an attached proxy, and none is attached",
-                        mode, self.name
+                        "policy mode \"{}\" for plugin \"{}\" needs {}",
+                        mode,
+                        self.name,
+                        if attached {
+                            "a proxy that serves it, and the attached one does not"
+                        } else {
+                            "an attached proxy, and none is attached"
+                        }
                     ),
                 )
             };
-            self.station.emit_err(&self.name, corr, &err);
-            return Err(err);
+            station.emit_err(&self.name, corr, &err);
+            return Way::Failed(Failure::Station(err));
         }
 
         let hosts: Option<Vec<String>> = policy_hosts(&block);
-
         let policed = hosts.is_some() && live;
         if let (Some(hosts), true) = (&hosts, live) {
-            let host = hostname(fullurl);
+            let host = hostname(call.fullurl);
             if !hosts.contains(&host) {
                 let err = StationError::new(
                     "station_host_allow",
@@ -271,34 +355,307 @@ impl Binding {
                         host, self.name
                     ),
                 );
-                self.station.emit_err(&self.name, corr, &err);
-                return Err(err);
+                station.emit_err(&self.name, corr, &err);
+                return Way::Failed(Failure::Station(err));
             }
+        }
+
+        let next = station.routed(rung, live);
+        if jget(&next, "raise").is_some() {
+            let err = if station.require_proxy() {
+                station.no_proxy_require(&self.name, corr)
+            } else {
+                station.no_proxy_r2(&self.name, corr)
+            };
+            return Way::Failed(Failure::Station(err));
+        }
+        if "forward" == jstr(&next, "then") && station.link().is_some() {
+            return self.via_proxy(corr, call, policed, relays);
+        }
+        self.direct(corr, call, policed)
+    }
+
+    fn direct(&self, corr: Option<String>, call: &Call, policed: bool) -> Way {
+        if call.live && "R2" == self.entry.rung {
+            return Way::Failed(Failure::Station(self.station.no_proxy_r2(&self.name, corr)));
         }
 
         let mut injected: Option<BTreeMap<String, String>> = None;
         let mut placement: Option<(String, String)> = None;
-        if live && "R1" == self.entry.rung {
-            let secretname = self.entry.secretname.clone();
-
-            let value = match self.station.broker().value(&self.name, &secretname) {
+        if call.live && "R1" == self.entry.rung {
+            let value = match self.secret(corr.clone()) {
                 Ok(value) => value,
-                Err(err) => {
-                    self.station.emit_err(&self.name, corr, &err);
-                    return Err(err);
-                }
+                Err(err) => return Way::Failed(Failure::Station(err)),
             };
-
-            injected = Some(substitute(fullurl, headers, &self.placeholder, &value).1);
+            injected = Some(substitute(call.fullurl, call.headers, &self.placeholder, &value).1);
             placement = Some((self.placeholder.clone(), value));
         }
 
-        Ok(TransportPlan {
+        Way::Direct(TransportPlan {
             headers: injected,
             manual_redirect: policed,
             placement,
             placed: Cell::new(false),
         })
+    }
+
+    fn secret(&self, corr: Option<String>) -> Result<String, StationError> {
+        self.station
+            .broker()
+            .value(&self.name, &self.entry.secretname)
+            .inspect_err(|err| self.station.emit_err(&self.name, corr, err))
+    }
+
+    // A gap the wire cannot carry goes direct with a warning, or refuses
+    // where that would leak.
+    fn sideways(&self, corr: Option<String>, call: &Call, policed: bool, why: &str) -> Way {
+        if jget(&aside(self.station.proxy_mode(), &self.entry.rung), "raise").is_some() {
+            let err = StationError::new("station_no_proxy", why);
+            self.station.emit_err(&self.name, corr, &err);
+            return Way::Failed(Failure::Station(err));
+        }
+        self.station.warn_once(&self.name, &format!("{}; it goes directly instead", why));
+        self.direct(corr, call, policed)
+    }
+
+    fn via_proxy(&self, corr: Option<String>, call: &Call, policed: bool, relays: bool) -> Way {
+        let station = &self.station;
+        let name = self.name.as_str();
+        let rung = self.entry.rung.as_str();
+        let r2 = "R2" == rung;
+
+        if !relays {
+            let why = format!(
+                "the adapter of \"{}\" cannot hand its request to the proxy (station-attach.md §7)",
+                name
+            );
+            return self.sideways(corr, call, policed, &why);
+        }
+        let found = station.link().as_ref().and_then(|link| link.session(name, ATTACH_WAIT));
+        let mut session = match found {
+            Some(session) => session,
+            None => {
+                let why = format!(
+                    "instance \"{}\" is not registered with the proxy{}",
+                    name,
+                    station.cause_of()
+                );
+                return self.sideways(corr, call, policed, &why);
+            }
+        };
+
+        let value = if "R1" == rung {
+            match self.secret(corr.clone()) {
+                Ok(value) => value,
+                Err(err) => return Way::Failed(Failure::Station(err)),
+            }
+        } else {
+            String::new()
+        };
+
+        // A grant comes only with a registration, so an approval given since
+        // the last one shows up only on the next.
+        if r2 && session.binding.grant.is_none() {
+            if let Some(fresh) = self.renewed() {
+                session = fresh;
+            }
+        }
+
+        let started = now_ms();
+        let mut attempt = 0;
+        loop {
+            if r2 && ProxyLink::ageing(&session) {
+                if let Some(fresh) = self.renewed() {
+                    session = fresh;
+                }
+            }
+
+            // What a forward can carry is the binding's to say, and a renewal
+            // may change it.
+            let carries = session.binding.carries.clone();
+            let put = placed(rung, call.fullurl, call.headers, &self.placeholder, &value, carries.as_deref());
+            if put.gap.is_some() {
+                let why = format!(
+                    "the credential of \"{}\" goes in the URL, where the proxy {} (station-attach.md §7)",
+                    name,
+                    if r2 { "cannot place it" } else { "would capture it" }
+                );
+                return self.sideways(corr, call, policed, &why);
+            }
+            let headers = Json::Map(put.headers.iter().map(|(k, v)| (k.clone(), jtext(v.clone()))).collect());
+            let envelope = match envelope_of(call.fullurl, call.method, &headers, &call.body, carries.as_deref()) {
+                Some(envelope) => envelope,
+                None => {
+                    let why = format!(
+                        "the request body of \"{}\" is {}, which the proxy cannot carry (station-attach.md §7)",
+                        name,
+                        if carried(carries.as_deref(), "body") {
+                            "neither text nor bytes"
+                        } else {
+                            "not text"
+                        }
+                    );
+                    return self.sideways(corr, call, policed, &why);
+                }
+            };
+            let secret = !put.redact.is_empty() || put.credential.is_some();
+
+            if r2 && session.binding.grant.is_none() {
+                let state = session.binding.state.clone().unwrap_or_default();
+                let approve = if "pending" == state {
+                    format!("; approve it with `voxgig-station approve {}`", name)
+                } else {
+                    String::new()
+                };
+                let err = StationError::new(
+                    "station_no_proxy",
+                    format!(
+                        "the proxy holds no grant for \"{}\": it reports state \"{}\" and resolve \"{}\"{}",
+                        name,
+                        state,
+                        session.binding.resolve.clone().unwrap_or_else(|| "library".to_string()),
+                        approve
+                    ),
+                );
+                station.emit_err(name, corr, &err);
+                return Way::Failed(Failure::Station(err));
+            }
+
+            let grant = if r2 { session.binding.grant.clone() } else { None };
+            let out = match station.link().as_ref() {
+                Some(link) => link.forward(
+                    &session,
+                    corr.as_deref(),
+                    &envelope,
+                    grant.as_deref(),
+                    &put.redact,
+                    put.credential.as_deref(),
+                ),
+                None => Forwarded::Lost {
+                    delivered: false,
+                    message: "the link is closed".to_string(),
+                },
+            };
+
+            let (code, message) = match out {
+                Forwarded::Response {
+                    status,
+                    headers,
+                    empty,
+                    body,
+                } => {
+                    let body = if empty { Vec::new() } else { body };
+                    let declared = headers
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                        .map(|(_, value)| value.trim().parse::<i64>().unwrap_or(0));
+                    return Way::Relayed(Relayed {
+                        status,
+                        status_text: reason_phrase(status).to_string(),
+                        bytes: declared.unwrap_or(body.len() as i64),
+                        headers,
+                        body,
+                        started,
+                    });
+                }
+                // The upstream answered, and its body was cut short, as a
+                // direct read may be.
+                Forwarded::Failed(why) => {
+                    self.emit_http(corr.clone(), call.method, call.fullurl, started, 0, 0);
+                    station.emit_failure(name, corr, &why);
+                    return Way::Failed(Failure::Body(self.scrubbed(&why, secret)));
+                }
+                Forwarded::Lost { delivered, message } => (None, (delivered, message)),
+                Forwarded::Refused { code, message } => (Some(code), (true, message)),
+            };
+            let (delivered, message) = message;
+            let outcome = match &code {
+                None => Forwarded::Lost {
+                    delivered,
+                    message: message.clone(),
+                }
+                .outcome(),
+                Some(code) => Forwarded::Refused {
+                    code: code.clone(),
+                    message: message.clone(),
+                }
+                .outcome(),
+            };
+
+            let mut next = after_forward(station.proxy_mode(), rung, attempt, &outcome);
+            if "renew" == jstr(&next, "then") {
+                if let Some(fresh) = self.renewed() {
+                    session = fresh;
+                    attempt += 1;
+                    continue;
+                }
+                next = after_forward(station.proxy_mode(), rung, attempt + 1, &outcome);
+            }
+            if matches!(jget(&next, "detach"), Some(Json::Bool(true))) {
+                let cause = match &code {
+                    None => format!("lost: {}", message),
+                    Some(code) => format!("refused: {}", code),
+                };
+                if let Some(link) = station.link().as_ref() {
+                    link.lose(&cause);
+                }
+                station.settle_link();
+            }
+            if "direct" == jstr(&next, "then") {
+                return self.direct(corr, call, policed);
+            }
+            let raise = jstr(&next, "raise");
+
+            let code = match code {
+                None => {
+                    self.emit_http(corr.clone(), call.method, call.fullurl, started, 0, 0);
+                    if !raise.is_empty() {
+                        let err = StationError::new(
+                            "station_no_proxy",
+                            format!("the proxy was lost during the operation ({})", message),
+                        );
+                        station.emit_err(name, corr, &err);
+                        return Way::Failed(Failure::Station(err));
+                    }
+                    let text = format!("proxy lost during the operation: {}", message);
+                    station.emit_failure(name, corr, &text);
+                    return Way::Failed(Failure::Transport(self.scrubbed(&text, secret)));
+                }
+                Some(code) => code,
+            };
+
+            let message = station.redact(&message);
+            if raise.is_empty() {
+                self.emit_http(corr.clone(), call.method, call.fullurl, started, 0, 0);
+                station.emit_failure(name, corr, &message);
+                return Way::Failed(Failure::Transport(message));
+            }
+            let text = if matches!(jget(&next, "detach"), Some(Json::Bool(true))) {
+                format!("the proxy refused the operation ({}: {})", code, message)
+            } else if raise == code {
+                message
+            } else {
+                format!("the proxy refused a request this library built: {}", message)
+            };
+            let err = StationError::new(&raise, text);
+            station.emit_err(name, corr, &err);
+            return Way::Failed(Failure::Station(err));
+        }
+    }
+
+    fn renewed(&self) -> Option<Session> {
+        let fresh = self.station.link().as_ref().and_then(|link| link.renew(&self.name));
+        self.station.settle_link();
+        fresh
+    }
+
+    // A failure may quote its URL, which carries a query-placed value.
+    fn scrubbed(&self, text: &str, secret: bool) -> String {
+        if secret {
+            self.station.redact(text)
+        } else {
+            text.to_string()
+        }
     }
 
     pub fn done_ok(
@@ -410,5 +767,74 @@ fn url_host(scheme: &str, authority: &str) -> String {
         host
     } else {
         format!("{}:{}", host, port)
+    }
+}
+
+/// The reason phrase a status carries, as Go's http.StatusText gives it.
+pub fn reason_phrase(status: i64) -> &'static str {
+    match status {
+        100 => "Continue",
+        101 => "Switching Protocols",
+        102 => "Processing",
+        103 => "Early Hints",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        203 => "Non-Authoritative Information",
+        204 => "No Content",
+        205 => "Reset Content",
+        206 => "Partial Content",
+        207 => "Multi-Status",
+        208 => "Already Reported",
+        226 => "IM Used",
+        300 => "Multiple Choices",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        305 => "Use Proxy",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        406 => "Not Acceptable",
+        407 => "Proxy Authentication Required",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        412 => "Precondition Failed",
+        413 => "Request Entity Too Large",
+        414 => "Request URI Too Long",
+        415 => "Unsupported Media Type",
+        416 => "Requested Range Not Satisfiable",
+        417 => "Expectation Failed",
+        418 => "I'm a teapot",
+        421 => "Misdirected Request",
+        422 => "Unprocessable Entity",
+        423 => "Locked",
+        424 => "Failed Dependency",
+        425 => "Too Early",
+        426 => "Upgrade Required",
+        428 => "Precondition Required",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        451 => "Unavailable For Legal Reasons",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        505 => "HTTP Version Not Supported",
+        506 => "Variant Also Negotiates",
+        507 => "Insufficient Storage",
+        508 => "Loop Detected",
+        510 => "Not Extended",
+        511 => "Network Authentication Required",
+        _ => "",
     }
 }

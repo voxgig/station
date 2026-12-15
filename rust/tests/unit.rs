@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Once;
 
 use voxgig_station::{
     bind, camelify, canonical_serialize, check_features, check_package, config_scope, config_shape,
@@ -53,8 +54,32 @@ fn station_config(profile_extra: &str) -> Json {
     ))
 }
 
+// A station opened with the default proxy: "auto" reads the token file under
+// HOME, so the suite takes a home of its own, lest it attach to a daemon the
+// developer runs.
+fn isolate_home() {
+    static HOME: Once = Once::new();
+    HOME.call_once(|| {
+        let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unit-home");
+        std::fs::create_dir_all(&home).expect("home");
+        std::env::set_var("HOME", &home);
+        std::env::remove_var("USERPROFILE");
+        std::env::remove_var("VOXGIG_STATION_URL");
+    });
+}
+
+fn opened(opts: StationOptions) -> Rc<Station> {
+    isolate_home();
+    Station::open(opts)
+}
+
+fn created(opts: StationOptions) -> Rc<Station> {
+    isolate_home();
+    Station::new(opts)
+}
+
 fn open_station(config: Json) -> Rc<Station> {
-    Station::open(StationOptions {
+    opened(StationOptions {
         config: ConfigSource::Value(config),
         ..Default::default()
     })
@@ -577,7 +602,7 @@ fn hosts_policy_compares_the_hostname_url_hostname_reads() {
 #[test]
 fn prepare_fails_closed_under_require() {
     Station::reset();
-    let station = Station::open(StationOptions {
+    let station = opened(StationOptions {
         proxy: Some("require".to_string()),
         config: ConfigSource::Value(station_config("")),
         ..Default::default()
@@ -637,12 +662,12 @@ fn feature_secret_option_beats_profile_beats_default() {
 #[test]
 fn open_is_idempotent_and_conflicts_loudly() {
     Station::reset();
-    let first = Station::open(StationOptions::no_config());
-    let again = Station::open(StationOptions::no_config());
+    let first = opened(StationOptions::no_config());
+    let again = opened(StationOptions::no_config());
     assert!(Rc::ptr_eq(&first, &again), "same ambient instance");
 
     let panicked = catch_unwind(AssertUnwindSafe(|| {
-        Station::open(StationOptions {
+        opened(StationOptions {
             profile: Some("prod".to_string()),
             config: ConfigSource::None,
             ..Default::default()
@@ -1263,7 +1288,7 @@ fn a_configured_package_warns_once_at_open() {
 #[test]
 fn features_of_merges_levels_and_records_provenance() {
     Station::reset();
-    let station = Station::new(StationOptions {
+    let station = created(StationOptions {
         config: ConfigSource::Value(parse(
             r#"{ "station": 1, "profiles": { "default": {
                  "feature": { "retry": { "max": 1, "wait": 100 } },
@@ -1290,7 +1315,7 @@ fn features_of_merges_levels_and_records_provenance() {
 #[test]
 fn features_of_composes_the_policy_budget_into_ratelimit() {
     Station::reset();
-    let station = Station::new(StationOptions {
+    let station = created(StationOptions {
         config: ConfigSource::Value(parse(
             r#"{ "station": 1, "profiles": { "default": { "sdk": { "taskpad": {
                  "feature": { "ratelimit": { "spread": true } },
@@ -1713,7 +1738,7 @@ fn warm_answers_a_hoisted_credential_for_its_own_instance_alone() {
 fn repo_scoped_reads_the_explicit_option_first() {
     Station::reset();
     // An in-code config is repo-scoped by construction...
-    let station = Station::new(StationOptions {
+    let station = created(StationOptions {
         config: ConfigSource::Value(parse(r#"{ "station": 1 }"#)),
         ..Default::default()
     });
@@ -1721,7 +1746,7 @@ fn repo_scoped_reads_the_explicit_option_first() {
 
     // ...and the EXPLICIT option still wins, which is the precedence bug
     // this order exists to avoid.
-    let station = Station::new(StationOptions {
+    let station = created(StationOptions {
         config: ConfigSource::Value(parse(r#"{ "station": 1 }"#)),
         repo_scoped: Some(false),
         ..Default::default()
@@ -1827,7 +1852,7 @@ fn station_json_is_read_as_utf8_and_refused_when_it_is_not() {
 #[test]
 fn features_view_narrows_rows_to_the_named_feature() {
     Station::reset();
-    let station = Station::new(StationOptions {
+    let station = created(StationOptions {
         config: ConfigSource::Value(parse(
             r#"{ "station": 1, "profiles": { "default": { "sdk": {
                  "pad": { "feature": { "debug": { "level": 2 }, "retry": {} } },
@@ -1892,7 +1917,7 @@ fn binding_hands_back_the_policy_allowlist() {
 #[test]
 fn block_for_prefers_the_declared_instance_over_the_api() {
     Station::reset();
-    let station = Station::new(StationOptions {
+    let station = created(StationOptions {
         config: ConfigSource::Value(parse(
             r#"{ "station": 1, "profiles": { "default": {
                  "api": { "pad": { "base": "http://api", "policy": { "hosts": ["wide.test"] } } },

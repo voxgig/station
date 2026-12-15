@@ -1,6 +1,7 @@
 
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::rc::Rc;
 
 use voxgig_station as station;
@@ -8,8 +9,8 @@ use voxgig_station::Json;
 
 use crate::core::context::Context;
 use crate::core::error::ProjectNameError;
-use crate::core::helpers::{get_str, getp, getpath, setp};
-use crate::core::types::{Feature, FetcherFn};
+use crate::core::helpers::{get_str, getp, getpath, jo, json_thunk, setp};
+use crate::core::types::{Entity, Feature, FetcherFn};
 use crate::feature::support::*;
 use crate::utility::voxgigstruct as vs;
 use crate::utility::voxgigstruct::Value;
@@ -158,11 +159,37 @@ fn station_transport(
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| "GET".to_string());
 
-    let plan = match binding.prepare(corr.clone(), live, fullurl, &headers) {
-        Ok(plan) => plan,
-        // The library already emitted the error event; surface the failure
-        // through the SDK's own error path with the catalog code intact.
-        Err(err) => return Err(ProjectNameError::new(&err.code, &err.msg)),
+    // What the fetcher sends: the body's bytes, none when empty; a map is a
+    // body that streams.
+    let sent = getp(fetchdef, "body");
+    let bytes = crate::utility::media::body_bytes(&sent).filter(|b| !b.is_empty());
+    let body = match (&sent, &bytes) {
+        (Value::Map(_), _) => station::Body::Other,
+        (_, Some(bytes)) => station::Body::Bytes(bytes),
+        _ => station::Body::None,
+    };
+    let call = station::Call {
+        live,
+        fullurl,
+        method: &method,
+        headers: &headers,
+        body,
+    };
+
+    // The library already emitted a failure's events; it surfaces through
+    // the SDK's own error path with the catalog code intact.
+    let plan = match binding.send(corr.clone(), &call) {
+        station::Way::Direct(plan) => plan,
+        station::Way::Relayed(answer) => return relayed(binding, ctx, corr, &method, fullurl, answer),
+        station::Way::Failed(station::Failure::Station(err)) => {
+            return Err(ProjectNameError::new(&err.code, &err.msg))
+        }
+        station::Way::Failed(station::Failure::Transport(msg)) => {
+            return Err(ProjectNameError::new("fetch_transport", &msg))
+        }
+        station::Way::Failed(station::Failure::Body(msg)) => {
+            return Err(ProjectNameError::new("fetch_body", &msg))
+        }
     };
 
     // Copy-on-inject (station design 5.3): the generated request machinery
@@ -204,14 +231,138 @@ fn station_transport(
         }
         Ok(res) => {
             let status = fres_status(res).unwrap_or(0);
-            let bytes = fres_header(res, "content-length")
-                .map(|len| fparse_int(&len, 0))
-                .unwrap_or(0);
+            let bytes = match fres_header(res, "content-length") {
+                Some(len) => fparse_int(&len, 0),
+                // The test mock answers with a body no response carried.
+                None if live => body_length(res),
+                None => 0,
+            };
             binding.done_ok(corr, &method, fullurl, started, status, bytes);
         }
     }
 
     out
+}
+
+fn body_length(res: &Value) -> i64 {
+    match getp(res, "body") {
+        Value::Str(text) => text.len() as i64,
+        other => crate::utility::media::body_bytes(&other).map_or(0, |b| b.len() as i64),
+    }
+}
+
+// The proxy's answer as the fetcher shapes one it reads whole. A file it
+// would hand on unread, the SDK reads from these bytes as well.
+fn relayed(
+    binding: &Rc<station::Binding>,
+    ctx: &Rc<Context>,
+    corr: Option<String>,
+    method: &str,
+    fullurl: &str,
+    answer: station::Relayed,
+) -> Result<Value, ProjectNameError> {
+    let headers = Value::empty_map();
+    for (name, value) in &answer.headers {
+        let name = name.to_lowercase();
+        if getp(&headers, &name).is_noval() {
+            setp(&headers, &name, Value::str(value.clone()));
+        }
+    }
+    let encoding = get_str(&headers, "content-encoding")
+        .map(|v| v.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let gzip = "gzip" == encoding || "x-gzip" == encoding;
+
+    let point = ctx.point.borrow().clone();
+    let shaped = if crate::utility::media::is_raw_response(&point) {
+        let file = getp(&getp(&point, "response"), "binary") == Value::Bool(true);
+        let declared = get_str(&headers, "content-length").and_then(|v| v.trim().parse::<usize>().ok());
+        relayed_raw(ctx, &answer.body, gzip, file, declared)
+    } else {
+        relayed_text(&answer.body, &encoding, gzip)
+    };
+
+    match shaped {
+        Ok((body, parsed)) => {
+            binding.done_ok(corr, method, fullurl, answer.started, answer.status, answer.bytes);
+            let unreadable = parsed.is_err();
+            Ok(jo(vec![
+                ("status", Value::Num(answer.status as f64)),
+                ("statusText", Value::str(answer.status_text)),
+                ("headers", headers),
+                ("json", json_thunk(parsed.unwrap_or(Value::Noval))),
+                ("body", body),
+                ("unreadable", Value::Bool(unreadable)),
+            ]))
+        }
+        Err(msg) => {
+            binding.done_err(corr, method, fullurl, answer.started, "fetch_body", &msg);
+            Err(ProjectNameError::new("fetch_body", &msg))
+        }
+    }
+}
+
+type Shaped = Result<(Value, Result<Value, String>), String>;
+
+// Read no further than one byte past maxBuffer, and not at all past a declared
+// length already beyond it, unless the body is a file.
+fn relayed_raw(ctx: &Rc<Context>, body: &[u8], gzip: bool, file: bool, declared: Option<usize>) -> Shaped {
+    let max = crate::utility::binary::max_buffer(ctx);
+    let mut bytes: Vec<u8> = Vec::new();
+    if file || declared.map_or(true, |n| n <= max) {
+        let reader: Box<dyn Read + '_> = if gzip {
+            Box::new(flate2::read::GzDecoder::new(body))
+        } else {
+            Box::new(body)
+        };
+        let bound = if file { u64::MAX } else { max as u64 + 1 };
+        reader.take(bound).read_to_end(&mut bytes).map_err(|e| format!("{}", e))?;
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => {
+            let parsed = parsed_text(&text);
+            (Value::str(text), parsed)
+        }
+        Err(e) => (crate::utility::media::bytes_value(e.as_bytes()), Ok(Value::Noval)),
+    })
+}
+
+// Decoded by its encoding and read as text, within ureq's into_string bound.
+fn relayed_text(body: &[u8], encoding: &str, gzip: bool) -> Shaped {
+    const LIMIT: usize = 10 * 1_024 * 1_024;
+    let bound = (LIMIT + 1) as u64;
+    let mut out: Vec<u8> = Vec::new();
+    if "deflate" == encoding {
+        let fail = |e: std::io::Error| format!("response body is not valid deflate data: {}", e);
+        let raw = &body[..body.len().min(LIMIT + 1)];
+        let zlib = raw.len() > 1 && raw[0] & 0x0f == 8 && ((u16::from(raw[0]) << 8) | u16::from(raw[1])) % 31 == 0;
+        if zlib {
+            flate2::read::ZlibDecoder::new(raw).take(bound).read_to_end(&mut out).map_err(fail)?;
+        } else {
+            flate2::read::DeflateDecoder::new(raw).take(bound).read_to_end(&mut out).map_err(fail)?;
+        }
+    } else if gzip {
+        flate2::read::GzDecoder::new(body)
+            .take(bound)
+            .read_to_end(&mut out)
+            .map_err(|e| format!("response body is not valid gzip data: {}", e))?;
+    } else {
+        out.extend_from_slice(&body[..body.len().min(LIMIT + 1)]);
+    }
+    if out.len() > LIMIT {
+        return Err("response too big for into_string".to_string());
+    }
+    let text = String::from_utf8_lossy(&out).to_string();
+    let parsed = parsed_text(&text);
+    Ok((Value::str(text), parsed))
+}
+
+fn parsed_text(text: &str) -> Result<Value, String> {
+    if text.trim().is_empty() {
+        Ok(Value::Noval)
+    } else {
+        crate::utility::jsonparse::json_parse(text)
+    }
 }
 
 // The op identity from the SDK context - the one extraction the type
@@ -225,11 +376,29 @@ fn op_identity(ctx: &Rc<Context>) -> (String, String) {
         )
     };
     if entity.is_empty() {
-        if let Some(ent) = ctx.entity.borrow().clone() {
-            entity = ent.get_name();
+        if let Some(name) = ctx.entity.borrow().as_ref().and_then(|ent| ent.entity_name()) {
+            entity = name;
         }
     }
     (entity, opname)
+}
+
+// The context holds its entity as an Rc before sdkgen 4.73, and as a Weak
+// since.
+trait EntityName {
+    fn entity_name(&self) -> Option<String>;
+}
+
+impl EntityName for Rc<dyn Entity> {
+    fn entity_name(&self) -> Option<String> {
+        Some(self.get_name())
+    }
+}
+
+impl EntityName for std::rc::Weak<dyn Entity> {
+    fn entity_name(&self) -> Option<String> {
+        self.upgrade().map(|ent| ent.get_name())
+    }
 }
 
 fn outcome_of(ctx: &Rc<Context>) -> String {

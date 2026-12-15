@@ -234,6 +234,10 @@ every language, and can ship in 0.3.x:
   behind it, in each but perl's; five links also handed the SDK an
   empty answer in a shape its own fetcher does not give (W2.19). No
   corpus section runs the link, so each port's suite pins the repair.
+- Found during W5.8's rust part, with no issue: the daemon relays an
+  upstream body it fails to read as though it were whole, so a gzip
+  body it cannot decode arrives empty, and a body cut short arrives
+  complete, where a direct read fails, in every port (W2.20).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

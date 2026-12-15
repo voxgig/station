@@ -5,8 +5,8 @@ against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
 to go, python, ruby, java, perl, swift, dart and csharp. W2.19 repairs
 the close in each of them, and gives each port's empty answer the
-shape its SDK's fetcher gives. W5.8 then ports it to elixir, with both
-from the start. The wire is [`station.md`](./station.md) §8, and the
+shape its SDK's fetcher gives. W5.8 then ports it to elixir and rust,
+with both from the start. The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -81,6 +81,15 @@ process. It reads and writes HTTP/1.1 itself, over `:gen_tcp`, with a
 connection per call that ends with the call, and carries no TLS, so an
 `https` URL reads as `not found: elixir attaches over http only`.
 
+rust's link keeps the probe, the sessions and the event batches on
+threads of its own, behind one lock, and sends a forward from the
+operation's own thread. The station stays on the thread that opened
+it, so a cause the link falls solo for is warned of at the station's
+next call: an operation, `events()`, `status()` or `close()`. The link
+reads and writes HTTP/1.1 itself, over `std::net::TcpStream`, with a
+connection per call that ends with the call, and carries no TLS, so an
+`https` URL reads as `not found: rust attaches over http only`.
+
 ## 2. Sessions
 
 The proxy keys a session by instance, so the library registers each
@@ -122,7 +131,9 @@ the heartbeat's clock in an isolate of its own, whose port leaves the
 application's isolate free to end, as Node's unreferenced timer does.
 elixir's link times the heartbeat with a message to its own process,
 and no process holds the VM open: the `elixir` command halts once its
-script has run.
+script has run. rust's link times the heartbeat and the batches on a
+thread of its own, which ends once the station lets go of the link,
+and holds no program open.
 
 A grant renews only by re-registering (§3.4). The library re-registers
 before an R2 operation once two thirds of `grantTtlSeconds` have
@@ -149,7 +160,8 @@ fail or delay an operation (§14). The canonical's batch timer is
 unreferenced, so a program that ends without `close()` drops what is
 still queued. csharp's timer and threads are background ones, so such
 a program drops it too, and so does elixir's, whose link ends when the
-VM halts, or when the process that owns station's state table ends.
+VM halts, or when the process that owns station's state table ends,
+and rust's, whose threads end with the program.
 dart's is an ordinary timer, as a Dart timer
 cannot be unreferenced, so such a program sends its last batch before
 it ends.
@@ -244,7 +256,9 @@ a body sent without one. A csharp SDK's fetcher sends text as
 with no type, so csharp adds that type to text sent without one. An
 elixir SDK's fetcher types every body `application/json`, and sends one
 only with a POST, PUT, PATCH or DELETE, so elixir adds that type to a
-body sent without one, and drops the body of any other method.
+body sent without one, and drops the body of any other method. A rust
+SDK's fetcher, `ureq`, adds no type to a body sent without one, so
+rust adds none.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
@@ -265,7 +279,17 @@ fetcher shapes an answer it reads whole: the body decoded by its
 `Content-Encoding`, the header names in lower case, a repeated one
 keeping its last value, and the text read as JSON by that fetcher's
 own reader. That fetcher streams the body of a file it reads, which the
-link reads whole. The SDK sees
+link reads whole. rust reads every forwarded answer whole too, and its
+adapter shapes it as a rust SDK's fetcher shapes the answer it reads:
+the body decoded by its `Content-Encoding`, gzip, x-gzip, or deflate
+with or without zlib's wrapper, its text read as UTF-8 with malformed
+bytes replaced, within `ureq`'s 10 MB bound on text, the header names
+in lower case, a repeated one keeping its first value, and the text
+read as JSON by that fetcher's own reader. A `raw` answer is decoded
+from gzip, read to one byte past `maxBuffer` and not at all past a
+declared length beyond it, unless it is a file, and handed on as text
+where it is UTF-8 and as bytes where it is not; sdkgen 4.73's SDK reads
+a file it would have streamed from those bytes. The SDK sees
 a response that looks as though it had come straight from the API. A
 status that carries no body, such as 204 or 304, gets an empty one, in
 the shape the SDK's own fetcher gives it. Where the port streams the
@@ -332,7 +356,10 @@ a request, so dart has no such case. An elixir SDK's `signal` is a
 function of no arguments, which the link asks every 50 milliseconds
 while a forward waits; once it answers `true`, the link ends the call,
 and the SDK fails the operation `request_aborted`, as it fails a direct
-send its signal cancels.
+send its signal cancels. A rust SDK checks its signal itself, before
+its transport runs and once it returns, and its own fetcher runs to
+its end in between, so the link needs none: an operation through the
+proxy cancels where a direct one does.
 
 ## 7. Gaps the wire does not close
 
@@ -353,20 +380,22 @@ Each is recorded, and each fails safe rather than leaking.
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
-   javascript, go, python, ruby, java, perl, swift, dart, csharp and
-   elixir probe TCP only.
+   javascript, go, python, ruby, java, perl, swift, dart, csharp,
+   elixir and rust probe TCP only.
 4. **An adapter that cannot hand its request over.** A swift library
    builds no SDK response of its own: the generated adapter hands it a
    function that does, beside the body it sends. An adapter generated
    before W5.8 hands over neither, so its operations go directly, with
    a warning, and fail `station_no_proxy` under `require` or R2.
-   Generating the SDK again closes it.
+   A rust adapter generated before W5.8 asks the library only for the
+   plan of a direct send, so the same holds for it. Generating the SDK
+   again closes it.
 
 ## 8. What the tests hold
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
-  go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's and
-  elixir's ports of it, start an in-process proxy that speaks protocol 1 and
+  go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's,
+  elixir's and rust's ports of it, start an in-process proxy that speaks protocol 1 and
   records what it receives. The suites pin:
   - the handshake and every degrade cause;
   - `require`'s wait;
@@ -379,11 +408,12 @@ Each is recorded, and each fails safe rather than leaking.
   - the error mapping;
   - losing and reattaching the proxy;
   - a stalled answer, a caller's cancellation (not in dart, whose SDKs
-    cannot cancel a request), an IPv6 address, the
+    cannot cancel a request, nor in rust, whose SDKs cancel around the
+    transport), an IPv6 address, the
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all eleven ports, runs against the daemon in
+- **The real daemon.** A second suite, in all twelve ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It
