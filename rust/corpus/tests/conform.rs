@@ -5,11 +5,15 @@ use std::rc::Rc;
 
 use voxgig_omni::{make_runner, Json as OJson, Provider, Subject, NULLMARK};
 
+use voxgig_station::attach::{
+    after_forward, answer_of, aside, envelope_of, forward_headers, next_backoff, opening, placed,
+    probe_request, reprobes, route, verdict, wire_headers, Health, BACKOFF_MIN,
+};
 use voxgig_station::{
     block_of, canonical_serialize, check_features, check_pin, envtoken, feature_names,
-    feature_sources, instance_options, instance_ref, is_known_code, merge_features,
-    normalize_config, normalize_descriptor, parse_config, placeholder_for, resolve_order,
-    resolve_profile, secretname_default, validate_config, Json,
+    feature_sources, instance_options, instance_ref, is_known_code, jget, jlist, jmap, jstr, jtext,
+    merge_features, normalize_config, normalize_descriptor, parse_config, placeholder_for,
+    resolve_order, resolve_profile, secretname_default, validate_config, Body, Json,
 };
 
 // Find the shared spec by walking up from this crate (the station repo
@@ -85,12 +89,54 @@ fn runpack() -> voxgig_omni::RunPack {
     runner.runner("station", None).expect("spec")
 }
 
-const NO_WIRE: &str = "no wire client yet: W5.8 attaches tier B after tier A";
-const PENDING: [(&str, &str); 3] = [
-    ("degrade", NO_WIRE),
-    ("envelope", NO_WIRE),
-    ("redact", NO_WIRE),
-];
+const PENDING: [(&str, &str); 0] = [];
+
+fn text_at(val: &Json, key: &str) -> Option<String> {
+    match jget(val, key) {
+        Some(Json::Str(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn texts_at(val: &Json, key: &str) -> Option<Vec<String>> {
+    jlist(val, key).map(|items| {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Json::Str(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn strings_at(val: &Json, key: &str) -> BTreeMap<String, String> {
+    jmap(val, key)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, entry)| match entry {
+            Json::Str(text) => Some((name.clone(), text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn number_at(val: &Json, key: &str) -> i64 {
+    match jget(val, key) {
+        Some(Json::Num(num)) => *num as i64,
+        _ => 0,
+    }
+}
+
+fn unhex(hex: &str) -> Vec<u8> {
+    (0..hex.len() / 2)
+        .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).expect("hex"))
+        .collect()
+}
+
+fn text_map(entries: BTreeMap<String, String>) -> Json {
+    Json::Map(entries.into_iter().map(|(name, text)| (name, jtext(text))).collect())
+}
 
 // One driver per section this port RUNS, keyed by the corpus section
 // name. THE TESTS ARE DERIVED FROM THIS TABLE, never written out by
@@ -262,6 +308,110 @@ fn drivers() -> Vec<(&'static str, Subject)> {
     let errors: Subject =
         Rc::new(|args: &[OJson]| Ok(OJson::Bool(is_known_code(args[0].asstr().unwrap_or("")))));
 
+    // The wire's decisions (station-attach.md): one entry shape per
+    // decision, each named by its key.
+    let degrade: Subject = Rc::new(|args: &[OJson]| {
+        let d = o2s(&args[0]);
+        let flag = |val: &Json, key: &str| matches!(jget(val, key), Some(Json::Bool(true)));
+        let out = if let Some(open) = jget(&d, "open") {
+            opening(&jstr(open, "proxy"), text_at(open, "env").as_deref(), flag(open, "token"))
+        } else if let Some(probe) = jget(&d, "probe") {
+            let (path, headers) = probe_request(&jstr(probe, "token"), &jstr(probe, "nonce"));
+            voxgig_station::jobj(vec![
+                ("method", jtext("GET")),
+                ("path", jtext(path)),
+                ("headers", text_map(headers)),
+            ])
+        } else if let Some(shake) = jget(&d, "handshake") {
+            let health = jget(shake, "health").filter(|h| matches!(h, Json::Map(_))).map(|h| Health {
+                status: number_at(h, "status"),
+                proof: text_at(h, "proof"),
+                body: jstr(h, "body"),
+            });
+            verdict(&jstr(shake, "token"), &jstr(shake, "nonce"), health.as_ref())
+        } else if let Some(r) = jget(&d, "route") {
+            route(&jstr(r, "proxy"), &jstr(r, "link"), &jstr(r, "rung"), flag(r, "live"))
+        } else if let Some(a) = jget(&d, "aside") {
+            aside(&jstr(a, "proxy"), &jstr(a, "rung"))
+        } else if let Some(a) = jget(&d, "after") {
+            after_forward(&jstr(a, "proxy"), &jstr(a, "rung"), number_at(a, "attempt"), a)
+        } else if let Some(r) = jget(&d, "reprobe") {
+            Json::Bool(reprobes(&jstr(r, "proxy"), flag(r, "ever")))
+        } else {
+            let mut wait = BACKOFF_MIN;
+            let mut waits = Vec::new();
+            for _ in 0..number_at(&d, "backoff") {
+                waits.push(Json::Num(wait as f64));
+                wait = next_backoff(wait);
+            }
+            Json::List(waits)
+        };
+        Ok(s2o(&out))
+    });
+
+    // A request as the SDK hands it over, or the proxy's answer as raw
+    // header pairs. A body of bytes is spelled in hex.
+    let envelope: Subject = Rc::new(|args: &[OJson]| {
+        let d = o2s(&args[0]);
+        if let Some(a) = jget(&d, "answer") {
+            let raw: Vec<(String, String)> = jlist(a, "headers")
+                .into_iter()
+                .flatten()
+                .filter_map(|pair| match pair {
+                    Json::List(two) if 2 == two.len() => {
+                        Some((voxgig_station::jsonx::jtextof(&two[0]), voxgig_station::jsonx::jtextof(&two[1])))
+                    }
+                    _ => None,
+                })
+                .collect();
+            return Ok(s2o(&answer_of(&raw, jstr(a, "body").as_bytes())));
+        }
+        let r = jget(&d, "request").cloned().unwrap_or(Json::Null);
+        let bytes;
+        let body = match jget(&r, "body") {
+            Some(Json::Str(text)) => Body::Text(text),
+            Some(hexed @ Json::Map(_)) => {
+                bytes = unhex(&jstr(hexed, "hex"));
+                Body::Bytes(&bytes)
+            }
+            _ => Body::None,
+        };
+        let carries = texts_at(&r, "carries");
+        let headers = jget(&r, "headers").cloned().unwrap_or(Json::Map(BTreeMap::new()));
+        let out = match envelope_of(&jstr(&r, "url"), &jstr(&r, "method"), &headers, &body, carries.as_deref()) {
+            None => voxgig_station::jobj(vec![("gap", jtext("body"))]),
+            Some(envelope) => {
+                let sent = forward_headers(
+                    &jstr(&r, "session"),
+                    &jstr(&r, "instance"),
+                    text_at(&r, "corr").as_deref(),
+                    text_at(&r, "grant").as_deref(),
+                    &texts_at(&r, "redact").unwrap_or_default(),
+                    text_at(&r, "credential").as_deref(),
+                );
+                voxgig_station::jobj(vec![
+                    ("headers", text_map(wire_headers(&jstr(&r, "token"), "/v1/forward", sent))),
+                    ("envelope", envelope),
+                ])
+            }
+        };
+        Ok(s2o(&out))
+    });
+
+    let redact: Subject = Rc::new(|args: &[OJson]| {
+        let v = o2s(&args[0]);
+        let carries = texts_at(&v, "carries");
+        let put = placed(
+            &jstr(&v, "rung"),
+            &jstr(&v, "url"),
+            &strings_at(&v, "headers"),
+            &jstr(&v, "placeholder"),
+            &jstr(&v, "value"),
+            carries.as_deref(),
+        );
+        Ok(s2o(&put.to_json()))
+    });
+
     vec![
         ("secretname", secretname),
         ("placeholder", placeholder),
@@ -274,6 +424,9 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("instanceref", instanceref),
         ("feature", feature),
         ("errors", errors),
+        ("degrade", degrade),
+        ("envelope", envelope),
+        ("redact", redact),
     ]
 }
 

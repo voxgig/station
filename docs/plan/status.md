@@ -1,18 +1,31 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is the two
-repairs the review of W5.8's elixir part asked of elixir's link: a
-request the far end stops taking no longer holds its caller past the
-call's deadline or its signal, and a registration that answers after
+Snapshot, **2026-12-15**. `main`'s last code change is W5.8's rust
+part: rust attaches to the proxy, as typescript, javascript, go,
+python, ruby, java, perl, swift, dart, csharp and elixir do, runs the
+wire's three corpus sections and so all fourteen, and holds attach
+against a fake proxy and against the real daemon, where it renews a
+grant the testkit's clock expires. Its link speaks HTTP/1.1 itself
+over `std::net::TcpStream`, on threads of its own behind one lock,
+with a connection of its own for each call, and its proof's HMAC is
+the one `voxgig_sekreto_plugins` carries, so it takes no new
+dependency. It is the first of tier B's two ports, and lua follows,
+after its part of W4.2. Run end to end against generated SDKs,
+through a fake proxy and through the daemon, it found the daemon
+relaying a body it fails to read as though it were whole, in every
+port, which the plan carries as W2.20. Before it came the two repairs
+the review of W5.8's elixir part asked of elixir's link: a request the
+far end stops taking no longer holds its caller past the call's
+deadline or its signal, and a registration that answers after
 `close/1`'s bound ends its own session, as the canonical's does.
-Before them came W5.8's elixir part: elixir attaches to the proxy, as typescript, javascript, go,
-python, ruby, java, perl, swift, dart and csharp do, runs the wire's
-three corpus sections and so all fourteen, and holds attach against a
-fake proxy and against the real daemon, where it renews a grant the
-testkit's clock expires. Its link is a process of its own that speaks
-HTTP/1.1 over `:gen_tcp`, with a connection of its own for each call,
-so it takes no new dependency. Tier A is done but for php's part, and
-tier B follows: rust, then lua. Before it came W4.2's elixir part:
+rust's link has neither gap, and a test in its suite pins each.
+Before them, W5.8's elixir part had elixir attach to the proxy, as typescript, javascript, go,
+python, ruby, java, perl, swift, dart and csharp do, run the wire's
+three corpus sections and so all fourteen, and hold attach against a
+fake proxy and against the real daemon. Its link is a process of its
+own that speaks HTTP/1.1 over `:gen_tcp`, with a connection of its
+own for each call, so it takes no new dependency, and it finished
+tier A but for php's part. Before it came W4.2's elixir part:
 elixir validates `station.json` against the config shape at `open()`,
 with struct's elixir port taken from the generated SDK beside it, as
 station's adapter already took it, runs the `config`, `feature` and
@@ -465,6 +478,18 @@ wrong status file is worse than none.**
   of the two new tests fails without its repair. `make
   elixir-install-check`, `version-check`, `omni-isolation` and
   `comments comments-test` pass.
+- **W5.8's rust part, run here on its branch**, on Rust 1.97.0.
+  Rebased on the repairs to elixir's link, with the daemon built,
+  rust's suites pass 143 tests: 76 in the attach suite, 65 in the unit
+  suite and the corpus crate's two, and the IPv6 case returns early,
+  naming why, as this machine cannot bind `::1`. The attach suite
+  passed 10 runs in a row before the rebase, which touched none of
+  rust's code. 71 mutations were made, each against the suites that
+  cover its file: 67 fail them, and the four left are as W5.8's row
+  says. Two SDKs, from sdkgen 4.60 and 4.73, ran one program directly,
+  through a fake proxy and, 4.73's, through the daemon, as that row
+  says. `make rust-install-check`, `version-check`, `omni-isolation`,
+  `vendor-check` and `comments comments-test` pass.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -484,7 +509,7 @@ wrong status file is worse than none.**
 | php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
 | perl | sekreto | 14 | yes | yes | 89 pass | vendored into SDKs |
 | java (kotlin rides it) | sekreto | 14 | yes | yes | 75 pass | — |
-| rust | sekreto | 11, 3 pending | yes | yes | 62 and 2 pass | — |
+| rust | sekreto | 14 | yes | yes | 76, 65 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
@@ -560,6 +585,12 @@ that must end when its work does, and one against IPv6's loopback,
 which skips where `::1` cannot be bound; seven of the link's own
 parts; and three against the daemon, which CI skips until it builds
 one. Two of them came with the repairs its review asked for.
+W5.8 gives rust the wire's three sections and 76 tests: 65 that drive
+a station, or its link alone, against a fake proxy or with no proxy
+at all, one of them against IPv6's loopback, which returns early
+where `::1` cannot be bound; eight of the link's own parts; and three
+against the daemon, which return early, naming why, where CI builds
+none.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -567,9 +598,9 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `feature` and `instanceref`. All sixteen read the `sdk`
 grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java, perl, swift, dart, csharp and elixir run them, and
-the other four ports with a guard pin them as pending until each has a
-wire client, c and cpp for all of v1.
+python, ruby, java, perl, swift, dart, csharp, elixir and rust run
+them, and the other three ports with a guard pin them as pending until
+each has a wire client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
 generated SDKs skip in CI in every port that has them: typescript's
@@ -594,7 +625,7 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart, csharp and elixir (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's and elixir's suites run against a fake proxy and the real daemon. All eleven renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and tier B follows in W5.8: rust, then lua, after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart, csharp, elixir and rust (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's, elixir's and rust's suites run against a fake proxy and the real daemon. All twelve renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and lua's follows in W5.8, after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -605,7 +636,8 @@ parts, and lua's follows.
 
 **W5.8 is under way**: go, python, ruby, java, perl, swift, dart,
 csharp and elixir attach, and php's part waits on the owner, so tier A
-is done but for php. Tier B follows: rust, then lua.
+is done but for php. Of tier B, rust attaches, and lua follows, after
+its part of W4.2.
 
 **W3.2 is done**, and takes effect in SDKs generated on sdkgen 4.62.0
 or later: voxgig/sdkgen#605 was first released in 4.61.0, and
@@ -626,16 +658,15 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W5.8**'s tier B, in `station.md` §2.2's order: rust's attach,
-   which needs no part of W4.2, then lua's part of W4.2 and its
-   attach. The attach suite each port ports from typescript's drives
-   `create` and `warm`, from the declarative front door, so lua takes
-   its part of W4.2 before it attaches. Tier A's attach parts are done
+1. **W5.8**'s tier B: lua's part of W4.2, then its attach. The
+   attach suite each port ports from typescript's drives `create` and
+   `warm`, from the declarative front door, so lua takes its part of
+   W4.2 before it attaches. rust's attach is done, and so are tier A's
    but php's: go's, python's, ruby's, java's, perl's, swift's, dart's,
    csharp's and elixir's. W5.3's testkit and W5.4's corpus sections
    hold each, as they hold theirs.
-2. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6, W5.9,
-   W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+2. The rows still `NOT STARTED` in `progress.md`: W2.20, W3.12, W4.6,
+   W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
 3. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
@@ -724,6 +755,35 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, rust: rust attaches to the proxy** (2026-12-15).
+  `rust/src/attach.rs` holds the decisions the corpus runs,
+  `proxylink.rs` the link, and `binding.rs` the routing, and the
+  adapter sdkgen-station carries for rust shapes what the proxy relays
+  as a rust SDK's fetcher shapes the answer it reads, so rust runs all
+  fourteen corpus sections. The station stays on the thread that
+  opened it, as a rust SDK's values are neither `Send` nor `Sync`, and
+  the link keeps its probe, its sessions and their heartbeat, its
+  event batches and its reprobe backoff on threads of its own, behind
+  one lock, and never holds its caller: a forward goes from the
+  operation's own thread. A cause the link falls solo for is warned of
+  at the station's next call. It speaks HTTP/1.1 itself over
+  `std::net::TcpStream`, with a connection of its own for each call,
+  and carries no TLS, so it reads an `https` URL as not found, saying
+  rust attaches over http only. Its proof's HMAC is the one
+  `voxgig_sekreto_plugins` carries, so attaching adds no dependency.
+  The adapter builds against SDKs from sdkgen 4.60 and 4.73. The port
+  gains 76 tests, three of them against the daemon. 71 mutations were
+  made, each against the suites that cover its file: 67 fail them,
+  three change nothing, and the deadline's stop for a relayed body is
+  shown by a double mutation. The two gaps the review of elixir's part
+  found in its link are absent from rust's, and a test pins each. Run
+  end to end, directly, through a fake proxy and through the daemon,
+  it found the daemon relaying a body it fails to read as though it
+  were whole, in every port, which the plan carries as W2.20. Found
+  and left beside it: a direct answer a rust SDK streams counts 0
+  bytes when it declares no length; no fixture API has a `raw` or file
+  point, so the adapter's shaping of a raw answer ran in no SDK here;
+  and no port's envelope carries a `User-Agent`.
 - **W5.8, elixir: the review's two repairs to the link**
   (2026-12-15). The review of voxgig/station#170 found that a request
   the far end stops taking held its caller past the call's deadline

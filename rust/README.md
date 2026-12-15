@@ -2,13 +2,18 @@
 
 The Rust port of [station](../README.md): one control surface for
 outbound integrations. Hand-written and modem-principle small (design
-§10); solo mode only in v1 — the proxy is a deferred amplifier, so
-there is no wire client here, `proxy: "require"` fails operations
-closed with `station_no_proxy`, and `auto` degrades to solo with one
-warning event.
+§10).
+
+It attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails operations
+closed with `station_no_proxy`. The link speaks HTTP/1.1 itself, over
+`std::net::TcpStream`, from threads of its own, so attaching adds no
+dependency.
 
 ```sh
-make test           # cargo test, then the corpus suite with omni linked under vendor/
+make test           # cargo test: the unit and attach suites; then the corpus suite with omni linked under vendor/
 make sync-shape     # re-copy spec/config-shape.json into the embedded mirror
 make install-check  # build an application from the block under Install, with no checkout
 ```
@@ -59,7 +64,10 @@ station as a generated SDK does, and runs it with no checkout in reach.
 grammar — and struct is a **runtime** dependency, not a test one:
 `validate_config` runs at `open()`. Rust is also the design's stated
 exception to "no transitive tree": sekreto takes `rustls` +
-`webpki-roots` for TLS, and that rides along. Nothing else.
+`webpki-roots` for TLS, and that rides along. Nothing else. The
+proof the link gives the proxy is the HMAC-SHA256 that
+`voxgig_sekreto_plugins` carries for its AWS signer, so attaching adds
+nothing to the tree.
 
 struct comes from crates.io, from 0.2.0, the first release with `$NOF`,
 which the config shape uses. `Cargo.lock` holds 0.2.0, whose source is
@@ -240,15 +248,26 @@ and scrubs a transport error that quotes the placed URL.
 
 ## Concurrency
 
-Single-threaded by design: the generated SDKs' `Value` is neither
-`Send` nor `Sync` and transports are `Rc<dyn Fn>`, so the library is
-`!Send` throughout and the ambient instance is **thread-local** — each
-thread that opens a Station gets its own. The §6.2 factory table is
+Single-threaded by design, but for the link: the generated SDKs'
+`Value` is neither `Send` nor `Sync` and transports are `Rc<dyn Fn>`,
+so the station is `!Send` and the ambient instance is
+**thread-local** — each thread that opens a Station gets its own. The §6.2 factory table is
 thread-local for the same reason (everything in it is `Rc<dyn Any>`):
 "process-global" means once per SDK-owning thread here, and `provide` is
 called once per such thread. The §10.2 "any thread" contract is
 satisfied vacuously; a multi-threaded app runs one station per
 SDK-owning thread.
+
+The link to the proxy is the exception. Its probe, its sessions with
+their heartbeats, and its event batches run on threads of its own,
+behind one lock, so none holds the caller, and an operation that needs
+the proxy waits for the probe, up to 3 seconds. A forward runs on the
+operation's own thread. A cause the link falls solo for reaches the
+station at its next call, an operation, `events()`, `status()` or
+`close()`, which warns of it then. The link's threads end once the
+station lets go of it, and none holds the program open, so a program
+that ends without `close()` drops what is queued, as the canonical's
+does.
 
 ## Layout
 
@@ -265,10 +284,13 @@ SDK-owning thread.
 | `src/secrets.rs` | the broker over sekreto: miss-vs-error, floorless exact-value scrub (ports `secrets.ts`) |
 | `src/profile.rs` | station.json lookup + profile resolution (ports `profile.ts`) |
 | `src/events.rs` | StationEvent + the bounded ring / tap (ports `events.ts`, `types.ts`) |
+| `src/attach.rs` | the library's half of the wire: discovery, the token, the proof, the app name, the envelope and the answer, as pure decisions the corpus runs (ports `attach.ts`) |
+| `src/proxylink.rs` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over HTTP/1.1 it reads and writes itself (ports `attach.ts`'s `ProxyLink`) |
 | `src/error.rs` | the §14 code catalog (ports `error.ts`) |
 | `src/config-shape.json` | the embedded mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `corpus/tests/conform.rs` | the shared `spec/station.json` corpus through voxgig/omni |
 | `tests/unit.rs` | the guards and seams the corpus cannot see |
+| `tests/attach.rs` | the link against a fake proxy, and against the daemon `proxy/` builds |
 
 ## Corpus completeness
 
@@ -281,9 +303,70 @@ that the two tables together cover **exactly** the sections the corpus
 carries. A section added to the corpus and not picked up here fails
 loudly; a stale driver or a stale pending pin fails too.
 
-Eleven sections run — `secretname`, `placeholder`, `substitute`,
-`descriptor`, `descriptorwarnings`, `canonical`, `config`, `instance`,
-`instanceref`, `feature`, `errors`. `PENDING` holds the wire's three,
-`degrade`, `envelope` and `redact`, which pin what a library decides
-when it attaches to the proxy, until W5.8 gives this tier B port its
-wire client.
+All fourteen sections run, and `PENDING` is empty: the wire's three,
+`degrade`, `envelope` and `redact`, run with the rest, since this port
+attaches to the proxy.
+
+`tests/unit.rs` gives the process a home of its own before it builds a
+station: a station opened with the default `proxy: "auto"` reads the
+token file under `HOME`, so without it the suite would attach to a
+daemon the developer runs. `tests/attach.rs` runs the link against a
+fake proxy, and against the daemon `make -C ../proxy build` builds, or
+the one `STATION_PROXY_BIN` names, with `HOME` in a folder of its own,
+so the token it reads is the one that daemon wrote. Those cases skip,
+naming why, without the binary, and the IPv6 case skips where `::1`
+cannot bind. `HOME` and `VOXGIG_STATION_URL` belong to the process, so
+its cases run one at a time.
+
+## Attaching to the proxy
+
+- **A connection per call.** Each call to the proxy opens a connection
+  of its own, asks the proxy to close it, and closes it once the answer
+  is read. Its deadline covers the connection as well as the answer,
+  except the body of an answer the proxy relays, which is read past it,
+  as the canonical reads one. The link carries no TLS, so an `https`
+  proxy URL reads as `not found: rust attaches over http only`.
+- **A forwarded body gets no type the SDK's send would not give it.**
+  A Rust SDK's fetcher, `ureq`, adds none to a body sent without one,
+  so the envelope adds none either.
+- **Every forwarded answer is read whole**, and the adapter shapes it
+  as the SDK's fetcher shapes the answer it reads: the body decoded by
+  its `Content-Encoding`, gzip, x-gzip, or deflate with or without
+  zlib's wrapper, its text read as UTF-8 with each malformed byte
+  replaced, within `ureq`'s 10 MB bound on text, the header names in
+  lower case, a repeated one keeping its first value, and the text read
+  as JSON by the fetcher's own reader. A `raw` answer is decoded from
+  gzip and read to one byte past `maxBuffer`, and not at all past a
+  declared length beyond it, unless it is a file, which is read whole;
+  it reaches the SDK as text where it is UTF-8, and as bytes where it
+  is not. A 204, 205 or 304 gives an empty body.
+- **Bytes travel as bytes.** A body that is valid UTF-8 travels as
+  text, and any other only as base64, to a proxy whose binding carries
+  `body`. A body that streams goes directly, with one warning, and
+  fails `station_no_proxy` under `require` or R2 (`station-attach.md`
+  §7).
+- **A cancellation needs no link.** A Rust SDK checks its `signal`
+  before its transport runs and once it returns, and its fetcher runs
+  to its end between, so an operation through the proxy cancels where a
+  direct one does.
+- **An `http` event's `bytes`** is a declared `Content-Length`, read
+  whole as a number, as the SDK's own `fparse_int` reads it, so `7x`
+  counts 0, where the canonical's `parseInt` counts 7; else the bytes
+  the link read; else, for a live operation, the length of the body the
+  SDK read. The `test` feature's mock counts none.
+- **The `app` a registration names** is the `name` in the `[package]`
+  table of the nearest `Cargo.toml` up from the application root, the
+  `folder` that `open()` searches for `station.json`, else the working
+  directory, without leaving its repository; else the file name of the
+  running program. A `Cargo.toml` is read as text, line by line, so a
+  `[workspace]` or `[package.metadata]` table names no package.
+- **The token file** is read as UTF-8 with each malformed byte
+  replaced, and trimmed as JavaScript's `trim()` trims, as the
+  canonical's is: it strips a byte order mark and keeps U+0085, where
+  Rust's `str::trim` does the opposite of each. It is found under
+  `HOME`, else `USERPROFILE`.
+- **sdkgen 4.60 and 4.73.** The adapter builds against an SDK either
+  generates. 4.60's `ureq` asks for gzip itself, decodes it and drops
+  the declared length, so a compressed answer that goes directly counts
+  its decoded length, and a corrupt one fails in `ureq`'s words rather
+  than the adapter's.
