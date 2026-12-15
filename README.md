@@ -47,7 +47,7 @@ orientation; that directory is the authority.
 | Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (14 sections) | full declarative front door |
 | Dart | `dart/` | env-only, or the proxy's when attached | unit, corpus (14 sections) | full declarative front door |
 | Elixir | `elixir/` | env-only, or the proxy's when attached | unit, corpus (14 sections) | full declarative front door |
-| Lua | `lua/` | env-only (vendored into SDKs) | unit, corpus (11) | full declarative front door |
+| Lua | `lua/` | env-only, or the proxy's when attached (vendored into SDKs) | unit, corpus (14 sections) | full declarative front door |
 | Rust | `rust/` | sekreto rust | unit, corpus (14 sections) | full declarative front door |
 | C (tier C) | `c/` | sekreto c, vendored (the SDK payload is built env-only) | unit, corpus (11), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
 | C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (11) | full declarative front door |
@@ -57,9 +57,9 @@ this table. All sixteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
 feature management) and run the eleven sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
-Ruby, Java, Perl, Swift, Dart, C#, Elixir and Rust, which attach to
-the proxy, also run the wire's three; the other four pin them as pending
-until each has a wire client (see `spec/README.md`).
+Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua, which attach
+to the proxy, also run the wire's three; the other three pin them as
+pending until each has a wire client (see `spec/README.md`).
 
 CI runs every port's unit and corpus suites. The end-to-end suites run
 against real generated SDKs: `make fixtures` generates them into
@@ -72,7 +72,7 @@ generates neither, so there both skip.
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference
 points). TypeScript, JavaScript, Go, Python, Ruby, Java, Perl,
-Swift, Dart, C#, Elixir and Rust attach to the proxy. Not built yet: attaching any other port, and the proxy features
+Swift, Dart, C#, Elixir, Rust and Lua attach to the proxy. Not built yet: attaching any other port, and the proxy features
 `proxy/README.md` lists as deferred.
 
 - [`docs/plan/`](./docs/plan/README.md) — the plan and its registers:

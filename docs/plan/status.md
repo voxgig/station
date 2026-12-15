@@ -1,6 +1,21 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W4.2's lua
+Snapshot, **2026-12-15**. `main`'s last code change is W5.8's lua
+part, the last of tier B: lua attaches to the proxy, as typescript,
+javascript, go, python, ruby, java, perl, swift, dart, csharp, elixir
+and rust do, runs the wire's three corpus sections and so all
+fourteen, and holds attach against a fake proxy and against the real
+daemon, where it renews a grant the testkit's clock expires. Its link
+is a port of perl's: Lua runs one thread, so each exchange with the
+proxy is a luasocket connection that never blocks, moved on by the
+calls into the station. luasocket is the one dependency attaching
+takes, as design §2.2 allows a tier B port, and a lua SDK's own
+fetcher already takes it; without it a station runs solo, naming why.
+A forwarded answer reaches the SDK as its fetcher shapes the one it
+reads, decoded by its `Content-Encoding` with an inflater of station's
+own. CI's lua lane installs no luasocket, so the attach suites skip
+there until `lua-attach-lane.patch` is applied. W5.8 is now done but
+for php's part, which waits on the owner. Before it came W4.2's lua
 part, the last of W4.2's five: lua validates `station.json` against the
 config shape at `open()`, with struct's lua port taken from the
 generated SDK it rides in, runs the `config`, `feature` and
@@ -8,8 +23,10 @@ generated SDK it rides in, runs the `config`, `feature` and
 and carries the declarative front door. Alone of the five it honours
 `package`: Lua loads a module by name, so the loader `require`s it and
 reads the factory off the module, as a generated lua SDK registers
-none. All sixteen ports now carry the front door, and lua's attach, the
-last of tier B, can follow. Before it came the repair the
+none. All sixteen ports now carry the front door. The review of its
+pull request found that `create()` drops a per-call constraint against
+`station` without a word, in every port with the front door, which the
+plan carries as W2.22. Before it came the repair the
 review of W5.8's rust part asked of rust's link: a name in the proxy's
 URL is looked up on a thread of its own, waited for no longer than the
 call's deadline, so a lookup that stalls no longer holds a forward,
@@ -251,6 +268,21 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W5.8's lua part, run here on its branch.** `make -C lua test`
+  passes 176 tests under Lua 5.4.6 with luasocket 3.0.0: 52 in the
+  unit suite, 36 of the front door and the loader, 16 in the
+  conformance suite, all fourteen sections, the guard and the shape
+  copy, 69 against a fake proxy and of the link's own parts, and 3
+  against the daemon built from `proxy/`. With luasocket out of reach,
+  the first three pass and both attach suites skip, saying why. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass. Of 36 mutations, 35 fail the suites, and the one left removes
+  a guard the routing never reaches. `lua-attach-lane.patch` applies
+  to `main` at `a30f5e1` with `git am`, and with each of the fifteen
+  other pending patches in both orders, and with all of them applied
+  before it, after it and in reverse, each giving the same tree;
+  actionlint 1.7.12 with shellcheck 0.9.0 is clean alone and with all
+  sixteen.
 - **W4.2's lua part, run here on its branch.** `make -C lua test`
   passes 100 tests under Lua 5.4.6: 51 in the unit suite, 36 of the
   front door and the loader, and 13 in the conformance suite, eleven
@@ -546,7 +578,7 @@ wrong status file is worse than none.**
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
 | elixir | env only | 14 | yes | yes | 174 tests: 171 pass, 3 skipped | — |
-| lua | env only | 11, 3 pending | yes | yes | 51, 36 and 13 pass | vendored into SDKs |
+| lua | env only | 14 | yes | yes | 52, 36 and 16 pass, and the attach suites skip | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
 from the run on `cc0c2da`, before W5.7, which adds four tests each to
@@ -624,15 +656,21 @@ none. One of them came with the repair its review asked for.
 W4.2 gives lua the `config`, `feature` and `instanceref` sections,
 the wire's three pinned as pending, a guard and the shape copy's test,
 and 36 tests hold the front door and the loader, so it passes 100,
-where `main` had 59 before it (run).
+where `main` had 59 before it (run). W5.8 gives lua the wire's three
+sections and 73 tests: 50 against a fake proxy; 18 of the link's own
+parts, its HTTP framing against fixed bytes among them; one for a
+registration's `app`; one for a station without luasocket; and three
+against the daemon. CI's lua lane has no luasocket, so the attach
+suites skip there, saying so, until `lua-attach-lane.patch` installs
+it, and the daemon's three skip even then, as CI builds no daemon.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
 `instance`, `instanceref` and `errors`, and all sixteen ports run
 them. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java, perl, swift, dart, csharp, elixir and rust run
-them, and the other four pin them as pending until each has a wire
+python, ruby, java, perl, swift, dart, csharp, elixir, rust and lua run
+them, and the other three pin them as pending until each has a wire
 client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
@@ -658,7 +696,7 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart, csharp, elixir and rust (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's, elixir's and rust's suites run against a fake proxy and the real daemon. All twelve renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and lua's follows in W5.8, its part of W4.2 done. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart, csharp, elixir, rust and lua (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's, elixir's, rust's and lua's suites run against a fake proxy and the real daemon. All thirteen renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -667,10 +705,10 @@ one, and on a struct from before the change each refuses it.
 **W4.2 is done**: swift, dart, csharp, elixir and lua have taken their
 parts, and every port carries the declarative front door.
 
-**W5.8 is under way**: go, python, ruby, java, perl, swift, dart,
-csharp and elixir attach, and php's part waits on the owner, so tier A
-is done but for php. Of tier B, rust attaches, and lua follows, its
-part of W4.2 done.
+**W5.8 is done but for php's part**, which waits on the owner: go,
+python, ruby, java, perl, swift, dart, csharp and elixir attach, so
+tier A is done but for php, and rust and lua attach, which completes
+tier B.
 
 **W3.2 is done**, and takes effect in SDKs generated on sdkgen 4.62.0
 or later: voxgig/sdkgen#605 was first released in 4.61.0, and
@@ -691,15 +729,9 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W5.8**'s tier B: lua's attach. The attach suite each port ports
-   from typescript's drives `create` and `warm`, from the declarative
-   front door, which lua now carries. rust's attach is done, and so are
-   tier A's but php's: go's, python's, ruby's, java's, perl's, swift's,
-   dart's, csharp's and elixir's. W5.3's testkit and W5.4's corpus
-   sections hold each, as they hold theirs.
-2. The rows still `NOT STARTED` in `progress.md`: W2.20, W2.21, W3.12, W4.6,
-   W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
-3. **W3.8**'s swift part and **W5.8**'s php part, once the owner
+1. The rows still `NOT STARTED` in `progress.md`: W2.20, W2.21, W2.22,
+   W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
@@ -787,6 +819,26 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, lua: lua attaches to the proxy** (2026-12-15).
+  `lua/src/voxgig_station.lua` gains the decisions the corpus runs, as
+  `station.attach`, the link, `ProxyLink`, and the routing in the
+  station's transport, so lua runs all fourteen corpus sections. The
+  link is a port of perl's: Lua runs one thread, so each exchange with
+  the proxy is a luasocket connection that never blocks, moved on by
+  the calls into the station. luasocket is the one dependency attaching
+  takes; without it a station runs solo, naming why, and the attach
+  suites skip. The link speaks HTTP/1.1 itself, carries no TLS, and
+  computes the proof's HMAC in Lua. A forwarded answer is shaped as the
+  lua SDK's fetcher shapes the one it reads: decoded by its
+  `Content-Encoding` with an inflater of station's own, `unreadable`
+  where it is not JSON, and an ltn12 source for a call that reads a
+  stream, whose signal the link asks while that forward waits. The
+  port gains 73 tests, three of them against the daemon, and 35 of 36
+  mutations fail them; the one left removes a guard the routing never
+  reaches, which the canonical keeps too. CI's lua lane runs the attach
+  suites once `lua-attach-lane.patch` is applied. Found and left: the
+  link looks a name up before its deadline applies, as python's,
+  java's, swift's and perl's do (W2.21).
 - **W4.2, lua: the last of the five** (2026-12-15). lua validates
   `station.json` against the config shape at `open()`, with struct's
   lua port taken from the generated SDK it rides in, as
@@ -803,7 +855,10 @@ git push origin --delete chore/comment-policy \
   another api, as one Lua state holds one generated SDK. 100 tests
   pass, and 49 of 50 mutations fail them; the one left changes
   nothing. Found and left: a lua SDK's README, and an elixir one's,
-  still says its station library has no front door (`sdkgen-32`).
+  still says its station library has no front door (`sdkgen-32`). The
+  review of voxgig/station#174 found that `create()` drops a per-call
+  constraint against `station` without a word, in every port with the
+  front door, which the plan carries as W2.22.
 - **W5.8, rust: the review's repair to the link** (2026-12-15). The
   review of voxgig/station#172 found that a name in the proxy's URL
   was looked up by the system resolver, which takes no deadline,

@@ -47,7 +47,7 @@ requests of W1:
 | design phase | in-process library | proxy and agent surface |
 |---|---|---|
 | **Phase 1**, prove the loop | Done. Stages 1–3b in the canonical. | Written and tested, but stranded: it does not compile against the sekreto CI pins, has no CI lane, and no library speaks its wire protocol. Phase 1's exit is not met. |
-| **Phase 2**, breadth and depth | Sixteen ports in CI, all green. All sixteen carry the declarative front door. Twelve run all fourteen corpus sections, and four the eleven that need no wire client. | Not started (replay, record, mock, OTLP, persistence). |
+| **Phase 2**, breadth and depth | Sixteen ports in CI, all green. All sixteen carry the declarative front door. Thirteen run all fourteen corpus sections, and three the eleven that need no wire client. | Not started (replay, record, mock, OTLP, persistence). |
 | **Phase 3**, long tail and remote | rust, lua, c and cpp exist. Six targets have no adapter. | Not started. |
 
 Released at 0.2.0: `@voxgig/station` and `@voxgig/station-js` on npm,
@@ -240,8 +240,13 @@ every language, and can ship in 0.3.x:
   complete, where a direct read fails, in every port (W2.20).
 - Found by the review of W5.8's rust part, with no issue: a lookup of
   the proxy's name that stalls holds a call past its deadline, as the
-  system resolver takes none, in python's, java's, swift's and perl's
-  links; rust's was repaired with the finding (W2.21).
+  system resolver takes none, in python's, java's, swift's, perl's and
+  lua's links; rust's was repaired with the finding (W2.21).
+- Found by the review of W4.2's lua part, with no issue: `create()`
+  drops a per-call constraint against `station`, such as `retry =
+  { order = { after = 'station' } }`, without a word, where the same
+  constraint in `station.json` raises `station_feature_order`, in
+  every port with the front door (W2.22).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

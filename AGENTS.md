@@ -60,6 +60,12 @@ which `java/deps/plugin/pom.xml` builds, a `[patch]` in
 c port builds sekreto's core on plugin's C host, and the perl payload
 carries plugin's modules beside sekreto's.
 
+Attaching to the proxy adds no dependency, but in lua: its link speaks
+through luasocket, the one well-known dependency design §2.2 allows a
+tier B port, which the lua SDK's own fetcher already takes. The lua
+port has no manifest to declare it in, and loads it only if it is
+there: without it a station runs solo, and says why.
+
 ELEVEN of the sixteen ports take sekreto in shipped code, by seven different
 mechanisms — so a sekreto compatibility sweep has eleven places to look, not
 two:
@@ -106,10 +112,10 @@ step, and there is nothing to regenerate.
 
 `spec/README.md` carries the honest coverage count. typescript, the
 canonical port, javascript, go, python, ruby, java, perl, swift, dart,
-csharp, elixir and rust run all fourteen sections. Four more run the
-eleven that need no wire client and pin the wire's three (`degrade`,
-`envelope`, `redact`) as pending until each has one; all sixteen carry
-a completeness guard. Read it before adding a section.
+csharp, elixir, rust and lua run all fourteen sections. Three more run
+the eleven that need no wire client and pin the wire's three
+(`degrade`, `envelope`, `redact`) as pending until each has one; all
+sixteen carry a completeness guard. Read it before adding a section.
 
 ### 3. The one `.aontu` file must stay `.aontu`
 

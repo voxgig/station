@@ -2862,6 +2862,2071 @@ M.SecretBroker = SecretBroker
 
 
 -- ---------------------------------------------------------------------
+-- The library's half of the wire (station-attach.md), a port of
+-- typescript/src/attach.ts, which is canonical. The decisions are pure,
+-- so the corpus's `degrade`, `envelope` and `redact` sections run them as
+-- they are; ProxyLink below holds the link itself, on luasocket.
+-- ---------------------------------------------------------------------
+
+local A = {}
+M.attach = A
+
+A.PROTOCOL = '1'
+A.DEFAULT_URL = 'http://127.0.0.1:8299'
+
+-- Milliseconds, as the canonical's are.
+A.PROBE_TIMEOUT = 1000
+A.ATTACH_WAIT = 3000
+A.CALL_TIMEOUT = 5000
+-- The proxy's own upstream timeout is 30s.
+A.FORWARD_TIMEOUT = 35000
+A.FLUSH_DELAY = 250
+A.QUEUE_MAX = 1000
+A.CLOSE_WAIT = 1000
+A.BACKOFF_MIN = 1000
+A.BACKOFF_MAX = 30000
+
+local EMPTY_STATUS = { [204] = true, [205] = true, [304] = true }
+local RENEWS = { station_no_session = true, station_grant_expired = true }
+local OURS_REFUSED = { station_forward_invalid = true, station_register_invalid = true }
+
+local SHA256_K = {
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+
+local function rrot(x, n)
+  return ((x >> n) | (x << (32 - n))) & 0xffffffff
+end
+
+-- FIPS 180-4, on Lua 5.4's 64-bit integers.
+local function sha256(msg)
+  local h = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
+  local padded = msg .. '\128' .. string.rep('\0', (55 - #msg) % 64) .. string.pack('>I8', #msg * 8)
+  local w = {}
+  for at = 1, #padded, 64 do
+    for i = 0, 15 do
+      w[i] = string.unpack('>I4', padded, at + i * 4)
+    end
+    for i = 16, 63 do
+      local x, y = w[i - 15], w[i - 2]
+      local s0 = rrot(x, 7) ~ rrot(x, 18) ~ (x >> 3)
+      local s1 = rrot(y, 17) ~ rrot(y, 19) ~ (y >> 10)
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff
+    end
+    local a, b, c, d, e, f, g, hh = h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8]
+    for i = 0, 63 do
+      local s1 = rrot(e, 6) ~ rrot(e, 11) ~ rrot(e, 25)
+      local ch = (e & f) ~ (~e & g)
+      local t1 = (hh + s1 + ch + SHA256_K[i + 1] + w[i]) & 0xffffffff
+      local s0 = rrot(a, 2) ~ rrot(a, 13) ~ rrot(a, 22)
+      local maj = (a & b) ~ (a & c) ~ (b & c)
+      hh, g, f, e, d, c, b, a = g, f, e, (d + t1) & 0xffffffff, c, b, a, (t1 + s0 + maj) & 0xffffffff
+    end
+    h[1], h[2], h[3], h[4] = (h[1] + a) & 0xffffffff, (h[2] + b) & 0xffffffff,
+      (h[3] + c) & 0xffffffff, (h[4] + d) & 0xffffffff
+    h[5], h[6], h[7], h[8] = (h[5] + e) & 0xffffffff, (h[6] + f) & 0xffffffff,
+      (h[7] + g) & 0xffffffff, (h[8] + hh) & 0xffffffff
+  end
+  return string.pack('>I4I4I4I4I4I4I4I4', table.unpack(h))
+end
+
+local function tohex(bytes)
+  return (string.gsub(bytes, '.', function(c)
+    return string.format('%02x', string.byte(c))
+  end))
+end
+
+local function hmac_sha256(key, msg)
+  if #key > 64 then
+    key = sha256(key)
+  end
+  key = key .. string.rep('\0', 64 - #key)
+  local inner = string.gsub(key, '.', function(c) return string.char(string.byte(c) ~ 0x36) end)
+  local outer = string.gsub(key, '.', function(c) return string.char(string.byte(c) ~ 0x5c) end)
+  return sha256(outer .. sha256(inner .. msg))
+end
+
+local BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+local function base64(bytes)
+  local out = {}
+  for i = 1, #bytes, 3 do
+    local a, b, c = string.byte(bytes, i, i + 2)
+    local n = (a << 16) | ((b or 0) << 8) | (c or 0)
+    local quad = {}
+    for k = 1, 4 do
+      local at = ((n >> (6 * (4 - k))) & 63) + 1
+      quad[k] = string.sub(BASE64, at, at)
+    end
+    if b == nil then
+      quad[3], quad[4] = '=', '='
+    elseif c == nil then
+      quad[4] = '='
+    end
+    out[#out + 1] = table.concat(quad)
+  end
+  return table.concat(out)
+end
+
+-- Well-formed UTF-8 as text, else nil: Lua 5.4's strict decoder refuses
+-- surrogates and code points past U+10FFFF, and takes noncharacters.
+function A.text_of(bytes)
+  if type(bytes) ~= 'string' or utf8.len(bytes) == nil then
+    return nil
+  end
+  return bytes
+end
+
+-- Bytes read as UTF-8, each malformed byte replaced, as a reader would.
+local function as_text(s)
+  if utf8.len(s) ~= nil then
+    return s
+  end
+  local out, i = {}, 1
+  while i <= #s do
+    local _, bad = utf8.len(s, i)
+    if bad == nil then
+      out[#out + 1] = string.sub(s, i)
+      break
+    end
+    out[#out + 1] = string.sub(s, i, bad - 1)
+    out[#out + 1] = '\239\191\189'
+    i = bad + 1
+  end
+  return table.concat(out)
+end
+
+-- What goes on the wire as JSON, as JSON.stringify writes it: a function
+-- is left out of an object and is null in a list, a number that is not
+-- finite is null, and a string is the UTF-8 it holds.
+local function wire_json(v)
+  local t = type(v)
+  if v == nil or v == M.NULL then
+    return 'null'
+  elseif t == 'boolean' then
+    return v and 'true' or 'false'
+  elseif t == 'number' then
+    if v ~= v or v == math.huge or v == -math.huge then
+      return 'null'
+    end
+    return serialize_number(v)
+  elseif t == 'string' then
+    return '"' .. escape_string(as_text(v)) .. '"'
+  elseif t ~= 'table' then
+    return 'null'
+  end
+  local parts = {}
+  if M.islist(v) then
+    for i = 1, #v do
+      parts[i] = type(v[i]) == 'function' and 'null' or wire_json(v[i])
+    end
+    return '[' .. table.concat(parts, ',') .. ']'
+  end
+  for _, k in ipairs(sortedkeys(v)) do
+    local item = v[k]
+    if type(item) ~= 'function' then
+      parts[#parts + 1] = '"' .. escape_string(as_text(k)) .. '":' .. wire_json(item)
+    end
+  end
+  return '{' .. table.concat(parts, ',') .. '}'
+end
+A.wire_json = wire_json
+
+local function digits(v)
+  if math.type(v) == 'integer' then
+    return v >= 0
+  end
+  return type(v) == 'string' and string.match(v, '^[0-9]+$') ~= nil
+end
+
+-- Compares every byte, so the time taken says nothing of where two differ.
+local function same(a, b)
+  if #a ~= #b then
+    return false
+  end
+  local diff = 0
+  for i = 1, #a do
+    diff = diff | (string.byte(a, i) ~ string.byte(b, i))
+  end
+  return 0 == diff
+end
+
+function A.proof(token, nonce)
+  return tohex(hmac_sha256(tostring(token), tostring(nonce)))
+end
+
+function A.token_path()
+  return (os.getenv('HOME') or '') .. '/.voxgig/station/token'
+end
+
+function A.read_token()
+  local file = io.open(A.token_path(), 'rb')
+  if file == nil then
+    return nil
+  end
+  local bytes = file:read('a')
+  file:close()
+  if A.text_of(bytes) == nil then
+    return nil
+  end
+  bytes = string.gsub(string.gsub(bytes, '^[%s%z]+', ''), '[%s%z]+$', '')
+  return '' ~= bytes and bytes or nil
+end
+
+-- Lua reads no folder and a rockspec is named by its version, so the
+-- application is named by its main script's file name.
+function A.app_name(main)
+  if main == nil then
+    main = type(arg) == 'table' and arg[0] or ''
+  end
+  local base = string.gsub(tostring(main), '/+$', '')
+  return (string.match(base, '([^/]*)$'))
+end
+
+-- Design 8.1: an explicit URL, else VOXGIG_STATION_URL, else loopback.
+function A.discover(proxy, env)
+  if 'auto' ~= proxy and 'require' ~= proxy then
+    return proxy
+  end
+  return (type(env) == 'string' and '' ~= env) and env or A.DEFAULT_URL
+end
+
+-- The parts of an http(s) URL a connection needs, or nil.
+function A.http_base(url)
+  if type(url) ~= 'string' or string.find(url, '%s') then
+    return nil
+  end
+  local scheme, rest = string.match(url, '^([%a][%w+.-]*)://(.*)$')
+  scheme = scheme and string.lower(scheme)
+  if 'http' ~= scheme and 'https' ~= scheme then
+    return nil
+  end
+  local stop = string.find(rest, '[/?#]') or #rest + 1
+  local authority, tail = string.sub(rest, 1, stop - 1), string.sub(rest, stop)
+  local userinfo, hostport = string.match(authority, '^([^@]*)@(.*)$')
+  if userinfo ~= nil and string.find(hostport, '@', 1, true) then
+    return nil
+  end
+  hostport = hostport or authority
+  local host, portpart = string.match(hostport, '^(%[[%x:.]+%])(.*)$')
+  if host == nil then
+    host, portpart = string.match(hostport, '^([^:%[%]@]+)(.*)$')
+  end
+  if host == nil then
+    return nil
+  end
+  local port = nil
+  if '' ~= portpart then
+    port = string.match(portpart, '^:([0-9]*)$')
+    if port == nil then
+      return nil
+    end
+  end
+  local default = 'https' == scheme and 443 or 80
+  local number = (port == nil or '' == port) and default or tonumber(port)
+  if number > 65535 then
+    return nil
+  end
+  local path = string.gsub(string.match(tail, '^[^?#]*'), '/+$', '')
+  return {
+    scheme = scheme,
+    hostname = (string.gsub(host, '^%[(.*)%]$', '%1')),
+    port = math.tointeger(number),
+    default = number == default,
+    path = path,
+  }
+end
+
+-- station-attach.md 1: where the link starts, before any probe answers.
+function A.opening(proxy, env, token)
+  if 'off' == proxy then
+    return M.map({ link = 'off' })
+  end
+  local url = A.discover(proxy, env)
+  if A.http_base(url) == nil then
+    return M.map({
+      link = 'solo',
+      url = url,
+      cause = 'not found: "' .. (url == nil and '' or tostring(url)) .. '" is not an http(s) URL',
+    })
+  end
+  if token then
+    return M.map({ link = 'probing', url = url })
+  end
+  return M.map({ link = 'solo', url = url, cause = 'not found' })
+end
+
+-- Design 8.1: every call names the protocol, and all but the probe carry the token.
+function A.wire_headers(token, path, headers)
+  local out = M.map(shallowcopy(headers))
+  out['station-protocol'] = A.PROTOCOL
+  if 1 ~= string.find(path, '/v1/health', 1, true) then
+    out.authorization = 'Bearer ' .. (token == nil and '' or tostring(token))
+  end
+  return out
+end
+
+-- station-attach.md 1: the probe carries a nonce for the proof, and no token.
+function A.probe_request(token, nonce)
+  local path = '/v1/health?nonce=' .. tostring(nonce)
+  return M.map({ method = 'GET', path = path, headers = A.wire_headers(token, path, {}) })
+end
+
+function A.wire_error(body)
+  if type(body) ~= 'string' then
+    return nil
+  end
+  local ok, parsed = pcall(json_parse, as_text(body))
+  local failure = ok and M.ismap(parsed) and parsed.error or nil
+  if not M.ismap(failure) or type(failure.code) ~= 'string' then
+    return nil
+  end
+  local message = failure.message
+  return { code = failure.code, message = type(message) == 'string' and message or '' }
+end
+
+-- station-attach.md 1: the link after the probe's answer, or after none.
+function A.verdict(token, nonce, health)
+  if type(health) ~= 'table' then
+    return M.map({ link = 'solo', cause = 'not found' })
+  end
+  local status = health.status
+  if digits(status) and (401 == tonumber(status) or 403 == tonumber(status)) then
+    return M.map({ link = 'solo', cause = 'auth failed' })
+  end
+  local failure = A.wire_error(health.body)
+  if failure ~= nil and 'station_protocol' == failure.code then
+    return M.map({ link = 'solo', cause = 'protocol ' .. A.PROTOCOL .. ' not accepted' })
+  end
+  local got = type(health.proof) == 'string' and health.proof or ''
+  if string.match(got, '^[0-9a-f]+$') == nil or 64 ~= #got
+      or not same(got, A.proof(token, nonce)) then
+    return M.map({ link = 'solo', cause = 'proof-of-token failed' })
+  end
+  return M.map({ link = 'attached' })
+end
+
+-- R2 and `require` never send around the proxy.
+function A.strict(proxy, rung)
+  return 'require' == proxy or 'R2' == rung
+end
+
+-- station-attach.md 1 and 4: how one operation goes, by the link's state.
+function A.route(proxy, link, rung, live)
+  if 'attached' == link then
+    return M.map({ ['then'] = live and 'forward' or 'direct' })
+  end
+  if 'require' ~= proxy and not (live and 'R2' == rung) then
+    return M.map({ ['then'] = 'direct' })
+  end
+  if 'probing' == link then
+    return M.map({ ['then'] = 'wait' })
+  end
+  return M.map({ raise = 'station_no_proxy' })
+end
+
+-- station-attach.md 7: an operation the envelope cannot carry.
+function A.aside(proxy, rung)
+  if A.strict(proxy, rung) then
+    return M.map({ raise = 'station_no_proxy' })
+  end
+  return M.map({ ['then'] = 'direct', warn = true })
+end
+
+-- station-attach.md 5 and 6: what is left to do after a forward that did
+-- not answer. The outcome is {refused = code} or {lost = {delivered = bool}}.
+function A.after(proxy, rung, attempt, outcome)
+  local strictly = A.strict(proxy, rung)
+  local lost = outcome.lost
+  if lost ~= nil then
+    if strictly then
+      return M.map({ detach = true, raise = 'station_no_proxy' })
+    end
+    local delivered = type(lost) == 'table' and true == lost.delivered
+    return M.map({ detach = true, ['then'] = delivered and 'transport' or 'direct' })
+  end
+
+  local code = type(outcome.refused) == 'string' and outcome.refused or ''
+  if 0 == attempt and RENEWS[code] then
+    return M.map({ ['then'] = 'renew' })
+  end
+  if 'station_upstream' == code then
+    return M.map({ ['then'] = 'transport' })
+  end
+  if M.known_code(code) then
+    return M.map({ raise = code })
+  end
+  if OURS_REFUSED[code] then
+    return M.map({ raise = 'station_protocol' })
+  end
+  if strictly then
+    return M.map({ detach = true, raise = 'station_no_proxy' })
+  end
+  return M.map({ detach = true, ['then'] = 'direct' })
+end
+
+-- station-attach.md 6: under auto, a link that never attached is not probed again.
+function A.reprobes(proxy, ever)
+  return true == ever or 'require' == proxy
+end
+
+function A.next_backoff(wait)
+  return math.min(wait * 2, A.BACKOFF_MAX)
+end
+
+-- station-attach.md 2: does the binding say the proxy carries this?
+function A.carried(carries, what)
+  if type(carries) ~= 'table' then
+    return false
+  end
+  for _, c in ipairs(carries) do
+    if c == what then
+      return true
+    end
+  end
+  return false
+end
+
+-- The proxy reads the names case-insensitively; one spelling and order
+-- keeps ports alike.
+function A.redact_names(names)
+  local seen, out = {}, M.list({})
+  for _, n in ipairs(type(names) == 'table' and names or {}) do
+    local name = string.lower(tostring(n))
+    if not seen[name] then
+      seen[name] = true
+      out[#out + 1] = name
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- station-attach.md 4 and 7: an attached operation's headers, and what
+-- Station-Redact and Station-Credential carry.
+function A.placed(rung, url, headers, placeholder, value, carries)
+  headers = type(headers) == 'table' and headers or {}
+  local urls = A.carried(carries, 'url')
+
+  if 'R1' == rung then
+    local sent, out = M.substitute(url, headers, placeholder, value)
+    local query = sent ~= url
+    if query and not urls then
+      return M.map({ gap = 'url' })
+    end
+    local changed = {}
+    for _, name in ipairs(sortedkeys(out)) do
+      if out[name] ~= headers[name] then
+        changed[#changed + 1] = name
+      end
+    end
+    local placed = M.map({ headers = M.map(out), redact = A.redact_names(changed) })
+    if query then
+      placed.credential = value
+    end
+    return placed
+  end
+  if 'R2' == rung and not urls and (M.substitute(url, nil, placeholder, '\0')) ~= url then
+    return M.map({ gap = 'url' })
+  end
+  return M.map({ headers = M.map(shallowcopy(headers)), redact = M.list({}) })
+end
+
+-- The bytes the SDK's transport sends: a JSON string when they are UTF-8,
+-- a byte order mark kept, else only base64.
+function A.envelope_body(body, bytes_carried)
+  if body == nil or body == M.NULL then
+    return ''
+  end
+  local t = type(body)
+  if 'table' == t or 'function' == t or 'userdata' == t or 'thread' == t then
+    return nil
+  end
+  local bytes = tostring(body)
+  if A.text_of(bytes) ~= nil then
+    return bytes
+  end
+  return bytes_carried and M.map({ base64 = base64(bytes) }) or nil
+end
+
+-- What String(value) gives in the canonical, for the values a header holds.
+function A.header_text(value)
+  if value == nil or value == M.NULL then
+    return 'null'
+  end
+  if type(value) == 'boolean' then
+    return value and 'true' or 'false'
+  end
+  if type(value) == 'number' then
+    return serialize_number(value)
+  end
+  return tostring(value)
+end
+
+-- The proxy's client negotiates compression itself and hands back plain bytes.
+function A.envelope_headers(headers)
+  local out = M.map({})
+  for _, name in ipairs(sortedkeys(headers)) do
+    local value = headers[name]
+    if value ~= nil and value ~= M.NULL and 'accept-encoding' ~= string.lower(name) then
+      if type(value) == 'table' then
+        local list = M.list({})
+        for i, v in ipairs(value) do
+          list[i] = A.header_text(v)
+        end
+        out[name] = list
+      else
+        out[name] = A.header_text(value)
+      end
+    end
+  end
+  return out
+end
+
+-- station-attach.md 4: protocol 1's envelope, or nil for a body it cannot carry.
+function A.envelope_of(url, method, headers, body, carries)
+  local sent = A.envelope_body(body, A.carried(carries, 'body'))
+  if sent == nil then
+    return nil
+  end
+  return M.map({
+    url = url,
+    method = string.upper((method == nil or '' == method or method == M.NULL) and 'GET'
+      or tostring(method)),
+    headers = A.envelope_headers(type(headers) == 'table' and headers or {}),
+    body = sent,
+  })
+end
+
+-- station-attach.md 4: the headers one POST /v1/forward adds.
+function A.forward_headers(session, instance, corr, grant, redact, credential)
+  local headers = M.map({
+    ['station-session'] = session,
+    ['station-plugin'] = instance,
+    ['content-type'] = 'application/json',
+  })
+  if type(corr) == 'string' and '' ~= corr then
+    headers['station-corr'] = corr
+  end
+  if grant ~= nil and grant ~= M.NULL then
+    headers['station-grant'] = grant
+  end
+  local names = A.redact_names(redact)
+  if #names > 0 then
+    headers['station-redact'] = table.concat(names, ', ')
+  end
+  if credential ~= nil and credential ~= M.NULL then
+    headers['station-credential'] = M.encode_query_value(tostring(credential))
+  end
+  return headers
+end
+
+-- The first value under a name, read case-insensitively from flattened pairs.
+function A.header(raw, name)
+  for i = 1, #raw - 1, 2 do
+    if string.lower(raw[i]) == name then
+      return raw[i + 1]
+    end
+  end
+  return nil
+end
+
+-- station-attach.md 4 and 5: a forward's answer, from its flattened header pairs.
+function A.answer_of(raw, body)
+  local status_text = A.header(raw, 'station-status')
+  if status_text == nil then
+    local failure = A.wire_error(body)
+    if failure == nil then
+      return M.map({ lost = M.map({ delivered = true }) })
+    end
+    return M.map({ refused = failure.code, message = failure.message })
+  end
+
+  local status = digits(status_text) and tonumber(status_text) or 0
+  if status < 200 or status > 599 then
+    return M.map({
+      refused = 'station_upstream',
+      message = 'upstream status ' .. tostring(status_text) .. ' cannot be carried',
+    })
+  end
+
+  local headers = M.list({})
+  for i = 1, #raw - 1, 2 do
+    local name = string.lower(raw[i])
+    if 1 == string.find(name, 'station-up-', 1, true) then
+      headers[#headers + 1] = M.list({ string.sub(name, 12), raw[i + 1] })
+    end
+  end
+  return M.map({
+    response = M.map({
+      status = math.tointeger(status),
+      headers = headers,
+      empty = EMPTY_STATUS[status] == true,
+    }),
+  })
+end
+
+
+-- ---------------------------------------------------------------------
+-- The link to the local proxy, a port of ProxyLink in
+-- typescript/src/attach.ts. Lua runs one thread, so every exchange is a
+-- non-blocking luasocket connection moved on by the calls into this
+-- link: a probe, a registration or a batch of events advances whenever
+-- the application next reaches it, and a wait pumps until its answer or
+-- its bound. luasocket is the one dependency attaching takes (design
+-- station.md 2.2, tier B), and the lua SDK's own fetcher already takes it.
+-- ---------------------------------------------------------------------
+
+local function wire_socket()
+  if socket_ok and type(socket) == 'table' and type(socket.tcp) == 'function'
+      and type(socket.select) == 'function' and type(socket.gettime) == 'function' then
+    return socket
+  end
+  return nil
+end
+
+-- Without luasocket nothing is ever in flight, so a coarse clock serves.
+local function mono()
+  local sock = wire_socket()
+  if sock == nil then
+    return os.time() * 1000
+  end
+  return sock.gettime() * 1000
+end
+
+-- Refused before a byte left the process, so a direct send cannot repeat it.
+local UNDELIVERED = {
+  ECONNREFUSED = true, EHOSTUNREACH = true, ENETUNREACH = true, EADDRNOTAVAIL = true,
+}
+
+-- luasocket's words for the errors Node names by code.
+local SOCKET_ERRORS = {
+  ['connection refused'] = 'ECONNREFUSED',
+  ['Network is unreachable'] = 'ENETUNREACH',
+  ['No route to host'] = 'EHOSTUNREACH',
+  ['Cannot assign requested address'] = 'EADDRNOTAVAIL',
+  ['Address family not supported by protocol'] = 'EAFNOSUPPORT',
+  ['closed'] = 'ECONNRESET',
+  ['Broken pipe'] = 'EPIPE',
+}
+
+local function socket_error(message)
+  if 'timeout' == message then
+    return { kind = 'timeout' }
+  end
+  return { kind = 'errno', name = SOCKET_ERRORS[message] or '', message = tostring(message) }
+end
+
+local function undelivered(err)
+  return 'dns' == err.kind or ('errno' == err.kind and UNDELIVERED[err.name] == true)
+end
+
+-- Node's code for a socket error where there is one, as the canonical gives.
+local function describe(err)
+  local kind = err.kind
+  if 'timeout' == kind then
+    return 'timed out'
+  elseif 'cut' == kind then
+    return 'answer cut short'
+  elseif 'dns' == kind then
+    return 'ENOTFOUND'
+  elseif 'errno' == kind and '' ~= err.name then
+    return err.name
+  end
+  return tostring(err.message)
+end
+
+local function header_field(text)
+  local out = text == nil and '' or tostring(text)
+  if string.find(out, '[\r\n%z]') then
+    error('a header holds a line break', 0)
+  end
+  return out
+end
+
+local function http_request(base, method, path, headers, body)
+  local host = base.hostname
+  if string.find(host, ':', 1, true) then
+    host = '[' .. host .. ']'
+  end
+  if not base.default then
+    host = host .. ':' .. base.port
+  end
+  local lines = { method .. ' ' .. base.path .. path .. ' HTTP/1.1', 'host: ' .. host }
+  for _, name in ipairs(sortedkeys(headers)) do
+    lines[#lines + 1] = header_field(name) .. ': ' .. header_field(headers[name])
+  end
+  if body ~= nil then
+    lines[#lines + 1] = 'content-length: ' .. #body
+  end
+  lines[#lines + 1] = 'connection: close'
+  return table.concat(lines, '\r\n') .. '\r\n\r\n' .. (body or '')
+end
+
+-- One HTTP/1.1 call to the proxy, on a connection of its own, read whole.
+-- The proxy is reached directly, whatever the environment's proxy
+-- settings, and its redirects are its answers.
+local Exchange = {}
+Exchange.__index = Exchange
+
+local HEAD_MAX = 65536
+local READ_MAX = 65536
+
+function Exchange.new(a)
+  local self = setmetatable({
+    method = a.method,
+    relay = a.relay,
+    idle = a.timeout,
+    deadline = a.now + a.timeout,
+    seen = a.now,
+    state = 'connect',
+    buf = '',
+    parts = {},
+    status = 0,
+    pairs = {},
+    headed = false,
+    framing = 'close',
+    phase = 'size',
+    left = 0,
+    eof = false,
+    done = false,
+  }, Exchange)
+
+  local ok, out = pcall(http_request, a.base, a.method, a.path, a.headers, a.body)
+  if not ok then
+    return self:_fail({ kind = 'broken', message = 'a header holds a line break' })
+  end
+  self.out = out
+
+  -- A name is looked up once, before the connection, with no bound (W2.21).
+  local sock = wire_socket()
+  local found, lookup = sock.dns.getaddrinfo(a.base.hostname)
+  if type(found) ~= 'table' or found[1] == nil then
+    return self:_fail({ kind = 'dns', message = tostring(lookup) })
+  end
+  local made, err
+  if 'inet6' == found[1].family then
+    made, err = sock.tcp6()
+  else
+    made, err = sock.tcp()
+  end
+  if made == nil then
+    return self:_fail(socket_error(err))
+  end
+  made:settimeout(0)
+  self.sock = made
+  self.addr = found[1].addr
+  self.port = a.base.port
+  self.sent = 0
+  return self
+end
+
+function Exchange:want()
+  if self.done then
+    return nil
+  end
+  return 'read' == self.state and 'r' or 'w'
+end
+
+-- A relayed body outlives the deadline, so each read has a bound instead.
+function Exchange:due()
+  return self.deadline or (self.seen + self.idle)
+end
+
+function Exchange:step(now)
+  if self.done then
+    return
+  end
+
+  if 'connect' == self.state then
+    local ok, err = self.sock:connect(self.addr, self.port)
+    if ok ~= nil or 'already connected' == err then
+      self.state = 'write'
+    elseif 'timeout' == err or 'Operation already in progress' == err then
+      return self:_expire(now)
+    else
+      return self:_fail(socket_error(err))
+    end
+  end
+
+  if 'write' == self.state then
+    while self.sent < #self.out do
+      local last, err, partial = self.sock:send(self.out, self.sent + 1)
+      if last ~= nil then
+        self.sent = last
+      elseif 'timeout' == err then
+        self.sent = partial or self.sent
+        return self:_expire(now)
+      else
+        return self:_fail(socket_error(err))
+      end
+    end
+    self.state = 'read'
+    self.seen = now
+  end
+
+  while true do
+    local chunk, err, partial = self.sock:receive(READ_MAX)
+    local got = chunk or partial
+    if got ~= nil and '' ~= got then
+      self.buf = self.buf .. got
+      self.seen = now
+    end
+    if chunk == nil then
+      if 'closed' == err then
+        self.eof = true
+      elseif 'timeout' ~= err then
+        return self:_fail(socket_error(err))
+      end
+      break
+    end
+  end
+
+  if not self.headed then
+    if not self:_head() then
+      return self:_expire(now)
+    end
+    self:_frame()
+  end
+  if not self.done then
+    self:_body()
+  end
+  if not self.done then
+    return self:_expire(now)
+  end
+end
+
+function Exchange:abandon()
+  if not self.done then
+    self:_fail({ kind = 'cut' })
+  end
+end
+
+function Exchange:body()
+  return table.concat(self.parts)
+end
+
+function Exchange:_expire(now)
+  if not self.done and now >= self:due() then
+    return self:_fail({ kind = 'timeout' })
+  end
+end
+
+function Exchange:_fail(err)
+  self.error = err
+  return self:_finish()
+end
+
+function Exchange:_finish()
+  self.done = true
+  local sock = self.sock
+  self.sock = nil
+  if sock ~= nil then
+    sock:close()
+  end
+  return self
+end
+
+-- 1xx answers are passed over; a head that never ends is cut short.
+function Exchange:_head()
+  while true do
+    local at = string.find(self.buf, '\r\n\r\n', 1, true)
+    if at == nil then
+      if #self.buf > HEAD_MAX then
+        self:_fail({ kind = 'broken', message = 'answer head too long' })
+      elseif self.eof then
+        self:_fail({ kind = 'cut' })
+      end
+      return false
+    end
+    local head = string.sub(self.buf, 1, at - 1)
+    self.buf = string.sub(self.buf, at + 4)
+    local first, rest = string.match(head, '^([^\r]*)(.*)$')
+    local status = string.match(first, '^HTTP/[0-9]%.[0-9] ([0-9][0-9][0-9])')
+    if status == nil then
+      self:_fail({ kind = 'broken', message = 'not an HTTP answer' })
+      return false
+    end
+    local pairs_ = {}
+    for line in string.gmatch(rest, '\r\n([^\r]*)') do
+      local name, value = string.match(line, '^([^:]*):(.*)$')
+      name = name and string.match(name, '^%s*(.-)%s*$')
+      if name == nil or '' == name then
+        self:_fail({ kind = 'broken', message = 'a malformed header' })
+        return false
+      end
+      pairs_[#pairs_ + 1] = name
+      pairs_[#pairs_ + 1] = string.match(value, '^%s*(.-)%s*$')
+    end
+    self.status = tonumber(status)
+    self.pairs = pairs_
+    if self.status < 100 or self.status > 199 then
+      self.headed = true
+      return true
+    end
+  end
+end
+
+-- Refused as Node's parser refuses them: the canonical reads no other framing.
+function Exchange:_frame()
+  local raw = self.pairs
+  local coding = A.header(raw, 'transfer-encoding')
+  local lengths = {}
+  for i = 1, #raw - 1, 2 do
+    if 'content-length' == string.lower(raw[i]) then
+      lengths[#lengths + 1] = raw[i + 1]
+    end
+  end
+  local length = lengths[1]
+  if #lengths > 1 then
+    return self:_fail({ kind = 'broken', message = 'a repeated content-length' })
+  end
+  if coding ~= nil and length ~= nil then
+    return self:_fail({ kind = 'broken', message = 'a content-length beside a transfer-encoding' })
+  end
+  if self.relay and A.header(raw, 'station-status') ~= nil then
+    self.deadline = nil
+  end
+
+  if 'HEAD' == self.method or 204 == self.status or 304 == self.status then
+    return self:_finish()
+  end
+  if coding ~= nil then
+    local last = string.match(string.lower(coding), '([^,]*)$')
+    if 'chunked' == string.match(last, '^%s*(.-)%s*$') then
+      self.framing = 'chunked'
+      return
+    end
+  end
+  if length ~= nil then
+    if string.match(length, '^[0-9]+$') == nil then
+      return self:_fail({ kind = 'broken', message = 'a malformed content-length' })
+    end
+    self.framing = 'length'
+    self.left = tonumber(length)
+    if 0 == self.left then
+      return self:_finish()
+    end
+  end
+end
+
+function Exchange:_body()
+  if 'chunked' == self.framing then
+    return self:_chunks()
+  end
+  if 'length' == self.framing then
+    self:_take()
+    if self.left <= 0 then
+      return self:_finish()
+    end
+    if self.eof then
+      return self:_fail({ kind = 'cut' })
+    end
+    return
+  end
+  self.parts[#self.parts + 1] = self.buf
+  self.buf = ''
+  if self.eof then
+    return self:_finish()
+  end
+end
+
+function Exchange:_chunks()
+  while true do
+    if 'data' == self.phase then
+      if '' == self.buf then
+        if self.eof then
+          return self:_fail({ kind = 'cut' })
+        end
+        return
+      end
+      self:_take()
+      if self.left <= 0 then
+        self.phase = 'crlf'
+      end
+    else
+      local line = self:_line()
+      if line == nil then
+        return
+      end
+      if 'crlf' == self.phase then
+        self.phase = 'size'
+      elseif 'trailer' == self.phase then
+        if '' == line then
+          return self:_finish()
+        end
+      else
+        local size = string.match(string.match(line, '^([^;]*)'), '^%s*(.-)%s*$')
+        local digits_ = string.gsub(size, '^0+', '')
+        if string.match(size, '^%x+$') == nil or #digits_ > 15 then
+          return self:_fail({ kind = 'broken', message = 'a malformed chunk size' })
+        end
+        self.left = tonumber('' == digits_ and '0' or digits_, 16)
+        self.phase = self.left > 0 and 'data' or 'trailer'
+      end
+    end
+  end
+end
+
+function Exchange:_take()
+  local n = math.min(#self.buf, self.left)
+  self.parts[#self.parts + 1] = string.sub(self.buf, 1, n)
+  self.buf = string.sub(self.buf, n + 1)
+  self.left = self.left - n
+end
+
+function Exchange:_line()
+  local at = string.find(self.buf, '\r\n', 1, true)
+  if at ~= nil then
+    local line = string.sub(self.buf, 1, at - 1)
+    self.buf = string.sub(self.buf, at + 2)
+    return line
+  end
+  if #self.buf > HEAD_MAX then
+    self:_fail({ kind = 'broken', message = 'answer line too long' })
+  elseif self.eof then
+    self:_fail({ kind = 'cut' })
+  end
+  return nil
+end
+
+
+-- Linux names the reading process /proc/self; elsewhere the pid is unknown.
+local function process_id()
+  local file = io.open('/proc/self/stat', 'r')
+  if file == nil then
+    return 0
+  end
+  local line = file:read('l')
+  file:close()
+  return math.tointeger(tonumber(string.match(line or '', '^(%d+)')) or 0)
+end
+
+local function absent(require_proxy, cause)
+  if not require_proxy then
+    return 'proxy absent (' .. cause .. '); running solo'
+  end
+  return 'proxy not attached (' .. cause .. '); every operation fails station_no_proxy until it is'
+end
+
+local ProxyLink = {}
+ProxyLink.__index = ProxyLink
+M.ProxyLink = ProxyLink
+ProxyLink.Exchange = Exchange
+
+local function nonce()
+  local file = io.open('/dev/urandom', 'rb')
+  if file == nil then
+    return nil
+  end
+  local bytes = file:read(32)
+  file:close()
+  if bytes == nil or 32 ~= #bytes then
+    return nil
+  end
+  return tohex(bytes)
+end
+
+-- dkjson, which the SDK's own fetcher decodes with, else station's parser.
+local function parse_json(text)
+  local has, dkjson = pcall(require, 'dkjson')
+  if has and type(dkjson) == 'table' and type(dkjson.decode) == 'function' then
+    local value, at, err = dkjson.decode(text)
+    if err ~= nil or (at ~= nil and string.find(text, '%S', at)) then
+      error(tostring(err or 'trailing text'), 0)
+    end
+    return value
+  end
+  return json_parse(text)
+end
+
+local function textual_field(v)
+  return type(v) == 'string'
+end
+
+local function binding_of(raw)
+  local fields = M.ismap(raw) and raw or {}
+  local number = function(v)
+    return type(v) == 'number' and v or nil
+  end
+  return {
+    state = textual_field(fields.state) and fields.state or '',
+    resolve = textual_field(fields.resolve) and fields.resolve or 'library',
+    ttlSeconds = number(fields.ttlSeconds),
+    grantTtlSeconds = number(fields.grantTtlSeconds),
+    grant = textual_field(fields.grant) and fields.grant or nil,
+    carries = fields.carries,
+  }
+end
+
+local function header_map(pairs_)
+  local out = {}
+  for _, pair in ipairs(pairs_) do
+    local name, value = pair[1], pair[2]
+    out[name] = out[name] ~= nil and (out[name] .. ', ' .. value) or value
+  end
+  return out
+end
+
+-- RFC 1951 constants: the base and extra bits of each length and distance code.
+local LEN_BASE = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+  35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 }
+local LEN_EXTRA = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+  3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }
+local DIST_BASE = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+  257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 }
+local DIST_EXTRA = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+  7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 }
+local LENGTH_ORDER = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 }
+
+-- Code lengths, indexed from 0, to the counts per length and the symbols in code order.
+local function canonical(lengths, n)
+  local count, next_at, symbol = {}, {}, {}
+  for len = 0, 15 do
+    count[len] = 0
+  end
+  for s = 0, n - 1 do
+    count[lengths[s]] = count[lengths[s]] + 1
+  end
+  next_at[1] = 0
+  for len = 1, 14 do
+    next_at[len + 1] = next_at[len] + count[len]
+  end
+  for s = 0, n - 1 do
+    local len = lengths[s]
+    if len > 0 then
+      symbol[next_at[len]] = s
+      next_at[len] = next_at[len] + 1
+    end
+  end
+  return { count = count, symbol = symbol }
+end
+
+local FIXED_LITERALS, FIXED_DISTANCES
+do
+  local lengths = {}
+  for s = 0, 287 do
+    lengths[s] = (s < 144 or s >= 280) and 8 or (s < 256 and 9 or 7)
+  end
+  FIXED_LITERALS = canonical(lengths, 288)
+  local distances = {}
+  for s = 0, 29 do
+    distances[s] = 5
+  end
+  FIXED_DISTANCES = canonical(distances, 30)
+end
+
+-- Raw deflate data from `pos`, as the SDK's fetcher inflates a body: the
+-- same errors, read a bit at a time.
+local function inflate(data, pos)
+  local size = #data
+  local held, nheld = 0, 0
+  local out, n = {}, 0
+
+  local function take(k)
+    while nheld < k do
+      if pos > size then
+        error('inflate: the data ends early', 0)
+      end
+      held = held | (string.byte(data, pos) << nheld)
+      pos = pos + 1
+      nheld = nheld + 8
+    end
+    local v = held & ((1 << k) - 1)
+    held = held >> k
+    nheld = nheld - k
+    return v
+  end
+
+  local function decode(code)
+    local bits, first, index = 0, 0, 0
+    for len = 1, 15 do
+      bits = bits | take(1)
+      local count = code.count[len]
+      if bits - first < count then
+        return code.symbol[index + bits - first]
+      end
+      index = index + count
+      first = (first + count) << 1
+      bits = bits << 1
+    end
+    error('inflate: an invalid code', 0)
+  end
+
+  local function block(literals, distances)
+    while true do
+      local s = decode(literals)
+      if s < 256 then
+        n = n + 1
+        out[n] = s
+      elseif s == 256 then
+        return
+      else
+        s = s - 256
+        if s > 29 then
+          error('inflate: an invalid length', 0)
+        end
+        local len = LEN_BASE[s] + take(LEN_EXTRA[s])
+        local d = decode(distances) + 1
+        if d > 30 then
+          error('inflate: an invalid distance', 0)
+        end
+        local back = DIST_BASE[d] + take(DIST_EXTRA[d])
+        if back > n then
+          error('inflate: a distance too far back', 0)
+        end
+        for _ = 1, len do
+          n = n + 1
+          out[n] = out[n - back]
+        end
+      end
+    end
+  end
+
+  local function stored()
+    held, nheld = 0, 0
+    if pos + 3 > size then
+      error('inflate: the data ends early', 0)
+    end
+    local a, b, c, d = string.byte(data, pos, pos + 3)
+    local len = a | (b << 8)
+    if len ~= (~(c | (d << 8)) & 0xffff) then
+      error('inflate: a stored block length is corrupt', 0)
+    end
+    pos = pos + 4
+    if pos + len - 1 > size then
+      error('inflate: the data ends early', 0)
+    end
+    for i = pos, pos + len - 1 do
+      n = n + 1
+      out[n] = string.byte(data, i)
+    end
+    pos = pos + len
+  end
+
+  local function dynamic()
+    local nlit = take(5) + 257
+    local ndist = take(5) + 1
+    local ncode = take(4) + 4
+    if nlit > 286 or ndist > 30 then
+      error('inflate: too many codes', 0)
+    end
+    local lengths = {}
+    for i = 0, 18 do
+      lengths[i] = 0
+    end
+    for i = 1, ncode do
+      lengths[LENGTH_ORDER[i]] = take(3)
+    end
+    local lencode = canonical(lengths, 19)
+    local all, at = {}, 0
+    while at < nlit + ndist do
+      local s = decode(lencode)
+      if s < 16 then
+        all[at] = s
+        at = at + 1
+      else
+        local len, times = 0, 0
+        if s == 16 then
+          if at == 0 then
+            error('inflate: a repeat with nothing before it', 0)
+          end
+          len = all[at - 1]
+          times = 3 + take(2)
+        elseif s == 17 then
+          times = 3 + take(3)
+        else
+          times = 11 + take(7)
+        end
+        if at + times > nlit + ndist then
+          error('inflate: too many lengths', 0)
+        end
+        for _ = 1, times do
+          all[at] = len
+          at = at + 1
+        end
+      end
+    end
+    if all[256] == 0 then
+      error('inflate: no end-of-block code', 0)
+    end
+    local literals, distances = {}, {}
+    for i = 0, nlit - 1 do
+      literals[i] = all[i]
+    end
+    for i = 0, ndist - 1 do
+      distances[i] = all[nlit + i]
+    end
+    block(canonical(literals, nlit), canonical(distances, ndist))
+  end
+
+  repeat
+    local last = take(1)
+    local kind = take(2)
+    if kind == 0 then
+      stored()
+    elseif kind == 1 then
+      block(FIXED_LITERALS, FIXED_DISTANCES)
+    elseif kind == 2 then
+      dynamic()
+    else
+      error('inflate: an invalid block type', 0)
+    end
+  until last == 1
+
+  local parts = {}
+  for i = 1, n, 4096 do
+    parts[#parts + 1] = string.char(table.unpack(out, i, math.min(i + 4095, n)))
+  end
+  return table.concat(parts)
+end
+
+-- gzip's header skipped, or deflate in zlib's wrapper or none, as the SDK's
+-- fetcher reads each.
+local function decoded(body, encoding)
+  if encoding == 'gzip' or encoding == 'x-gzip' then
+    local id1, id2, method, flags = string.byte(body, 1, 4)
+    if id1 ~= 0x1f or id2 ~= 0x8b or method ~= 8 or flags == nil then
+      error('not gzip data', 0)
+    end
+    local at = 11
+    if flags & 4 ~= 0 then
+      local lo, hi = string.byte(body, at, at + 1)
+      at = at + 2 + (lo | ((hi or 0) << 8))
+    end
+    for _, flag in ipairs({ 8, 16 }) do
+      if flags & flag ~= 0 then
+        at = (string.find(body, '\0', at, true) or #body) + 1
+      end
+    end
+    if flags & 2 ~= 0 then
+      at = at + 2
+    end
+    return inflate(body, at)
+  end
+  local cmf, flg = string.byte(body, 1, 2)
+  if cmf ~= nil and flg ~= nil and cmf & 0x0f == 8 and ((cmf << 8) | flg) % 31 == 0 then
+    return inflate(body, 3)
+  end
+  return inflate(body, 1)
+end
+
+-- The answer as the SDK's own fetcher shapes one: read whole and decoded
+-- by its Content-Encoding, or, for a call that reads a stream, as an ltn12
+-- source over what was read. A body that does not decode is the error that
+-- fetcher gives.
+local function fetched(status, headers, raw, stream)
+  local text = status >= 400 and 'Error' or 'OK'
+  if stream then
+    local pending = raw
+    return {
+      status = status,
+      statusText = text,
+      headers = headers,
+      stream = function()
+        local chunk = pending
+        pending = nil
+        if chunk == '' then
+          return nil
+        end
+        return chunk
+      end,
+      cancel = function()
+        pending = nil
+      end,
+      json = function() return nil end,
+    }
+  end
+  local body = raw
+  local encoding = string.match(string.lower(tostring(headers['content-encoding'] or '')),
+    '^%s*(.-)%s*$')
+  if body ~= '' and (encoding == 'gzip' or encoding == 'x-gzip' or encoding == 'deflate') then
+    local ok, plain = pcall(decoded, body, encoding)
+    if not ok then
+      return nil, 'response body is not valid ' .. encoding .. ' data: ' .. tostring(plain)
+    end
+    body = plain
+  end
+  local parsed, unreadable = nil, false
+  if string.find(body, '%S') then
+    local ok, value = pcall(parse_json, body)
+    if ok then
+      parsed = value
+    else
+      unreadable = true
+    end
+  end
+  return {
+    status = status,
+    statusText = text,
+    headers = headers,
+    json = function() return parsed end,
+    body = body,
+    unreadable = unreadable,
+  }
+end
+
+local function unanswered(err)
+  return { lost = { delivered = not undelivered(err) }, message = describe(err) }
+end
+
+function ProxyLink.new(proxy, warn, app)
+  local self = setmetatable({
+    warn = warn,
+    warns = {},
+    app = app == nil and '' or tostring(app),
+    mode = 'require' == proxy and 'require' or 'auto',
+    state = 'probing',
+    cause = '',
+    ever = false,
+    next_probe = 0,
+    backoff = A.BACKOFF_MIN,
+    known = {},
+    sessions = {},
+    registering = {},
+    queue = {},
+    drops = 0,
+    posting = 0,
+    flush_at = nil,
+    beat_at = nil,
+    beat_every = 0,
+    exchanges = {},
+    epoch = 0,
+    depth = 0,
+    closing = false,
+  }, ProxyLink)
+
+  self.token = A.read_token()
+  local start = A.opening(proxy, os.getenv('VOXGIG_STATION_URL'), self.token ~= nil)
+  self.url = 'off' == start.link and '' or start.url
+  self.base = A.http_base(self.url)
+  if 'off' == start.link then
+    self.state = 'closed'
+  elseif 'solo' == start.link then
+    self:_solo(start.cause)
+  elseif wire_socket() == nil then
+    self:_solo('not found: lua attaches with luasocket, which is not installed')
+  else
+    self:_probe()
+  end
+  self:_deliver()
+  return self
+end
+
+-- The state route() reads; a probe that outlived its wait counts as
+-- failed once settled.
+function ProxyLink:link_state(settled)
+  if 'closed' == self.state or (settled and 'probing' == self.state) then
+    return 'solo'
+  end
+  return self.state
+end
+
+function ProxyLink:attached_now()
+  return 'attached' == self.state
+end
+
+function ProxyLink:current_cause()
+  return self.cause
+end
+
+function ProxyLink:attached(wait)
+  self:_maybe_reprobe()
+  self:_until(mono() + wait, function() return 'probing' ~= self.state end)
+  self:_deliver()
+  return self:attached_now()
+end
+
+function ProxyLink:bind(ref, descriptor, instance)
+  self.known[ref] = { descriptor = descriptor, instance = instance or ref }
+  self:_session_start(ref)
+  self:_deliver()
+end
+
+-- A lost proxy is probed again, with backoff, and whatever is in flight moves on.
+function ProxyLink:poke()
+  self:_maybe_reprobe()
+  self:_pump(0)
+  self:_deliver()
+end
+
+function ProxyLink:session(ref, wait)
+  wait = wait or A.ATTACH_WAIT
+  if self.sessions[ref] == nil then
+    self:_session_start(ref)
+  end
+  self:_until(mono() + wait, function()
+    return self.sessions[ref] ~= nil
+      or (self.registering[ref] == nil and 'probing' ~= self.state)
+  end)
+  self:_deliver()
+  return self.sessions[ref]
+end
+
+-- A fresh session and grant: a grant renews only by re-registering.
+function ProxyLink:renew(ref)
+  local old = self.sessions[ref]
+  self.sessions[ref] = nil
+  if old ~= nil then
+    self:_end_session(old.id)
+  end
+  return self:session(ref)
+end
+
+function ProxyLink:ageing(sess)
+  local ttl = sess.binding.grantTtlSeconds
+  return ttl ~= nil and ttl > 0 and mono() - sess.at > ttl * 1000 * 2 / 3
+end
+
+-- Lost after attaching (station.md 14): solo now, and probe again with backoff.
+function ProxyLink:lose(cause)
+  self:_lose(cause)
+  self:_deliver()
+end
+
+function ProxyLink:queue_event(event, ref)
+  if 'closed' == self.state then
+    return
+  end
+  if 'solo' == self.state and not A.reprobes(self.mode, self.ever) then
+    return
+  end
+  local ok, line = pcall(wire_json, event)
+  if not ok then
+    return
+  end
+  self.queue[#self.queue + 1] = { line, ref }
+  while #self.queue > A.QUEUE_MAX do
+    table.remove(self.queue, 1)
+    self.drops = self.drops + 1
+  end
+  self:_schedule_flush()
+end
+
+function ProxyLink:status()
+  local out = { url = self.url, state = self.state }
+  if '' ~= self.cause then
+    out.cause = self.cause
+  end
+  local sessions = M.list({})
+  for _, sess in ipairs(self:_ordered()) do
+    sessions[#sessions + 1] = {
+      instance = sess.ref, state = sess.binding.state, resolve = sess.binding.resolve,
+    }
+  end
+  out.sessions = sessions
+  out.events = { queued = #self.queue, dropped = self.drops }
+  return out
+end
+
+-- The queue flushed and every session ended, within CLOSE_WAIT.
+function ProxyLink:close()
+  if 'closed' == self.state then
+    return
+  end
+  self:_stop_timers()
+  self.closing = true
+  if 'attached' == self.state then
+    local deadline = mono() + A.CLOSE_WAIT
+    self:_until(deadline, function() return 0 == self.posting end)
+    self:_flush()
+
+    -- A registration still in flight settles first, so its session is ended too.
+    self:_until(deadline, function()
+      return 0 == self.posting and next(self.registering) == nil
+    end)
+    local ending = {}
+    for _, sess in ipairs(self:_ordered()) do
+      ending[#ending + 1] = self:_end_session(sess.id)
+    end
+    self:_until(deadline, function()
+      for _, ex in ipairs(ending) do
+        if not ex.done then
+          return false
+        end
+      end
+      return true
+    end)
+  end
+  self.state = 'closed'
+  self.sessions = {}
+  self:_drop_all()
+  self:_deliver()
+end
+
+-- One operation through POST /v1/forward. The outcome is one of
+-- {response, status}, {refused, message}, {lost, message}, {failed}
+-- reading a relayed body, or {cancelled} by the caller's signal.
+function ProxyLink:forward(sess, corr, env, opt)
+  local ok, body = pcall(wire_json, env)
+  if not ok then
+    return { failed = 'the envelope is not JSON' }
+  end
+  local headers = A.forward_headers(sess.id, sess.instance, corr, opt.grant, opt.redact,
+    opt.credential)
+  local ex = self:_start('POST', '/v1/forward', headers, body, A.FORWARD_TIMEOUT, nil, true)
+  local signal = opt.stream and type(opt.signal) == 'function' and opt.signal or nil
+  local cancelled = false
+  self:_until(nil, function()
+    if not ex.done and signal ~= nil then
+      local ok, set = pcall(signal)
+      cancelled = ok and set == true
+    end
+    return ex.done or cancelled
+  end)
+  if cancelled then
+    ex:abandon()
+    self:_deliver()
+    return { cancelled = true }
+  end
+  self:_deliver()
+
+  local raw = ex.pairs
+  if A.header(raw, 'station-status') == nil then
+    if ex.error ~= nil then
+      return unanswered(ex.error)
+    end
+    local answer = A.answer_of(raw, ex:body())
+    if answer.lost == nil then
+      return answer
+    end
+    return {
+      lost = { delivered = true },
+      message = 'proxy answered ' .. ex.status .. ' without an upstream status',
+    }
+  end
+
+  local answer = A.answer_of(raw, nil)
+  if answer.refused ~= nil then
+    return answer
+  end
+  local status = answer.response.status
+  local up = header_map(answer.response.headers)
+  local raw_body = ''
+  if not answer.response.empty then
+    if ex.error ~= nil then
+      return { failed = describe(ex.error) }
+    end
+    raw_body = ex:body()
+  end
+  local res, failure = fetched(status, up, raw_body, opt.stream)
+  if res == nil then
+    return { failed = failure }
+  end
+  return { response = res, status = status }
+end
+
+function ProxyLink:_lose(cause)
+  if 'attached' ~= self.state then
+    return
+  end
+  self.sessions = {}
+  self.registering = {}
+  self:_solo(cause)
+end
+
+function ProxyLink:_solo(cause)
+  self.state = 'solo'
+  self.cause = cause
+  self:_stop_timers()
+  if A.reprobes(self.mode, self.ever) then
+    self.next_probe = mono() + self.backoff
+    self.backoff = A.next_backoff(self.backoff)
+  end
+  self.warns[#self.warns + 1] = cause
+end
+
+function ProxyLink:_failed(cause)
+  if 'closed' ~= self.state then
+    self:_solo(cause)
+  end
+end
+
+function ProxyLink:_maybe_reprobe()
+  if 'solo' ~= self.state or self.base == nil or wire_socket() == nil then
+    return
+  end
+  if not A.reprobes(self.mode, self.ever) or mono() < self.next_probe then
+    return
+  end
+
+  -- A proxy started since the last probe may have written the token, or a new one.
+  self.token = A.read_token()
+  if self.token == nil then
+    return self:_failed('not found')
+  end
+  self.state = 'probing'
+  self:_probe()
+end
+
+function ProxyLink:_probe()
+  if 'https' == self.base.scheme then
+    return self:_failed('not found: lua attaches over http only')
+  end
+  local said = nonce()
+  if said == nil then
+    return self:_failed('not found: /dev/urandom cannot be read')
+  end
+  local token = self.token
+  local probe = A.probe_request(token, said)
+  self:_start(probe.method, probe.path, probe.headers, nil, A.PROBE_TIMEOUT, function(ex)
+    self:_probed(ex, token, said)
+  end)
+end
+
+-- Nothing the far end sends may break the probe: nobody waits on it under auto.
+function ProxyLink:_probed(ex, token, said)
+  if 'probing' ~= self.state then
+    return
+  end
+  if ex.error ~= nil then
+    local cause = A.verdict(token, said, nil).cause
+    if not undelivered(ex.error) then
+      cause = cause .. ': ' .. describe(ex.error)
+    end
+    return self:_failed(cause)
+  end
+
+  local answer = A.verdict(token, said, {
+    status = ex.status,
+    body = ex:body(),
+    proof = A.header(ex.pairs, 'station-proof'),
+  })
+  if 'solo' == answer.link then
+    return self:_failed(answer.cause)
+  end
+
+  self.state = 'attached'
+  self.cause = ''
+  self.ever = true
+  self.backoff = A.BACKOFF_MIN
+  self.epoch = self.epoch + 1
+  for _, ref in ipairs(sortedkeys(self.known)) do
+    self:_session_start(ref)
+  end
+  self:_start_beat()
+  self:_schedule_flush()
+end
+
+function ProxyLink:_session_start(ref)
+  if self.registering[ref] ~= nil or 'attached' ~= self.state or self.closing then
+    return
+  end
+  local known = self.known[ref]
+  if known == nil then
+    return
+  end
+
+  local ok, body = pcall(wire_json, {
+    descriptor = known.descriptor,
+    process = { pid = process_id(), lang = 'lua', app = self.app },
+    instance = known.instance,
+  })
+  if not ok then
+    return
+  end
+  local epoch, instance = self.epoch, known.instance
+  local ex
+  ex = self:_start('POST', '/v1/register', { ['content-type'] = 'application/json' }, body,
+    A.CALL_TIMEOUT, function(done)
+      self:_registered(done, ref, epoch, instance)
+    end)
+  self.registering[ref] = ex
+end
+
+function ProxyLink:_registered(ex, ref, epoch, instance)
+  if self.registering[ref] == ex then
+    self.registering[ref] = nil
+  end
+  if epoch ~= self.epoch or 'attached' ~= self.state then
+    return
+  end
+
+  if ex.error ~= nil then
+    return self:_lose('lost: ' .. describe(ex.error))
+  end
+  local body = ex:body()
+  local ok, parsed = pcall(json_parse, as_text(body))
+  local sid = ok and M.ismap(parsed) and parsed.session or nil
+  if 200 ~= ex.status or type(sid) ~= 'string' then
+    local failure = A.wire_error(body)
+    return self:_lose('register refused: ' ..
+      (failure ~= nil and failure.code or ('status ' .. ex.status)))
+  end
+
+  self.sessions[ref] = {
+    id = sid,
+    ref = ref,
+    instance = instance,
+    binding = binding_of(parsed.binding),
+    at = mono(),
+  }
+  self:_start_beat()
+  self:_schedule_flush()
+end
+
+function ProxyLink:_end_session(sid)
+  return self:_start('DELETE', '/v1/session', { ['station-session'] = sid }, nil, A.CLOSE_WAIT)
+end
+
+function ProxyLink:_schedule_flush()
+  if self.flush_at ~= nil or 'attached' ~= self.state or #self.queue == 0 then
+    return
+  end
+  self.flush_at = mono() + A.FLUSH_DELAY
+end
+
+-- One flush at a time. An event goes under its instance's session, a
+-- station-wide one under the first; an instance still registering keeps its own.
+function ProxyLink:_flush()
+  if self.posting > 0 or 'attached' ~= self.state then
+    return
+  end
+  local first = self:_ordered()[1]
+  if first == nil then
+    return
+  end
+
+  local lines, order, keep = {}, {}, {}
+  for _, item in ipairs(self.queue) do
+    local line, ref = item[1], item[2]
+    local sess = first
+    if ref ~= nil then
+      sess = self.sessions[ref]
+      if sess == nil and self.known[ref] == nil then
+        sess = first
+      end
+    end
+    if sess == nil then
+      keep[#keep + 1] = item
+    else
+      if lines[sess.id] == nil then
+        lines[sess.id] = {}
+        order[#order + 1] = sess.id
+      end
+      local batch = lines[sess.id]
+      batch[#batch + 1] = line
+    end
+  end
+  self.queue = keep
+  for _, sid in ipairs(order) do
+    self:_post(sid, lines[sid])
+  end
+end
+
+function ProxyLink:_post(sid, lines)
+  local body = #lines > 0 and (table.concat(lines, '\n') .. '\n') or ''
+  local count = #lines
+  self.posting = self.posting + 1
+  self:_start('POST', '/v1/events',
+    { ['station-session'] = sid, ['content-type'] = 'application/x-ndjson' },
+    body, A.CALL_TIMEOUT, function(ex)
+      self:_posted(ex, sid, count)
+    end)
+end
+
+function ProxyLink:_posted(ex, sid, count)
+  if self.posting > 0 then
+    self.posting = self.posting - 1
+  end
+  if ex.error ~= nil then
+    self.drops = self.drops + count
+  else
+    if 404 == ex.status then
+      for _, ref in ipairs(sortedkeys(self.sessions)) do
+        if self.sessions[ref].id == sid then
+          self.sessions[ref] = nil
+          self:_session_start(ref)
+        end
+      end
+    end
+    if 200 ~= ex.status then
+      self.drops = self.drops + count
+    end
+  end
+  if 0 == self.posting then
+    self:_schedule_flush()
+  end
+end
+
+-- Every third of the shortest session TTL, at the next call that reaches
+-- the link: an idle process lets its sessions lapse, and a lapsed one
+-- re-registers.
+function ProxyLink:_start_beat()
+  if self.closing or 'attached' ~= self.state then
+    return
+  end
+  local every = 60000
+  for _, sess in pairs(self.sessions) do
+    local ttl = sess.binding.ttlSeconds
+    if ttl ~= nil and ttl > 0 and ttl * 1000 / 3 < every then
+      every = ttl * 1000 / 3
+    end
+  end
+  every = math.max(every, 1)
+  if self.beat_at ~= nil and every >= self.beat_every then
+    return
+  end
+  self.beat_every = every
+  self.beat_at = mono() + every
+end
+
+function ProxyLink:_stop_timers()
+  self.flush_at = nil
+  self.beat_at = nil
+  self.beat_every = 0
+end
+
+function ProxyLink:_timers(now)
+  if 'attached' ~= self.state then
+    return
+  end
+  if self.flush_at ~= nil and now >= self.flush_at then
+    self.flush_at = nil
+    self:_flush()
+  end
+  if self.beat_at ~= nil and now >= self.beat_at then
+    self.beat_at = now + self.beat_every
+    self:_flush()
+    for _, sess in ipairs(self:_ordered()) do
+      self:_post(sess.id, {})
+    end
+  end
+end
+
+function ProxyLink:_ordered()
+  local out = {}
+  for _, ref in ipairs(sortedkeys(self.sessions)) do
+    out[#out + 1] = self.sessions[ref]
+  end
+  return out
+end
+
+function ProxyLink:_start(method, path, headers, body, timeout, after, relay)
+  local ex = Exchange.new({
+    base = self.base,
+    method = method,
+    path = path,
+    headers = A.wire_headers(self.token or '', path, headers),
+    body = body,
+    timeout = timeout,
+    relay = relay,
+    now = mono(),
+  })
+  self.exchanges[#self.exchanges + 1] = { ex, after }
+  ex:step(mono())
+  return ex
+end
+
+-- Every exchange moves on once, waiting at most `wait` for one to be ready.
+function ProxyLink:_pump(wait)
+  if self.depth > 0 then
+    return
+  end
+  self.depth = 1
+  local ok, err = pcall(self._pump_once, self, wait)
+  self.depth = 0
+  if not ok then
+    error(err, 0)
+  end
+end
+
+function ProxyLink:_pump_once(wait)
+  local sock = wire_socket()
+  local now = mono()
+  local due = now + math.max(wait, 0)
+  local reads, writes = {}, {}
+  for _, item in ipairs(self.exchanges) do
+    local ex = item[1]
+    local want = ex:want()
+    if want == nil then
+      due = now
+    else
+      local list = 'w' == want and writes or reads
+      list[#list + 1] = ex.sock
+      due = math.min(due, ex:due())
+    end
+  end
+  for _, at in ipairs({ self.flush_at or math.huge, self.beat_at or math.huge }) do
+    due = math.min(due, at)
+  end
+  local left = due > now and (due - now) / 1000 or 0
+  if #reads > 0 or #writes > 0 then
+    sock.select(reads, writes, left)
+  elseif left > 0 then
+    sock.sleep(left)
+  end
+
+  now = mono()
+  local done, live = {}, {}
+  for _, item in ipairs(self.exchanges) do
+    item[1]:step(now)
+    if item[1].done then
+      done[#done + 1] = item
+    else
+      live[#live + 1] = item
+    end
+  end
+  self.exchanges = live
+  for _, item in ipairs(done) do
+    if item[2] ~= nil then
+      item[2](item[1])
+    end
+  end
+  self:_timers(now)
+end
+
+-- Pumps until `done` holds, the bound passes, or nothing is left in flight.
+function ProxyLink:_until(deadline, done)
+  if self.depth > 0 then
+    return
+  end
+  while not done() do
+    local now = mono()
+    if deadline ~= nil and now >= deadline then
+      break
+    end
+    if #self.exchanges == 0 then
+      break
+    end
+    self:_pump(deadline ~= nil and deadline - now or 1000)
+  end
+end
+
+function ProxyLink:_drop_all()
+  for _, item in ipairs(self.exchanges) do
+    item[1]:abandon()
+  end
+  self.exchanges = {}
+  self.registering = {}
+  self.posting = 0
+end
+
+-- A warning goes out once the link's own state is settled, as the event
+-- it emits comes back through the buffer's tap.
+function ProxyLink:_deliver()
+  if self.depth > 0 or self.delivering then
+    return
+  end
+  self.delivering = true
+  while #self.warns > 0 do
+    local cause = table.remove(self.warns, 1)
+    if type(self.warn) == 'function' then
+      self.warn(cause)
+    end
+  end
+  self.delivering = false
+end
+
+-- ---------------------------------------------------------------------
 -- The factory table (design station.md 6.2): an api's constructor PLUS
 -- the SDK's static config, whose descriptor is normalized at provide
 -- time, so check() reads an api's feature schema with nothing built.
@@ -3201,14 +5266,21 @@ function M.new(opts)
 
   local proxy = opts.proxy == nil and 'auto' or opts.proxy
   self.require_proxy = 'require' == proxy
-
-  if 'auto' == proxy then
-    -- The probe is deferred with the proxy itself; absence degrades to
-    -- solo with a single warning event naming the cause (design 14).
-    self:_emit({
-      t = now_ms(), kind = 'station',
-      meta = { warn = 'proxy absent (not found); running solo' },
-    })
+  self.proxy_mode = ('off' == proxy or 'require' == proxy) and proxy or 'auto'
+  self.warned = {}
+  if 'off' ~= proxy then
+    -- The probe settles at the next call into the station (2.1): absence
+    -- warns once, naming the cause (14).
+    local require_proxy = self.require_proxy
+    local link = ProxyLink.new(proxy, function(cause)
+      self:_emit({
+        t = now_ms(), kind = 'station', meta = { warn = absent(require_proxy, cause) },
+      })
+    end, A.app_name())
+    self.link = link
+    self.buffer:tap(function(ev)
+      link:queue_event(ev, ev.plugin)
+    end)
   end
 
   -- Env-only honesty (design station.md 2.2): a chain naming stores
@@ -3521,7 +5593,10 @@ function Station:_register(client, config, _options, _calleropts, fopts)
     or M.secretname_default(self:declared_ref(name))
 
   local auth_active = descriptor.auth.active == true
-  local rung = auth_active and 'R1' or 'none'
+  local rung = 'none'
+  if auth_active then
+    rung = 'proxy' == getk(block, 'resolve') and 'R2' or 'R1'
+  end
   local binding = {
     plugin = name,
     api = api,
@@ -3541,6 +5616,9 @@ function Station:_register(client, config, _options, _calleropts, fopts)
     secretname = auth_active and secretname or nil,
   }
   self.order[#self.order + 1] = name
+  if self.link ~= nil then
+    self.link:bind(name, descriptor, self:declared_ref(name))
+  end
 
   for _, warning in ipairs(warnings) do
     self:_emit({
@@ -3617,31 +5695,67 @@ local function op_error_from(fctx, err)
   return err
 end
 
+local function is_live(fctx)
+  return type(fctx) == 'table' and type(fctx.client) == 'table' and
+    fctx.client.mode == 'live'
+end
+
+local function corr_of(fctx)
+  local st = type(fctx) == 'table' and fctx['station$'] or nil
+  return type(st) == 'table' and st.corr or nil
+end
+
+-- The first value a header has under any case of its name.
+local function header_value(headers, name)
+  if type(headers) ~= 'table' then
+    return nil
+  end
+  for _, key in ipairs(sortedkeys(headers)) do
+    local value = headers[key]
+    if type(key) == 'string' and string.lower(key) == name and value ~= nil then
+      return value
+    end
+  end
+  return nil
+end
+
+-- A declared Content-Length as parseInt reads it, else the octets of a body
+-- the SDK's fetcher read whole.
+local function bytes_of(res)
+  if type(res) ~= 'table' then
+    return 0
+  end
+  local declared = header_value(res.headers, 'content-length')
+  if declared ~= nil then
+    local n = (type(declared) == 'string' or type(declared) == 'number') and
+      string.match(tostring(declared), '^%s*([+-]?%d+)') or nil
+    return n ~= nil and math.floor(tonumber(n)) or 0
+  end
+  return type(res.body) == 'string' and #res.body or 0
+end
+
 -- Called by the adapter's wrap; `inner` is the transport that was
 -- current at init time. Returns the SDK's (response, err) pair - err is
 -- a value here, never a raise, matching every generated Lua seam.
 function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
-  -- Fail-closed means traffic (design 2.1): with the proxy deferred,
-  -- `require` can never attach, so every operation fails here - the
-  -- operation path, never the constructor.
-  if self.require_proxy then
-    local err = op_error(fctx, 'station_no_proxy',
-      'proxy: "require" is set and no proxy is attached')
-    self:_emit_err(slug, fctx, err)
-    return nil, err
+  local link = self.link
+  local entry = self.registry[slug]
+  local rung = entry ~= nil and entry.rung or 'none'
+  local live = is_live(fctx)
+
+  -- Fail-closed means traffic (design 2.1): under `require` every
+  -- operation waits, bounded, for attachment - the operation path, never
+  -- the constructor.
+  if self.require_proxy and self:_routed(rung, live).raise ~= nil then
+    return nil, self:_no_proxy_require(slug, fctx)
   end
 
-  local entry = self.registry[slug]
-  local placeholder = M.placeholder_for(slug)
-  local mode = type(fctx) == 'table' and type(fctx.client) == 'table' and
-    fctx.client.mode or ''
-  local live = 'live' == mode
   local block = self:block_for(slug)
   local policy = type(block) == 'table' and
     type(block.policy) == 'table' and block.policy or {}
 
   -- Policy mode (design station.md 16): `block` is the kill switch, and
-  -- record, replay and mock need the proxy solo mode lacks, so each fails
+  -- record, replay and mock need a proxy that serves them, so each fails
   -- closed here as `require` does.
   local policy_mode = policy.mode
   if policy_mode == nil or policy_mode == M.NULL then
@@ -3656,7 +5770,9 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
     else
       err = op_error(fctx, 'station_no_proxy',
         'policy mode "' .. tostring(policy_mode) .. '" for plugin "' .. slug ..
-        '" needs an attached proxy, and none is attached')
+        '" needs ' .. ((link ~= nil and link:attached_now())
+          and 'a proxy that serves it, and the attached one does not'
+          or 'an attached proxy, and none is attached'))
     end
     self:_emit_err(slug, fctx, err)
     return nil, err
@@ -3694,12 +5810,70 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
   end
 
   local senddef = fetchdef
-  local sendurl = fullurl
-  local placed = false
   if hosts ~= nil and live then
     senddef = shallowcopy(senddef)
     senddef.redirect = 'manual'
   end
+
+  local route = self:_routed(rung, live)
+  if route.raise ~= nil then
+    if self.require_proxy then
+      return nil, self:_no_proxy_require(slug, fctx)
+    end
+    return nil, self:_no_proxy_r2(slug, fctx)
+  end
+  if link ~= nil and 'forward' == route['then'] then
+    return self:_via_proxy(link, slug, entry, inner, fctx, fullurl, senddef)
+  end
+  return self:_direct(slug, entry, inner, fctx, fullurl, senddef)
+end
+
+-- station-attach.md 1 and 4: how the operation goes, once a probe still in
+-- flight has had its bounded wait.
+function Station:_routed(rung, live)
+  local link = self.link
+  if link == nil then
+    return A.route(self.proxy_mode, 'off', rung, live)
+  end
+  link:poke()
+  local first = A.route(self.proxy_mode, link:link_state(), rung, live)
+  if 'wait' ~= first['then'] then
+    return first
+  end
+  link:attached(A.ATTACH_WAIT)
+  return A.route(self.proxy_mode, link:link_state(true), rung, live)
+end
+
+function Station:_cause_of()
+  local cause = self.link ~= nil and self.link:current_cause() or ''
+  return '' == cause and '' or ' (' .. cause .. ')'
+end
+
+function Station:_no_proxy_require(slug, fctx)
+  local err = op_error(fctx, 'station_no_proxy',
+    'proxy: "require" is set and no proxy is attached' .. self:_cause_of())
+  self:_emit_err(slug, fctx, err)
+  return err
+end
+
+-- 14: an R2 instance never falls back to the library's own chain.
+function Station:_no_proxy_r2(slug, fctx)
+  local err = op_error(fctx, 'station_no_proxy',
+    'instance "' .. slug .. '" resolves its secret through the proxy ' ..
+    '(resolve: proxy), and no proxy is attached' .. self:_cause_of())
+  self:_emit_err(slug, fctx, err)
+  return err
+end
+
+function Station:_direct(slug, entry, inner, fctx, fullurl, senddef)
+  local live = is_live(fctx)
+  if live and entry ~= nil and 'R2' == entry.rung then
+    return nil, self:_no_proxy_r2(slug, fctx)
+  end
+
+  local placeholder = M.placeholder_for(slug)
+  local sendurl = fullurl
+  local placed = false
 
   -- Injection: at the last boundary, below every recording feature, and
   -- never into mock transports (design 3.3) - in test/mock modes the
@@ -3731,9 +5905,7 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
     end
   end
 
-  local st = type(fctx) == 'table' and type(fctx['station$']) == 'table' and
-    fctx['station$'] or nil
-  local corr = st ~= nil and st.corr or nil
+  local corr = corr_of(fctx)
   local started = now_ms()
 
   local ok, res, err = pcall(inner, fctx, sendurl, senddef)
@@ -3751,25 +5923,203 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
     return res, self:_scrubbed(err, placed)
   end
 
-  if res == nil then
-    -- No response and no err: surface it as the transport failure the
-    -- pipeline will treat it as.
-    self:_emit_http(slug, corr, fullurl, senddef, 0, started, 0)
-    return res, err
-  end
+  return self:_responded(slug, corr, fullurl, senddef, res, started), nil
+end
 
+-- No response and no err is the transport failure the pipeline treats it as.
+function Station:_responded(slug, corr, fullurl, senddef, res, started)
+  if res == nil then
+    self:_emit_http(slug, corr, fullurl, senddef, 0, started, 0)
+    return nil
+  end
   local status = 0
   if type(res) == 'table' and type(res.status) == 'number' then
     status = math.floor(res.status)
   end
-  local bytes = 0
-  if type(res) == 'table' and type(res.headers) == 'table' then
-    local cl = res.headers['content-length']
-    bytes = math.floor(tonumber(cl) or 0)
-  end
-  self:_emit_http(slug, corr, fullurl, senddef, status, started, bytes)
+  self:_emit_http(slug, corr, fullurl, senddef, status, started, bytes_of(res))
+  return res
+end
 
-  return res, err
+-- The envelope (design 8.2, station-attach.md 4). A gap the wire cannot
+-- carry goes direct with a warning, or refuses where that would leak.
+function Station:_via_proxy(link, slug, entry, inner, fctx, fullurl, senddef)
+  local rung = entry ~= nil and entry.rung or 'none'
+  local r2 = 'R2' == rung
+  local def = type(senddef) == 'table' and senddef or {}
+
+  local function sideways(why)
+    if A.aside(self.proxy_mode, rung).raise ~= nil then
+      local err = op_error(fctx, 'station_no_proxy', why)
+      self:_emit_err(slug, fctx, err)
+      return nil, err
+    end
+    self:_warn_once(slug, why .. '; it goes directly instead')
+    return self:_direct(slug, entry, inner, fctx, fullurl, senddef)
+  end
+
+  local sess = link:session(slug)
+  if sess == nil then
+    return sideways('instance "' .. slug .. '" is not registered with the proxy' ..
+      self:_cause_of())
+  end
+
+  local value = ''
+  if 'R1' == rung then
+    local ok, got = pcall(function()
+      return self.broker:value(slug, entry.secretname)
+    end)
+    if not ok then
+      local err = op_error_from(fctx, got)
+      self:_emit_err(slug, fctx, err)
+      return nil, err
+    end
+    value = got
+  end
+
+  local corr = corr_of(fctx)
+  local started = now_ms()
+  local stream = type(def.transfer) == 'table' and 'read' == def.transfer.direction
+
+  -- A grant comes only with a registration, so an approval given since the
+  -- last one shows up only on the next.
+  if r2 and sess.binding.grant == nil then
+    sess = link:renew(slug) or sess
+  end
+
+  local attempt = 0
+  while true do
+    if r2 and link:ageing(sess) then
+      sess = link:renew(slug) or sess
+    end
+
+    -- What a forward can carry is the binding's to say, and a renewal may
+    -- change it.
+    local carries = sess.binding.carries
+    local put = A.placed(rung, fullurl, def.headers, M.placeholder_for(slug), value, carries)
+    if put.gap ~= nil then
+      return sideways('the credential of "' .. slug .. '" goes in the URL, where the proxy ' ..
+        (r2 and 'cannot place it' or 'would capture it') .. ' (station-attach.md §7)')
+    end
+    local env = A.envelope_of(fullurl, def.method, put.headers, def.body, carries)
+    if env == nil then
+      return sideways('the request body of "' .. slug .. '" is ' ..
+        (A.carried(carries, 'body') and 'neither text nor bytes' or 'not text') ..
+        ', which the proxy cannot carry (station-attach.md §7)')
+    end
+    local secret = #put.redact > 0 or put.credential ~= nil
+
+    if r2 and sess.binding.grant == nil then
+      local state = sess.binding.state
+      local err = op_error(fctx, 'station_no_proxy',
+        'the proxy holds no grant for "' .. slug .. '": it reports state "' .. state ..
+        '" and resolve "' .. sess.binding.resolve .. '"' ..
+        ('pending' == state and '; approve it with `voxgig-station approve ' .. slug .. '`'
+          or ''))
+      self:_emit_err(slug, fctx, err)
+      return nil, err
+    end
+
+    local out = link:forward(sess, corr, env, {
+      grant = r2 and sess.binding.grant or nil,
+      redact = put.redact,
+      credential = put.credential,
+      stream = stream,
+      signal = def.signal,
+    })
+
+    if out.response ~= nil then
+      return self:_responded(slug, corr, fullurl, def, out.response, started), nil
+    end
+
+    -- The upstream answered and its body could not be read, as a direct
+    -- read may fail; or the caller cancelled.
+    local failed = out.failed or (out.cancelled and 'request aborted' or nil)
+    if failed ~= nil then
+      self:_emit_http(slug, corr, fullurl, def, 0, started, 0)
+      self:_emit_err(slug, fctx, failed)
+      return nil, self:_scrubbed(failed, secret)
+    end
+
+    local next_step = A.after(self.proxy_mode, rung, attempt, out)
+    local fresh = nil
+    if 'renew' == next_step['then'] then
+      fresh = link:renew(slug)
+      if fresh == nil then
+        next_step = A.after(self.proxy_mode, rung, attempt + 1, out)
+      end
+    end
+    if fresh ~= nil then
+      sess = fresh
+      attempt = attempt + 1
+    else
+      if next_step.detach then
+        link:lose(out.lost ~= nil and 'lost: ' .. out.message or 'refused: ' .. out.refused)
+      end
+      if 'direct' == next_step['then'] then
+        return self:_direct(slug, entry, inner, fctx, fullurl, senddef)
+      end
+      if out.lost ~= nil then
+        return self:_lost(slug, fctx, corr, fullurl, def, started, out, next_step, secret)
+      end
+      return self:_refused(slug, fctx, corr, fullurl, def, started, out, next_step)
+    end
+  end
+end
+
+-- A string error, as the SDK's own fetcher gives for a request that got no
+-- answer.
+function Station:_lost(slug, fctx, corr, fullurl, def, started, out, next_step, secret)
+  self:_emit_http(slug, corr, fullurl, def, 0, started, 0)
+  if next_step.raise ~= nil then
+    local err = op_error(fctx, 'station_no_proxy',
+      'the proxy was lost during the operation (' .. out.message .. ')')
+    self:_emit_err(slug, fctx, err)
+    return nil, err
+  end
+  local err = 'proxy lost during the operation: ' .. out.message
+  self:_emit_err(slug, fctx, err)
+  return nil, self:_scrubbed(err, secret)
+end
+
+function Station:_refused(slug, fctx, corr, fullurl, def, started, out, next_step)
+  local message = self:redact(out.message ~= nil and tostring(out.message) or '')
+  if next_step.raise == nil then
+    self:_emit_http(slug, corr, fullurl, def, 0, started, 0)
+    self:_emit_err(slug, fctx, message)
+    return nil, message
+  end
+  local text
+  if next_step.detach then
+    text = 'the proxy refused the operation (' .. out.refused .. ': ' .. message .. ')'
+  elseif next_step.raise == out.refused then
+    text = message
+  else
+    text = 'the proxy refused a request this library built: ' .. message
+  end
+  local err = op_error(fctx, next_step.raise, text)
+  self:_emit_err(slug, fctx, err)
+  return nil, err
+end
+
+function Station:_warn_once(slug, warn)
+  local key = slug .. '\0' .. warn
+  if self.warned[key] then
+    return
+  end
+  self.warned[key] = true
+  self:_emit({
+    t = now_ms(), kind = 'station', plugin = slug, api = M.refapi(slug),
+    meta = { warn = warn },
+  })
+end
+
+function Station:_granted(name, entry)
+  local link = self.link
+  if link == nil or entry == nil or not link:attached(A.ATTACH_WAIT) then
+    return false
+  end
+  local sess = link:session(name)
+  return sess ~= nil and sess.binding.grant ~= nil
 end
 
 -- A transport error may quote its URL, which carries a query-placed value,
@@ -4229,6 +6579,11 @@ function Station:warm(names)
     local entry = self.registry[name]
     if entry == nil and getk(self.profile.sdk, name) == nil then
       missed[#missed + 1] = name
+    elseif (entry ~= nil and 'R2' == entry.rung) or
+        'proxy' == getk(self:block_for(name), 'resolve') then
+      -- R2 runs no chain here: warm means the proxy holds a grant for it.
+      local into = self:_granted(name, entry) and warmed or missed
+      into[#into + 1] = name
     elseif self.broker:hoisted(name) then
       -- A hoisted credential answers for its own instance alone.
       warmed[#warmed + 1] = name
@@ -4289,18 +6644,26 @@ function Station:tap(fn)
 end
 
 function Station:status()
+  local link = self.link
+  if link ~= nil then
+    link:poke()
+  end
   local plugins = {}
   for _, p in ipairs(self:plugins()) do
     plugins[#plugins + 1] = { name = p.name, api = p.api, slug = p.slug, rung = p.rung }
   end
-  return {
-    mode = 'solo',
+  local out = {
+    mode = (link ~= nil and link:attached_now()) and 'attached' or 'solo',
     profile = self.profile.name,
     plugins = plugins,
     events = self.buffer:status(),
     -- Env-only, stated where an operator will read it (design 2.2).
     secrets = 'env-only',
   }
+  if link ~= nil then
+    out.proxy = link:status()
+  end
+  return out
 end
 
 function Station:redact(text)
@@ -4311,9 +6674,10 @@ function Station:refresh_secrets()
   self.broker:refresh()
 end
 
--- close(): flush (solo: nothing in flight), then warn of what validation
--- cannot see - a typo'd key silently configuring nothing is the worst
--- outcome for a secrets-and-policy file.
+-- close(): a warning for what validation cannot see - a typo'd key
+-- silently configuring nothing is the worst outcome for a
+-- secrets-and-policy file - then the proxy's queue flushed and its
+-- sessions ended, bounded.
 function Station:close()
   if self.closed then
     return
@@ -4323,6 +6687,9 @@ function Station:close()
   end
   self.closed = true
   reset_if(self)
+  if self.link ~= nil then
+    self.link:close()
+  end
 end
 
 -- --- internals ---
