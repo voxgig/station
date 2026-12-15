@@ -242,9 +242,13 @@ every language, and can ship in 0.3.x:
   read that failed. Its suite pins the repair, and so does each port
   with a wire client, against the daemon.
 - Found by the review of W5.8's rust part, with no issue: a lookup of
-  the proxy's name that stalls holds a call past its deadline, as the
+  the proxy's name that stalled held a call past its deadline, as the
   system resolver takes none, in python's, java's, swift's, perl's and
-  lua's links; rust's was repaired with the finding (W2.21).
+  lua's links; rust's was repaired with the finding (W2.21). python's,
+  java's and swift's now look a name up on a thread of their own, and
+  perl's in a child process, each waiting no longer than the call's
+  deadline. lua's cannot be bounded, as luasocket's lookup blocks and
+  Lua has no thread to move it to, and the attach design says so.
 - Found by the review of W4.2's lua part, with no issue: `create()`
   drops a per-call constraint against `station`, such as `retry =
   { order = { after = 'station' } }`, without a word, where the same

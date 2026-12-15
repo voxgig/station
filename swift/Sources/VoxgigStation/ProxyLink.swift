@@ -856,11 +856,51 @@ enum WireError: Error {
   case broken(String)
 }
 
+/// One address a lookup gave, copied out of the resolver's list.
+struct Address {
+  let family: Int32
+  let type: Int32
+  let proto: Int32
+  var storage = sockaddr_storage()
+  let size: socklen_t
+
+  init(_ ai: addrinfo) {
+    family = ai.ai_family
+    type = ai.ai_socktype
+    proto = ai.ai_protocol
+    size = min(ai.ai_addrlen, socklen_t(MemoryLayout<sockaddr_storage>.size))
+    let from = UnsafeRawBufferPointer(start: ai.ai_addr, count: Int(size))
+    withUnsafeMutableBytes(of: &storage) { $0.copyMemory(from: from) }
+  }
+}
+
 /// One call: its own connection, the request, and the answer's framing,
 /// refused as Node's parser refuses it, since the canonical reads no other.
 final class Exchange {
   static let headMax = 65536
   static let readSize = 16384
+
+  /// How a name is looked up: the system's resolver, but in tests.
+  static var lookup: (String, Int) throws -> [Address] = { try addresses($0, $1, 0) }
+
+  static func addresses(_ host: String, _ port: Int, _ flags: Int32) throws -> [Address] {
+    var hints = addrinfo()
+    hints.ai_family = AF_UNSPEC
+    hints.ai_socktype = Sys.stream
+    hints.ai_flags = flags
+    var list: UnsafeMutablePointer<addrinfo>? = nil
+    guard 0 == getaddrinfo(host, String(port), &hints, &list), let first = list else {
+      throw WireError.notFound
+    }
+    defer { freeaddrinfo(first) }
+    var out: [Address] = []
+    var next: UnsafeMutablePointer<addrinfo>? = first
+    while let ai = next {
+      out.append(Address(ai.pointee))
+      next = ai.pointee.ai_next
+    }
+    return out
+  }
 
   private static let crlf: [UInt8] = [13, 10]
   private static let blank: [UInt8] = [13, 10, 13, 10]
@@ -937,27 +977,20 @@ final class Exchange {
     if host.hasPrefix("[") && host.hasSuffix("]") {
       host = String(host.dropFirst().dropLast())
     }
-    var hints = addrinfo()
-    hints.ai_family = AF_UNSPEC
-    hints.ai_socktype = Sys.stream
-    var list: UnsafeMutablePointer<addrinfo>? = nil
-    guard 0 == getaddrinfo(host, String(base.port), &hints, &list), let first = list else {
-      throw WireError.notFound
-    }
-    defer { freeaddrinfo(first) }
-
     var last: Error = WireError.notFound
-    var next: UnsafeMutablePointer<addrinfo>? = first
-    while let ai = next {
-      next = ai.pointee.ai_next
-      let sock = Sys.socket(ai.pointee.ai_family, ai.pointee.ai_socktype, ai.pointee.ai_protocol)
+    for var one in try resolve(host, base.port) {
+      let sock = Sys.socket(one.family, one.type, one.proto)
       if 0 > sock {
         last = WireError.errno(errno)
         continue
       }
       Sys.prepare(sock)
       fd = sock
-      if 0 == Sys.connect(sock, ai.pointee.ai_addr, ai.pointee.ai_addrlen) {
+      let size = one.size
+      let started = withUnsafeMutablePointer(to: &one.storage) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Sys.connect(sock, $0, size) }
+      }
+      if 0 == started {
         return
       }
       var code = errno
@@ -994,25 +1027,29 @@ final class Exchange {
     }
   }
 
-  // The tighter of the overall deadline and the per-read bound, polled in
-  // slices short enough to see the caller's signal.
+  // The system resolver takes no deadline, so a name is looked up on a
+  // thread of its own, waited for only as long as the time left.
+  private func resolve(_ host: String, _ port: Int) throws -> [Address] {
+    if let found = try? Exchange.addresses(host, port, AI_NUMERICHOST) {
+      return found
+    }
+    let found = Pending<Result<[Address], Error>?>()
+    let lookup = Exchange.lookup
+    ProxyLink.spawn { found.complete(Result { try lookup(host, port) }) }
+    let started = ProxyLink.clock()
+    while true {
+      if let result = found.wait(Int(try slice(started)), nil) {
+        return try result.get()
+      }
+    }
+  }
+
   private func waitFor(_ events: Int16) throws {
     let started = ProxyLink.clock()
     while true {
-      if cancelled?() ?? false {
-        throw WireError.aborted
-      }
-      let now = ProxyLink.clock()
-      var remaining = idle > now - started ? idle - (now - started) : 0
-      if let until = until {
-        remaining = min(remaining, until > now ? until - now : 0)
-      }
-      if 0 == remaining {
-        throw WireError.timedOut
-      }
-      let slice = min(remaining / 1_000_000 + 1, nil == cancelled ? 1000 : 20)
+      let ms = try slice(started)
       var poll = pollfd(fd: fd, events: events, revents: 0)
-      let ready = Sys.poll(&poll, Int32(slice))
+      let ready = Sys.poll(&poll, ms)
       if 0 < ready {
         return
       }
@@ -1020,6 +1057,23 @@ final class Exchange {
         throw WireError.errno(errno)
       }
     }
+  }
+
+  // The tighter of the overall deadline and the per-read bound, in slices
+  // short enough to see the caller's signal.
+  private func slice(_ started: UInt64) throws -> Int32 {
+    if cancelled?() ?? false {
+      throw WireError.aborted
+    }
+    let now = ProxyLink.clock()
+    var remaining = idle > now - started ? idle - (now - started) : 0
+    if let until = until {
+      remaining = min(remaining, until > now ? until - now : 0)
+    }
+    if 0 == remaining {
+      throw WireError.timedOut
+    }
+    return Int32(min(remaining / 1_000_000 + 1, nil == cancelled ? 1000 : 20))
   }
 
   private func readHead(_ method: String) throws {

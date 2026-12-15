@@ -14,6 +14,7 @@ use File::Temp ();
 use IO::Select ();
 use JSON::PP ();
 use Scalar::Util qw(blessed);
+use Socket ();
 use Test::More;
 use Time::HiRes ();
 
@@ -727,6 +728,35 @@ attach_case 'a probe answered a byte at a time fails at its deadline' => sub {
         'its connection is closed' );
 };
 
+attach_case 'a probe whose lookup stalls fails at its deadline' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake();
+    local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub {
+        sleep 3;
+        return loopback( $_[1] );
+    };
+    ( my $named = $fake->url ) =~ s/127\.0\.0\.1/proxy.example/;
+    my $st = attach_station( proxy => $named );
+    solo( $st, 2500 );
+    is_deeply( warns($st), ['proxy absent (not found: timed out); running solo'], 'timed out' );
+    is( count_of( $fake, '/v1/health' ), 0, 'the proxy never heard from it' );
+};
+
+attach_case 'require waits for the lookup of a proxy its URL names' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake();
+    local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub {
+        Time::HiRes::sleep(0.2);
+        return loopback( $_[1] );
+    };
+    ( my $named = $fake->url ) =~ s/127\.0\.0\.1/proxy.example/;
+    set_env( 'VOXGIG_STATION_URL', $named );
+    my $st = attach_station( proxy => 'require' );
+    my ( $h, $direct ) = bound_acme($st);
+    is( must( $h, 'http://api.test/x' )->{status}, 201, 'through the proxy' );
+    is( scalar @$direct, 0, 'nothing goes direct' );
+};
+
 attach_case 'a registration that stalls detaches at its deadline' => sub {
     with_token(ATTACH_TOKEN);
     my $fake = start_fake( stall => ['/v1/register'] );
@@ -892,19 +922,19 @@ subtest 'app_name' => sub {
 # --- the wire's framing, against a server written by hand ---
 
 sub exchange {
-    my ( $url, $method ) = @_;
+    my ( $url, $method, $timeout ) = @_;
     my $ex = Voxgig::Station::ProxyLink::Exchange->new(
         base    => Voxgig::Station::Attach::http_base($url),
         method  => $method || 'GET',
         path    => '/v1/x',
         headers => {},
         body    => undef,
-        timeout => 2000,
+        timeout => $timeout || 2000,
         now     => mono(),
     );
     $ex->step( mono() );
     while ( !$ex->{done} ) {
-        my $sel = IO::Select->new( $ex->{sock} );
+        my $sel = IO::Select->new( $ex->handle );
         'w' eq $ex->want
           ? IO::Select::select( undef, $sel, undef, 0.05 )
           : IO::Select::select( $sel, undef, undef, 0.05 );
@@ -917,6 +947,42 @@ sub answered {
     my ( $bytes, $hold ) = @_;
     return start_fake( raw => [ $bytes, $hold ] )->url;
 }
+
+sub loopback {
+    my ($port) = @_;
+    my ( undef, @found ) = Socket::getaddrinfo( '127.0.0.1', $port, { socktype => Socket::SOCK_STREAM() } );
+    return @found;
+}
+
+attach_case 'wire: a lookup that stalls ends at its deadline' => sub {
+    my $url = answered("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    ( my $named = $url ) =~ s/127\.0\.0\.1/proxy.example/;
+    my $seen = File::Temp->new;
+    {
+        local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub {
+            open( my $fh, '>', $seen->filename ) or die "pid: $!\n";
+            print {$fh} $$;
+            CORE::close($fh);
+            sleep 3;
+            return ();
+        };
+        my $started = mono();
+        my $ex      = exchange( $named, 'GET', 300 );
+        is( $ex->{error}{kind}, 'timeout', 'timed out' );
+        cmp_ok( mono() - $started, '<', 1500, 'at its deadline' );
+        my $pid = do { open( my $fh, '<', $seen->filename ) or die; local $/; <$fh> };
+        ok( $pid && !kill( 0, $pid ), 'and its lookup ended with it' );
+    }
+    {
+        local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub { return loopback( $_[1] ) };
+        is( exchange($named)->{body}, 'ok', 'the address a lookup gives is reached' );
+    }
+    {
+        local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub { return () };
+        is( exchange($url)->{body}, 'ok', 'an address is not looked up' );
+        is( exchange($named)->{error}{kind}, 'dns', 'and a name nothing answers for is not found' );
+    }
+};
 
 attach_case 'wire: a body framed by its length' => sub {
     my $ex = exchange( answered("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-A: 1\r\nX-A: 2\r\n\r\nhelloEXTRA") );
@@ -975,6 +1041,29 @@ for my $case (
         is( ( $ex->{error} || {} )->{kind}, $kind, 'refused' );
     };
 }
+
+attach_case 'wire: a lookup holds none of the process\'s sockets open' => sub {
+    socketpair( my $mine, my $theirs, Socket::AF_UNIX(), Socket::SOCK_STREAM(), 0 ) or die "socketpair: $!\n";
+    local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub { sleep 3; return () };
+    my $ex = Voxgig::Station::ProxyLink::Exchange->new(
+        base    => Voxgig::Station::Attach::http_base('http://proxy.example:9'),
+        method  => 'GET',
+        path    => '/v1/x',
+        headers => {},
+        body    => undef,
+        timeout => 5000,
+        now     => mono(),
+    );
+    CORE::close($mine);
+    ok( IO::Select->new($theirs)->can_read(1) && 0 == sysread( $theirs, my $byte, 1 ),
+        'a socket the process closes is closed' );
+    $ex->abandon;
+
+    my $whole = pack( 'N/a', pack( '(w w w w/a)*', 2, 1, 6, 'abcd' ) );
+    is( scalar( () = Voxgig::Station::ProxyLink::Exchange::_infos($whole) ), 1, 'a whole answer is read' );
+    is( scalar( () = Voxgig::Station::ProxyLink::Exchange::_infos( substr( $whole, 0, -1 ) ) ), 0,
+        'and one cut short is nothing' );
+};
 
 subtest 'wire: a base without a host is no base' => sub {
     is( Voxgig::Station::Attach::http_base($_), undef, $_ ) for qw(http://:8299 http://user@:8299 http://h:99999 ftp://h);

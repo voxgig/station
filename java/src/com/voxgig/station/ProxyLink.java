@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
@@ -1191,6 +1192,50 @@ final class ProxyLink {
 
   // --- one exchange ---
 
+  /** How a name is looked up: the system's resolver, but in tests. */
+  interface Lookup {
+    InetAddress of(String host) throws IOException;
+  }
+
+  static volatile Lookup lookup = InetAddress::getByName;
+
+  private static final Pattern IPV4 = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
+
+  // The system resolver takes no deadline, so a name is looked up on a
+  // thread of its own, waited for only as long as the time left.
+  static InetAddress resolve(String host, Deadline deadline, Lookup by) throws IOException {
+    if (0 <= host.indexOf(':') || IPV4.matcher(host).matches()) {
+      return InetAddress.getByName(host);
+    }
+    CompletableFuture<InetAddress> found = new CompletableFuture<>();
+    POOL.execute(() -> {
+      try {
+        found.complete(by.of(host));
+      } catch (Throwable err) {
+        found.completeExceptionally(err);
+      }
+    });
+    while (true) {
+      if (deadline.fired()) {
+        throw new TimedOut();
+      }
+      if (deadline.aborted()) {
+        throw new Aborted();
+      }
+      try {
+        return found.get(Math.max(1, Math.min(deadline.left(), Deadline.POLL)), TimeUnit.MILLISECONDS);
+      } catch (TimeoutException err) {
+        // Not yet: the deadline and the signal are read again.
+      } catch (ExecutionException err) {
+        Throwable cause = err.getCause();
+        throw cause instanceof IOException ? (IOException) cause : new IOException(cause);
+      } catch (InterruptedException err) {
+        Thread.currentThread().interrupt();
+        throw new java.io.InterruptedIOException("interrupted");
+      }
+    }
+  }
+
   /** The deadline passed before the answer was whole. */
   static final class TimedOut extends IOException {
     private static final long serialVersionUID = 1L;
@@ -1455,13 +1500,13 @@ final class ProxyLink {
     // The proxy is reached directly, whatever the environment's proxy settings.
     private void send(Attach.Base base, String method, String path,
         Map<String, String> headers, byte[] body) throws IOException {
-      long wait = deadline.left();
-      if (0 >= wait) {
+      if (0 >= deadline.left()) {
         throw new TimedOut();
       }
+      InetAddress addr = resolve(bare(base.host), deadline, lookup);
       tcp = new Socket(Proxy.NO_PROXY);
       deadline.hold(tcp);
-      tcp.connect(new InetSocketAddress(bare(base.host), base.port), (int) Math.max(1, wait));
+      tcp.connect(new InetSocketAddress(addr, base.port), (int) Math.max(1, deadline.left()));
       tcp.setSoTimeout(Math.max(1, idle));
       tcp.setTcpNoDelay(true);
       sock = base.secure ? secure(base) : tcp;

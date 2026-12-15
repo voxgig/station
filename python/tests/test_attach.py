@@ -8,11 +8,12 @@ import json
 import os
 import tempfile
 import shutil
+import socket
 import threading
 import time
 import types
 import unittest
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 from attachkit import (
     ATTACH_TOKEN,
@@ -39,7 +40,7 @@ from attachkit import (
     write_token,
 )
 
-from voxgig_station import StationError, provide, reset_factories
+from voxgig_station import StationError, proxylink, provide, reset_factories
 from voxgig_station.attach import app_name
 
 
@@ -667,6 +668,45 @@ class TestAttach(AttachCase):
         self.until('solo', 3000, solo_of(st))
         self.assertEqual(['proxy absent (not found: timed out); running solo'], warns(st))
         self.until('the probe cut', 3000, lambda: fake.was_cut('/v1/health'))
+
+    def test_a_lookup_that_stalls_ends_at_its_deadline(self):
+        def stalls(host, port):
+            time.sleep(3)
+            return []
+
+        def finds(host, port):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', port))]
+
+        def refuses(host, port):
+            raise AssertionError('an address needs no lookup')
+
+        started = time.monotonic()
+        with self.assertRaises(proxylink.TimedOut):
+            proxylink._resolve('proxy.example', 8080, started + 0.3, stalls)
+        self.assertLess(time.monotonic() - started, 1.5, 'at the deadline, not the lookup')
+
+        until = time.monotonic() + 0.3
+        self.assertEqual(finds('', 8080), proxylink._resolve('proxy.example', 8080, until, finds))
+        for host in ('127.0.0.1', '::1'):
+            found = proxylink._resolve(host, 8080, until, refuses)
+            self.assertEqual((host, 8080), found[0][4][:2])
+
+    def test_a_probe_whose_lookup_stalls_fails_at_its_deadline(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake()
+        port = urlsplit(fake.url).port
+        system = proxylink._lookup
+
+        def stalls(host, _port):
+            time.sleep(3)
+            return system('127.0.0.1', port)
+
+        proxylink._lookup = stalls
+        self.addCleanup(setattr, proxylink, '_lookup', system)
+        st = self.attach_station(proxy='http://proxy.example:%d' % port)
+        self.until('solo', 2500, solo_of(st))
+        self.assertEqual(['proxy absent (not found: timed out); running solo'], warns(st))
+        self.assertEqual([], fake.calls('/v1/health'), 'the probe ended before the lookup')
 
     def test_a_probe_answered_on_a_closing_connection_fails_at_its_deadline(self):
         # A byte comes sooner than the socket's own timeout, so only the

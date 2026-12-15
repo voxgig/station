@@ -3606,7 +3606,8 @@ function Exchange.new(a)
   end
   self.out = out
 
-  -- A name is looked up once, before the connection, with no bound (W2.21).
+  -- A name is looked up once, before the connection, with no bound:
+  -- luasocket's lookup blocks, and Lua has no thread to move it to.
   local sock = wire_socket()
   local found, lookup = sock.dns.getaddrinfo(a.base.hostname)
   if type(found) ~= 'table' or found[1] == nil then

@@ -1,8 +1,16 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W2.20: the
-daemon no longer relays a body it fails to read from the API as
-though it were whole. The status has gone by then, so it cuts the
+Snapshot, **2026-12-15**. `main`'s last code change is W2.21: a name
+in the proxy's URL is looked up within the call's deadline in
+python's, java's, swift's and perl's links, as it already was in
+rust's. The first three look it up on a thread of their own; perl's
+link has no thread, so a child process it forks looks the name up,
+and the link reads the answer as it reads a socket, ending the child
+at the deadline. lua's cannot be bounded, as luasocket's lookup blocks
+and Lua has no thread or process to move it to, and the attach design
+says so. dart's and csharp's were checked, and already end at the
+deadline. Before it came W2.20: the daemon no longer relays a body it
+fails to read from the API as though it were whole. The status has gone by then, so it cuts the
 answer short, which each of the thirteen ports with a wire client
 reads as a read that failed, staying attached, and its capture of the
 exchange says why. The review of W5.8's lua part found two gaps more,
@@ -40,7 +48,7 @@ review of W5.8's rust part asked of rust's link: a name in the proxy's
 URL is looked up on a thread of its own, waited for no longer than the
 call's deadline, so a lookup that stalls no longer holds a forward,
 the probe or a registration past it. python's, java's, swift's and
-perl's links share the gap, which the plan carries as W2.21. Before it
+perl's links shared the gap, which W2.21 has since closed. Before it
 came W5.8's rust part: rust attaches to the proxy, as typescript, javascript, go,
 python, ruby, java, perl, swift, dart, csharp and elixir do, runs the
 wire's three corpus sections and so all fourteen, and holds attach
@@ -277,6 +285,15 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.21, run here on its branch.** The attach suites of python,
+  java, swift and perl pass, with the daemon built from `proxy/`, and
+  so do java's, swift's and perl's whole suites. Each new test fails
+  when its part of the repair is undone: three mutations in python,
+  five in java and in swift, and eight in perl, each fail the port's
+  suite. dart's and csharp's links were run against a lookup that
+  answered after three seconds, by an `LD_PRELOAD` shim over
+  `getaddrinfo`, and each probe failed at its deadline. `make comments
+  comments-test version-check omni-isolation vendor-check` pass.
 - **W2.20, run here on its branch.** `make -C proxy test` passes, and
   `TestForwardBodyFailure` passed 30 runs in a row. Six mutations, one
   for each part of the repair, each fail the daemon's suite. Against
@@ -745,14 +762,14 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W2.21, W2.22,
-   W2.23, W2.24, W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and
-   W8.5. W2.24's repair meets W2.21's in the same code.
+1. The rows still `NOT STARTED` in `progress.md`: W2.22, W2.23,
+   W2.24, W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+   W2.24's repair in java's link is in the lookup W2.21 bounded.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W8.7 and W4.2.
+   W2.20, W2.21, W8.7 and W4.2.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -836,6 +853,21 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.21: a lookup of the proxy's name ends at the call's deadline**
+  (2026-12-15). python's, java's, swift's and perl's links looked a
+  name in the proxy's URL up with the system resolver, which takes no
+  deadline, before the call's own applied, so a lookup that stalled
+  held the probe, a registration or a forward past it, and in perl the
+  whole process. python's, java's and swift's now look a name up on a
+  thread of their own and wait only as long as the deadline has left,
+  java's and swift's also ending at a caller's signal. perl's forks a
+  child to look the name up, reads its answer as it reads a socket,
+  and ends and reaps the child at the deadline; the child holds none
+  of the process's sockets. An address is not looked up. lua's cannot
+  be bounded, as luasocket's lookup blocks and Lua has no thread or
+  process to move it to, and `station-attach.md` §4 says so. dart's and
+  csharp's already ended at the deadline, as a lookup that answered
+  after three seconds showed.
 - **W2.20: the daemon cuts short a body it fails to read**
   (2026-12-15). `proxy/internal/daemon/forward.go` relayed an upstream
   answer with `io.Copy` and dropped its error, so a gzip body that did
@@ -870,7 +902,8 @@ git push origin --delete chore/comment-policy \
   reaches, which the canonical keeps too. CI's lua lane runs the attach
   suites once `lua-attach-lane.patch` is applied. Found and left: the
   link looks a name up before its deadline applies, as python's,
-  java's, swift's and perl's do (W2.21). The review of
+  java's, swift's and perl's did, which W2.21 cannot repair in lua.
+  The review of
   voxgig/station#175 found two more: the events of an instance still
   registering when `close()` runs are dropped, as the canonical drops
   them (W2.23), and the link, like java's, connects to the first
@@ -903,8 +936,8 @@ git push origin --delete chore/comment-policy \
   name up on a thread of its own, waited for no longer than the time
   left, and an address, as the default `127.0.0.1` is, is not looked
   up at all. A test pins it, and fails without the repair. python's,
-  java's, swift's and perl's links share the gap, which the plan
-  carries as W2.21.
+  java's, swift's and perl's links shared the gap, which W2.21 has
+  since closed.
 - **W5.8, rust: rust attaches to the proxy** (2026-12-15).
   `rust/src/attach.rs` holds the decisions the corpus runs,
   `proxylink.rs` the link, and `binding.rs` the routing, and the

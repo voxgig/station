@@ -7,7 +7,9 @@ to go, python, ruby, java, perl, swift, dart and csharp. W2.19 repairs
 the close in each of them, and gives each port's empty answer the
 shape its SDK's fetcher gives. W5.8 then ports it to elixir, rust and
 lua, with both from the start. W2.20 has the daemon cut short an
-answer whose body it fails to read. The wire is [`station.md`](./station.md) §8, and the
+answer whose body it fails to read, and W2.21 bounds a lookup of the
+proxy's name by the call's deadline in python, java, swift and perl.
+The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -59,8 +61,9 @@ A probe that has already failed fails them at once.
 perl has no thread to probe on. Its probe, like every exchange its link
 has with the proxy, is a socket that never blocks, moved on whenever
 the application calls the station, so it stays in flight until a call
-finds its answer. Only resolving the proxy's host name blocks, which
-the default `127.0.0.1` never needs. perl's core reads no TLS, so its
+finds its answer. A name in the proxy's URL is looked up by a child
+process, whose answer the link reads as it reads a socket (§4). perl's
+core reads no TLS, so its
 link speaks http only, and an `https` URL reads as `not found: perl
 attaches over http only`.
 
@@ -93,8 +96,9 @@ connection per call that ends with the call, and carries no TLS, so an
 
 lua's link has no thread either. As perl's does, it moves every
 exchange with the proxy on whenever the application calls the station,
-each a luasocket connection that never blocks, and only resolving the
-proxy's host name blocks. luasocket reads no TLS, so an `https` URL
+each a luasocket connection that never blocks. Only a lookup of a name
+in the proxy's URL blocks, and it has no bound (§4). luasocket reads
+no TLS, so an `https` URL
 reads as `not found: lua attaches over http only`. luasocket is the one
 dependency attaching takes, and the lua SDK's own fetcher takes it, so
 a station without it runs solo, naming `not found: lua attaches with
@@ -338,6 +342,17 @@ bounded to its last byte: the proxy's own answer to a forward, the
 probe, a registration, an events batch and the end of a session. A far
 end that sends headers and then stalls cannot hold an operation, or the
 process, past its bound.
+
+Each bound covers the lookup of a name in the proxy's URL too. The
+system resolver takes no deadline, so python's, java's, swift's and
+rust's links look a name up on a thread of their own, and perl's in a
+child process, and wait for it only as long as the bound has left. The
+others hand the bound to the call that looks the name up, or end the
+call at its bound without waiting for the lookup. lua's cannot:
+luasocket's lookup blocks, and Lua has no thread or child process to
+move it to, so a name in a lua station's proxy URL holds the process
+for as long as the system's resolver takes. An address, as the default
+`127.0.0.1` is, needs no lookup in any port.
 
 The library keeps its own policy checks in front of the envelope.
 `mode`, `hosts` and the redirect rule refuse before anything is sent,

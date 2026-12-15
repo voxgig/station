@@ -748,6 +748,62 @@ public final class AttachTest {
       until("the probe cut", 3000, () -> fake.wasCut("/v1/health"));
     });
 
+    t.test("a lookup that stalls ends at its deadline", () -> {
+      ProxyLink.Lookup stalls = host -> {
+        pause(3000);
+        throw new java.net.UnknownHostException(host);
+      };
+      ProxyLink.Lookup finds = host -> InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1});
+      ProxyLink.Lookup refuses = host -> {
+        throw new AssertionError("an address needs no lookup");
+      };
+      ProxyLink.Deadline deadline = new ProxyLink.Deadline(300, null);
+      t.cleanup(deadline::stop);
+      long started = System.nanoTime();
+      try {
+        ProxyLink.resolve("proxy.example", deadline, stalls);
+        check(false, "the lookup ended");
+      } catch (ProxyLink.TimedOut err) {
+        check(1500 > (System.nanoTime() - started) / 1_000_000L, "at the deadline, not the lookup");
+      }
+      ProxyLink.Deadline more = new ProxyLink.Deadline(300, null);
+      t.cleanup(more::stop);
+      checkeq(ProxyLink.resolve("proxy.example", more, finds).getHostAddress(), "127.0.0.1", "found");
+      checkeq(ProxyLink.resolve("127.0.0.1", more, refuses).getHostAddress(), "127.0.0.1", "v4");
+      checkeq(ProxyLink.resolve("::1", more, refuses).getHostAddress(), "0:0:0:0:0:0:0:1", "v6");
+
+      java.util.concurrent.CompletableFuture<Void> signal = new java.util.concurrent.CompletableFuture<>();
+      ProxyLink.Deadline signalled = new ProxyLink.Deadline(5000, signal);
+      t.cleanup(signalled::stop);
+      new Thread(() -> {
+        pause(200);
+        signal.complete(null);
+      }).start();
+      long asked = System.nanoTime();
+      try {
+        ProxyLink.resolve("proxy.example", signalled, stalls);
+        check(false, "the lookup ended");
+      } catch (ProxyLink.Aborted err) {
+        check(1500 > (System.nanoTime() - asked) / 1_000_000L, "at the signal, not the lookup");
+      }
+    });
+
+    t.test("a probe whose lookup stalls fails at its deadline", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> { });
+      ProxyLink.Lookup system = ProxyLink.lookup;
+      ProxyLink.lookup = host -> {
+        pause(3000);
+        return InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1});
+      };
+      t.cleanup(() -> ProxyLink.lookup = system);
+      Station st = t.station("http://proxy.example:" + fake.port, null, null, null);
+      until("solo", 2500, soloOf(st));
+      checkeq(warnsOnce(st, 1), List.of("proxy absent (not found: timed out); running solo"),
+          "warns");
+      checkeq(fake.calls("/v1/health").size(), 0, "the probe ended before the lookup");
+    });
+
     t.test("a probe answered on a closing connection fails at its deadline", () -> {
       // A byte comes sooner than the socket's own timeout, so only the
       // deadline ends the read.
