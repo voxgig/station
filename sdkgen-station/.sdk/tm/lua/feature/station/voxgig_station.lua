@@ -856,6 +856,20 @@ function M.load_config(from)
   return M.parse_config(text, file)
 end
 
+-- Which side of the repo's review boundary station.json came from (6.3):
+-- 'user' for ~/.voxgig/station.json, else 'repo', or 'none'.
+function M.config_scope(from)
+  local file = M.find_config_file(from)
+  if file == nil then
+    return 'none'
+  end
+  local home = os.getenv('HOME')
+  if home ~= nil and home ~= '' and file == home .. '/.voxgig/station.json' then
+    return 'user'
+  end
+  return 'repo'
+end
+
 local function escaped_unit(text, at)
   if string.sub(text, at, at + 1) ~= '\\u' then
     return -1
@@ -1095,6 +1109,1404 @@ local function checksecrets(sdk, profile_name)
   end
 end
 
+-- ---------------------------------------------------------------------
+-- The joint ref grammar (design station-declarative-config.md 6.1),
+-- from typescript/src/ref.ts. lua takes no plugin dependency, so it
+-- carries plugin's checkname and checktag.
+-- ---------------------------------------------------------------------
+
+local NAME_RULE = 'a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024'
+local TAG_RULE = 'a tag uses `[a-zA-Z0-9.~_-]`, max 1024'
+local REF_MAX = 1024
+
+-- Both patterns admit ASCII alone, so a byte count is a character count.
+function M.check_name(name)
+  return type(name) == 'string' and name ~= '' and #name <= REF_MAX
+    and string.find(name, '^[a-zA-Z@][a-zA-Z0-9.~_%-/]*$') ~= nil
+end
+
+-- The empty tag is an ordinary tag: the single-instance case writes none.
+function M.check_tag(tag)
+  if tag == '' then
+    return true
+  end
+  return type(tag) == 'string' and #tag <= REF_MAX
+    and string.find(tag, '^[a-zA-Z0-9.~_%-]+$') ~= nil
+end
+
+local function textual(v)
+  if type(v) == 'string' and v ~= '' then
+    return v
+  end
+  return nil
+end
+
+-- The empty tag is never kept, so `stripe$` and `stripe` are one key.
+local function checkref(ref)
+  local at = string.find(ref, '$', 1, true)
+  local name = at and string.sub(ref, 1, at - 1) or ref
+  local tag = at and string.sub(ref, at + 1) or ''
+  if not M.check_name(name) then
+    fail('station_instance_api', 'invalid instance name "' .. name .. '" in ref "' ..
+      ref .. '": ' .. NAME_RULE .. ' (§6.1)')
+  end
+  if not M.check_tag(tag) then
+    fail('station_instance_api', 'invalid instance tag "' .. tag .. '" in ref "' ..
+      ref .. '": ' .. TAG_RULE .. ' (§6.1)')
+  end
+  return tag == '' and name or ref
+end
+
+local function checkapi(api, ref)
+  local named = M.refapi(ref)
+  if named ~= api then
+    fail('station_instance_api', 'instance "' .. ref .. '" names api "' .. named ..
+      '", but the SDK passed is api "' .. tostring(api) ..
+      '"; `as` is a tag, not a free name (§6.1)')
+  end
+  return ref
+end
+
+-- The registry key of the instance an SDK of `api` binds as: an explicit
+-- `instance`, else the api with `as` as its tag, else the api itself.
+function M.instance_ref(api, fopts)
+  local explicit = textual(getk(fopts, 'instance'))
+  if explicit ~= nil then
+    return checkref(checkapi(api, explicit))
+  end
+  local as = textual(getk(fopts, 'as'))
+  if as == nil then
+    -- The bare fallback is a name: a `$` in it is invalid, never a tag.
+    if not M.check_name(api) then
+      fail('station_instance_api', 'invalid instance name "' .. tostring(api) .. '": ' ..
+        NAME_RULE .. ' (§6.1)')
+    end
+    return api
+  end
+  if string.find(as, '$', 1, true) then
+    return checkref(checkapi(api, as))
+  end
+  return checkref(api .. '$' .. as)
+end
+
+-- The ref nameable before construction; a bare `as` tag needs the api.
+function M.named_ref(fopts)
+  local explicit = textual(getk(fopts, 'instance'))
+  if explicit ~= nil then
+    return checkref(explicit)
+  end
+  local as = textual(getk(fopts, 'as'))
+  if as ~= nil and string.find(as, '$', 1, true) then
+    return checkref(as)
+  end
+  return nil
+end
+
+
+-- ---------------------------------------------------------------------
+-- station.json's shape (design station-declarative-config.md 4.3), from
+-- typescript/src/shape.ts: defaults applied by normalize_config, then
+-- validate_config at open(), which reports every fault in the file at
+-- once. struct's validate checks the shape; the scan here checks what a
+-- shape cannot say, credential values above all (5.2).
+-- ---------------------------------------------------------------------
+
+-- `make sync-shape` writes spec/config-shape.json here, as this module
+-- travels alone into a generated SDK.
+-- BEGIN config-shape.json
+local CONFIG_SHAPE_TEXT = [==[
+{
+  "station": [
+    "`$EXACT`",
+    1
+  ],
+  "profiles": {
+    "`$CHILD`": {
+      "secrets": {
+        "providers": "`$LIST`"
+      },
+      "api": {
+        "`$CHILD`": {
+          "active": "`$BOOLEAN`",
+          "package": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "export": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "base": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "secret": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "resolve": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            [
+              "`$EXACT`",
+              "library"
+            ],
+            [
+              "`$EXACT`",
+              "proxy"
+            ]
+          ],
+          "capture": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            [
+              "`$EXACT`",
+              "meta"
+            ],
+            [
+              "`$EXACT`",
+              "headers"
+            ],
+            [
+              "`$EXACT`",
+              "full"
+            ]
+          ],
+          "policy": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            {
+              "allow": [
+                "`$NOF`",
+                {
+                  "min": 1
+                },
+                "`$NIL`",
+                {
+                  "method": [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ],
+                  "op": [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                }
+              ],
+              "budget": [
+                "`$NOF`",
+                {
+                  "min": 1
+                },
+                "`$NIL`",
+                {
+                  "concurrency": [
+                    "`$NOF`",
+                    {
+                      "min": 1
+                    },
+                    "`$NIL`",
+                    "`$INTEGER`"
+                  ],
+                  "rps": [
+                    "`$NOF`",
+                    {
+                      "min": 1
+                    },
+                    "`$NIL`",
+                    "`$NUMBER`"
+                  ]
+                }
+              ],
+              "hosts": [
+                "`$CHILD`",
+                "`$STRING`"
+              ],
+              "mode": [
+                "`$NOF`",
+                {
+                  "min": 1
+                },
+                "`$NIL`",
+                [
+                  "`$EXACT`",
+                  "live"
+                ],
+                [
+                  "`$EXACT`",
+                  "record"
+                ],
+                [
+                  "`$EXACT`",
+                  "replay"
+                ],
+                [
+                  "`$EXACT`",
+                  "mock"
+                ],
+                [
+                  "`$EXACT`",
+                  "block"
+                ]
+              ]
+            }
+          ],
+          "agent": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            {
+              "write": "`$BOOLEAN`"
+            }
+          ],
+          "options": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$MAP`"
+          ],
+          "feature": {
+            "`$CHILD`": {
+              "active": "`$BOOLEAN`",
+              "order": {
+                "before": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "after": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "band": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$INTEGER`"
+                ]
+              },
+              "`$OPEN`": true
+            }
+          }
+        }
+      },
+      "sdk": {
+        "`$CHILD`": {
+          "active": "`$BOOLEAN`",
+          "package": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "export": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "base": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "secret": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$STRING`"
+          ],
+          "resolve": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            [
+              "`$EXACT`",
+              "library"
+            ],
+            [
+              "`$EXACT`",
+              "proxy"
+            ]
+          ],
+          "capture": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            [
+              "`$EXACT`",
+              "meta"
+            ],
+            [
+              "`$EXACT`",
+              "headers"
+            ],
+            [
+              "`$EXACT`",
+              "full"
+            ]
+          ],
+          "policy": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            {
+              "allow": [
+                "`$NOF`",
+                {
+                  "min": 1
+                },
+                "`$NIL`",
+                {
+                  "method": [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ],
+                  "op": [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                }
+              ],
+              "budget": [
+                "`$NOF`",
+                {
+                  "min": 1
+                },
+                "`$NIL`",
+                {
+                  "concurrency": [
+                    "`$NOF`",
+                    {
+                      "min": 1
+                    },
+                    "`$NIL`",
+                    "`$INTEGER`"
+                  ],
+                  "rps": [
+                    "`$NOF`",
+                    {
+                      "min": 1
+                    },
+                    "`$NIL`",
+                    "`$NUMBER`"
+                  ]
+                }
+              ],
+              "hosts": [
+                "`$CHILD`",
+                "`$STRING`"
+              ],
+              "mode": [
+                "`$NOF`",
+                {
+                  "min": 1
+                },
+                "`$NIL`",
+                [
+                  "`$EXACT`",
+                  "live"
+                ],
+                [
+                  "`$EXACT`",
+                  "record"
+                ],
+                [
+                  "`$EXACT`",
+                  "replay"
+                ],
+                [
+                  "`$EXACT`",
+                  "mock"
+                ],
+                [
+                  "`$EXACT`",
+                  "block"
+                ]
+              ]
+            }
+          ],
+          "agent": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            {
+              "write": "`$BOOLEAN`"
+            }
+          ],
+          "options": [
+            "`$NOF`",
+            {
+              "min": 1
+            },
+            "`$NIL`",
+            "`$MAP`"
+          ],
+          "feature": {
+            "`$CHILD`": {
+              "active": "`$BOOLEAN`",
+              "order": {
+                "before": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "after": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$STRING`",
+                  [
+                    "`$CHILD`",
+                    "`$STRING`"
+                  ]
+                ],
+                "band": [
+                  "`$NOF`",
+                  {
+                    "min": 1
+                  },
+                  "`$NIL`",
+                  "`$INTEGER`"
+                ]
+              },
+              "`$OPEN`": true
+            }
+          }
+        }
+      },
+      "feature": {
+        "`$CHILD`": {
+          "active": "`$BOOLEAN`",
+          "order": {
+            "before": [
+              "`$NOF`",
+              {
+                "min": 1
+              },
+              "`$NIL`",
+              "`$STRING`",
+              [
+                "`$CHILD`",
+                "`$STRING`"
+              ]
+            ],
+            "after": [
+              "`$NOF`",
+              {
+                "min": 1
+              },
+              "`$NIL`",
+              "`$STRING`",
+              [
+                "`$CHILD`",
+                "`$STRING`"
+              ]
+            ],
+            "band": [
+              "`$NOF`",
+              {
+                "min": 1
+              },
+              "`$NIL`",
+              "`$INTEGER`"
+            ]
+          },
+          "`$OPEN`": true
+        }
+      }
+    }
+  }
+}
+]==]
+-- END config-shape.json
+
+function M.config_shape_text()
+  return CONFIG_SHAPE_TEXT
+end
+
+function M.config_shape()
+  return json_parse(CONFIG_SHAPE_TEXT)
+end
+
+local function emptymap()
+  return M.map({})
+end
+
+local PROFILE_DEFAULTS = {
+  { 'secrets', function()
+    return M.map({ providers = M.list({ M.map({ kind = 'env' }) }) })
+  end },
+  { 'api', emptymap },
+  { 'sdk', emptymap },
+  { 'feature', emptymap },
+}
+
+local function normfeatures(f)
+  if not M.ismap(f) then
+    return f
+  end
+  local out = M.map({})
+  for name, entry in pairs(f) do
+    if M.ismap(entry) and rawget(entry, 'active') == nil then
+      entry = M.map(shallowcopy(entry))
+      entry.active = true
+    end
+    out[name] = entry
+  end
+  return out
+end
+
+local function normblock(block)
+  if not M.ismap(block) then
+    return block
+  end
+  local out = M.map(shallowcopy(block))
+  if out.active == nil then
+    out.active = true
+  end
+  if out.feature == nil then
+    out.feature = M.map({})
+  end
+  out.feature = normfeatures(out.feature)
+  return out
+end
+
+local function normprofile(prof)
+  if not M.ismap(prof) then
+    return prof
+  end
+  local out = M.map(shallowcopy(prof))
+  for _, default in ipairs(PROFILE_DEFAULTS) do
+    if out[default[1]] == nil then
+      out[default[1]] = default[2]()
+    end
+  end
+  if M.ismap(out.secrets) and out.secrets.providers == nil then
+    local secrets = M.map(shallowcopy(out.secrets))
+    secrets.providers = M.list({ M.map({ kind = 'env' }) })
+    out.secrets = secrets
+  end
+  out.feature = normfeatures(out.feature)
+  for _, bkey in ipairs({ 'api', 'sdk' }) do
+    if M.ismap(out[bkey]) then
+      local blocks = M.map({})
+      for ref, block in pairs(out[bkey]) do
+        blocks[ref] = normblock(block)
+      end
+      out[bkey] = blocks
+    end
+  end
+  return out
+end
+
+function M.normalize_config(raw)
+  if not M.ismap(raw) then
+    return raw
+  end
+  local out = M.map(shallowcopy(raw))
+  if out.station == nil then
+    out.station = 1
+  end
+  if out.profiles == nil then
+    out.profiles = M.map({})
+  end
+  if M.ismap(out.profiles) then
+    local profiles = M.map({})
+    for name, prof in pairs(out.profiles) do
+      profiles[name] = normprofile(prof)
+    end
+    out.profiles = profiles
+  end
+  return out
+end
+
+local function require_if_present(name)
+  local ok, mod = pcall(require, name)
+  if ok then
+    return mod
+  end
+  if string.find(tostring(mod), "module '" .. name .. "' not found", 1, true) then
+    return nil
+  end
+  error(mod, 0)
+end
+
+-- A generated SDK carries struct as utility.struct.struct; a rock
+-- installs it as voxgig.struct.
+local function load_struct()
+  for _, name in ipairs({ 'utility.struct.struct', 'voxgig.struct' }) do
+    local mod = require_if_present(name)
+    if type(mod) == 'table' and type(mod.validate) == 'function' then
+      return mod
+    end
+  end
+  return nil
+end
+
+-- struct reads a JSON null as its own mark.
+local function forstruct(v)
+  if v == M.NULL then
+    return '__NULL__'
+  end
+  if type(v) ~= 'table' then
+    return v
+  end
+  if M.islist(v) then
+    local out = M.list({})
+    for i, x in ipairs(v) do
+      out[i] = forstruct(x)
+    end
+    return out
+  end
+  local out = M.map({})
+  for k, x in pairs(v) do
+    out[k] = forstruct(x)
+  end
+  return out
+end
+
+local function struct_faults(normalized)
+  local S = load_struct()
+  if S == nil then
+    error('station: voxgig/struct is not loaded, so station.json cannot be validated; ' ..
+      'a generated SDK carries it as utility.struct.struct, so open() with a config ' ..
+      'needs that SDK on package.path, or voxgig.struct', 0)
+  end
+  local errs = M.list({})
+  S.validate(forstruct(normalized), M.config_shape(), { errs = errs })
+  local out = {}
+  for i, e in ipairs(errs) do
+    out[i] = tostring(e)
+  end
+  return out
+end
+
+local function profiles_of(cfg)
+  local profiles = getk(cfg, 'profiles')
+  return M.ismap(profiles) and profiles or {}
+end
+
+local function sdkkey_faults(where, key, out)
+  local at = string.find(key, '$', 1, true)
+  local name = at and string.sub(key, 1, at - 1) or key
+  local tag = at and string.sub(key, at + 1) or ''
+  if not M.check_name(name) then
+    out[#out + 1] = where .. 'sdk "' .. key .. '": invalid instance name "' .. name ..
+      '": ' .. NAME_RULE .. ' (§6.1)'
+  elseif at ~= nil and tag == '' then
+    out[#out + 1] = where .. 'sdk "' .. key .. '": an empty tag is written without its ' ..
+      '`$`, so the key is "' .. name .. '" (§6.1)'
+  elseif not M.check_tag(tag) then
+    out[#out + 1] = where .. 'sdk "' .. key .. '": invalid instance tag "' .. tag ..
+      '": ' .. TAG_RULE .. ' (§6.1)'
+  end
+end
+
+-- An `sdk` key is a canonical ref and an `api` key a name (3.1); any
+-- other key could never be reached by the ref an SDK binds under.
+function M.checkkeys(cfg)
+  local out = {}
+  local profiles = profiles_of(cfg)
+  for _, pname in ipairs(sortedkeys(profiles)) do
+    local prof = profiles[pname]
+    if M.ismap(prof) then
+      local where = 'profile "' .. pname .. '" '
+      local api = getk(prof, 'api')
+      if M.ismap(api) then
+        for _, key in ipairs(sortedkeys(api)) do
+          if not M.check_name(key) then
+            out[#out + 1] = where .. 'api "' .. key .. '": an api block is keyed by a ' ..
+              'name, and ' .. NAME_RULE .. ' (§3.1)'
+          end
+        end
+      end
+      local sdk = getk(prof, 'sdk')
+      if M.ismap(sdk) then
+        for _, key in ipairs(sortedkeys(sdk)) do
+          sdkkey_faults(where, key, out)
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function renamehint(cfg)
+  local hit = {}
+  local profiles = profiles_of(cfg)
+  for _, pname in ipairs(sortedkeys(profiles)) do
+    local prof = profiles[pname]
+    if M.ismap(prof) and rawget(prof, 'plugin') ~= nil then
+      hit[#hit + 1] = 'profiles.' .. pname
+    end
+  end
+  if #hit == 0 then
+    return ''
+  end
+  return '; rename `plugin` to `sdk` in ' .. table.concat(hit, ', ') ..
+    ' - the keys are unchanged, an untagged ref IS an api slug (§3.4)'
+end
+
+local CREDENTIAL_KEYS = {
+  apikey = true, auth = true, authorization = true, token = true,
+  secret = true, password = true, credential = true, bearer = true,
+}
+local CREDENTIAL_SUFFIX = { '_KEY', '_TOKEN', '_SECRET', '_PASSWORD' }
+local RUN_BOUND = 24
+local BUDGET_KEYS = { concurrency = true, rps = true }
+
+local function credentialkey(key)
+  local low = string.gsub(string.lower(key), '[^a-z0-9]+', '')
+  if CREDENTIAL_KEYS[low] then
+    return true
+  end
+  local tok = M.envtoken(key)
+  for _, suffix in ipairs(CREDENTIAL_SUFFIX) do
+    if #tok >= #suffix and string.sub(tok, -#suffix) == suffix then
+      return true
+    end
+  end
+  return false
+end
+
+local function shapekind(v)
+  if v == nil or v == M.NULL then
+    return 'null'
+  end
+  local t = type(v)
+  if t == 'table' then
+    return M.islist(v) and 'list' or 'object'
+  end
+  if t == 'number' then
+    return (math.type(v) == 'integer' or v == math.floor(v)) and 'integer' or 'decimal'
+  end
+  if t == 'boolean' or t == 'function' then
+    return t
+  end
+  return 'string'
+end
+
+local function secretvalue(val, path, found)
+  if type(val) ~= 'string' then
+    found.secrets[#found.secrets + 1] = path ..
+      ' must be a secret name (a string), but found ' .. shapekind(val)
+  elseif not M.validname(val) then
+    found.secrets[#found.secrets + 1] = path .. ' is not a valid sekreto name, so it ' ..
+      'cannot be a name and must not be a value: ' .. M.canonical_serialize(val)
+  elseif string.find(val, string.rep('[A-Za-z0-9]', RUN_BOUND)) then
+    found.secrets[#found.secrets + 1] = path .. ' contains an unbroken alphanumeric run ' ..
+      'of ' .. RUN_BOUND .. ' or more characters, which is not a name anybody writes'
+  end
+end
+
+-- The `proxy` feature makes this concrete: `http://user:pass@proxy:8080`.
+-- The userinfo is what precedes the authority's last `@`.
+local function userinfo(val, path, found)
+  local authority = string.match(val, '^[a-zA-Z][a-zA-Z0-9+.%-]*://([^/?#]*)')
+  if authority == nil then
+    return
+  end
+  local at, from = nil, 1
+  while true do
+    local i = string.find(authority, '@', from, true)
+    if i == nil then
+      break
+    end
+    at, from = i, i + 1
+  end
+  if at ~= nil and at > 1 and string.sub(authority, 1, at - 1) ~= ':' then
+    found.secrets[#found.secrets + 1] = path .. ' is a URL carrying userinfo, which ' ..
+      'puts a credential in the config file; use the proxy feature\'s `fromEnv` ' ..
+      'option instead (§8.6)'
+  end
+end
+
+-- Every nested map and list: a credential one level down is the case a
+-- top-level scan misses.
+local function scan(node, path, found)
+  if type(node) == 'string' then
+    userinfo(node, path, found)
+  elseif type(node) == 'table' and M.islist(node) then
+    for i, v in ipairs(node) do
+      scan(v, path .. '.' .. (i - 1), found)
+    end
+  elseif M.ismap(node) then
+    for _, key in ipairs(sortedkeys(node)) do
+      local kpath = path .. '.' .. key
+      if 'feature' == key then
+        found.reserved[#found.reserved + 1] = kpath .. ' is reserved: configure ' ..
+          'features under the block\'s own `feature` key, not through `options`'
+      elseif 'secret' == string.lower(key) then
+        secretvalue(node[key], kpath, found)
+      elseif credentialkey(key) then
+        found.secrets[#found.secrets + 1] = kpath .. ' is a credential-shaped key: ' ..
+          'station.json holds secret NAMES, never values (§5.2)'
+      else
+        scan(node[key], kpath, found)
+      end
+    end
+  end
+end
+
+-- `station` is reserved: station composes its own wrap, and a config
+-- that reconfigures it asks for a state the ordering rules cannot express.
+local function checkfeatures(f, path, found)
+  if not M.ismap(f) then
+    return
+  end
+  for _, name in ipairs(sortedkeys(f)) do
+    if 'station' == name then
+      found.reserved[#found.reserved + 1] = path .. '.station is reserved: station ' ..
+        'composes its own wrap and it cannot be configured from station.json'
+    end
+    scan(f[name], path .. '.' .. name, found)
+  end
+end
+
+local function checkpolicy(policy, path, found)
+  local budget = getk(policy, 'budget')
+  if not M.ismap(budget) then
+    return
+  end
+  local unknown = {}
+  for _, key in ipairs(sortedkeys(budget)) do
+    if not BUDGET_KEYS[key] then
+      unknown[#unknown + 1] = key
+    end
+  end
+  if #unknown > 0 then
+    found.invalid[#found.invalid + 1] = 'Unexpected keys at field ' .. path ..
+      '.budget: ' .. table.concat(unknown, ', ')
+  end
+end
+
+-- The block's own `secret` holds a NAME, checked here for the whole
+-- file at once.
+local function scan_block(bpath, block, found)
+  if rawget(block, 'secret') ~= nil then
+    secretvalue(block.secret, bpath .. '.secret', found)
+  end
+  if type(block.base) == 'string' then
+    userinfo(block.base, bpath .. '.base', found)
+  end
+  scan(getk(block, 'options'), bpath .. '.options', found)
+  checkfeatures(getk(block, 'feature'), bpath .. '.feature', found)
+  checkpolicy(getk(block, 'policy'), bpath .. '.policy', found)
+end
+
+local function scan_config(cfg)
+  local found = { secrets = {}, reserved = {}, invalid = {} }
+  local profiles = profiles_of(cfg)
+  for _, pname in ipairs(sortedkeys(profiles)) do
+    local prof = profiles[pname]
+    if M.ismap(prof) then
+      local ppath = 'profiles.' .. pname
+      checkfeatures(getk(prof, 'feature'), ppath .. '.feature', found)
+      for _, bkey in ipairs({ 'api', 'sdk' }) do
+        local blocks = getk(prof, bkey)
+        if M.ismap(blocks) then
+          for _, ref in ipairs(sortedkeys(blocks)) do
+            if M.ismap(blocks[ref]) then
+              scan_block(ppath .. '.' .. bkey .. '.' .. ref, blocks[ref], found)
+            end
+          end
+        end
+      end
+    end
+  end
+  return found
+end
+
+function M.validate_config(normalized)
+  local errs = struct_faults(normalized)
+
+  -- The budget check's faults join struct's in the same raise.
+  local found = scan_config(normalized)
+  if #errs > 0 or #found.invalid > 0 then
+    for _, e in ipairs(found.invalid) do
+      errs[#errs + 1] = e
+    end
+    fail('station_config_invalid', table.concat(errs, '; ') .. renamehint(normalized))
+  end
+
+  local keys = M.checkkeys(normalized)
+  if #keys > 0 then
+    fail('station_instance_api', table.concat(keys, '; '))
+  end
+  if #found.reserved > 0 then
+    fail('station_feature_reserved', table.concat(found.reserved, '; '))
+  end
+  if #found.secrets > 0 then
+    fail('station_config_secret', table.concat(found.secrets, '; '))
+  end
+  return normalized
+end
+
+
+-- ---------------------------------------------------------------------
+-- SDK features in station.json (design station-declarative-config.md 8):
+-- the merge across the config's levels (8.3), activation and order
+-- (8.4), and the checker derived from the SDK's own declaration (8.5).
+-- From typescript/src/feature.ts; the order is plugin's resolveorder.
+-- ---------------------------------------------------------------------
+
+local FEATURE_RESERVED = { active = true, order = true }
+
+function M.feature_merge(sources)
+  local out = M.map({})
+  for _, src in ipairs(sources) do
+    if M.ismap(src) then
+      for name, entry in pairs(src) do
+        if M.ismap(entry) then
+          local merged = M.map(shallowcopy(M.ismap(out[name]) and out[name] or nil))
+          for k, v in pairs(entry) do
+            merged[k] = v
+          end
+          entry = merged
+        end
+        out[name] = entry
+      end
+    end
+  end
+  return out
+end
+
+-- Lowest first; an absent level is `false`, as a list holds no nil.
+function M.feature_sources(base, overlay, api, ref)
+  local function at(level, bkey, key)
+    return getk(getk(getk(level, bkey), key), 'feature') or false
+  end
+  return {
+    getk(base, 'feature') or false,
+    at(base, 'api', api),
+    at(base, 'sdk', ref),
+    getk(overlay, 'feature') or false,
+    at(overlay, 'api', api),
+    at(overlay, 'sdk', ref),
+  }
+end
+
+function M.defaultband(name)
+  if 'test' == name then
+    return 200
+  end
+  if 'station' == name then
+    return 100
+  end
+  return 0
+end
+
+local function feature_active(entry)
+  if M.ismap(entry) then
+    return getk(entry, 'active') ~= false
+  end
+  return entry ~= false
+end
+
+local function featuretext(v)
+  if type(v) == 'string' then
+    return v
+  end
+  local ok, text = pcall(M.canonical_serialize, v)
+  return ok and text or tostring(v)
+end
+
+-- Outermost first. Constraints are edges between present features (one
+-- naming an absent feature holds vacuously); among the ready, the lower
+-- band goes first, then the name, as a table keeps no declared order.
+function M.resolve_order(merged)
+  local names = {}
+  for _, name in ipairs(sortedkeys(merged)) do
+    if feature_active(merged[name]) then
+      names[#names + 1] = name
+    end
+  end
+  local count = #names
+  local pos = {}
+  for i, name in ipairs(names) do
+    pos[name] = i
+  end
+
+  local function orderof(i)
+    local order = getk(merged[names[i]], 'order')
+    return M.ismap(order) and order or {}
+  end
+  local bands = {}
+  for i, name in ipairs(names) do
+    local band = getk(orderof(i), 'band')
+    bands[i] = type(band) == 'number' and band or M.defaultband(name)
+  end
+  local function targets(v)
+    if v == nil then
+      return {}
+    end
+    local list = (type(v) == 'table' and M.islist(v)) and v or { v }
+    local out, seen = {}, {}
+    for _, x in ipairs(list) do
+      local at = pos[featuretext(x)]
+      if at ~= nil and not seen[at] then
+        seen[at] = true
+        out[#out + 1] = at
+      end
+    end
+    return out
+  end
+
+  local edges, indeg = {}, {}
+  for i = 1, count do
+    edges[i], indeg[i] = {}, 0
+  end
+  for i = 1, count do
+    local order = orderof(i)
+    for _, t in ipairs(targets(getk(order, 'after'))) do
+      table.insert(edges[t], i)
+    end
+    for _, t in ipairs(targets(getk(order, 'before'))) do
+      table.insert(edges[i], t)
+    end
+  end
+  for i = 1, count do
+    for _, t in ipairs(edges[i]) do
+      indeg[t] = indeg[t] + 1
+    end
+  end
+
+  local ready, out = {}, {}
+  for i = 1, count do
+    if indeg[i] == 0 then
+      ready[#ready + 1] = i
+    end
+  end
+  while #ready > 0 do
+    table.sort(ready, function(a, b)
+      if bands[a] ~= bands[b] then
+        return bands[a] < bands[b]
+      end
+      return a < b
+    end)
+    local nextone = table.remove(ready, 1)
+    out[#out + 1] = nextone
+    for _, t in ipairs(edges[nextone]) do
+      indeg[t] = indeg[t] - 1
+      if indeg[t] == 0 then
+        ready[#ready + 1] = t
+      end
+    end
+  end
+
+  if #out ~= count then
+    local placed, stuck = {}, {}
+    for _, i in ipairs(out) do
+      placed[i] = true
+    end
+    for i, name in ipairs(names) do
+      if not placed[i] then
+        stuck[#stuck + 1] = name
+      end
+    end
+    fail('station_feature_order', 'feature ordering constraints form a cycle among [' ..
+      table.concat(stuck, ', ') .. ']')
+  end
+
+  local ordered = M.list({})
+  for _, i in ipairs(out) do
+    ordered[#ordered + 1] = { name = names[i], band = bands[i], entry = merged[names[i]] }
+  end
+  return ordered
+end
+
+-- station is the innermost wrapper: last, or immediately outside the
+-- base-transport feature when one is active.
+function M.check_pin(ordered)
+  local at, base
+  for i, o in ipairs(ordered) do
+    if 'station' == o.name then
+      at = i
+    elseif 'test' == o.name then
+      base = i
+    end
+  end
+  local want = base == nil and #ordered or base - 1
+  if at ~= nil and at ~= want then
+    fail('station_feature_order', 'an ordering would move `station` away from ' ..
+      'immediately outside the base transport; its position is pinned innermost ' ..
+      'and is not orderable (§8.4)')
+  end
+end
+
+function M.fault_messages(faults)
+  local out = {}
+  for i, f in ipairs(faults) do
+    out[i] = f.message
+  end
+  return table.concat(out, '; ')
+end
+
+local function featurekind(v)
+  if v == nil or v == M.NULL then
+    return 'null'
+  end
+  local t = type(v)
+  if t == 'table' then
+    return M.islist(v) and 'list' or 'map'
+  end
+  if t == 'number' or t == 'string' or t == 'boolean' or t == 'function' then
+    return t
+  end
+  return 'object'
+end
+
+local TOKEN_KIND = {
+  MAP = 'map', LIST = 'list', ARRAY = 'list', STRING = 'string', NUMBER = 'number',
+  INTEGER = 'number', DECIMAL = 'number', BOOLEAN = 'boolean', FUNCTION = 'function',
+  NULL = 'null', NIL = 'null',
+}
+
+local function addkind(kinds, kind)
+  for _, k in ipairs(kinds) do
+    if k == kind then
+      return
+    end
+  end
+  kinds[#kinds + 1] = kind
+end
+
+-- The fewest alternatives a `$NOF` count requires to admit a value.
+local function leastof(count)
+  if type(count) == 'number' then
+    return count
+  end
+  local min = getk(count, 'min')
+  return type(min) == 'number' and min or 0
+end
+
+-- The kinds an `optspec` type admits, or nil when it admits any.
+local function speckinds(spec)
+  if type(spec) == 'string' then
+    local token = string.match(spec, '^`%$([A-Z]+)`$')
+    if token == nil then
+      return { featurekind(spec) }
+    end
+    local kind = TOKEN_KIND[token]
+    return kind and { kind } or nil
+  end
+  if type(spec) == 'table' and M.islist(spec) then
+    -- A value has one kind, so the alternatives bound it only when at
+    -- least one of them has to admit it.
+    if '`$NOF`' == spec[1] then
+      if leastof(spec[2]) < 1 then
+        return nil
+      end
+      local kinds = {}
+      for i = 3, #spec do
+        local some = speckinds(spec[i])
+        if some == nil then
+          return nil
+        end
+        for _, k in ipairs(some) do
+          addkind(kinds, k)
+        end
+      end
+      return kinds
+    end
+    if '`$EXACT`' == spec[1] then
+      local kinds = {}
+      for i = 2, #spec do
+        addkind(kinds, featurekind(spec[i]))
+      end
+      return kinds
+    end
+  end
+  return { featurekind(spec) }
+end
+
+-- JSON.stringify's rendering, as the canonical's message has it.
+local function stringify(v)
+  if type(v) == 'function' then
+    return 'undefined'
+  end
+  return featuretext(v)
+end
+
+local function option_faults(name, entry, spec, faults)
+  local defaults = getk(spec, 'options')
+  defaults = M.ismap(defaults) and defaults or {}
+  local typed = getk(spec, 'optspec')
+  typed = M.ismap(typed) and typed or {}
+
+  for _, key in ipairs(sortedkeys(entry)) do
+    local val = entry[key]
+    if FEATURE_RESERVED[key] then
+      -- Station's own keys, never the SDK's options.
+    elseif rawget(defaults, key) == nil and rawget(typed, key) == nil then
+      -- A feature the SDK does not close is $OPEN in its own option
+      -- spec, so refusing the key would be stricter than the SDK.
+      if true == getk(spec, 'strict') then
+        faults[#faults + 1] = {
+          code = 'station_feature_option', feature = name, key = key,
+          message = 'feature "' .. name .. '" declares no option "' .. key ..
+            '"; it declares [' .. table.concat(mergedkeys(defaults, typed), ', ') .. ']',
+        }
+      end
+    elseif val ~= M.NULL then
+      -- sdkgen widens every declared option to admit null, and a null
+      -- default constrains nothing. The type outranks the default.
+      local want
+      if rawget(typed, key) ~= nil then
+        want = speckinds(typed[key])
+      elseif defaults[key] ~= M.NULL then
+        want = { featurekind(defaults[key]) }
+      end
+      local got = featurekind(val)
+      local admitted = want == nil
+      for _, k in ipairs(want or {}) do
+        admitted = admitted or k == got
+      end
+      if not admitted then
+        faults[#faults + 1] = {
+          code = 'station_feature_option', feature = name, key = key,
+          message = 'feature "' .. name .. '" option "' .. key .. '" expects ' ..
+            table.concat(want, ' or ') .. ', but found ' .. got .. ': ' .. stringify(val),
+        }
+      end
+    end
+  end
+end
+
+function M.feature_check(merged, descriptor)
+  local declared = getk(descriptor, 'features')
+  local byname = {}
+  if type(declared) == 'table' and M.islist(declared) then
+    for _, f in ipairs(declared) do
+      byname[featuretext(getk(f, 'name'))] = f
+    end
+  end
+
+  local faults = {}
+  for _, name in ipairs(sortedkeys(merged)) do
+    local spec = byname[name]
+    if spec == nil then
+      faults[#faults + 1] = {
+        code = 'station_feature_unknown', feature = name,
+        message = 'the SDK has no feature "' .. name .. '"; it declares [' ..
+          table.concat(sortedkeys(byname), ', ') .. ']',
+      }
+    elseif M.ismap(merged[name]) then
+      option_faults(name, merged[name], spec, faults)
+    end
+  end
+  return faults
+end
+
+-- The resolver runs outermost first; the list form is init order,
+-- innermost first, as each wrapper wraps what the earlier ones left.
+function M.feature_compose(ordered)
+  local out = M.list({})
+  for i = #ordered, 1, -1 do
+    local o = ordered[i]
+    local f = M.map({ name = o.name, active = true })
+    if M.ismap(o.entry) then
+      for k, v in pairs(o.entry) do
+        if not FEATURE_RESERVED[k] then
+          f[k] = v
+        end
+      end
+    end
+    out[#out + 1] = f
+  end
+  return out
+end
+
+-- sdkgen's ordered list form of `options.feature`, or a map, as a map.
+function M.featuremap(feature)
+  if type(feature) == 'table' and M.islist(feature) then
+    local out = M.map({})
+    for _, f in ipairs(feature) do
+      if M.ismap(f) and type(f.name) == 'string' then
+        local entry = M.map(shallowcopy(f))
+        entry.name = nil
+        out[f.name] = entry
+      end
+    end
+    return out
+  end
+  return M.ismap(feature) and feature or M.map({})
+end
+
+
 -- Merge the base profile ('default') with the selected overlay.
 --
 -- Design 3.3's total order for the two block levels, lowest first:
@@ -1331,7 +2743,7 @@ function SecretBroker.new(providers)
   local self = setmetatable({}, SecretBroker)
   self.providers = type(providers) == 'table' and providers or {}
   -- Values hoisted by adopt() from a resident options.apikey (design
-  -- station.md 3.1).
+  -- station.md 3.1), by instance; resolved values by secret name (5.3).
   self.overrides = {}
   self.cache = {}
   -- Every value this broker ever held, for the exact-value scrub.
@@ -1356,24 +2768,31 @@ function SecretBroker:unsupported_kinds()
   return out
 end
 
-function SecretBroker:hoist(slug, value)
-  self.overrides[slug] = value
+function SecretBroker:hoist(instance, value)
+  self.overrides[instance] = value
   self.held[#self.held + 1] = value
 end
 
--- Resolve the value for a plugin's secret name. Env-only, and the miss
+function SecretBroker:hoisted(instance)
+  return self.overrides[instance] ~= nil
+end
+
+-- Resolve the value for an instance's secret name. Env-only, and the miss
 -- keeps sekreto's meaning (design station.md 5.2): an unset variable is
 -- station_secret_no_value; a set-but-empty variable is a present (empty)
 -- value, exactly as sekreto's env provider reads it. There is no store
 -- that can "fail to answer" here, so station_secret_error is reserved
 -- for malformed names.
-function SecretBroker:value(slug, name)
-  local override = self.overrides[slug]
+--
+-- A hoisted credential belongs to its one instance, a resolved value to
+-- the name it was resolved for: instances sharing a secret read it once.
+function SecretBroker:value(instance, name)
+  local override = self.overrides[instance]
   if override ~= nil then
     return override
   end
 
-  local cached = self.cache[slug]
+  local cached = self.cache[name]
   if cached ~= nil then
     return cached
   end
@@ -1381,10 +2800,10 @@ function SecretBroker:value(slug, name)
   local value = os.getenv(M.envkey(name))
   if value == nil then
     fail('station_secret_no_value',
-      'no store had "' .. name .. '" for plugin "' .. slug .. '"')
+      'no store had "' .. name .. '" for plugin "' .. instance .. '"')
   end
 
-  self.cache[slug] = value
+  self.cache[name] = value
   self.held[#self.held + 1] = value
   return value
 end
@@ -1440,6 +2859,235 @@ function SecretBroker:refresh()
 end
 
 M.SecretBroker = SecretBroker
+
+
+-- ---------------------------------------------------------------------
+-- The factory table (design station.md 6.2): an api's constructor PLUS
+-- the SDK's static config, whose descriptor is normalized at provide
+-- time, so check() reads an api's feature schema with nothing built.
+-- One table per Lua state, as a generated package loads once per state.
+-- ---------------------------------------------------------------------
+
+local FACTORIES = {}
+
+-- A function of the options, or a class with new(options): the generated
+-- main module is the class.
+local function constructable(c)
+  if type(c) == 'function' then
+    return true
+  end
+  if type(c) ~= 'table' or c == M.NULL then
+    return false
+  end
+  local ok, new = pcall(function()
+    return c.new
+  end)
+  return ok and type(new) == 'function'
+end
+
+local function construct_with(c, opts)
+  if type(c) == 'function' then
+    return c(opts)
+  end
+  return c.new(opts)
+end
+
+-- Idempotent per api: the same pair again is a no-op, and a different
+-- one is station_factory_conflict - silently picking one of two SDK
+-- builds is not a thing to do quietly.
+function M.provide(api, factory)
+  local slug = tostring(api == nil and '' or api)
+  factory = type(factory) == 'table' and factory or {}
+  if not constructable(factory.construct) then
+    error('station: provide("' .. slug .. '"): `construct` must be a function of the ' ..
+      'options, or a class with new(options)', 2)
+  end
+
+  local prior = FACTORIES[slug]
+  if prior ~= nil then
+    if prior.construct == factory.construct and prior.config == factory.config then
+      return prior
+    end
+    fail('station_factory_conflict',
+      'two different factories registered for api "' .. slug .. '"; a process has ' ..
+      'one build of an SDK, and picking between two silently is not a thing to do quietly')
+  end
+
+  local descriptor, warnings = M.normalize_descriptor(factory.config, nil)
+  local entry = {
+    api = slug,
+    construct = factory.construct,
+    config = factory.config,
+    descriptor = descriptor,
+    warnings = warnings,
+  }
+  FACTORIES[slug] = entry
+  return entry
+end
+
+function M.factory_for(api)
+  if api == nil then
+    return nil
+  end
+  return FACTORIES[tostring(api)]
+end
+
+function M.provided()
+  return sortedkeys(FACTORIES)
+end
+
+-- Test seam: the table outlives every Station.
+function M.reset_factories()
+  FACTORIES = {}
+end
+
+
+-- ---------------------------------------------------------------------
+-- The loader (design station.md 6.3): `api.<slug>.package` names a
+-- module, and require loads it. A generated lua SDK self-registers
+-- nothing, so the factory is read off the module: the export, else the
+-- fixed `SDK` alias, else Camel(slug)..'SDK', else the module itself,
+-- which a generated main module is. Its config is the module's `config`,
+-- else the generated `config_shared`.
+-- ---------------------------------------------------------------------
+
+M.DEFAULT_EXPORT = 'SDK'
+
+-- 'stripe-eu' -> 'StripeEu'.
+function M.camelify(slug)
+  local out = {}
+  for part in string.gmatch(tostring(slug == nil and '' or slug), '[A-Za-z0-9]+') do
+    out[#out + 1] = string.upper(string.sub(part, 1, 1)) .. string.sub(part, 2)
+  end
+  return table.concat(out)
+end
+
+-- Only a module name, dot-separated identifiers, which require resolves
+-- from the application's package.path: never a path, a URL or anything
+-- relative, so a configured package stays inside what a reviewer sees.
+function M.check_package(api, pkg)
+  local p = type(pkg) == 'string' and pkg or ''
+  local good = p ~= ''
+  for segment in string.gmatch(p .. '.', '([^.]*)%.') do
+    if string.find(segment, '^[%a_][%w_%-]*$') == nil then
+      good = false
+    end
+  end
+  if not good then
+    local ok, shown = pcall(M.canonical_serialize, pkg == nil and M.NULL or pkg)
+    fail('station_sdk_load', 'api "' .. tostring(api) .. '": `package` must be a module ' ..
+      'name resolved by require from the application\'s package.path, not a path or ' ..
+      'URL: ' .. (ok and shown or tostring(pkg)))
+  end
+  return p
+end
+
+local function readconfig(api, holder)
+  if type(holder) ~= 'table' or holder == M.NULL then
+    return nil
+  end
+  for _, key in ipairs({ 'config', 'CONFIG' }) do
+    local ok, found = pcall(function()
+      return rawget(holder, key)
+    end)
+    found = ok and found or nil
+    if type(found) == 'function' then
+      local read, value = pcall(found)
+      if not read then
+        fail('station_sdk_load', 'api "' .. api .. '": the module\'s config could not ' ..
+          'be read: ' .. tostring(value))
+      end
+      found = value
+    end
+    if M.ismap(found) then
+      return found
+    end
+  end
+  return nil
+end
+
+-- A generated SDK's modules are top-level names, so config_shared is
+-- whichever generated SDK's tree is first on package.path.
+local function sharedconfig(api)
+  local shared = require_if_present('config_shared')
+  if type(shared) ~= 'function' then
+    return nil
+  end
+  local ok, config = pcall(shared)
+  if not ok then
+    fail('station_sdk_load', 'api "' .. api .. '": the module\'s config could not be ' ..
+      'read: ' .. tostring(config))
+  end
+  if not M.ismap(config) then
+    return nil
+  end
+  local slug = getk(getk(config, 'main'), 'slug')
+  if slug ~= api then
+    fail('station_sdk_load', 'api "' .. api .. '": the generated config_shared on ' ..
+      'package.path is api "' .. tostring(slug) .. '"; a Lua state loads one generated ' ..
+      'SDK, as its modules are top-level names')
+  end
+  return config
+end
+
+function M.factory_from_module(api, mod, exportname)
+  api = tostring(api == nil and '' or api)
+  local tried = {}
+  local function pick(name)
+    if type(name) ~= 'string' or name == '' then
+      return nil
+    end
+    tried[#tried + 1] = name
+    if type(mod) ~= 'table' or mod == M.NULL then
+      return nil
+    end
+    local ok, found = pcall(function()
+      return mod[name]
+    end)
+    return ok and constructable(found) and found or nil
+  end
+
+  local ctor = pick(exportname) or pick(M.DEFAULT_EXPORT) or pick(M.camelify(api) .. 'SDK')
+  if ctor == nil and constructable(mod) then
+    ctor = mod
+  end
+  if ctor == nil then
+    fail('station_sdk_load', 'api "' .. api .. '": no SDK constructor found on the ' ..
+      'module; tried [' .. table.concat(tried, ', ') .. '] and the module itself. Set ' ..
+      '`export` to the exported name.')
+  end
+
+  local config = readconfig(api, mod) or readconfig(api, ctor) or sharedconfig(api)
+  if config == nil then
+    fail('station_sdk_load', 'api "' .. api .. '": the module exports a constructor but ' ..
+      'no `config`, so its feature schema and transport roles cannot be read before ' ..
+      'construction (§6.2)')
+  end
+  return { construct = ctor, config = config }
+end
+
+-- True once the api has a factory: the package registered one while it
+-- loaded, or one was read off its exports.
+local function load_sync(api, pkg, exportname)
+  local name = M.check_package(api, pkg)
+  if M.factory_for(api) ~= nil then
+    return true
+  end
+  local ok, mod = pcall(require, name)
+  if not ok then
+    if M.is_station_error(mod) then
+      error(mod, 0)
+    end
+    fail('station_sdk_load', 'api "' .. api .. '": package "' .. name ..
+      '" could not be loaded: ' .. tostring(mod))
+  end
+  if M.factory_for(api) == nil then
+    M.provide(api, M.factory_from_module(api, mod, exportname))
+  end
+  return true
+end
+
+M.load_sync = load_sync
 
 
 -- ---------------------------------------------------------------------
@@ -1507,20 +3155,48 @@ function M.new(opts)
   -- from absence, so the sentinel stands in for ts's explicit
   -- undefined-vs-null distinction.
   local config
-  if opts.config ~= nil then
-    config = (opts.config == M.NULL or opts.config == false) and nil or opts.config
+  local incode = opts.config ~= nil
+  if incode then
+    if opts.config ~= M.NULL and opts.config ~= false then
+      config = opts.config
+    end
   else
     config = M.load_config(opts.folder)
   end
 
+  -- Which side of the repo's review boundary the config came from (6.3):
+  -- the explicit option, then a config in code, then where the file was.
+  local scoped = opts.repo_scoped
+  if scoped == nil then
+    scoped = opts.repoScoped
+  end
+  if scoped ~= nil and scoped ~= M.NULL then
+    self.repo_scoped = scoped ~= false
+  else
+    self.repo_scoped = incode or M.config_scope(opts.folder) ~= 'user'
+  end
+
+  -- Every fault in the file at once (design station.md 4.2). The profile
+  -- reads the raw config: defaults synthesized into an overlay block
+  -- would let it re-enable an instance the base declared inactive.
+  if config ~= nil then
+    M.validate_config(M.normalize_config(config))
+  end
+
   self._is_station = true
   self.opts = opts
+  self.raw = config
   self.profile = M.resolve_profile(config, M.select_profile(opts.profile))
   self.broker = SecretBroker.new(self.profile.providers)
   self.buffer = EventBuffer.new()
   self.registry = {}
   self.order = {}
-  self.secret_override = {}
+  -- sdk(name) caches; create() deliberately does not.
+  self.clients = {}
+  -- An assigned tag to the declared instance it stands for.
+  self.alias_of = {}
+  -- One descriptor per api, shared by its instances (7.4).
+  self.descriptors = {}
   self.closed = false
 
   local proxy = opts.proxy == nil and 'auto' or opts.proxy
@@ -1570,9 +3246,13 @@ local function keyless(opts)
   return out
 end
 
--- sdkgen's ordered form: a sequence of { name = ..., ... } entries.
+-- sdkgen's ordered form: a sequence of { name = ..., ... } entries, or
+-- a list tagged as one, which may be empty.
 local function feature_list(feature)
-  return type(feature) == 'table' and #feature > 0 and type(feature[1]) == 'table'
+  if type(feature) ~= 'table' then
+    return false
+  end
+  return jsontype(feature) == 'array' or (#feature > 0 and type(feature[1]) == 'table')
 end
 
 -- The caller's own station options, from a feature map or the list.
@@ -1626,33 +3306,27 @@ local function activation(self, feature, calleropts, ident)
   return with_station(feature, own)
 end
 
--- The ref a caller names before construction: an explicit instance, or
--- an `as` that is a full ref. A bare tag needs the SDK's api, so not.
-local function named_ref(opts)
-  local entry = station_entry_of(getk(opts, 'feature'))
-  local function pick(key)
-    for _, v in ipairs({ getk(opts, key) or false, getk(entry, key) or false }) do
-      if type(v) == 'string' and v ~= '' then
-        return v
-      end
-    end
-    return nil
-  end
-  local ref = pick('instance')
-  if ref == nil then
-    local as = pick('as')
-    if as ~= nil and string.find(as, '$', 1, true) then
-      ref = as
+-- The names a caller gives: its own `as` and `instance` over its station
+-- entry's.
+local function named_of(opts, ident)
+  local names = station_entry_of(getk(opts, 'feature'))
+  for _, key in ipairs({ 'as', 'instance' }) do
+    local v = getk(opts, key)
+    if v ~= nil then
+      names[key] = v
     end
   end
-  return ref and (string.gsub(ref, '%$+$', ''))
+  for k, v in pairs(ident or {}) do
+    names[k] = v
+  end
+  return names
 end
 
 -- An unnamed connect learns its api from the SDK's config during
 -- construction: too late for the block's options to reach the SDK.
 local function warn_unapplied(self, client, options)
   local entry = self:_bound_entry(client)
-  local declared = entry and getk(M.block_of(self.profile, entry.slug), 'options')
+  local declared = entry and getk(self:block_for(entry.name), 'options')
   if not M.ismap(declared) then
     return
   end
@@ -1666,12 +3340,12 @@ local function warn_unapplied(self, client, options)
     return
   end
   self:_emit({
-    t = now_ms(), kind = 'station', plugin = entry.slug,
+    t = now_ms(), kind = 'station', plugin = entry.name, api = entry.api,
     meta = {
-      warn = 'instance "' .. entry.slug .. '" declares options ['
+      warn = 'instance "' .. entry.name .. '" declares options ['
         .. table.concat(missed, ', ') .. '] that reach the SDK only when the '
         .. 'instance is named before construction; pass { instance: "'
-        .. entry.slug .. '" }',
+        .. entry.name .. '" }',
     },
   })
 end
@@ -1681,9 +3355,9 @@ local function construct(self, SDK, opts)
     fail('station_no_plugin', 'station is closed')
   end
   opts = type(opts) == 'table' and opts or {}
-  local ref = named_ref(opts)
+  local ref = M.named_ref(named_of(opts))
   if ref ~= nil then
-    opts = M.instance_options(M.block_of(self.profile, ref), opts)
+    opts = M.instance_options(self:block_for(ref), opts)
   end
   local options = shallowcopy(opts)
 
@@ -1709,14 +3383,10 @@ local function construct(self, SDK, opts)
   extend[#extend + 1] = M.adapter_feature(self, keyless(opts))
   options.extend = extend
 
-  local client
-  if type(SDK) == 'table' and type(SDK.new) == 'function' then
-    client = SDK.new(options)
-  elseif type(SDK) == 'function' then
-    client = SDK(options)
-  else
+  if not constructable(SDK) then
     fail('station_no_plugin', 'connect: not a constructable SDK')
   end
+  local client = construct_with(SDK, options)
   if ref == nil then
     warn_unapplied(self, client, options)
   end
@@ -1740,11 +3410,31 @@ end
 -- Inverted binding (design station.md 3.1): build the plain options map
 -- a generated constructor already accepts - the handle and the
 -- activation entry; the profile's per-plugin base is applied by the
--- adapter at init (caller opts still win).
-function Station:options(extra)
+-- adapter at init (caller opts still win). options(name, extra) names the
+-- instance first, so the declared block's options reach the SDK.
+function Station:options(a, b)
+  local named = type(a) == 'string'
+  local extra = named and b or a
   extra = type(extra) == 'table' and extra or {}
+
+  local ident = {}
+  for _, key in ipairs({ 'as', 'instance' }) do
+    if getk(extra, key) ~= nil then
+      ident[key] = extra[key]
+    end
+  end
+  if named then
+    ident.instance = a
+  end
+  local ref = M.named_ref(named_of(extra, ident))
+  if ref ~= nil then
+    extra = M.instance_options(self:block_for(ref), extra)
+  end
+
   local out = shallowcopy(extra)
-  out.feature = activation(self, out.feature, extra)
+  out.as = nil
+  out.instance = nil
+  out.feature = activation(self, extra.feature, extra, ident)
   return out
 end
 
@@ -1761,13 +3451,39 @@ function Station:_bound_entry(client)
   if client == nil then
     return nil
   end
-  for _, slug in ipairs(self.order) do
-    local entry = self.registry[slug]
+  for _, name in ipairs(self.order) do
+    local entry = self.registry[name]
     if entry ~= nil and entry.client == client then
       return entry
     end
   end
   return nil
+end
+
+-- The declared instance an assigned tag stands for, or the name itself:
+-- create('stripe$prod') registers `stripe$1`, configured as `stripe$prod`.
+function Station:declared_ref(name)
+  return self.alias_of[name] or name
+end
+
+-- The block that governs an instance: its own if declared, else its
+-- api's, so an imperative instance never written into config still
+-- takes the api's secret, base and policy.
+function Station:block_for(name)
+  return M.block_of(self.profile, self:declared_ref(name))
+end
+
+-- Normalized with no per-instance features, once per api: the shared
+-- value holds what is stable across the api's instances.
+function Station:describe(config)
+  local slug = getk(getk(config, 'main'), 'slug')
+  if type(slug) == 'string' and slug ~= '' and self.descriptors[slug] ~= nil then
+    local hit = self.descriptors[slug]
+    return hit[1], hit[2]
+  end
+  local descriptor, warnings = M.normalize_descriptor(config, nil)
+  self.descriptors[descriptor.slug] = { descriptor, warnings }
+  return descriptor, warnings
 end
 
 local function first_non_empty(...)
@@ -1780,70 +3496,70 @@ local function first_non_empty(...)
   return nil
 end
 
-function Station:_register(client, config, options, _calleropts, fopts)
+function Station:_register(client, config, _options, _calleropts, fopts)
   fopts = type(fopts) == 'table' and fopts or {}
 
-  local descriptor, warnings = M.normalize_descriptor(config,
-    type(options) == 'table' and options.feature or nil)
-  local slug = descriptor.slug
+  local descriptor, warnings = self:describe(config)
+  local api = descriptor.slug
 
-  if self.registry[slug] ~= nil then
+  -- Keyed by the instance (7.1): two clients of one api is ordinary, two
+  -- bindings of one instance is the error it always was.
+  local name = M.instance_ref(api, fopts)
+  if self.registry[name] ~= nil then
     fail('station_bound_twice',
-      'plugin "' .. slug .. '" is already registered; binding one client ' ..
+      'instance "' .. name .. '" is already registered; binding one client ' ..
       'twice is an error (§10.2)')
   end
 
-  local profile_plugin = self.profile.sdk[slug]
+  local block = self:block_for(name)
 
   -- Secret name precedence: the feature option (in-code, design
-  -- station.md 9 config.options.secret) beats the profile, which beats
-  -- the descriptor default.
-  local fsecret = type(fopts.secret) == 'string' and fopts.secret or nil
-  if fsecret ~= nil and fsecret ~= '' then
-    self.secret_override[slug] = fsecret
-  end
-  local secretname = first_non_empty(fsecret,
-    type(profile_plugin) == 'table' and profile_plugin.secret or nil)
-  if secretname == nil then
-    secretname = descriptor.auth.secretname
-  end
+  -- station.md 9 config.options.secret) beats the block, which beats the
+  -- name derived from the DECLARED instance, so every client create()
+  -- makes of one instance shares its cache entry (5.3).
+  local secretname = first_non_empty(textual(fopts.secret), textual(getk(block, 'secret')))
+    or M.secretname_default(self:declared_ref(name))
 
   local auth_active = descriptor.auth.active == true
   local rung = auth_active and 'R1' or 'none'
   local binding = {
-    plugin = slug,
-    placeholder = auth_active and M.placeholder_for(slug) or nil,
+    plugin = name,
+    api = api,
+    placeholder = auth_active and M.placeholder_for(name) or nil,
     secretname = auth_active and secretname or nil,
     rung = rung,
   }
 
-  self.registry[slug] = {
-    slug = slug,
+  self.registry[name] = {
+    name = name,
+    api = api,
+    slug = api,
     descriptor = descriptor,
     rung = rung,
     client = client,
     warnings = warnings,
+    secretname = auth_active and secretname or nil,
   }
-  self.order[#self.order + 1] = slug
+  self.order[#self.order + 1] = name
 
   for _, warning in ipairs(warnings) do
     self:_emit({
-      t = now_ms(), kind = 'station', plugin = slug,
+      t = now_ms(), kind = 'station', plugin = name, api = api,
       meta = { warn = warning },
     })
   end
   self:_emit({
-    t = now_ms(), kind = 'construct', plugin = slug,
+    t = now_ms(), kind = 'construct', plugin = name, api = api,
     meta = { name = descriptor.name, version = descriptor.version, rung = rung },
   })
 
-  return binding, profile_plugin
+  return binding, block
 end
 
-function Station:_hoist(slug, value)
-  self.broker:hoist(slug, value)
+function Station:_hoist(name, value)
+  self.broker:hoist(name, value)
   self:_emit({
-    t = now_ms(), kind = 'station', plugin = slug,
+    t = now_ms(), kind = 'station', plugin = name, api = M.refapi(name),
     meta = {
       warn = 'a resident credential was hoisted into the broker and ' ..
         'replaced by the placeholder; prefer configuring the secret ' ..
@@ -1920,8 +3636,7 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
   local mode = type(fctx) == 'table' and type(fctx.client) == 'table' and
     fctx.client.mode or ''
   local live = 'live' == mode
-  local profile_plugin = self.profile.sdk[slug]
-  local block = M.block_of(self.profile, slug)
+  local block = self:block_for(slug)
   local policy = type(block) == 'table' and
     type(block.policy) == 'table' and block.policy or {}
 
@@ -1995,14 +3710,8 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
   -- and its headers map are duplicated before the swap; the object
   -- graph reachable from ctx/spec/ctrl holds only the placeholder, ever.
   if live and entry ~= nil and 'R1' == entry.rung then
-    local secretname = first_non_empty(self.secret_override[slug],
-      type(profile_plugin) == 'table' and profile_plugin.secret or nil)
-    if secretname == nil then
-      secretname = entry.descriptor.auth.secretname
-    end
-
     local ok, value = pcall(function()
-      return self.broker:value(slug, secretname)
+      return self.broker:value(slug, entry.secretname)
     end)
     if not ok then
       local err = op_error_from(fctx, value)
@@ -2135,7 +3844,7 @@ function Station:_op_event(slug, ctx, outcome)
   end
 
   self:_emit({
-    t = now_ms(), kind = 'op', plugin = slug, corr = st.corr,
+    t = now_ms(), kind = 'op', plugin = slug, api = M.refapi(slug), corr = st.corr,
     op = {
       entity = entity,
       op = opname,
@@ -2147,35 +3856,428 @@ end
 
 -- --- the query/observe surface (design station.md 3.2, 6) ---
 
+-- One row per LIVE instance, auto-tagged ones included; `slug` is the
+-- api, which is what it always meant.
 function Station:plugins()
   local out = {}
-  for _, slug in ipairs(self.order) do
-    local entry = self.registry[slug]
+  for _, name in ipairs(self.order) do
+    local entry = self.registry[name]
     local warnings = {}
     for i, w in ipairs(entry.warnings) do
       warnings[i] = w
     end
     out[#out + 1] = {
-      slug = entry.slug,
+      name = entry.name,
+      api = entry.api,
+      slug = entry.api,
       descriptor = entry.descriptor,
       rung = entry.rung,
+      secretname = entry.secretname,
       warnings = warnings,
     }
   end
   return out
 end
 
-function Station:descriptor_of(slug)
-  local entry = slug ~= nil and self.registry[slug] or nil
+-- An instance's name in, its api's shared descriptor out (7.4).
+function Station:descriptor_of(name)
+  local entry = name ~= nil and self.registry[name] or nil
   if entry == nil then
-    fail('station_no_plugin', 'unknown plugin "' .. tostring(slug) ..
+    fail('station_no_plugin', 'unknown plugin "' .. tostring(name) ..
       '"; known: [' .. table.concat(self.order, ', ') .. ']')
   end
   return entry.descriptor
 end
 
-function Station:canonical_descriptor(slug)
-  return M.canonical_serialize(self:descriptor_of(slug))
+function Station:canonical_descriptor(name)
+  return M.canonical_serialize(self:descriptor_of(name))
+end
+
+-- --- the declarative front door (design station.md 6) ---
+
+-- The instance, built on first call and CACHED: same name, same client.
+function Station:sdk(name)
+  name = tostring(name == nil and '' or name)
+  local cached = self.clients[name]
+  if cached ~= nil then
+    return cached
+  end
+  local client = self:build(name, nil, nil)
+  self.clients[name] = client
+  return client
+end
+
+-- An UNCACHED client of a declared instance, registered under an
+-- assigned tag, as one name binds one client.
+function Station:create(name, overrides)
+  name = tostring(name == nil and '' or name)
+  return self:build(name, self:autotag(name), overrides)
+end
+
+-- The lowest positive integer tag no live OR declared instance holds:
+-- a declaration reserves its name whether or not it has been built.
+function Station:autotag(name)
+  local api = M.refapi(name)
+  local n = 1
+  while true do
+    local ref = api .. '$' .. n
+    if self.registry[ref] == nil and getk(self.profile.sdk, ref) == nil then
+      return ref
+    end
+    n = n + 1
+  end
+end
+
+function Station:build(name, as, overrides)
+  if self.closed then
+    fail('station_no_plugin', 'station is closed')
+  end
+
+  local block = getk(self.profile.sdk, name)
+  if block == nil then
+    fail('station_no_instance', 'no declared instance "' .. name .. '"; declared: [' ..
+      table.concat(sortedkeys(self.profile.sdk), ', ') .. ']')
+  end
+  if getk(block, 'active') == false then
+    fail('station_instance_inactive', 'instance "' .. name .. '" is declared with ' ..
+      '`active: false`, which bars it from running while keeping it visible in instances()')
+  end
+
+  local entry = self:resolve_factory(M.refapi(name), block)
+
+  -- Every path to a constructor comes through here, so the feature check
+  -- does too, the call's own features included.
+  local overmap = type(overrides) == 'table' and overrides or {}
+  local given = M.featuremap(getk(overmap, 'feature'))
+  local extra = M.map({})
+  for fname, fentry in pairs(given) do
+    if 'station' ~= fname then
+      extra[fname] = fentry
+    end
+  end
+  local merged = M.feature_merge({ self:features_of(name).merged, extra })
+  local faults = M.feature_check(merged, entry.descriptor)
+  if #faults > 0 then
+    fail(faults[1].code, M.fault_messages(faults))
+  end
+
+  -- The list form carries the resolved order to the constructor. Station
+  -- places its own entry, and a caller's per-call one rides on it.
+  local ordered = {}
+  for _, o in ipairs(M.resolve_order(merged)) do
+    if 'station' ~= o.name then
+      ordered[#ordered + 1] = o
+    end
+  end
+  local feature = M.feature_compose(ordered)
+  if M.ismap(given.station) then
+    local own = M.map(shallowcopy(given.station))
+    own.name = 'station'
+    feature[#feature + 1] = own
+  end
+
+  local opts = M.instance_options(block, overmap)
+  opts.feature = feature
+
+  -- The alias, not its fields, so every lookup finds the declared block.
+  if as ~= nil and as ~= name then
+    self.alias_of[as] = name
+  end
+
+  -- The carried adapter rides extend, for an SDK generated without the
+  -- station feature, exactly as on connect().
+  local extend = {}
+  if type(opts.extend) == 'table' then
+    for i, f in ipairs(opts.extend) do
+      extend[i] = f
+    end
+  end
+  extend[#extend + 1] = M.adapter_feature(self, keyless(opts))
+  opts.extend = extend
+
+  return construct_with(entry.construct, self:options(as or name, opts))
+end
+
+-- 6.2's paths in order: Station.provide, then the loader.
+function Station:resolve_factory(api, block)
+  local direct = M.factory_for(api)
+  if direct ~= nil then
+    return direct
+  end
+  local pkg = self:loader_package(api, block)
+  if pkg ~= nil then
+    load_sync(api, pkg, getk(block, 'export'))
+    local loaded = M.factory_for(api)
+    if loaded ~= nil then
+      return loaded
+    end
+  end
+  fail('station_no_factory', 'no factory for api "' .. api .. '"; either call ' ..
+    'station.provide("' .. api .. '", { construct = ..., config = ... }), or set `api.' ..
+    api .. '.package` so the loader can require it')
+end
+
+-- `package` names code, so it is honoured from repo-scoped config alone
+-- (6.3); a user-level one is ignored with a warning.
+function Station:loader_package(api, block)
+  local pkg = getk(block, 'package')
+  if type(pkg) ~= 'string' or pkg == '' or self.opts.load == false then
+    return nil
+  end
+  if not self.repo_scoped then
+    self:_emit({
+      t = now_ms(), kind = 'station', plugin = api, api = api,
+      meta = {
+        warn = 'ignoring `package` for api "' .. api .. '": it came from a user-level ' ..
+          'station.json, which is outside the repo\'s review boundary; everything else ' ..
+          'in that config still applies',
+      },
+    })
+    return nil
+  end
+  return pkg
+end
+
+-- require is synchronous, so load() is a preload at startup rather than
+-- a step sdk() needs first.
+function Station:load()
+  if self.opts.load == false then
+    return
+  end
+  for _, name in ipairs(sortedkeys(self.profile.sdk)) do
+    local block = self.profile.sdk[name]
+    local api = M.refapi(name)
+    if getk(block, 'active') ~= false and M.factory_for(api) == nil then
+      local pkg = self:loader_package(api, block)
+      if pkg ~= nil then
+        load_sync(api, pkg, getk(block, 'export'))
+      end
+    end
+  end
+end
+
+-- The merged, ordered feature set of one instance, with the config level
+-- that set each value (8.7): the last writer per feature and key wins.
+function Station:features_of(name)
+  local ref = self:declared_ref(name)
+  local api = M.refapi(ref)
+
+  local profiles = getk(self.raw, 'profiles')
+  local base = getk(profiles, 'default')
+  base = M.ismap(base) and base or {}
+  local pname = self.profile.name
+  local overlay = 'default' ~= pname and getk(profiles, pname) or nil
+  overlay = M.ismap(overlay) and overlay or {}
+
+  local levels = {
+    'default.feature', 'default.api', 'default.sdk',
+    pname .. '.feature', pname .. '.api', pname .. '.sdk',
+  }
+  local sources = M.feature_sources(base, overlay, api, ref)
+  local from = M.map({})
+  for i, src in ipairs(sources) do
+    if M.ismap(src) then
+      for fname, fentry in pairs(src) do
+        if M.ismap(fentry) then
+          from[fname] = from[fname] or M.map({})
+          for key in pairs(fentry) do
+            from[fname][key] = levels[i]
+          end
+        end
+      end
+    end
+  end
+  local merged = M.feature_merge(sources)
+
+  -- The policy budget rides ratelimit (design station.md 16): rps is the
+  -- bucket's refill rate, concurrency its burst. Policy wins on exactly
+  -- the keys it sets.
+  local budget = getk(getk(self:block_for(name), 'policy'), 'budget')
+  if M.ismap(budget) then
+    local entry = M.map(shallowcopy(M.ismap(merged.ratelimit) and merged.ratelimit or nil))
+    from.ratelimit = from.ratelimit or M.map({})
+    entry.active = true
+    from.ratelimit.active = 'policy.budget'
+    if getk(budget, 'rps') ~= nil then
+      entry.rate = budget.rps
+      from.ratelimit.rate = 'policy.budget'
+    end
+    if getk(budget, 'concurrency') ~= nil then
+      entry.burst = budget.concurrency
+      from.ratelimit.burst = 'policy.budget'
+    end
+    merged.ratelimit = entry
+  end
+
+  -- `station` joins the order alone, never the merge: without it a pin
+  -- against station would pass as vacuous.
+  local fororder = M.map(shallowcopy(merged))
+  fororder.station = M.map({ active = true })
+  local ordered = M.resolve_order(fororder)
+  M.check_pin(ordered)
+
+  local names = M.list({})
+  for i, o in ipairs(ordered) do
+    names[i] = o.name
+  end
+  return { ordered = names, merged = merged, from = from }
+end
+
+-- The fleet view: instance by feature (8.7). A string is shorthand for
+-- an instance or an api; `feature` narrows each row to that feature.
+function Station:features(filter)
+  local loose = type(filter) == 'string'
+  local f = type(filter) == 'table' and filter or {}
+  local rows = {}
+  for _, row in ipairs(self:instances()) do
+    local keep
+    if loose then
+      keep = row.name == filter or row.api == filter
+    else
+      keep = (f.instance == nil or row.name == f.instance or row.api == f.instance)
+        and (f.api == nil or row.api == f.api)
+    end
+    if keep then
+      local of = self:features_of(row.name)
+      rows[#rows + 1] = {
+        instance = row.name, api = row.api,
+        ordered = of.ordered, merged = of.merged, from = of.from,
+      }
+    end
+  end
+
+  local want = f.feature
+  if want == nil then
+    return rows
+  end
+  local narrow = {}
+  for _, row in ipairs(rows) do
+    if row.merged[want] ~= nil then
+      local ordered = M.list({})
+      for _, n in ipairs(row.ordered) do
+        if n == want then
+          ordered[#ordered + 1] = n
+        end
+      end
+      narrow[#narrow + 1] = {
+        instance = row.instance, api = row.api, ordered = ordered,
+        merged = M.map({ [want] = row.merged[want] }),
+        from = M.map({ [want] = row.from[want] or M.map({}) }),
+      }
+    end
+  end
+  return narrow
+end
+
+-- Every ACTIVE declared instance resolved and built, for CI: failures
+-- deferred to first use become one report. The feature check runs first
+-- and builds nothing.
+function Station:check()
+  local ok, failed = {}, {}
+  for _, row in ipairs(self:instances()) do
+    if row.active then
+      local faults = nil
+      local good, err = pcall(function()
+        local entry = M.factory_for(row.api)
+        if entry ~= nil then
+          local found = M.feature_check(self:features_of(row.name).merged, entry.descriptor)
+          if #found > 0 then
+            faults = found
+          end
+        end
+        if faults == nil then
+          self:sdk(row.name)
+        end
+      end)
+      if not good then
+        failed[#failed + 1] = {
+          name = row.name,
+          code = M.is_station_error(err) and err.code or nil,
+          message = tostring(err),
+        }
+      elseif faults ~= nil then
+        failed[#failed + 1] = {
+          name = row.name, code = faults[1].code, message = M.fault_messages(faults),
+        }
+      else
+        ok[#ok + 1] = row.name
+      end
+    end
+  end
+  return { ok = ok, failed = failed }
+end
+
+-- Resolve the secrets of the ACTIVE declared instances, or of exactly
+-- the names given, inactive included (5.5). One lookup per distinct
+-- secret name; a name nobody declared or registered is a miss.
+function Station:warm(names)
+  local wanted = {}
+  if type(names) == 'table' then
+    for i, n in ipairs(names) do
+      wanted[i] = n
+    end
+  else
+    for _, row in ipairs(self:instances()) do
+      if row.active then
+        wanted[#wanted + 1] = row.name
+      end
+    end
+  end
+
+  local warmed, missed, bysecret, secrets = {}, {}, {}, {}
+  for _, name in ipairs(wanted) do
+    local entry = self.registry[name]
+    if entry == nil and getk(self.profile.sdk, name) == nil then
+      missed[#missed + 1] = name
+    elseif self.broker:hoisted(name) then
+      -- A hoisted credential answers for its own instance alone.
+      warmed[#warmed + 1] = name
+    else
+      local secretname = entry ~= nil and entry.secretname or nil
+      if secretname == nil then
+        secretname = textual(getk(self:block_for(name), 'secret'))
+          or M.secretname_default(self:declared_ref(name))
+      end
+      if bysecret[secretname] == nil then
+        bysecret[secretname] = {}
+        secrets[#secrets + 1] = secretname
+      end
+      table.insert(bysecret[secretname], name)
+    end
+  end
+
+  for _, secretname in ipairs(secrets) do
+    local group = bysecret[secretname]
+    local good = pcall(function()
+      return self.broker:value(group[1], secretname)
+    end)
+    for _, name in ipairs(group) do
+      local into = good and warmed or missed
+      into[#into + 1] = name
+    end
+  end
+  table.sort(warmed)
+  table.sort(missed)
+  return { warmed = warmed, missed = missed }
+end
+
+-- Every DECLARED instance (6.1): a lazily built one is active and not
+-- yet live.
+function Station:instances()
+  local out = {}
+  for _, name in ipairs(sortedkeys(self.profile.sdk)) do
+    local block = self.profile.sdk[name]
+    local entry = self.registry[name]
+    out[#out + 1] = {
+      name = name,
+      api = M.refapi(name),
+      active = getk(block, 'active') ~= false,
+      live = entry ~= nil,
+      rung = entry ~= nil and entry.rung or 'none',
+      block = block,
+    }
+  end
+  return out
 end
 
 function Station:events()
@@ -2189,7 +4291,7 @@ end
 function Station:status()
   local plugins = {}
   for _, p in ipairs(self:plugins()) do
-    plugins[#plugins + 1] = { slug = p.slug, rung = p.rung }
+    plugins[#plugins + 1] = { name = p.name, api = p.api, slug = p.slug, rung = p.rung }
   end
   return {
     mode = 'solo',
@@ -2232,14 +4334,15 @@ end
 -- A declared instance nothing built, and an api block whose free-form key
 -- no instance shares.
 function Station:_unused()
-  local out, apis = {}, {}
+  local out, apis, built = {}, {}, {}
   for name in pairs(self.registry) do
     apis[M.refapi(name)] = true
+    built[self:declared_ref(name)] = true
   end
   for _, ref in ipairs(sortedkeys(self.profile.sdk)) do
     apis[M.refapi(ref)] = true
     local block = self.profile.sdk[ref]
-    if self.registry[ref] == nil
+    if not built[ref]
         and not (type(block) == 'table' and block.active == false) then
       out[#out + 1] = 'declared instance "' .. ref .. '" was never built'
     end
@@ -2255,7 +4358,7 @@ end
 function Station:_emit_http(slug, corr, fullurl, fetchdef, status, started, bytes)
   local host, _, path = parse_url(fullurl)
   self:_emit({
-    t = started, kind = 'http', plugin = slug, corr = corr,
+    t = started, kind = 'http', plugin = slug, api = M.refapi(slug), corr = corr,
     http = {
       method = type(fetchdef) == 'table' and type(fetchdef.method) == 'string' and
         fetchdef.method or 'GET',
@@ -2288,7 +4391,7 @@ function Station:_emit_err(slug, fctx, err)
   end
 
   self:_emit({
-    t = now_ms(), kind = 'error', plugin = slug,
+    t = now_ms(), kind = 'error', plugin = slug, api = M.refapi(slug),
     corr = st ~= nil and st.corr or nil,
     err = { code = code, message = self:redact(message) },
   })
@@ -2416,7 +4519,7 @@ function M.feature_binding(ctx, fopts)
       'feature order is [' .. table.concat(names, ', ') .. ']')
   end
 
-  local binding, profile_plugin = station:_register(
+  local binding, block = station:_register(
     client, ctx.config, options, calleropts, fopts)
   local slug = binding.plugin
 
@@ -2425,8 +4528,8 @@ function M.feature_binding(ctx, fopts)
   -- in options.base. calleropts is knowable on every binding form
   -- (connect/adopt and st:options() all pass it).
   if type(calleropts) == 'table' and calleropts.base == nil and
-    type(profile_plugin) == 'table' and profile_plugin.base ~= nil then
-    options.base = profile_plugin.base
+    type(block) == 'table' and block.base ~= nil then
+    options.base = block.base
   end
 
   if 'none' ~= binding.rung then

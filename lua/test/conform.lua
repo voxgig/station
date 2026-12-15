@@ -51,6 +51,8 @@ end
 local OMNI = omnihome()
 package.path = OMNI .. '/lua/src/?.lua;' .. package.path
 
+dofile((arg[0]:match('^(.*)/') or '.') .. '/structhome.lua')
+
 local runner = require('runner')
 local u = require('util')
 local st = require('voxgig_station')
@@ -81,6 +83,9 @@ end
 -- ---------------------------------------------------------------------
 
 local function tostation(val, keepnull)
+  if u.isabsent(val) then
+    return nil
+  end
   if u.isnull(val) or u.NULLMARK == val then
     if keepnull then
       return st.NULL
@@ -154,8 +159,33 @@ end
 
 local R = runner.makeRunner(specfile())('station')
 
-testcase('secretname', function()
-  R.runset(R.set('secretname'), function(vin)
+local function feature_driver(vin)
+  if u.has(vin, 'check') then
+    local faults = st.feature_check(tostation(u.get(vin, 'check'), true),
+      { features = tostation(u.get(vin, 'features'), true) })
+    local rows = st.list({})
+    for i, f in ipairs(faults) do
+      rows[i] = st.map({ code = f.code, feature = f.feature, key = f.key })
+    end
+    return toomni(rows)
+  end
+  if u.has(vin, 'merged') then
+    local ordered = st.resolve_order(tostation(u.get(vin, 'merged'), true))
+    st.check_pin(ordered)
+    local names = st.list({})
+    for i, o in ipairs(ordered) do
+      names[i] = o.name
+    end
+    return toomni(names)
+  end
+  return toomni(st.feature_merge(st.feature_sources(tostation(u.get(vin, 'base'), true),
+    tostation(u.get(vin, 'overlay'), true), u.get(vin, 'api'), u.get(vin, 'ref'))))
+end
+
+-- One driver per section this port RUNS, registered by iterating this
+-- table; `sections-covered` holds it, with PENDING, to the corpus.
+local DRIVERS = {
+  { 'secretname', function(vin)
     local slug = u.get(vin, 'slug')
     local secretname = st.secretname_default(slug)
     return u.map({
@@ -163,52 +193,47 @@ testcase('secretname', function()
       secretname = secretname,
       envkey = st.envkey(secretname),
     })
-  end)
-end)
+  end },
 
-testcase('placeholder', function()
-  R.runset(R.set('placeholder'), function(slug)
+  { 'placeholder', function(slug)
     return st.placeholder_for(slug)
-  end)
-end)
+  end },
 
-testcase('substitute', function()
-  R.runset(R.set('substitute'), function(vin)
+  { 'substitute', function(vin)
     local url, headers = st.substitute(u.get(vin, 'url'),
       tostation(u.get(vin, 'headers'), false),
       u.get(vin, 'placeholder'), u.get(vin, 'value'))
     return toomni({ url = url, headers = headers })
-  end)
-end)
+  end },
 
-testcase('descriptor', function()
-  R.runset(R.set('descriptor'), function(vin)
+  { 'descriptor', function(vin)
     local config = tostation(u.get(vin, 'config'), false)
     local feature = tostation(u.get(vin, 'feature'), false)
     local descriptor = st.normalize_descriptor(config, feature)
     return toomni(descriptor)
-  end)
-end)
+  end },
 
-testcase('descriptorwarnings', function()
-  R.runset(R.set('descriptorwarnings'), function(vin)
+  { 'descriptorwarnings', function(vin)
     local config = tostation(u.get(vin, 'config'), false)
     local feature = tostation(u.get(vin, 'feature'), false)
     local _, warnings = st.normalize_descriptor(config, feature)
     return #warnings
-  end)
-end)
+  end },
 
-testcase('canonical', function()
-  R.runset(R.set('canonical'), function(vin)
+  { 'canonical', function(vin)
     return st.canonical_serialize(tostation(vin, true))
-  end)
-end)
+  end },
 
--- The 3.3 merge, and the whole of this port's profile contract. A
--- `ref` asks for the options that named instance is constructed with.
-testcase('instance', function()
-  R.runset(R.set('instance'), function(vin)
+  -- A string is the file's text, which open() parses before it
+  -- normalizes and validates.
+  { 'config', function(vin)
+    local raw = type(vin) == 'string' and st.parse_config(vin) or tostation(vin, true)
+    return toomni(st.validate_config(st.normalize_config(raw)))
+  end },
+
+  -- The 3.3 merge. A `ref` asks for the options that named instance is
+  -- constructed with.
+  { 'instance', function(vin)
     local config = tostation(u.get(vin, 'config'), false)
     local profile = st.resolve_profile(config, u.get(vin, 'profile'))
     local ref = u.get(vin, 'ref')
@@ -217,13 +242,74 @@ testcase('instance', function()
     end
     local opts = tostation(u.get(vin, 'opts'), false)
     return toomni(st.instance_options(st.block_of(profile, ref), opts))
+  end },
+
+  { 'feature', feature_driver },
+
+  -- The 6.1 `as` rule: pure over (api, opts), so it is corpus-shaped
+  -- even though it decides a registry key.
+  { 'instanceref', function(vin)
+    return st.instance_ref(u.get(vin, 'api'), tostation(u.get(vin, 'opts'), true))
+  end },
+
+  { 'errors', function(code)
+    return st.known_code(code)
+  end },
+}
+
+local NO_WIRE = 'no wire client yet: W5.8 attaches lua after its part of W4.2'
+
+-- A section this port does not run, named with the reason.
+local PENDING = {
+  degrade = NO_WIRE,
+  envelope = NO_WIRE,
+  redact = NO_WIRE,
+}
+
+for _, driver in ipairs(DRIVERS) do
+  testcase(driver[1], function()
+    R.runset(R.set(driver[1]), driver[2])
   end)
+end
+
+local function readfile(path)
+  local handle = assert(io.open(path, 'r'))
+  local text = handle:read('a')
+  handle:close()
+  return text
+end
+
+-- Read directly, not through the runner, which resolves a named
+-- section and would hide one it never resolved.
+testcase('sections-covered', function()
+  local spec = st.parse_json(readfile(specfile()))
+  local present = {}
+  for name in pairs(spec.primary.station) do
+    present[#present + 1] = name
+  end
+  table.sort(present)
+  local covered = {}
+  for _, driver in ipairs(DRIVERS) do
+    covered[#covered + 1] = driver[1]
+  end
+  for name in pairs(PENDING) do
+    covered[#covered + 1] = name
+  end
+  table.sort(covered)
+  local want, got = table.concat(present, ', '), table.concat(covered, ', ')
+  if want ~= got then
+    error('sections in spec/station.json [' .. want .. '] vs sections run or pinned ' ..
+      'pending [' .. got .. ']', 0)
+  end
 end)
 
-testcase('errors', function()
-  R.runset(R.set('errors'), function(code)
-    return st.known_code(code)
-  end)
+-- The module carries the shape, as it travels alone into an SDK.
+testcase('shape-copy', function()
+  local spec = readfile(string.gsub(specfile(), 'station%.json$', 'config-shape.json'))
+  if spec ~= st.config_shape_text() then
+    error('lua/src/voxgig_station.lua carries a config shape that differs from ' ..
+      'spec/config-shape.json: run `make sync-shape`', 0)
+  end
 end)
 
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')

@@ -34,9 +34,10 @@ a git pin, as the one on pub.dev lacks the `$NOF` the config shape uses,
 and in `csharp/src/Station.csproj` as a private `StructPath` project
 reference, to a checkout `csharp/Makefile` finds, as NuGet's
 `Voxgig.Struct` 0.1.0 lacks `$NOF` too; the package `make pack` builds
-carries struct's assembly. elixir alone declares none: struct's elixir
-port has no Hex package, and the generated SDK beside it carries its
-own `Voxgig.Struct`, which station calls at run time.
+carries struct's assembly. elixir and lua declare none: struct's
+elixir port has no Hex package and its lua port no rock, and the
+generated SDK beside each carries its own copy, `Voxgig.Struct` and
+`utility.struct.struct`, which station calls at run time.
 `docs/design/station.md` names the pair. Do not "clean up" either one.
 
 The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
@@ -105,11 +106,10 @@ step, and there is nothing to regenerate.
 
 `spec/README.md` carries the honest coverage count. typescript, the
 canonical port, javascript, go, python, ruby, java, perl, swift, dart,
-csharp, elixir and rust run all fourteen sections. Three more run the
+csharp, elixir and rust run all fourteen sections. Four more run the
 eleven that need no wire client and pin the wire's three (`degrade`,
-`envelope`, `redact`) as pending until each has one; all fifteen carry
-a completeness guard. lua runs eight, with no guard. Read it before
-adding a section.
+`envelope`, `redact`) as pending until each has one; all sixteen carry
+a completeness guard. Read it before adding a section.
 
 ### 3. The one `.aontu` file must stay `.aontu`
 
@@ -250,7 +250,7 @@ write-up of this design; sekreto's `AGENTS.md` documents the same shape.
 make test              # every port whose toolchain is present
 make omni-isolation    # omni is declared by no shipped library, + the guard's own mutation test
 make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + c/vendor/sekreto at its pinned commit)
-make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby, php, csharp, dart and elixir ports
+make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby, php, csharp, dart, elixir and lua ports
 make pack-diff         # what a release would add to or remove from the package
 make version-check     # every port declares VERSION, + the gate's own mutation test
 make version-set V=X.Y.Z  # move every port to a new version in one diff
@@ -318,7 +318,7 @@ daemon or the SDKs.
 `make test` and the per-port suites need a **voxgig/omni checkout**
 (`OMNI_HOME`, or a sibling directory); the c port also needs a
 **voxgig/plugin checkout** (`PLUGIN_HOME`), as go and csharp do, and
-c, cpp, go, java, swift, dart, csharp and elixir need a
+c, cpp, go, java, swift, dart, csharp, elixir and lua need a
 **voxgig/struct checkout** (`STRUCT_HOME`, or a sibling). `vendor-refresh` and `vendor-check` additionally need a **voxgig/sekreto
 checkout** (`SEKRETO_HOME`) that holds the commit `c/vendor/sekreto` is
 pinned to, and the voxgig/plugin checkout, whose perl modules the perl
