@@ -1,7 +1,7 @@
 /* voxgig/station - the secret store the broker asks (C port): sekreto's
  * chain, built from the profile's providers verbatim. Built with
- * VXSTN_ENV_ONLY, as the sdkgen-station payload is, it reads the process
- * environment under envkey(name) instead.
+ * VXSTN_ENV_ONLY, as the sdkgen-station payload is in an SDK that compiles
+ * no sekreto, it reads the process environment under envkey(name) instead.
  */
 
 #include "voxgig_station.h"

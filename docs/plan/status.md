@@ -1,7 +1,12 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W2.24: each
-link tries the addresses a name in the proxy's URL resolves to in
+Snapshot, **2026-12-15**. `main`'s last code change is W3.12: a
+generated C SDK whose own `secrets` feature compiles sekreto builds
+station's payload against that copy, so station resolves secrets
+through sekreto there, where it read the environment alone. An SDK
+without `secrets` stays env-only, and says so, until sdkgen compiles
+sekreto whenever station is active (`sdkgen-34`). Before it came
+W2.24: each link tries the addresses a name in the proxy's URL resolves to in
 turn, until one connects, where lua's and java's tried the first
 alone, python's stopped at an address it could not make a socket for,
 and elixir's tried a name's IPv6 addresses only when it had no IPv4
@@ -299,6 +304,15 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W3.12, run here on its branch.** The c port's whole suite passes,
+  with the new `make payload-check`, and each of five broken payloads
+  fails it. The taskpad SDK in c, generated with `secrets` and its
+  `minivault` group on, on sdkgen 4.73.0 and on 4.60.0, built station
+  against its own sekreto, and a program linked against it resolved a
+  `dotenv` chain and a `minivault` one; the 4.73.0 SDK's own `make
+  test` passes. Without `secrets` the SDK built station env-only.
+  `make vendor-refresh` refreshed the c payload, and `make comments
+  comments-test version-check omni-isolation vendor-check` pass.
 - **W2.24, run here on its branch.** The whole suites of typescript,
   javascript, python, java, perl, swift, elixir and lua pass, and in
   each the new test fails with the link trying the first address
@@ -639,7 +653,7 @@ wrong status file is worse than none.**
 | perl | sekreto | 14 | yes | yes | 89 pass | vendored into SDKs |
 | java (kotlin rides it) | sekreto | 14 | yes | yes | 75 pass | — |
 | rust | sekreto | 14 | yes | yes | 77, 65 and 2 pass | — |
-| c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
+| c | sekreto | 11, 3 pending | yes | yes | unit, 12, the secret store and the payload check pass | vendored into SDKs: the SDK's sekreto with `secrets`, env only without |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
@@ -796,13 +810,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6,
-   W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W4.6, W5.9, W6.1
+   to W6.4, W7.2, W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7 and W4.2.
+   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2 and W3.12.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -886,6 +900,18 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W3.12: a generated C SDK resolves through the sekreto it
+  compiles** (2026-12-15). The station payload was built env-only in
+  every generated C SDK, as an SDK compiles sekreto and the
+  voxgig/plugin host only for its own `secrets` feature. The payload
+  now carries a `kinds.mk`, which the SDK's Makefile reads beside that
+  feature's, and where the SDK compiles sekreto, station compiles
+  against the SDK's copy and links it, as it does the SDK's struct. A
+  chain may then name the built-in kinds, and the plugin kinds the
+  SDK's model turned on once the application hands station
+  `feature_plugins("secrets", &n)`. An SDK without `secrets` stays
+  env-only, and says so, until sdkgen compiles sekreto whenever
+  station is active (`sdkgen-34`).
 - **W2.24: a link tries each address of the proxy's name**
   (2026-12-15). lua's and java's links connected to the first address
   a name in the proxy's URL resolved to alone, so `localhost` resolved

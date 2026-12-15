@@ -9,7 +9,7 @@ JSON), which keeps the vendored surface small (design §10.1). A consumer
 that reads `station.json` itself passes the text.
 
 ```sh
-make test          # check-core, then the unit, conformance and secret-store suites
+make test          # check-core and payload-check, then the unit, conformance and secret-store suites
 make asan          # the same suites, everything rebuilt with AddressSanitizer and UBSan
 make valgrind      # the same suites under Valgrind
 ```
@@ -111,11 +111,15 @@ station core links no crypto; `make check-core` reads that off the built
 artifacts.
 
 `VXSTN_ENV_ONLY` builds the broker to read the process environment
-directly, with no sekreto at all. The sdkgen-station payload is built
-that way, because a generated C SDK compiles sekreto only while its own
-`secrets` feature is active. That build reports `secrets: "env-only"` in
-`status()`, and a chain naming any other store gets a warning event at
-open. `make test` runs the unit suite in both builds.
+directly, with no sekreto at all. A generated C SDK compiles sekreto
+only while its own `secrets` feature is active, and the sdkgen-station
+payload follows it: where the SDK compiles sekreto, the payload's
+`kinds.mk` defines `VXSTN_SDK_SEKRETO` and station resolves through the
+SDK's copy, and anywhere else it is built env-only. That build reports
+`secrets: "env-only"` in `status()`, and a chain naming any other store
+gets a warning event at open. `make test` runs the unit suite in both
+builds, and `make payload-check` lays the payload out as an SDK does,
+with and without the `secrets` build.
 
 ## Dependencies
 
@@ -161,6 +165,7 @@ No other dependency is added, here or anywhere else in this port.
 | `test/conform.c` | the shared corpus (`spec/station.json`) through the omni C runner |
 | `test/secrets.c` | the secret-store suite: a real mini vault written to a scratch directory and read with its passphrase in memory, plus the file-backed built-in kinds; links libcrypto |
 | `test/checkcore.sh` | the link discipline, read off the built artifacts (`make check-core`) |
+| `test/payload.sh` | the sdkgen-station payload in an SDK's layout: env-only without the SDK's sekreto, and through it with (`make payload-check`) |
 | `test/leaks.supp`, `test/valgrind.supp` | the one leak the sanitizer and Valgrind runs of the secret-store suite accept: struct's validator, at open |
 
 ## The shape mirror
@@ -257,8 +262,9 @@ attaches to the proxy, and tier C has no wire client in v1 (design
   before it starts its threads.
 - **Copies**: the sdkgen-station package vendors the library's sources
   byte-identical at `.sdk/tm/c/feature/station/`, apart from the
-  `VXSTN_ENV_ONLY` define its copy of `voxgig_station_int.h` carries;
-  its SDK Makefile compiles `feature/*/*.c` by wildcard, so every source
-  rides along, and `VENDORED.md` there lists them. Edit here
+  `VXSTN_ENV_ONLY` switch its copy of `voxgig_station_int.h` carries,
+  beside the `kinds.mk` that sets it; its SDK Makefile compiles
+  `feature/*/*.c` by wildcard, so every source rides along, and
+  `VENDORED.md` there lists them. Edit here
   first, then `make vendor-refresh` from the repo root; `make
   vendor-check` fails on drift and runs in CI.

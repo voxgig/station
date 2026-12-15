@@ -49,7 +49,7 @@ orientation; that directory is the authority.
 | Elixir | `elixir/` | env-only, or the proxy's when attached | unit, corpus (14 sections) | full declarative front door |
 | Lua | `lua/` | env-only, or the proxy's when attached (vendored into SDKs) | unit, corpus (14 sections) | full declarative front door |
 | Rust | `rust/` | sekreto rust | unit, corpus (14 sections) | full declarative front door |
-| C (tier C) | `c/` | sekreto c, vendored (the SDK payload is built env-only) | unit, corpus (11), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
+| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (11), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
 | C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (11) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises

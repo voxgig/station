@@ -303,7 +303,9 @@ it — a sekreto port unlocks solo, a wire client unlocks everything
 through the proxy — and a target with neither should not be sold as
 covered. c has closed it in solo: its library resolves through
 sekreto's C port, vendored at a pinned commit, and reaches the mini
-vault as a plugin kind the application links (§10). cpp's library is
+vault as a plugin kind the application links (§10). Its copy in a
+generated SDK resolves through the sekreto that SDK compiles for its
+own `secrets` feature, and is env-only in an SDK without one. cpp's library is
 still env-only beside sekreto's C++ port, and zig and lean, whose
 libraries are deferred, have ports waiting for them. The permanent fix
 everywhere is a sekreto port, contributed to sekreto; the tier table

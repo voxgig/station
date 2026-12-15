@@ -82,7 +82,7 @@ two:
 | `java` | `com.voxgig:sekreto-java` in `java/pom.xml`, which `java/deps/sekreto/pom.xml` builds from a tree of the repository, as sekreto has no build file; `java/Makefile` finds a checkout |
 | `php` | `voxgig/sekreto` in `php/composer.json`; the application's `composer.json` declares it as an archive at a commit, as sekreto has no `composer.json`, and `src/Sekreto.php` loads it from there, else from `SEKRETO_HOME` or a sibling checkout |
 | `perl` | `require Voxgig::Sekreto` via `@INC` — sibling checkout, no CPAN distribution |
-| `c` | source vendored at `c/vendor/sekreto`, read out of git at `SEKRETO_C_COMMIT` (`tools/vendor.py`) and stamped with it; sekreto's core is built on voxgig/plugin's C host from a sibling checkout (`PLUGIN_HOME`). The sdkgen-station payload is built env-only |
+| `c` | source vendored at `c/vendor/sekreto`, read out of git at `SEKRETO_C_COMMIT` (`tools/vendor.py`) and stamped with it; sekreto's core is built on voxgig/plugin's C host from a sibling checkout (`PLUGIN_HOME`). The sdkgen-station payload takes the sekreto a generated SDK compiles for its own `secrets` feature, and is built env-only without one |
 
 The remaining five — `cpp`, `swift`, `dart`, `elixir`, `lua` — do not load
 sekreto at all; they mention it only in comments. (`perl`'s vendored SDK

@@ -139,12 +139,13 @@ def identity(text, _path):
 
 
 # c: a generated C SDK compiles sekreto and the voxgig/plugin host only
-# while its own secrets feature is active, so the payload is built to read
-# the environment directly. The define goes in the internal header, which
-# every station source includes. Drop this once the SDK carries sekreto
-# and the plugin host unconditionally, as it carries struct.
+# for its own secrets feature, and there the payload's kinds.mk defines
+# VXSTN_SDK_SEKRETO; anywhere else the payload reads the environment. The
+# switch goes in the internal header, which every station source includes.
+# Drop it once the SDK compiles sekreto whenever station is active.
 C_ENVONLY = 'voxgig_station_int.h'
 C_ENVONLY_ANCHOR = '#define VOXGIG_STATION_INT_H\n'
+C_ENVONLY_SWITCH = '\n#ifndef VXSTN_SDK_SEKRETO\n#define VXSTN_ENV_ONLY 1\n#endif\n'
 
 
 def c_envonly(text, path):
@@ -152,10 +153,9 @@ def c_envonly(text, path):
         return text
     if C_ENVONLY_ANCHOR not in text:
         raise SystemExit(
-            'vendor: %s lost its include guard - the env-only define has '
+            'vendor: %s lost its include guard - the env-only switch has '
             'nowhere to go, fix C_ENVONLY_ANCHOR.' % C_ENVONLY)
-    return text.replace(C_ENVONLY_ANCHOR,
-                        C_ENVONLY_ANCHOR + '\n#define VXSTN_ENV_ONLY 1\n', 1)
+    return text.replace(C_ENVONLY_ANCHOR, C_ENVONLY_ANCHOR + C_ENVONLY_SWITCH, 1)
 
 
 # --- sekreto's C port, pinned ----------------------------------------
@@ -345,7 +345,8 @@ def pairs():
 
 # The payload directories, whole. Everything under one of these is
 # vendor.py's to write, EXCEPT the files named below - VENDORED.md is
-# hand-written documentation that lives with the payload it describes.
+# hand-written documentation that lives with the payload it describes, and
+# kinds.mk the c payload's build wiring, which the SDK's Makefile reads.
 #
 # The sdkgen ADAPTER files (feature/station.c, feature/station.hpp,
 # feature/station_feature.lua, feature/station_feature.pm) sit one level
@@ -353,7 +354,7 @@ def pairs():
 # vendor.py's and must never be touched.
 MANAGED_ROOTS = ('perl', 'c', 'cpp', 'lua')
 
-UNMANAGED = frozenset(['VENDORED.md'])
+UNMANAGED = frozenset(['VENDORED.md', 'kinds.mk'])
 
 
 def owned():
