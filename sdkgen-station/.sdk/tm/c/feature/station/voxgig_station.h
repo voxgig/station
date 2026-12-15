@@ -609,6 +609,19 @@ const char* vxstn_secret_value(vxstn_station* st, const char* name,
  * was resident in. */
 void vxstn_hoist(vxstn_station* st, const char* name, const char* value);
 
+/* At R1, hoists a real resident credential and returns the placeholder
+ * the SDK's options.apikey then holds (owned); NULL below R1, where the
+ * options keep what they hold. */
+char* vxstn_plant(vxstn_station* st, const char* name, const char* resident);
+
+/* Copy-on-inject (design 5.3): live and at R1, an owned map { url,
+ * headers, defurl, placed } to send in place of the arguments, which are
+ * never written (defurl, the fetchdef's own url, only when given). NULL
+ * when nothing is injected, or with *err when the broker has no value. */
+vxstn_val* vxstn_inject(vxstn_station* st, const char* name, bool live,
+                        const char* url, const vxstn_val* headers,
+                        const char* defurl, vxstn_error** err);
+
 /* The next correlation id ("c1", "c2", ...), owned. Correlates op and
  * http events (design station.md 3 item 3), and opens the operation for
  * vxstn_emit_op. */

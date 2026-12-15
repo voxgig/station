@@ -6,15 +6,16 @@ run by every station port through [voxgig/omni](https://github.com/voxgig/omni)
 
 Sections here are the pure-contract half: `secretname`, `placeholder`,
 `substitute`, `descriptor`, `descriptorwarnings`, `canonical`, `config`,
-`feature`, `instance`, `instanceref`, `errors`, and `event`, what one
-instance's traffic and operations emit. Three more, `degrade`,
+`feature`, `instance`, `instanceref`, `errors`, `event`, what one
+instance's traffic and operations emit, and `inject`, how its credential
+reaches a request. Three more, `degrade`,
 `envelope` and `redact`, are the wire's: what a library decides when it
 attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
 **Coverage is not uniform, and this is the honest count.**
 `typescript`, `javascript`, `go`, `python`, `ruby`, `java`, `perl`,
-`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all fifteen
-sections. Three more run the twelve that need no wire client, and pin
+`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all sixteen
+sections. Three more run the thirteen that need no wire client, and pin
 the wire's three as pending, each with its reason: `php` until W5.8
 gives it a wire client; and `c` and `cpp` for all of v1, since tier C
 has no wire client (§8). All sixteen carry a COMPLETENESS GUARD - a test asserting that the sections
@@ -30,9 +31,9 @@ placeholder becomes the value in header values and in the URL query,
 where an SDK percent-encodes it (either hex case) and the value is written
 strictly encoded (every byte outside RFC 3986 unreserved, as upper-case
 `%XX`). The path and the fragment are never touched, and a `?` inside
-the fragment starts no query. Copy-on-inject, and
-the scrub of a transport error that quotes the placed URL, stay in each
-port's integration suite.
+the fragment starts no query. Copy-on-inject is `inject`'s; the scrub
+of a transport error that quotes the placed URL stays in each port's own
+suite.
 
 `feature` is §10.1's promised section: the
 three-level merge with its depth boundary (a map-valued option replaces
@@ -84,6 +85,24 @@ SDK's hook bridge is generated code rather than the library's
 (`java`, `csharp`, `swift`, `rust`, `c`, `cpp`), the driver calls the
 library as that bridge does.
 
+`inject` is §5.3 on one request. A fake SDK is bound to a station as
+the instance `plugin` names, with `apikey` resident in its options and
+`auth` saying whether its config declares auth, and sends one request,
+the `url` and `fetchdef` given, in `mode` `live` or `test`. The answer
+is what was `sent`, the URL, the fetchdef's own `url` as `defurl`, and
+the headers, and what the SDK `kept`: its options' `apikey`, and the
+fetchdef's `url` and headers once the request is made. A live request
+at R1 sends the value in place of the placeholder, in header values and
+in both URLs' queries, strictly encoded, and only in the copy it sends:
+the fetchdef the SDK holds, which `ctrl.explain` stores, keeps the
+placeholder. At bind, a resident credential is planted: hoisted into
+the broker, with the placeholder in its place. Nothing is placed in
+`test` mode, since a mock transport never gets a credential, nor while
+auth is inactive, when nothing is planted either, and a sibling
+instance's placeholder is not this one's. Where generated code makes
+the copy (`swift`, `rust`, `c`, `cpp`), the driver calls the library as
+that code does, and reads the plan it gets back.
+
 `degrade` is the library's half of attaching (`station-attach.md` §1,
 §5 and §6), as pure decisions. One driver reads one entry shape per
 decision, each named by its key:
@@ -123,11 +142,11 @@ since this file runs libraries. The redaction a library does on its
 own, in events and errors, is not here: it goes in a section of its
 own (W4.6), which every tier runs.
 
-The sections that need live SDK machinery - `inject` (copy-on-inject,
-placeholder-safe `ctrl.explain`), `order` (wrap position, retry
-attempts, cache hits), and the `corr` that ties an operation's `op` and
-`http` events together, which `event` leaves out - are exercised by each
-port's integration suite against real generated SDKs
+What needs live SDK machinery - `order` (wrap position, retry
+attempts, cache hits), the `corr` that ties an operation's `op` and
+`http` events together, which `event` leaves out, and injection on a
+real wire - is exercised by each port's integration suite against real
+generated SDKs
 (`typescript/test/quickstart.test.ts`, `typescript/test/pets.test.ts`),
 because a JSON corpus cannot construct an SDK. So is the part of
 attaching that takes a socket or a clock, such as `open()` never

@@ -330,6 +330,65 @@ func eventsOf(_ entry: OJson) throws -> OJson {
   return .list(shown)
 }
 
+// One request through a fake SDK's transport, its credential resident in
+// the options' apikey, the plan applied as the generated adapter applies it:
+// what the inner transport is handed, and what the SDK's own fetchdef and
+// options hold after the request.
+func injectOf(_ entry: OJson) throws -> OJson {
+  let st = try memStation()
+  defer { st.close() }
+  let plugin = entry.get("plugin").asstr ?? ""
+  let resident = entry.get("apikey").asstr ?? ""
+  var options: [String: SJson] = ["server": .map([:])]
+  if case .bool(true) = entry.get("auth") {
+    options["auth"] = .map(["prefix": .str("Bearer")])
+  }
+  let config: SJson = .map([
+    "main": .map([
+      "name": .str(plugin), "slug": .str(plugin), "version": .str("1.0.0"),
+      "target": .str("swift"),
+    ]),
+    "options": .map(options),
+    "entity": .map([:]),
+  ])
+  guard
+    let bound = try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]), resident)
+  else {
+    return .null
+  }
+
+  let fetchdef = entry.get("fetchdef")
+  let defurl = fetchdef.get("url").asstr ?? ""
+  let fullurl = entry.get("url").asstr ?? ""
+  var headers: [String: String] = [:]
+  if case .map(let hm) = stationJson(fetchdef.get("headers")) {
+    for (k, v) in hm {
+      headers[k] = v.asStr
+    }
+  }
+
+  var sent: SJson = .null
+  _ = try bound.binding.transport(
+    nil, "live" == entry.get("mode").asstr, fullurl, "GET", headers,
+    { place, injected, _ in
+      sent = .map([
+        "url": .str(place(fullurl)),
+        "defurl": .str(nil == injected ? defurl : place(defurl)),
+        "headers": .map((injected ?? headers).mapValues { SJson.str($0) }),
+      ])
+      return true
+    }, { _ in (200, 0) })
+  return omniJson(
+    .map([
+      "sent": sent,
+      "kept": .map([
+        "apikey": .str(bound.placeholder ?? resident),
+        "url": .str(defurl),
+        "headers": .map(headers.mapValues { SJson.str($0) }),
+      ]),
+    ]))
+}
+
 // One driver per section this port RUNS. testSectionsCovered holds the
 // table, with the pending pins, to exactly the corpus's sections.
 func drivers() -> [(String, Subject)] {
@@ -454,6 +513,7 @@ func drivers() -> [(String, Subject)] {
     ("feature", feature),
     ("errors", errors),
     ("event", { args in try eventsOf(denull(args[0])) }),
+    ("inject", { args in try injectOf(denull(args[0])) }),
     ("degrade", { args in degrade(denull(args[0])) }),
     ("envelope", { args in try envelope(denull(args[0])) }),
     ("redact", { args in redact(args[0]) }),

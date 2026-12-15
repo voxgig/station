@@ -109,6 +109,8 @@ const DRIVERS: Record<string, (vin: any) => any> = {
 
   event: (vin) => eventsOf(denull(vin)),
 
+  inject: (vin) => injectOf(denull(vin)),
+
   // The wire's decisions (station-attach.md). One driver, one entry shape per
   // decision, each named by its key.
   degrade: (vin) => {
@@ -190,6 +192,35 @@ async function eventsOf(vin: any): Promise<any[]> {
     })
   st.close()
   return events
+}
+
+// One request through a fake SDK's transport, its credential resident in
+// options.apikey: what the inner transport is handed, and what the SDK's own
+// fetchdef and options hold after the request.
+async function injectOf(vin: any): Promise<any> {
+  const st = new Station({ config: null })
+  const client: any = { _features: [{ name: 'station' }], _mode: vin.mode }
+  let sent: any = null
+  const ctx: any = {
+    client,
+    utility: {
+      fetcher: async (_fctx: any, url: string, def: any) => {
+        sent = JSON.parse(JSON.stringify({ url, defurl: def.url, headers: def.headers }))
+        return { status: 200 }
+      },
+    },
+    options: { apikey: vin.apikey, feature: {} },
+    config: {
+      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
+      options: vin.auth ? { server: {}, auth: { prefix: 'Bearer' } } : { server: {} },
+      entity: {},
+    },
+  }
+  featureBinding(ctx, { station: st })
+  const fetchdef = vin.fetchdef
+  await ctx.utility.fetcher({ client }, vin.url, fetchdef)
+  st.close()
+  return { sent, kept: { apikey: ctx.options.apikey, url: fetchdef.url, headers: fetchdef.headers } }
 }
 
 // A section this port does not run, named with the reason.

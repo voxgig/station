@@ -79,6 +79,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -3789,6 +3790,16 @@ struct Substituted {
   Jval headers;
 };
 
+// What Station::_inject sends in place of the request's own: `defurl`
+// only when the fetchdef had a url, and `placed` when either URL now
+// carries the value.
+struct Injected {
+  std::string url;
+  Jval headers;
+  Jval defurl;
+  bool placed = false;
+};
+
 // The placeholder becomes the value in string header values and in the
 // URL query, where it may arrive percent-encoded (either hex case) and
 // the value goes in strictly encoded; the path and fragment are never
@@ -4415,6 +4426,45 @@ class Station {
       secretname = it->second.secretname;
     }
     return broker_.value(name, secretname);
+  }
+
+  bool _at_r1(const std::string& name) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = registry_.find(name);
+    return it != registry_.end() && "R1" == it->second.rung;
+  }
+
+  // At R1, hoists a real resident credential and returns the placeholder
+  // the SDK's options.apikey then holds; empty below R1.
+  std::string _plant(const std::string& name, const std::string& resident) {
+    if (!_at_r1(name)) {
+      return "";
+    }
+    std::string placeholder = placeholder_for(name);
+    if (!resident.empty() && resident != placeholder) {
+      _hoist(name, resident);
+    }
+    return placeholder;
+  }
+
+  // Copy-on-inject (design station.md 5.3): live and at R1, what to send
+  // in place of the arguments, which are never written. Nothing when no
+  // value is injected; StationError when the broker has none.
+  std::optional<Injected> _inject(const std::string& name, bool live, const std::string& url,
+                                  const Jval& headers, const Jval& defurl) {
+    if (!live || !_at_r1(name)) {
+      return std::nullopt;
+    }
+    std::string value = _secret_value(name);
+    std::string placeholder = placeholder_for(name);
+    Substituted sent = substitute(url, headers, placeholder, value);
+    Injected out{sent.url, sent.headers, Jval::absent(), sent.url != url};
+    if (defurl.isstr()) {
+      std::string sentdef = substitute(defurl.sval, Jval::map(), placeholder, value).url;
+      out.placed = out.placed || sentdef != defurl.sval;
+      out.defurl = Jval::str(sentdef);
+    }
+    return out;
   }
 
   // --- the query/observe surface (design station.md 3.2, 6) ---
@@ -5601,18 +5651,6 @@ class Station {
       throw fctx->makeError("station_no_proxy", std::string("station_no_proxy: ") + MSG);
     }
 
-    bool has_entry = false;
-    std::string rung = "none";
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      auto it = registry_.find(name);
-      if (it != registry_.end()) {
-        has_entry = true;
-        rung = it->second.rung;
-      }
-    }
-
-    std::string placeholder = placeholder_for(name);
     bool live = nullptr != fctx->client && "live" == fctx->client->mode;
     Jval block = block_for(name);
 
@@ -5684,42 +5722,39 @@ class Station {
     // fetchdef - so the fetchdef and its headers map are duplicated
     // before the swap; the object graph reachable from ctx/spec/ctrl
     // holds only the placeholder, ever.
-    if (live && has_entry && "R1" == rung) {
-      std::string value;
-      try {
-        value = _secret_value(name);
-      } catch (const StationError& e) {
-        emit_err(name, corr, e.code(), e.message());
-        throw fctx->makeError(e.code(), e.what());
-      }
-
-      ensure_copy();
-      ::sdk::Value oldheaders = ::sdk::Helpers::toMapAny(::sdk::getp(senddef, "headers"));
-      Jval strings = Jval::map();
-      if (oldheaders.is_map()) {
-        for (const auto& kv : *oldheaders.as_map()) {
-          if (kv.second.is_string()) {
-            strings.set(kv.first, Jval::str(kv.second.as_string()));
-          }
+    ::sdk::Value oldheaders = ::sdk::Helpers::toMapAny(::sdk::getp(senddef, "headers"));
+    Jval strings = Jval::map();
+    if (oldheaders.is_map()) {
+      for (const auto& kv : *oldheaders.as_map()) {
+        if (kv.second.is_string()) {
+          strings.set(kv.first, Jval::str(kv.second.as_string()));
         }
       }
-      Substituted sent = substitute(fullurl, strings, placeholder, value);
-      sendurl = sent.url;
-      placed = sendurl != fullurl;
+    }
+    ::sdk::Value defurl = ::sdk::getp(senddef, "url");
+    std::optional<Injected> plan;
+    try {
+      plan = _inject(name, live, fullurl, strings,
+                     defurl.is_string() ? Jval::str(defurl.as_string()) : Jval::absent());
+    } catch (const StationError& e) {
+      emit_err(name, corr, e.code(), e.message());
+      throw fctx->makeError(e.code(), e.what());
+    }
+    if (plan) {
+      ensure_copy();
+      sendurl = plan->url;
+      placed = plan->placed;
       ::sdk::Value headers = ::sdk::vmap();
       if (oldheaders.is_map()) {
         for (const auto& kv : *oldheaders.as_map()) {
-          Jval swapped = sent.headers.get(kv.first);
+          Jval swapped = plan->headers.get(kv.first);
           ::sdk::map_put(headers, kv.first,
                          swapped.isstr() ? ::sdk::Value(swapped.sval) : kv.second);
         }
       }
       ::sdk::map_put(senddef, "headers", headers);
-      ::sdk::Value defurl = ::sdk::getp(senddef, "url");
-      if (defurl.is_string()) {
-        std::string sentdef = substitute(defurl.as_string(), Jval::map(), placeholder, value).url;
-        placed = placed || sentdef != defurl.as_string();
-        ::sdk::map_put(senddef, "url", ::sdk::Value(sentdef));
+      if (plan->defurl.isstr()) {
+        ::sdk::map_put(senddef, "url", ::sdk::Value(plan->defurl.sval));
       }
     }
 
@@ -6055,19 +6090,15 @@ inline std::shared_ptr<FeatureBinding> feature_binding(const ::sdk::CtxPtr& ctx,
     ::sdk::map_put(options, "allow", allow);
   }
 
-  if ("none" != reg.rung) {
-    const std::string& placeholder = reg.placeholder;
-
-    // A real credential already resident in the options is hoisted
-    // into the broker and replaced by the placeholder before
-    // construction completes (design station.md 3.1) - optionsMap()
-    // and prepare() output become placeholder-safe from here on.
+  // From here on optionsMap() and prepare() output hold only the
+  // placeholder (design station.md 5.3).
+  {
     ::sdk::Value resident = ::sdk::getp(options, "apikey");
-    if (resident.is_string() && !resident.as_string().empty() &&
-        resident.as_string() != placeholder) {
-      station->_hoist(name, resident.as_string());
+    std::string planted =
+        station->_plant(name, resident.is_string() ? resident.as_string() : "");
+    if (!planted.empty()) {
+      ::sdk::map_put(options, "apikey", ::sdk::Value(planted));
     }
-    ::sdk::map_put(options, "apikey", ::sdk::Value(placeholder));
   }
 
   // Wrap the transport. Copy-on-inject (design station.md 5.3) happens

@@ -4,7 +4,7 @@
 # The station conformance suite: the pure-contract half of the design's
 # station.md 13 corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (inject, order, event correlation) live in the integration suites
+# (order, event correlation) live in the integration suites
 # against real generated SDKs; the corpus carries what a port can prove
 # with no SDK present.
 
@@ -262,6 +262,43 @@ def _event(vin):
     return shown
 
 
+# One request through a fake SDK's transport, its credential resident in
+# options['apikey']: what the inner transport is handed, and what the SDK's
+# own fetchdef and options hold after the request.
+def _inject(vin):
+    d = denull(vin)
+    station = Station({'config': None})
+    client = _Fake(mode=d['mode'], features=[])
+    sent = {}
+
+    def inner(fctx, fullurl, fetchdef):
+        sent.update(json.loads(json.dumps({
+            'url': fullurl, 'defurl': fetchdef.get('url'),
+            'headers': fetchdef.get('headers')})))
+        return {'status': 200, 'headers': {'content-length': '0'}}, None
+
+    utility = _Fake(fetcher=inner)
+    options = {'server': {}}
+    if d['auth']:
+        options['auth'] = {'prefix': 'Bearer'}
+    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
+                       'version': '1.0.0', 'target': 'py'},
+              'feature': {}, 'options': options, 'entity': {}}
+    sdkoptions = {'apikey': d['apikey']}
+    ctx = _Fake(client=client, utility=utility, options=sdkoptions,
+                config=config, op=None, entity=None, result=None)
+    adapter = adapter_feature(station, None)
+    client.features.append(adapter)
+    adapter.init(ctx, {'active': True})
+
+    fetchdef = d['fetchdef']
+    utility.fetcher(ctx, d['url'], fetchdef)
+    station.close()
+    return {'sent': sent,
+            'kept': {'apikey': sdkoptions['apikey'], 'url': fetchdef['url'],
+                     'headers': fetchdef['headers']}}
+
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and the completeness guard closes
@@ -302,6 +339,8 @@ DRIVERS = {
     'errors': is_known_code,
 
     'event': _event,
+
+    'inject': _inject,
 
     'degrade': _degrade,
 

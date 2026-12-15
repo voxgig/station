@@ -14,8 +14,8 @@ use voxgig_station::{
     bind, block_of, canonical_serialize, check_features, check_pin, envtoken, feature_names,
     feature_sources, instance_options, instance_ref, is_known_code, jget, jlist, jmap, jstr, jtext,
     merge_features, normalize_config, normalize_descriptor, parse_config, placeholder_for,
-    resolve_order, resolve_profile, secretname_default, validate_config, BindSpec, Body, Json,
-    Station, StationOptions,
+    resolve_order, resolve_profile, secretname_default, validate_config, BindSpec, Body, Call,
+    Json, Station, StationOptions, Way,
 };
 
 // Find the shared spec by walking up from this crate (the station repo
@@ -138,6 +138,105 @@ fn unhex(hex: &str) -> Vec<u8> {
 
 fn text_map(entries: BTreeMap<String, String>) -> Json {
     Json::Map(entries.into_iter().map(|(name, text)| (name, jtext(text))).collect())
+}
+
+// One request through a fake SDK's transport, its credential resident in
+// the options' apikey, the binding's answer applied as the generated
+// adapter applies it: what the inner transport is handed, and what the
+// SDK's fetchdef and options hold after it.
+fn inject_of(vin: &Json) -> Json {
+    Station::reset();
+    let _station = Station::open(StationOptions {
+        proxy: Some("off".to_string()),
+        ..StationOptions::no_config()
+    });
+    let plugin = jstr(vin, "plugin");
+    let resident = jstr(vin, "apikey");
+    let mut options = vec![("server", voxgig_station::jobj(vec![]))];
+    if Some(true) == voxgig_station::jbool(vin, "auth") {
+        options.push((
+            "auth",
+            voxgig_station::jobj(vec![("prefix", jtext("Bearer"))]),
+        ));
+    }
+    let main = voxgig_station::jobj(vec![
+        ("name", jtext(plugin.as_str())),
+        ("slug", jtext(plugin.as_str())),
+        ("version", jtext("1.0.0")),
+        ("target", jtext("rust")),
+    ]);
+    let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
+    let bound = bind(BindSpec {
+        client: Rc::new(()),
+        config: voxgig_station::jobj(vec![
+            ("main", main),
+            ("options", voxgig_station::jobj(options)),
+        ]),
+        feature_names: vec!["station".to_string()],
+        active_features: voxgig_station::jobj(vec![("station", active.clone())]),
+        feature_opts: active,
+        options_base: String::new(),
+        config_base: String::new(),
+        resident_apikey: resident.clone(),
+    })
+    .expect("bound");
+
+    let fetchdef = jget(vin, "fetchdef").cloned().unwrap_or(Json::Null);
+    let defurl = jstr(&fetchdef, "url");
+    let fullurl = jstr(vin, "url");
+    let headers: BTreeMap<String, String> = jmap(&fetchdef, "headers")
+        .map(|hm| {
+            hm.iter()
+                .filter_map(|(k, v)| match v {
+                    Json::Str(text) => Some((k.clone(), text.clone())),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let call = Call {
+        live: "live" == jstr(vin, "mode"),
+        fullurl: &fullurl,
+        method: "GET",
+        headers: &headers,
+        body: Body::None,
+    };
+    let plan = match bound.binding.send(None, &call) {
+        Way::Direct(plan) => plan,
+        _ => panic!("a solo station sends directly"),
+    };
+    let mut sent = headers.clone();
+    let mut sentdef = defurl.clone();
+    if plan.headers.is_some() || plan.manual_redirect {
+        for (name, val) in plan.headers.iter().flatten() {
+            sent.insert(name.clone(), val.clone());
+        }
+        sentdef = plan.place(&defurl);
+    }
+    let texts = |m: &BTreeMap<String, String>| {
+        voxgig_station::jobj(m.iter().map(|(k, v)| (k.as_str(), jtext(v))).collect())
+    };
+    voxgig_station::jobj(vec![
+        (
+            "sent",
+            voxgig_station::jobj(vec![
+                ("url", jtext(&plan.place(&fullurl))),
+                ("defurl", jtext(&sentdef)),
+                ("headers", texts(&sent)),
+            ]),
+        ),
+        (
+            "kept",
+            voxgig_station::jobj(vec![
+                (
+                    "apikey",
+                    jtext(bound.placeholder.as_deref().unwrap_or(&resident)),
+                ),
+                ("url", jtext(&defurl)),
+                ("headers", texts(&headers)),
+            ]),
+        ),
+    ])
 }
 
 // One instance of a fake SDK, solo: one request through its transport, or one
@@ -518,6 +617,7 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("feature", feature),
         ("errors", errors),
         ("event", Rc::new(|args: &[OJson]| Ok(s2o(&events_of(&o2s(&args[0])))))),
+        ("inject", Rc::new(|args: &[OJson]| Ok(s2o(&inject_of(&o2s(&args[0])))))),
         ("degrade", degrade),
         ("envelope", envelope),
         ("redact", redact),

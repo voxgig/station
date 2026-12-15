@@ -297,6 +297,10 @@ var (
 		return eventsOf(denullmap(args[0]))
 	})
 
+	INJECT = omni.Subject(func(args ...any) (any, error) {
+		return injectOf(denullmap(args[0]))
+	})
+
 	DEGRADE = omni.Subject(func(args ...any) (any, error) {
 		return plain(degrade(denullmap(args[0]))), nil
 	})
@@ -401,6 +405,60 @@ func eventsOf(in map[string]any) (any, error) {
 		out = append(out, shown)
 	}
 	return plain(out), nil
+}
+
+// One request through a fake SDK's transport, its credential resident in
+// options["apikey"]: what the inner transport is handed, and what the SDK's
+// own fetchdef and options hold after the request.
+func injectOf(in map[string]any) (any, error) {
+	st, err := station.New(&station.Options{NoConfig: true})
+	if nil != err {
+		return nil, err
+	}
+	defer st.Close()
+
+	slug := textat(in, "plugin")
+	var sent any
+	client := &fakeSDK{fetcher: func(_ any, fullurl string, fetchdef map[string]any) (any, error) {
+		sent = plain(map[string]any{
+			"url": fullurl, "defurl": fetchdef["url"], "headers": fetchdef["headers"]})
+		return map[string]any{"status": 200, "headers": map[string]any{"content-length": "0"}}, nil
+	}}
+	inner := client.fetcher
+	sdkopts := map[string]any{"server": map[string]any{}}
+	if auth, _ := in["auth"].(bool); auth {
+		sdkopts["auth"] = map[string]any{"prefix": "Bearer"}
+	}
+	fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
+	options := map[string]any{"apikey": textat(in, "apikey"),
+		"feature": map[string]any{"station": fopts}}
+	mode := textat(in, "mode")
+	station.Bind(&station.BindSpec{
+		Client: client,
+		Config: map[string]any{
+			"main":    map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"},
+			"options": sdkopts,
+			"entity":  map[string]any{},
+		},
+		SDKOptions:   options,
+		FeatureOpts:  fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return mode },
+		Fetch: func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+			return inner(opctx, fullurl, fetchdef)
+		},
+		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+	})
+
+	fetchdef := entrymap(in["fetchdef"])
+	if _, err := client.fetcher(nil, textat(in, "url"), fetchdef); nil != err {
+		return nil, err
+	}
+	return plain(map[string]any{
+		"sent": sent,
+		"kept": map[string]any{
+			"apikey": options["apikey"], "url": fetchdef["url"], "headers": fetchdef["headers"]},
+	}), nil
 }
 
 // omni compares maps, lists and numbers only in the types JSON decodes to.
@@ -590,6 +648,7 @@ var DRIVERS = []struct {
 	{"feature", FEATURE},
 	{"errors", ERRORS},
 	{"event", EVENT},
+	{"inject", INJECT},
 	{"degrade", DEGRADE},
 	{"envelope", ENVELOPE},
 	{"redact", REDACT},

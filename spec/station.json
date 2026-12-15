@@ -6664,6 +6664,237 @@
      }
     ]
    },
+   "inject": {
+    "set": [
+     {
+      "doc": true,
+      "id": "inject#header-swapped-in-the-copy",
+      "in": {
+       "apikey": "s3cret",
+       "auth": true,
+       "fetchdef": {
+        "headers": {
+         "accept": "application/json",
+         "authorization": "Bearer [station:vault]"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "mode": "live",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "apikey": "[station:vault]",
+        "headers": {
+         "accept": "application/json",
+         "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "accept": "application/json",
+         "authorization": "Bearer s3cret"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "inject#query-swapped-in-the-copy",
+      "in": {
+       "apikey": "tok!en 1",
+       "auth": true,
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+       },
+       "mode": "live",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+      },
+      "out": {
+       "kept": {
+        "apikey": "[station:vault]",
+        "headers": {},
+        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=tok%21en%201",
+        "headers": {},
+        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=tok%21en%201"
+       }
+      }
+     },
+     {
+      "id": "inject#fetchdef-url-swapped-alone",
+      "in": {
+       "apikey": "tok!en 1",
+       "auth": true,
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
+       },
+       "mode": "live",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "apikey": "[station:vault]",
+        "headers": {},
+        "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes?token=tok%21en%201",
+        "headers": {},
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "inject#test-mode-sends-the-placeholder",
+      "in": {
+       "apikey": "s3cret",
+       "auth": true,
+       "fetchdef": {
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+       },
+       "mode": "test",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+      },
+      "out": {
+       "kept": {
+        "apikey": "[station:vault]",
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D",
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
+       }
+      }
+     },
+     {
+      "id": "inject#nothing-to-swap-goes-as-it-is",
+      "in": {
+       "apikey": "s3cret",
+       "auth": true,
+       "fetchdef": {
+        "headers": {
+         "accept": "application/json"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "mode": "live",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "apikey": "[station:vault]",
+        "headers": {
+         "accept": "application/json"
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "accept": "application/json"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "inject#sibling-placeholder-untouched",
+      "in": {
+       "apikey": "s3cret",
+       "auth": true,
+       "fetchdef": {
+        "headers": {
+         "authorization": "Bearer [station:vault$b]"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "mode": "live",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "apikey": "[station:vault]",
+        "headers": {
+         "authorization": "Bearer [station:vault$b]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Bearer [station:vault$b]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "inject#auth-inactive-plants-and-injects-nothing",
+      "in": {
+       "apikey": "s3cret",
+       "auth": false,
+       "fetchdef": {
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "mode": "live",
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "apikey": "s3cret",
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     }
+    ]
+   },
    "instance": {
     "set": [
      {

@@ -4,9 +4,9 @@
 # The station conformance suite: the pure-contract half of the design's
 # (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (inject, order, event correlation) live in the generated-SDK
-# integration flow; the corpus carries what a port can prove with no SDK
-# present, and the events a fake SDK's binding records.
+# (order, event correlation) live in the generated-SDK integration
+# flow; the corpus carries what a port can prove with no SDK present, and
+# what a fake SDK's binding records and sends.
 #
 # omni is a sibling checkout, not a published package (yet), so its
 # Elixir sources are compiled at runtime from $OMNI_HOME or the usual
@@ -94,6 +94,7 @@ defmodule Voxgig.Station.ConformTest do
     "instanceref",
     "errors",
     "event",
+    "inject",
     "degrade",
     "envelope",
     "redact"
@@ -177,6 +178,58 @@ defmodule Voxgig.Station.ConformTest do
     shown
   end
 
+  # One request through a fake SDK's transport, its credential resident in
+  # the options' apikey: what the inner transport is handed, and what the
+  # SDK's own fetchdef and options hold after the request.
+  defp inject_of(vin) do
+    st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
+    jm = &Voxgig.Struct.jm/1
+    getprop = &Voxgig.Struct.getprop/2
+    {:ok, seen} = Agent.start_link(fn -> nil end)
+
+    inner = fn _fctx, url, fetchdef ->
+      sent = %{
+        "url" => url,
+        "defurl" => getprop.(fetchdef, "url"),
+        "headers" => Adapter.plain(getprop.(fetchdef, "headers"))
+      }
+
+      Agent.update(seen, fn _ -> sent end)
+      {jm.(["status", 200, "headers", jm.([])]), nil}
+    end
+
+    slug = vin["plugin"]
+    sdkopts = if vin["auth"], do: %{"auth" => %{"prefix" => "Bearer"}}, else: %{}
+
+    config =
+      Adapter.to_node(%{
+        "main" => %{"slug" => slug, "name" => slug, "version" => "1.0.0"},
+        "options" => Map.put(sdkopts, "server", %{}),
+        "entity" => %{}
+      })
+
+    client = jm.(["mode", vin["mode"], "features", [jm.(["name", "station"])]])
+    utility = jm.(["fetcher", inner])
+    options = jm.(["apikey", vin["apikey"], "feature", jm.([])])
+    ctx = jm.(["client", client, "utility", utility, "options", options, "config", config])
+    Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
+
+    fetchdef = Adapter.to_node(vin["fetchdef"])
+    getprop.(utility, "fetcher").(jm.(["client", client]), vin["url"], fetchdef)
+    Voxgig.Station.close(st)
+    sent = Agent.get(seen, & &1)
+    Agent.stop(seen)
+
+    %{
+      "sent" => sent,
+      "kept" => %{
+        "apikey" => getprop.(options, "apikey"),
+        "url" => getprop.(fetchdef, "url"),
+        "headers" => Adapter.plain(getprop.(fetchdef, "headers"))
+      }
+    }
+  end
+
   defp driver("secretname", [vin | _]) do
     secretname = Descriptor.secretname_default(vin["slug"])
 
@@ -254,6 +307,8 @@ defmodule Voxgig.Station.ConformTest do
   defp driver("errors", [vin | _]), do: Error.known_code?(vin)
 
   defp driver("event", [vin | _]), do: events_of(denull(vin))
+
+  defp driver("inject", [vin | _]), do: inject_of(denull(vin))
 
   # The wire's decisions (station-attach.md). One driver, one entry shape per
   # decision, each named by its key. omni reads every number as a float.

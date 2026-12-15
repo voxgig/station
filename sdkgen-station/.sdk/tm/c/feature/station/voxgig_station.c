@@ -3294,6 +3294,63 @@ void vxstn_hoist(vxstn_station* st, const char* name, const char* value) {
   station_event(st, "station", name, meta);
 }
 
+static bool at_r1(vxstn_station* st, const char* name) {
+  const char* rung = vxstn_rung(st, name);
+  return NULL != rung && 0 == strcmp(rung, "R1");
+}
+
+char* vxstn_plant(vxstn_station* st, const char* name, const char* resident) {
+  char* placeholder;
+  if (!at_r1(st, name)) {
+    return NULL;
+  }
+  placeholder = vxstn_placeholder(name);
+  if (NULL != resident && '\0' != resident[0] && 0 != strcmp(resident, placeholder)) {
+    vxstn_hoist(st, name, resident);
+  }
+  return placeholder;
+}
+
+vxstn_val* vxstn_inject(vxstn_station* st, const char* name, bool live,
+                        const char* url, const vxstn_val* headers,
+                        const char* defurl, vxstn_error** err) {
+  const char* value;
+  char* placeholder;
+  vxstn_val* plan;
+  bool placed;
+
+  if (NULL != err) {
+    *err = NULL;
+  }
+  if (!live || !at_r1(st, name)) {
+    return NULL;
+  }
+  value = vxstn_secret_value(st, name, err);
+  if (NULL == value) {
+    if (NULL != err && NULL == *err) {
+      vxstn_seterr(err, "station_secret_error", "the broker gave no value");
+    }
+    return NULL;
+  }
+
+  if (NULL == url) {
+    url = "";
+  }
+  placeholder = vxstn_placeholder(name);
+  plan = vxstn_substitute(url, headers, placeholder, value);
+  placed = 0 != strcmp(vxstn_strval(vxstn_map_get(plan, "url")), url);
+  if (NULL != defurl) {
+    vxstn_val* sentdef = vxstn_substitute(defurl, NULL, placeholder, value);
+    const char* placeddef = vxstn_strval(vxstn_map_get(sentdef, "url"));
+    placed = placed || 0 != strcmp(placeddef, defurl);
+    vxstn_map_set(plan, "defurl", vxstn_str(placeddef));
+    vxstn_val_free(sentdef);
+  }
+  vxstn_map_set(plan, "placed", vxstn_bool(placed));
+  free(placeholder);
+  return plan;
+}
+
 char* vxstn_next_corr(vxstn_station* st) {
   vxstn_sb sb;
   vxstn_sb_init(&sb);

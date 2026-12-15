@@ -1,7 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W4.6's first
-section: the corpus's `event` holds all sixteen ports to what one
+Snapshot, **2026-12-15**. `main`'s last code change is W4.6's second
+section: the corpus's `inject` holds all sixteen ports to §5.3 on one
+request. Live at R1 the value goes in a copy of the headers and of the
+URLs' queries, the fetchdef the SDK holds keeps the placeholder, a
+resident credential is planted at bind, and nothing is placed in test
+mode or while auth is inactive. c and cpp made that decision where the
+corpus could not reach it, in c's generated adapter and in the half of
+cpp's header that compiles only inside a generated SDK; each library
+now carries it, and the generated code calls it. Before it came W4.6's
+first section: the corpus's `event` holds all sixteen ports to what one
 instance's traffic and operations emit, §6's path and host rules and
 one op event per operation, which each port had pinned in its own
 suite. It found that swift's and csharp's events lacked `api`, which
@@ -790,8 +798,8 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.6 is in progress**: `event` is done, and `inject`, `order`, and
-the solo halves of `redact` and `degrade` follow, each in its own
+**W4.6 is in progress**: `event` and `inject` are done, and `order`,
+and the solo halves of `redact` and `degrade`, follow, each in its own
 pull request.
 
 **W4.2 is done**: swift, dart, csharp, elixir and lua have taken their

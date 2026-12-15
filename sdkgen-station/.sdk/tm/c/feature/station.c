@@ -49,7 +49,6 @@ typedef struct {
   voxgig_value* options;
   vxstn_station* st; // NULL while inert (no station open at construction)
   char* slug;        // registered slug (NULL while inert/failed)
-  char* rung;        // "R1" | "none"
   char* fail_code;   // a tripped guard: every request fails with this
   char* fail_msg;
 } StationFeature;
@@ -106,51 +105,42 @@ static voxgig_value* shallow_copy_map(voxgig_value* m) {
   return out;
 }
 
-// The placeholder swapped in through vxstn_substitute: header values and
-// the query of the request URL and of the fetchdef's url. `senddef` is
-// already a copy; returns the URL to send, malloc'd, and sets *placed when
-// either URL now carries the value.
-static char* station_inject(voxgig_value* senddef, const char* url, const char* slug,
-                            const char* value, bool* placed) {
-  char* placeholder = vxstn_placeholder(slug);
-  voxgig_value* headers = shallow_copy_map(getp(senddef, "headers"));
-  voxgig_value* defurl = getp(senddef, "url");
-  voxgig_map* hm = voxgig_as_map(headers);
+// The string headers, as vxstn_inject reads them.
+static vxstn_val* string_headers(voxgig_value* headers) {
   vxstn_val* strings = vxstn_map();
-  vxstn_val* sent;
-  vxstn_val* swapped;
-  char* sendurl;
-
-  for (size_t i = 0; i < hm->len; i++) {
-    voxgig_value* hv = hm->entries[i].value;
-    if (voxgig_is_string(hv)) {
-      vxstn_map_set(strings, hm->entries[i].key, vxstn_str(voxgig_as_string(hv)));
+  if (voxgig_is_map(headers)) {
+    voxgig_map* hm = voxgig_as_map(headers);
+    for (size_t i = 0; i < hm->len; i++) {
+      voxgig_value* hv = hm->entries[i].value;
+      if (voxgig_is_string(hv)) {
+        vxstn_map_set(strings, hm->entries[i].key, vxstn_str(voxgig_as_string(hv)));
+      }
     }
   }
-  sent = vxstn_substitute(url, strings, placeholder, value);
-  swapped = vxstn_map_get(sent, "headers");
+  return strings;
+}
+
+// vxstn_inject's plan written into `senddef`, already a copy: the swapped
+// header values and fetchdef url. Returns the URL to send, malloc'd.
+static char* station_apply(voxgig_value* senddef, const vxstn_val* plan, bool* placed) {
+  voxgig_value* headers = shallow_copy_map(getp(senddef, "headers"));
+  const vxstn_val* swapped = vxstn_map_get(plan, "headers");
+  const vxstn_val* defurl = vxstn_map_get(plan, "defurl");
+  const vxstn_val* placedv = vxstn_map_get(plan, "placed");
+
   for (size_t i = 0; i < swapped->mlen; i++) {
-    const char* hv = vxstn_strval(swapped->vals[i]);
-    if (0 != strcmp(hv, vxstn_strval(vxstn_map_get(strings, swapped->keys[i])))) {
-      setp(headers, swapped->keys[i], v_str(hv));
+    voxgig_value* hv = getp(headers, swapped->keys[i]);
+    const char* sv = vxstn_strval(swapped->vals[i]);
+    if (!voxgig_is_string(hv) || 0 != strcmp(sv, voxgig_as_string(hv))) {
+      setp(headers, swapped->keys[i], v_str(sv));
     }
   }
   setp(senddef, "headers", headers);
-  sendurl = strdup(vxstn_strval(vxstn_map_get(sent, "url")));
-  *placed = 0 != strcmp(sendurl, url);
-
-  if (voxgig_is_string(defurl)) {
-    vxstn_val* sentdef = vxstn_substitute(voxgig_as_string(defurl), NULL, placeholder, value);
-    const char* placeddef = vxstn_strval(vxstn_map_get(sentdef, "url"));
-    *placed = *placed || 0 != strcmp(placeddef, voxgig_as_string(defurl));
-    setp(senddef, "url", v_str(placeddef));
-    vxstn_val_free(sentdef);
+  if (NULL != defurl) {
+    setp(senddef, "url", v_str(vxstn_strval(defurl)));
   }
-
-  vxstn_val_free(strings);
-  vxstn_val_free(sent);
-  free(placeholder);
-  return sendurl;
+  *placed = NULL != placedv && placedv->b;
+  return strdup(vxstn_strval(vxstn_map_get(plan, "url")));
 }
 
 // The client's options.feature reduced to {name: {active}} JSON - the
@@ -265,21 +255,27 @@ static voxgig_value* station_fetch(Fetcher* self, Context* ctx, const char* url,
   // never into mock transports (station design 3.3) - in test/mock
   // modes the placeholder rides through untouched, so real credentials
   // never enter in-memory mock stores. Copy-on-inject (design 5.3).
-  if (live && sf->rung && 0 == strcmp(sf->rung, "R1")) {
+  {
     vxstn_error* serr = NULL;
-    const char* value = vxstn_secret_value(st, sf->slug, &serr);
-    if (NULL == value) {
-      const char* code = serr ? serr->code : "station_secret_error";
-      const char* msg = serr ? serr->message : "station_secret_error";
-      vxstn_emit_err(st, sf->slug, corr, code, msg);
-      *err = context_make_error(ctx, code, msg);
+    vxstn_val* strings = string_headers(getp(senddef, "headers"));
+    voxgig_value* defurl = getp(senddef, "url");
+    vxstn_val* plan = vxstn_inject(st, sf->slug, live, url, strings,
+                                   voxgig_is_string(defurl) ? voxgig_as_string(defurl) : NULL,
+                                   &serr);
+    vxstn_val_free(strings);
+    if (NULL != serr) {
+      vxstn_emit_err(st, sf->slug, corr, serr->code, serr->message);
+      *err = context_make_error(ctx, serr->code, serr->message);
       vxstn_error_free(serr);
       return NULL;
     }
-    if (senddef == fetchdef) {
-      senddef = shallow_copy_map(senddef);
+    if (NULL != plan) {
+      if (senddef == fetchdef) {
+        senddef = shallow_copy_map(senddef);
+      }
+      sendurl = station_apply(senddef, plan, &placed);
+      vxstn_val_free(plan);
     }
-    sendurl = station_inject(senddef, url, sf->slug, value, &placed);
   }
 
   started = vxstn_now_ms();
@@ -436,25 +432,17 @@ static void station_init(Feature* f, Context* ctx, voxgig_value* options) {
     return;
   }
   sf->slug = strdup(binding->plugin);
-  sf->rung = strdup(binding->rung);
 
-  // Credential placement (station design 3 item 4, 5.3): a real
-  // credential already resident in the options is hoisted into the
-  // broker and replaced by the placeholder before construction
-  // completes - options and prepare() output become placeholder-safe
-  // from here on. The feature never handles the secret value itself;
-  // injection happens in the middleware at send time.
-  if (0 == strcmp(sf->rung, "R1")) {
-    char* placeholder = vxstn_placeholder(sf->slug);
+  // Credential placement (station design 5.3): from here on the options
+  // and prepare() output hold only the placeholder.
+  {
     voxgig_value* resident = getp(ctx->options, "apikey");
-    if (voxgig_is_string(resident)) {
-      const char* rv = voxgig_as_string(resident);
-      if ('\0' != rv[0] && 0 != strcmp(rv, placeholder)) {
-        vxstn_hoist(st, sf->slug, rv);
-      }
+    char* planted = vxstn_plant(st, sf->slug,
+                                voxgig_is_string(resident) ? voxgig_as_string(resident) : NULL);
+    if (NULL != planted) {
+      setp(ctx->options, "apikey", v_str(planted));
+      free(planted);
     }
-    setp(ctx->options, "apikey", v_str(placeholder));
-    free(placeholder);
   }
 
   vxstn_binding_free(binding);

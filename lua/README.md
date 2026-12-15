@@ -174,7 +174,7 @@ lua5.4 test/attach_daemon.lua # needs luasocket and the daemon
 
 Every suite needs a voxgig/struct checkout (`STRUCT_HOME`, or a
 sibling), which stands in for the generated SDK's copy. The conformance
-suite runs all fifteen sections from a table of drivers; its
+suite runs all sixteen sections from a table of drivers; its
 `sections-covered` guard holds them against the corpus. The attach
 suite runs the link against a fake proxy, a child process of its own,
 and skips, saying so, without luasocket. The daemon suite runs it
