@@ -21,7 +21,8 @@ the edit.
 The module is stdlib-only and TIER C by design (station design
 2.2/10.1): solo mode only, secrets env-only - there is no sekreto lua
 port, and the library says so at runtime. Alone among the four vendored
-payloads it needs no struct: it carries its own JSON handling, so the
-copy is byte-identical with no transform at all and it loads from a
-bare `require` with nothing else on the path. Nothing here adds a
-runtime dependency.
+payloads it needs no transform: it carries its own JSON handling, so
+the copy is byte-identical and it loads from a bare `require` with
+nothing else on the path. `open()` validates `station.json` with
+voxgig/struct's lua port, which the generated SDK already carries as
+`utility.struct.struct`, so nothing here adds a runtime dependency.

@@ -17,6 +17,13 @@ Alone among the four vendored payloads this one needs no transform at
 all: it carries its own JSON handling, so the copy is byte-identical and
 loads from a bare `require` with nothing else on the path.
 
+`open()` validates `station.json` with [voxgig/struct](https://github.com/voxgig/struct)
+(design station.md §4), and takes no dependency for it: a generated Lua
+SDK carries struct's Lua port as `utility.struct.struct`, which station
+requires when a config arrives, else `voxgig.struct`. With a config and
+neither on `package.path`, `open()` raises, saying so. A station with no
+config needs no struct.
+
 ## Env-only secrets, and it says so
 
 There is no sekreto Lua port (design station.md §2.2), so this library
@@ -55,10 +62,63 @@ empty map, the module carries `station.NULL` plus `station.map{}` /
 and the canonical serializer sorts keys itself - `pairs()` order is
 never trusted (design station.md §4).
 
+## The declarative front door
+
+A `station.json` declares instances, and station builds them (design
+station-declarative-config.md §6):
+
+```lua
+local station = require('voxgig_station')
+
+-- Once per api: the constructor, and the config its descriptor is read
+-- from before anything is built.
+station.provide('taskpad', { construct = require('taskpad_sdk'),
+  config = require('config_shared')() })
+
+local st = station.open()
+local eu = st:sdk('taskpad$eu')               -- built once, then cached
+local scratch = st:create('taskpad$eu')       -- uncached, as taskpad$1
+local opts = st:options('taskpad$eu', { base = 'http://localhost:8901' })
+
+st:instances()          -- every declared instance, live or not
+st:features('taskpad')  -- merged features, with the level that set each
+st:check()              -- build every active instance: { ok, failed }
+st:warm()               -- resolve their secrets: { warmed, missed }
+```
+
+`construct` is a function of the options, or a class with
+`new(options)`, which is what a generated main module returns. The
+registry is keyed by instance, so `plugins()`, `status()` and every
+event name the instance and its api.
+
+The loader honours `api.<slug>.package`, as Lua loads a module by name:
+station `require`s it and reads the factory off it. A generated Lua SDK
+registers no factory of its own, so the constructor is the module's
+`export`, else its `SDK`, else `<Name>SDK`, else the module itself; the
+config is its `config`, else the generated `config_shared`. `package`
+must be a module name, never a path, and comes from repo-scoped config
+alone: a user-level `~/.voxgig/station.json` naming one is ignored with
+a warning, and `open({ load = false })` turns the loader off. `require`
+is synchronous, so `st:load()` is only a preload.
+
+Two limits are the language's. A generated Lua SDK's modules are
+top-level names (`config_shared`, `features`, `core.*`), so one Lua
+state holds one generated SDK, and the loader refuses a `config_shared`
+that belongs to another api. And a Lua table keeps no declared order,
+so features in the same band are ordered by name, as in go, rust, swift
+and elixir.
+
 ## Test
 
 ```sh
-make test           # unit suite + conformance corpus
+make test           # unit suite, front door, conformance corpus
 lua5.4 test/station.lua
+lua5.4 test/declarative.lua
 lua5.4 test/conform.lua       # needs a sibling omni checkout or OMNI_HOME
 ```
+
+Every suite needs a voxgig/struct checkout (`STRUCT_HOME`, or a
+sibling), which stands in for the generated SDK's copy. The conformance
+suite runs eleven sections from a table of drivers and pins the wire's
+three (`degrade`, `envelope`, `redact`) as pending until lua has a wire
+client; its `sections-covered` guard holds both against the corpus.

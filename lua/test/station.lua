@@ -9,6 +9,7 @@
 -- order, duck-typed hook methods, and the 'station$' per-op slot.
 
 package.path = 'src/?.lua;' .. package.path
+dofile((arg[0]:match('^(.*)/') or '.') .. '/structhome.lua')
 
 local st = require('voxgig_station')
 

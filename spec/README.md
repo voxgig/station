@@ -13,22 +13,16 @@ attaches to the proxy (§8, and `docs/design/station-attach.md`).
 **Coverage is not uniform, and this is the honest count.**
 `typescript`, `javascript`, `go`, `python`, `ruby`, `java`, `perl`,
 `swift`, `dart`, `csharp`, `elixir` and `rust` run all fourteen
-sections. Three more run the eleven that need no wire client, and pin
-the wire's three as pending, each with its reason: `php` until W5.8
-gives it a wire client; and `c` and `cpp` for all of v1, since tier C
-has no wire client (§8). All fifteen carry a COMPLETENESS GUARD - a test asserting that the sections
+sections. Four more run the eleven that need no wire client, and pin
+the wire's three as pending, each with its reason: `php` and `lua`
+until W5.8 gives each a wire client; and `c` and `cpp` for all of v1,
+since tier C has no wire client (§8). All sixteen carry a COMPLETENESS GUARD - a test asserting that the sections
 it runs, plus any it explicitly pins as pending, are exactly the
 sections this file carries, so a section added here cannot silently go
 untested. In `typescript`, the canonical port, the section tests are
 registered from a table of drivers, and `sections-covered` compares the
 table with this file. Verified by mutation: a bogus section added to
-`station.json` fails the typescript suite and the fourteen others.
-
-One gap follows from that, and it is real: `lua` runs EIGHT sections,
-with no guard. It crossed the `plugin` -> `sdk` rename and took
-`substitute`, but not the later tranche, so `config`, `feature` and
-`instanceref` are not opted in there yet. Nor does it pin the wire's
-three, and with no guard nothing says so.
+`station.json` fails the typescript suite and the fifteen others.
 
 `substitute` is §5.3's placement, the pure half of `inject`: the
 placeholder becomes the value in header values and in the URL query,
