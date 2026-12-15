@@ -1,7 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-14**. `main`'s last code change is W2.19, which
-the review of W5.8's csharp part found. A link's `close()` now sends
+Snapshot, **2026-12-14**. `main`'s last code change is W8.7: the
+canonical takes `@voxgig/plugin` 0.3.0, and its option ladder from
+plugin's `resolveoptions`, over a block shape that keeps §3.3's
+shallow merge. Before it came W2.19, which the review of W5.8's csharp
+part found. A link's `close()` now sends
 what was queued behind a batch in flight, ends a session that
 registers while it closes, and starts no timer once it has begun, in
 every port with a wire client: typescript, javascript, go, python,
@@ -404,6 +407,12 @@ wrong status file is worse than none.**
   twelfth changes nothing, as W5.8's row says. With them, csharp's
   suite passes 162 tests and skips the IPv6 case. `make vendor-check`,
   `version-check`, `omni-isolation` and `comments comments-test` pass.
+- **W8.7, run here on its branch.** typescript passes 260 of 283 tests
+  and skips 23, and C4 passes 144, with 0 divergences and 128 skipped,
+  against plugin at `2202a61`, the commit of `typescript/v0.3.0`. Each
+  of the eight mutations in W8.7's row fails the suite. `make comments
+  comments-test`, `version-check`, `omni-isolation` and `vendor-check`
+  pass.
 - **W2.19, run here on its branch.** Each of the ten ports with a wire
   client passes its whole suite, and its attach suite, or the tests
   W2.19 adds, passed ten runs in a row. The close's mutations, seven in
@@ -566,24 +575,22 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.7**, which waited only on plugin's release: typescript moves
-   `@voxgig/plugin` from `^0.2.0` to `^0.3.0` and takes its option
-   ladder from `resolveoptions`. go still pins `v0.2.0`.
-2. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
+1. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
    The attach suite each port ports from typescript's drives `create`
    and `warm`, from the declarative front door, so each takes its part
    of W4.2 before it attaches. That is why perl, which had it, went
    first. go's, python's, ruby's, java's, perl's, swift's, dart's and
    csharp's attach parts are done. W5.3's testkit and W5.4's corpus
    sections hold each, as they hold theirs.
-3. Tier B: rust's attach, which needs no part of W4.2, then lua's
+2. Tier B: rust's attach, which needs no part of W4.2, then lua's
    part of W4.2 and its attach.
-4. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6, W5.9,
+3. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6, W5.9,
    W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
-5. **W3.8**'s swift part and **W5.8**'s php part, once the owner
+4. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
-   W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18 and W2.19.
+   W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19 and
+   W8.7.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -628,7 +635,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Fifteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch` and `ruby-attach-lane.patch`. They apply in any order: all 1,307,674,368,000 orders were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8 and W5.8 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Fifteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch` and `ruby-attach-lane.patch`. They apply in any order: all 1,307,674,368,000 orders were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`. | W5.1, W4.3, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8 and W5.8 now; W3.11 and W4.4 when theirs are written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
@@ -667,6 +674,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.7: the option ladder through plugin's `resolveoptions`**
+  (2026-12-14). typescript takes `@voxgig/plugin` 0.3.0, which keeps a
+  class instance or a `Date` in a merged option as given (`plugin-8`),
+  and puts its option ladder on `resolveoptions`, as W8.2 first tried.
+  Station's whole block is plugin's options, over a shape that marks
+  each map-valued block key `replace`, so §3.3's shallow merge holds. A
+  test holds that shape to the config grammar, and another holds an
+  overlay's `policy`, `agent` and `options` to replacing what lies
+  under them. go took the ladder in W8.3, and javascript's follows in
+  W8.3's javascript half. `plugin-ci-pin.patch` now pins C4's checkout
+  to `typescript/v0.3.0`.
 - **W2.19: the link's flush, its close, and an empty answer**
   (2026-12-14). A flush that found a batch in flight waited for it and
   returned, so `close()` could drop the events queued behind it, and a

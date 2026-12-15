@@ -38,16 +38,17 @@ const SKIP_GROUPS: { [sectionGroup: string]: string } = {
     'the FEATURE namespace (joint doc §3.3), not a bar on sdk/api refs; ' +
     'the `reserved` input has no station spelling',
   'config/optmerge':
-    '$MERGE shape vocabulary: station declares no per-key merge - its ' +
-    'depth rules are fixed by design (§3.3 shallow per block key, ' +
-    'joint doc §2.5 pins `options`/`policy` as replace; the feature map\'s ' +
-    'two-level rule lives in mergefeatures, keyed by block, not by a ' +
-    'shape directive) - and the no-shape entries pin plugin\'s ' +
+    '$MERGE shape vocabulary: station\'s shape is its own constant, ' +
+    'BLOCK_SHAPE, which marks every map-valued block key replace (§3.3 ' +
+    'shallow per block key, joint doc §2.5), and no document can declare ' +
+    'another, so the group\'s shapes have no station spelling; the feature ' +
+    'map\'s two-level rule lives in mergefeatures, keyed by block, not by ' +
+    'a shape directive - and the no-shape entries pin plugin\'s ' +
     'library-default deep merge INSIDE options, which §2.5 records ' +
     'station deliberately not sharing',
   'config/optmergebad':
-    'checkshape/$MERGE validation: station has no $MERGE vocabulary to ' +
-    'validate',
+    'checkshape/$MERGE validation: station\'s shape is a constant, never ' +
+    'read from a document, so there is no shape to validate',
 
   'order/pinorder':
     'a multi-name pin map ({noisy: first, probe: first}): station\'s pin ' +

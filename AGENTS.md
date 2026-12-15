@@ -40,9 +40,9 @@ not "clean up" either one.
 The third is **voxgig/plugin**, accepted by the owner on 2026-11-11
 (`docs/design/decisions.md`, D-2026-11-11-4). It arrives port by port,
 canonical first, as workstream W8 of `docs/plan/plan.md`. typescript
-takes it directly, `^0.2.0`, to host extensions (W8.6, D-2026-11-14-1,
-`docs/design/station-extensions.md`), and since W8.2 for its ref
-grammar and feature order; its option ladder follows in W8.7. Since
+takes it directly, `^0.3.0`, to host extensions (W8.6, D-2026-11-14-1,
+`docs/design/station-extensions.md`), since W8.2 for its ref grammar
+and feature order, and since W8.7 for its option ladder. Since
 W8.3, go takes `v0.2.0` in the library `go.mod` for the grammar, the
 order and the option ladder. javascript takes `@voxgig/plugin-js` for
 the first two once CI's javascript lane links it
