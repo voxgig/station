@@ -648,6 +648,64 @@ final class AttachTest: XCTestCase {
     try until("the probe cut", 3000) { fake.wasCut("/v1/health") }
   }
 
+  func testALookupThatStallsEndsAtItsDeadline() throws {
+    let fake = try self.fake()
+    let saved = Exchange.lookup
+    addTeardownBlock { Exchange.lookup = saved }
+    let named = Attach.httpBase("http://proxy.example:\(fake.port)")!
+
+    Exchange.lookup = { _, _ in
+      pause(3000)
+      throw VoxgigStation.WireError.notFound
+    }
+    let started = Date()
+    XCTAssertThrowsError(try Exchange.start(named, "GET", "/v1/health", [:], nil, 300, nil)) {
+      guard case VoxgigStation.WireError.timedOut = $0 else {
+        return XCTFail("timed out, not \($0)")
+      }
+    }
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+
+    let signalled = Date()
+    let after = { Date().timeIntervalSince(signalled) > 0.2 }
+    XCTAssertThrowsError(try Exchange.start(named, "GET", "/v1/health", [:], nil, 5000, after)) {
+      guard case VoxgigStation.WireError.aborted = $0 else {
+        return XCTFail("aborted, not \($0)")
+      }
+    }
+    XCTAssertLessThan(Date().timeIntervalSince(signalled), 1.5)
+
+    Exchange.lookup = { _, port in try Exchange.addresses("127.0.0.1", port, AI_NUMERICHOST) }
+    let found = try Exchange.start(named, "GET", "/v1/health", [:], nil, 3000, nil)
+    found.close()
+    XCTAssertEqual(200, found.status, "the address the lookup gave is reached")
+
+    Exchange.lookup = { _, _ in throw KitError("an address is looked up") }
+    for literal in ["127.0.0.1", "[::1]"] {
+      do {
+        try Exchange.start(Attach.httpBase("http://\(literal):\(fake.port)")!, "GET", "/v1/health",
+          [:], nil, 3000, nil).close()
+      } catch {
+        XCTAssertTrue(error is VoxgigStation.WireError, "\(literal): \(error)")
+      }
+    }
+  }
+
+  func testAProbeWhoseLookupStallsFailsAtItsDeadline() throws {
+    withToken(attachToken)
+    let fake = try self.fake()
+    let saved = Exchange.lookup
+    addTeardownBlock { Exchange.lookup = saved }
+    Exchange.lookup = { _, port in
+      pause(3000)
+      return try Exchange.addresses("127.0.0.1", port, AI_NUMERICHOST)
+    }
+    let st = try attachStation("http://proxy.example:\(fake.port)")
+    try until("solo", 2500) { isSolo(st) }
+    XCTAssertEqual(["proxy absent (not found: timed out); running solo"], try warnsOnce(st, 1))
+    XCTAssertEqual(0, fake.calls("/v1/health").count)
+  }
+
   // A byte comes sooner than any read's own bound, so only the deadline ends it.
   func testAProbeAnsweredOnAClosingConnectionFailsAtItsDeadline() throws {
     withToken(attachToken)

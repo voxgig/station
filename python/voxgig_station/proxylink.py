@@ -597,6 +597,7 @@ class ProxyLink:
         else:
             conn = http.client.HTTPConnection(base.hostname, base.port,
                                               timeout=seconds)
+        conn._create_connection = _connector(time.monotonic() + seconds)
         exchange = _Exchange(conn, timeout)
         try:
             conn.putrequest(method, base.path.rstrip('/') + path,
@@ -614,6 +615,63 @@ class ProxyLink:
                 raise TimedOut() from e
             raise
         return exchange
+
+
+def _lookup(host, port):
+    return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+
+def _address(host):
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            socket.inet_pton(family, host)
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def _resolve(host, port, until, lookup=None):
+    """The addresses to try for host. The system resolver takes no
+    deadline, so a name is looked up on a thread of its own, waited for
+    only as long as the time left; an address is not looked up."""
+    if _address(host):
+        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM,
+                                  flags=socket.AI_NUMERICHOST)
+    lookup = lookup or _lookup
+    pending = _Pending()
+
+    def run():
+        try:
+            pending.settle((lookup(host, port), None))
+        except Exception as e:
+            pending.settle((None, e))
+
+    _spawn(run)
+    found, err = pending.within(max(0, until - time.monotonic()) * 1000,
+                                (None, TimedOut()))
+    if err is not None:
+        raise err
+    return found
+
+
+def _connector(until):
+    """Connects as socket.create_connection does, within the deadline."""
+    def create(address, timeout, source_address=None):
+        last = None
+        for family, kind, proto, _, addr in _resolve(address[0], address[1], until):
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.settimeout(max(0.001, until - time.monotonic()))
+                sock.connect(addr)
+            except OSError as e:
+                sock.close()
+                last = e
+                continue
+            sock.settimeout(timeout)
+            return sock
+        raise last if last is not None else OSError('no address for ' + address[0])
+    return create
 
 
 class _Pending:

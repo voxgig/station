@@ -584,7 +584,7 @@ sub _pump {
             $due = $now;
             next;
         }
-        ( 'w' eq $want ? $writes : $reads )->add( $ex->{sock} );
+        ( 'w' eq $want ? $writes : $reads )->add( $ex->handle );
         $due = $ex->due if $ex->due < $due;
     }
     for my $at ( $self->{flush_at}, $self->{beat_at} ) {
@@ -778,10 +778,19 @@ use strict;
 use warnings;
 
 use Errno ();
+use POSIX ();
+use Socket ();
 
 use constant {
     HEAD_MAX => 65_536,
     READ     => 65_536,
+};
+
+# How a name is looked up: the system's resolver, but in tests.
+our $LOOKUP = sub {
+    my ( $host, $port ) = @_;
+    my ( $err, @found ) = Socket::getaddrinfo( $host, $port, { socktype => Socket::SOCK_STREAM() } );
+    return $err ? () : @found;
 };
 
 sub new {
@@ -810,24 +819,23 @@ sub new {
     return $self->_fail( { kind => 'broken', message => 'a header holds a line break' } )
       unless defined $out;
     $self->{out} = $out;
+    return $self->_resolve( $a{base}{hostname}, $a{base}{port} );
+}
 
-    my $sock = IO::Socket::IP->new(
-        PeerHost => $a{base}{hostname},
-        PeerPort => $a{base}{port},
-        Type     => Socket::SOCK_STREAM(),
-        Blocking => 0,
-    );
-
-    # IO::Socket::IP reports a name it cannot resolve as EINVAL.
-    return $self->_fail( $!{EINVAL} ? { kind => 'dns' } : _errno() ) unless $sock;
-    $self->{sock} = $sock;
-    return $self;
+sub DESTROY {
+    $_[0]->_reap;
+    return;
 }
 
 sub want {
     my ($self) = @_;
     return undef if $self->{done};
-    return 'read' eq $self->{state} ? 'r' : 'w';
+    return 'read' eq $self->{state} || 'lookup' eq $self->{state} ? 'r' : 'w';
+}
+
+sub handle {
+    my ($self) = @_;
+    return 'lookup' eq $self->{state} ? $self->{pipe} : $self->{sock};
 }
 
 # A relayed body outlives the deadline, so each read has a bound instead.
@@ -839,6 +847,22 @@ sub due {
 sub step {
     my ( $self, $now ) = @_;
     return if $self->{done};
+
+    if ( 'lookup' eq $self->{state} ) {
+        while (1) {
+            my $n = sysread( $self->{pipe}, my $chunk, READ );
+            if ( !defined $n ) {
+                next if $!{EINTR};
+                return $self->_expire($now) if $!{EAGAIN} || $!{EWOULDBLOCK};
+                return $self->_fail( _errno() );
+            }
+            last unless $n;
+            $self->{found} .= $chunk;
+        }
+        $self->_reap;
+        $self->_open( [ _infos( delete $self->{found} ) ] );
+        return if $self->{done};
+    }
 
     if ( 'connect' eq $self->{state} ) {
         if ( $self->{sock}->connect ) {
@@ -913,7 +937,84 @@ sub _finish {
     $self->{done} = 1;
     my $sock = delete $self->{sock};
     CORE::close($sock) if $sock;
+    $self->_reap;
     return $self;
+}
+
+# The system resolver takes no deadline, and the link is one loop, so a
+# name is looked up by a child process, whose answer is read as a socket
+# is; an address is not looked up.
+sub _resolve {
+    my ( $self, $host, $port ) = @_;
+    my ( $named, @found ) = Socket::getaddrinfo( $host, $port,
+        { socktype => Socket::SOCK_STREAM(), flags => Socket::AI_NUMERICHOST() } );
+    return $self->_open( \@found ) unless $named;
+
+    my ( $in, $out );
+    my $pid = pipe( $in, $out ) ? fork : undef;
+    if ( !defined $pid ) {
+        CORE::close($_) for grep { defined } $in, $out;
+        return $self->_open( [ $LOOKUP->( $host, $port ) ] );
+    }
+    if ( 0 == $pid ) {
+        my $keep = fileno($out);
+        POSIX::close($_) for grep { $_ > 2 && $_ != $keep } _descriptors();
+        my @got = eval { $LOOKUP->( $host, $port ) };
+        my $flat = pack( '(w w w w/a)*', map { @$_{qw(family socktype protocol addr)} } @got );
+        syswrite( $out, pack( 'N', length $flat ) . $flat );
+        POSIX::_exit(0);
+    }
+    CORE::close($out);
+    $in->blocking(0);
+    @$self{qw(state pid pipe found)} = ( 'lookup', $pid, $in, '' );
+    return $self;
+}
+
+sub _open {
+    my ( $self, $found ) = @_;
+    return $self->_fail( { kind => 'dns' } ) unless @$found;
+    my $sock = IO::Socket::IP->new( PeerAddrInfo => $found, Blocking => 0 );
+    return $self->_fail( _errno() ) unless $sock;
+    @$self{qw(state sock)} = ( 'connect', $sock );
+    return $self;
+}
+
+# A child that has not exited is ended; one already reaped, or another
+# process's, is left alone.
+sub _reap {
+    my ($self) = @_;
+    local ( $!, $? );
+    my $pipe = delete $self->{pipe};
+    CORE::close($pipe) if $pipe;
+    my $pid = delete $self->{pid};
+    return if !defined $pid || 0 != waitpid( $pid, POSIX::WNOHANG() );
+    kill 'KILL', $pid;
+    waitpid( $pid, 0 );
+    return;
+}
+
+# What the child wrote, whole, else nothing.
+sub _infos {
+    my ($bytes) = @_;
+    return () if length($bytes) < 4 || 4 + unpack( 'N', $bytes ) != length $bytes;
+    my @flat = unpack( '(w w w w/a)*', substr( $bytes, 4 ) );
+    my @out;
+    while ( my ( $family, $socktype, $protocol, $addr ) = splice( @flat, 0, 4 ) ) {
+        push @out, { family => $family, socktype => $socktype, protocol => $protocol, addr => $addr };
+    }
+    return @out;
+}
+
+# The child holds no copy of the parent's sockets, which would keep them
+# open past their close.
+sub _descriptors {
+    for my $dir ( '/proc/self/fd', '/dev/fd' ) {
+        opendir( my $dh, $dir ) or next;
+        my @fds = grep { /\A\d+\z/ } readdir $dh;
+        closedir $dh;
+        return @fds;
+    }
+    return 3 .. 1023;
 }
 
 # 1xx answers are passed over; a head that never ends is cut short.
