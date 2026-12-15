@@ -132,6 +132,8 @@ const DRIVERS = {
 
   order: (vin) => orderOf(denull(vin)),
 
+  scrub: (vin) => scrubOf(denull(vin)),
+
   // The wire's decisions (station-attach.md). One driver, one entry shape per
   // decision, each named by its key.
   degrade: (vin) => {
@@ -304,6 +306,52 @@ async function orderOf(vin) {
       : { kind: e.kind, outcome: e.op.outcome })
   st.close()
   return { sent, events }
+}
+
+// A text through the scrub, the held values hoisted; or one request through a
+// fake SDK's transport, its credential resident in options.apikey, that fails
+// quoting the URLs it was handed or answers: the error the SDK sees, the http
+// and error events, and whether every event reads clean.
+async function scrubOf(vin) {
+  const st = new Station({ config: null })
+  if (null != vin.text) {
+    vin.held.forEach((value, i) => st._hoist('held' + i, value))
+    const out = st.redact(vin.text)
+    st.close()
+    return out
+  }
+  const client = { _features: [{ name: 'station' }], _mode: 'live' }
+  const ctx = {
+    client,
+    utility: {
+      fetcher: async (_fctx, url, def) => {
+        if (vin.answer.fail) { throw new Error('failed: GET ' + url + ' (' + def.url + ')') }
+        return { status: vin.answer.status, body: vin.answer.body }
+      },
+    },
+    options: { apikey: vin.apikey, feature: {} },
+    config: {
+      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
+      options: { server: {}, auth: { prefix: 'Bearer' } },
+      entity: {},
+    },
+  }
+  featureBinding(ctx, { station: st })
+  let err = null
+  try {
+    const res = await ctx.utility.fetcher({ client }, vin.url, vin.fetchdef)
+    if (res instanceof Error) { err = res.message }
+  } catch (e) {
+    err = e.message
+  }
+  const all = JSON.stringify(st.events())
+  const events = st.events().filter((e) => 'http' === e.kind || 'error' === e.kind)
+    .map((e) => 'http' === e.kind
+      ? { kind: e.kind, status: e.http.status }
+      : { kind: e.kind, message: e.err.message })
+  const clean = all === st.redact(all)
+  st.close()
+  return null == err ? { events, clean } : { err, events, clean }
 }
 
 // The sections this port deliberately does NOT run, with the reason -

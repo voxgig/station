@@ -391,6 +391,113 @@ fn order_of(vin: &Json) -> Result<Json, String> {
     Ok(out)
 }
 
+// Held values over a text, or one request through a fake SDK's transport with
+// its credential resident: the failure as the generated adapter surfaces it,
+// and the http and error events station recorded.
+fn scrub_of(vin: &Json) -> Json {
+    Station::reset();
+    let station = Station::open(StationOptions {
+        proxy: Some("off".to_string()),
+        ..StationOptions::no_config()
+    });
+    if let Some(text) = text_at(vin, "text") {
+        for (i, value) in texts_at(vin, "held").unwrap_or_default().iter().enumerate() {
+            bind_resident(&format!("held{}", i), value);
+        }
+        let out = jtext(station.redact(&text));
+        station.close();
+        return out;
+    }
+
+    let binding = bind_resident(&jstr(vin, "plugin"), &jstr(vin, "apikey")).binding;
+    let fetchdef = jget(vin, "fetchdef").cloned().unwrap_or(Json::Null);
+    let fullurl = jstr(vin, "url");
+    let headers = strings_at(&fetchdef, "headers");
+    let call = Call {
+        live: true,
+        fullurl: &fullurl,
+        method: "GET",
+        headers: &headers,
+        body: Body::None,
+    };
+    let corr = binding.corr_of("op");
+    let plan = match binding.send(corr.clone(), &call) {
+        Way::Direct(plan) => plan,
+        _ => panic!("a solo station sends directly"),
+    };
+    let mut defurl = jstr(&fetchdef, "url");
+    if plan.headers.is_some() || plan.manual_redirect {
+        defurl = plan.place(&defurl);
+    }
+    let sendurl = plan.place(&fullurl);
+
+    let answer = jget(vin, "answer").cloned().unwrap_or(Json::Null);
+    let started = voxgig_station::now_ms();
+    let mut out = vec![];
+    if Some(true) == voxgig_station::jbool(&answer, "fail") {
+        let mut msg = format!("failed: GET {} ({})", sendurl, defurl);
+        binding.done_err(corr, "GET", &fullurl, started, "fetch_transport", &msg);
+        if plan.placed() {
+            msg = binding.redact(&msg);
+        }
+        out.push(("err", jtext(msg)));
+    } else {
+        let body = jstr(&answer, "body");
+        let status = number_at(&answer, "status");
+        binding.done_ok(corr, "GET", &fullurl, started, status, body.len() as i64);
+    }
+
+    let every = station.events();
+    let every = canonical_serialize(&Json::List(every.iter().map(|ev| ev.to_json()).collect()));
+    let events = station
+        .events()
+        .iter()
+        .filter_map(|ev| match (&ev.http, &ev.err) {
+            (Some(http), _) => Some(voxgig_station::jobj(vec![
+                ("kind", jtext("http")),
+                ("status", Json::Num(http.status as f64)),
+            ])),
+            (_, Some(err)) => Some(voxgig_station::jobj(vec![
+                ("kind", jtext("error")),
+                ("message", jtext(err.message.clone())),
+            ])),
+            _ => None,
+        })
+        .collect();
+    out.push(("events", Json::List(events)));
+    out.push(("clean", Json::Bool(every == station.redact(&every))));
+    station.close();
+    voxgig_station::jobj(out)
+}
+
+fn bind_resident(name: &str, apikey: &str) -> voxgig_station::Bound {
+    let main = voxgig_station::jobj(vec![
+        ("name", jtext(name)),
+        ("slug", jtext(name)),
+        ("version", jtext("1.0.0")),
+        ("target", jtext("rust")),
+    ]);
+    let options = voxgig_station::jobj(vec![
+        ("server", voxgig_station::jobj(vec![])),
+        (
+            "auth",
+            voxgig_station::jobj(vec![("prefix", jtext("Bearer"))]),
+        ),
+    ]);
+    let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
+    bind(BindSpec {
+        client: Rc::new(()),
+        config: voxgig_station::jobj(vec![("main", main), ("options", options)]),
+        feature_names: vec!["station".to_string()],
+        active_features: voxgig_station::jobj(vec![("station", active.clone())]),
+        feature_opts: active,
+        options_base: String::new(),
+        config_base: String::new(),
+        resident_apikey: apikey.to_string(),
+    })
+    .expect("bound")
+}
+
 // One instance of a fake SDK, solo: one request through its transport, or one
 // operation through its hooks, as the generated feature calls them. The events
 // of that kind, less clock and corr.
@@ -771,6 +878,7 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("event", Rc::new(|args: &[OJson]| Ok(s2o(&events_of(&o2s(&args[0])))))),
         ("inject", Rc::new(|args: &[OJson]| Ok(s2o(&inject_of(&o2s(&args[0])))))),
         ("order", Rc::new(|args: &[OJson]| order_of(&o2s(&args[0])).map(|out| s2o(&out)))),
+        ("scrub", Rc::new(|args: &[OJson]| Ok(s2o(&scrub_of(&o2s(&args[0])))))),
         ("degrade", degrade),
         ("envelope", envelope),
         ("redact", redact),

@@ -336,6 +336,61 @@ local function inject_driver(vin)
   }))
 end
 
+-- A transport failure shaped as the SDK's error, whose text is its message.
+local WireError = { __tostring = function(self) return self.msg end }
+
+-- Held values over a text, or one request through a fake SDK's transport
+-- with its credential resident: the failure as the SDK sees it, and the
+-- http and error events station recorded.
+local function scrub_driver(vin)
+  local d = tostation(vin, false)
+  local station = st.new({ config = st.NULL, proxy = 'off' })
+  if d.text ~= nil then
+    for i, value in ipairs(d.held) do
+      station:_hoist('held' .. (i - 1), value)
+    end
+    local out = station:redact(d.text)
+    station:close()
+    return out
+  end
+
+  local answer = d.answer
+  local options = { apikey = d.apikey, feature = { station = { active = true } } }
+  local utility = { fetcher = function(_, url, def)
+    if answer.fail then
+      return nil, setmetatable({ code = 'fetch_transport',
+        msg = 'failed: GET ' .. url .. ' (' .. tostring(def.url) .. ')' }, WireError)
+    end
+    return { status = math.tointeger(answer.status) or answer.status, body = answer.body,
+      headers = { ['content-length'] = tostring(#answer.body) } }, nil
+  end }
+  local client = { mode = 'live', features = {}, options = options }
+  local ctx = { client = client, utility = utility, options = options, config = {
+    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
+    feature = {}, options = { server = {}, auth = { prefix = 'Bearer' } }, entity = {},
+  } }
+  local adapter = st.adapter_feature(station)
+  client.features[1] = adapter
+  adapter:init(ctx, options.feature.station)
+
+  local _, err = utility.fetcher({ client = client }, d.url, d.fetchdef)
+  local every = st.canonical_serialize(station:events())
+  local events = st.list({})
+  for _, ev in ipairs(station:events()) do
+    if ev.kind == 'http' then
+      events[#events + 1] = st.map({ kind = 'http', status = ev.http.status })
+    elseif ev.kind == 'error' then
+      events[#events + 1] = st.map({ kind = 'error', message = ev.err.message })
+    end
+  end
+  local out = st.map({ events = events, clean = every == station:redact(every) })
+  if err ~= nil then
+    out.err = tostring(err)
+  end
+  station:close()
+  return toomni(out)
+end
+
 -- A fake SDK whose features init in the order given, each wrapping the
 -- transport the one before it left, then each request as one operation: what
 -- reached the wire, and the http and op events station saw.
@@ -501,6 +556,7 @@ local DRIVERS = {
   { 'event', event_driver },
   { 'inject', inject_driver },
   { 'order', order_driver },
+  { 'scrub', scrub_driver },
 
   { 'degrade', degrade_driver },
   { 'envelope', envelope_driver },

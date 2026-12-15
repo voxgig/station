@@ -96,6 +96,7 @@ defmodule Voxgig.Station.ConformTest do
     "event",
     "inject",
     "order",
+    "scrub",
     "degrade",
     "envelope",
     "redact"
@@ -229,6 +230,69 @@ defmodule Voxgig.Station.ConformTest do
         "headers" => Adapter.plain(getprop.(fetchdef, "headers"))
       }
     }
+  end
+
+  # Held values over a text, or one request through a fake SDK's transport
+  # with its credential resident: the failure as the SDK sees it, and the
+  # http and error events station recorded.
+  defp scrub_of(%{"text" => text} = vin) do
+    st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
+
+    vin["held"]
+    |> Enum.with_index()
+    |> Enum.each(fn {value, i} -> Voxgig.Station.hoist(st, "held#{i}", value) end)
+
+    out = Voxgig.Station.redact(st, text)
+    Voxgig.Station.close(st)
+    out
+  end
+
+  defp scrub_of(vin) do
+    st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
+    jm = &Voxgig.Struct.jm/1
+    getprop = &Voxgig.Struct.getprop/2
+    answer = vin["answer"]
+
+    inner = fn _fctx, url, fetchdef ->
+      if answer["fail"] do
+        {nil, RuntimeError.exception("failed: GET #{url} (#{getprop.(fetchdef, "url")})")}
+      else
+        body = answer["body"]
+        headers = jm.(["content-length", Integer.to_string(byte_size(body))])
+        {jm.(["status", trunc(answer["status"]), "body", body, "headers", headers]), nil}
+      end
+    end
+
+    slug = vin["plugin"]
+
+    config =
+      Adapter.to_node(%{
+        "main" => %{"slug" => slug, "name" => slug, "version" => "1.0.0"},
+        "options" => %{"server" => %{}, "auth" => %{"prefix" => "Bearer"}},
+        "entity" => %{}
+      })
+
+    client = jm.(["mode", "live", "features", [jm.(["name", "station"])]])
+    utility = jm.(["fetcher", inner])
+    options = jm.(["apikey", vin["apikey"], "feature", jm.([])])
+    ctx = jm.(["client", client, "utility", utility, "options", options, "config", config])
+    Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
+
+    fetchdef = Adapter.to_node(vin["fetchdef"])
+    {_res, err} = getprop.(utility, "fetcher").(jm.(["client", client]), vin["url"], fetchdef)
+    every = Voxgig.Station.events(st)
+    all = Descriptor.canonical_serialize(every)
+
+    events =
+      for ev <- every, ev["kind"] in ["http", "error"] do
+        if "http" == ev["kind"],
+          do: %{"kind" => "http", "status" => ev["http"]["status"]},
+          else: %{"kind" => "error", "message" => ev["err"]["message"]}
+      end
+
+    out = %{"events" => events, "clean" => all == Voxgig.Station.redact(st, all)}
+    Voxgig.Station.close(st)
+    if nil == err, do: out, else: Map.put(out, "err", Exception.message(err))
   end
 
   # A fake SDK whose features init in the order given, each wrapping the
@@ -415,6 +479,7 @@ defmodule Voxgig.Station.ConformTest do
 
   defp driver("inject", [vin | _]), do: inject_of(denull(vin))
   defp driver("order", [vin | _]), do: order_of(denull(vin))
+  defp driver("scrub", [vin | _]), do: scrub_of(denull(vin))
 
   # The wire's decisions (station-attach.md). One driver, one entry shape per
   # decision, each named by its key. omni reads every number as a float.

@@ -1428,8 +1428,15 @@ impl Station {
         err
     }
 
-    /// An error event with no catalog code: a transport's own failure.
-    pub(crate) fn emit_failure(&self, name: &str, corr: Option<String>, message: &str) {
+    /// An error event with no catalog code: a transport's own failure, its
+    /// message as the SDK's error reads, and the SDK's code beside it.
+    pub(crate) fn emit_failure(
+        &self,
+        name: &str,
+        corr: Option<String>,
+        code: Option<&str>,
+        message: &str,
+    ) {
         self.emit(StationEvent {
             t: now_ms(),
             kind: "error".to_string(),
@@ -1437,7 +1444,7 @@ impl Station {
             api: Some(refapi(name)),
             corr,
             err: Some(ErrEvent {
-                code: None,
+                code: code.filter(|code| !code.is_empty()).map(str::to_string),
                 message: self.redact(message),
             }),
             ..Default::default()

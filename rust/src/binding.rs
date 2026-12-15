@@ -562,7 +562,7 @@ impl Binding {
                 // direct read may be.
                 Forwarded::Failed(why) => {
                     self.emit_http(corr.clone(), call.method, call.fullurl, started, 0, 0);
-                    station.emit_failure(name, corr, &why);
+                    station.emit_failure(name, corr, None, &why);
                     return Way::Failed(Failure::Body(self.scrubbed(&why, secret)));
                 }
                 Forwarded::Lost { delivered, message } => (None, (delivered, message)),
@@ -618,7 +618,7 @@ impl Binding {
                         return Way::Failed(Failure::Station(err));
                     }
                     let text = format!("proxy lost during the operation: {}", message);
-                    station.emit_failure(name, corr, &text);
+                    station.emit_failure(name, corr, None, &text);
                     return Way::Failed(Failure::Transport(self.scrubbed(&text, secret)));
                 }
                 Some(code) => code,
@@ -627,7 +627,7 @@ impl Binding {
             let message = station.redact(&message);
             if raise.is_empty() {
                 self.emit_http(corr.clone(), call.method, call.fullurl, started, 0, 0);
-                station.emit_failure(name, corr, &message);
+                station.emit_failure(name, corr, None, &message);
                 return Way::Failed(Failure::Transport(message));
             }
             let text = if matches!(jget(&next, "detach"), Some(Json::Bool(true))) {
@@ -680,8 +680,7 @@ impl Binding {
         msg: &str,
     ) {
         self.emit_http(corr.clone(), method, fullurl, started, 0, 0);
-        let err = StationError::new(code, msg);
-        self.station.emit_err(&self.name, corr, &err);
+        self.station.emit_failure(&self.name, corr, Some(code), msg);
     }
 
     pub fn redact(&self, text: &str) -> String {

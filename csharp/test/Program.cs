@@ -149,6 +149,9 @@ internal static partial class Program
     private static readonly Subject ORDER = args =>
         OrderOf((IDictionary<string, object>)Denull(args[0]));
 
+    private static readonly Subject SCRUB = args =>
+        ScrubOf((IDictionary<string, object>)Denull(args[0]));
+
     // One request through a fake SDK's transport, its credential resident in
     // the options' apikey: what the inner transport is handed, and what the
     // SDK's own fetchdef and options hold after the request. The generated
@@ -182,6 +185,86 @@ internal static partial class Program
         return Map("sent", sent, "kept", Map("apikey", options.GetValueOrDefault("apikey"),
             "url", fetchdef.GetValueOrDefault("url"),
             "headers", fetchdef.GetValueOrDefault("headers")));
+    }
+
+    // Held values over a text, or one request through a fake SDK's transport
+    // with its credential resident: the failure as the SDK sees it, and the
+    // http and error events station recorded.
+    private static object ScrubOf(IDictionary<string, object> vin)
+    {
+        Station st = MemoryStation(Map(), null);
+        if (vin.ContainsKey("text"))
+        {
+            List<string> held = TextsOf(At(vin, "held"));
+            for (int i = 0; i < held.Count; i++)
+            {
+                BindResident(st, "held" + i, held[i]);
+            }
+            string text = st.Redact(TextAt(vin, "text"));
+            st.Close();
+            return text;
+        }
+
+        string plugin = TextAt(vin, "plugin");
+        var answer = MapAt(vin, "answer");
+        BindResident(st, plugin, TextAt(vin, "apikey"));
+        string err = null;
+        try
+        {
+            st.Transport(plugin, TextAt(vin, "url"), (Dictionary<string, object>)MapAt(vin, "fetchdef"),
+                true, null, (url, def) =>
+                {
+                    if (true.Equals(At(answer, "fail")))
+                    {
+                        throw new Exception("failed: GET " + url + " (" + def.GetValueOrDefault("url") + ")");
+                    }
+                    string body = TextAt(answer, "body");
+                    return Map("status", NumAt(answer, "status"), "body", body, "headers",
+                        Map("content-length", System.Text.Encoding.UTF8.GetByteCount(body).ToString()));
+                });
+        }
+        catch (Exception failure)
+        {
+            err = failure.Message;
+        }
+
+        string every = System.Text.Json.JsonSerializer.Serialize(st.Events(),
+            new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            });
+        var events = new List<object>();
+        foreach (var ev in st.Events())
+        {
+            object kind = ev.GetValueOrDefault("kind");
+            if ("http".Equals(kind))
+            {
+                events.Add(Map("kind", "http", "status",
+                    Descriptor.AsMap(ev["http"]).GetValueOrDefault("status")));
+            }
+            else if ("error".Equals(kind))
+            {
+                events.Add(Map("kind", "error", "message",
+                    Descriptor.AsMap(ev["err"]).GetValueOrDefault("message")));
+            }
+        }
+        var shown = Map("events", events, "clean", every == st.Redact(every));
+        if (null != err)
+        {
+            shown["err"] = err;
+        }
+        st.Close();
+        return shown;
+    }
+
+    private static void BindResident(Station st, string name, string apikey)
+    {
+        var options = st.Options(Map());
+        options["apikey"] = apikey;
+        var config = SdkConfig(name, name);
+        Descriptor.AsMap(config["options"])["auth"] = Map("prefix", "Bearer");
+        st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options,
+            Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
     }
 
     // One instance of a fake SDK, solo: one request through its transport, or
@@ -641,6 +724,7 @@ internal static partial class Program
         new Driver("event", EVENT),
         new Driver("inject", INJECT),
         new Driver("order", ORDER),
+        new Driver("scrub", SCRUB),
         new Driver("degrade", DEGRADE),
         new Driver("envelope", ENVELOPE),
         new Driver("redact", REDACT),

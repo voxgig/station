@@ -377,6 +377,60 @@ def _order(vin):
     return {'sent': sent[0], 'events': events}
 
 
+# A text through the scrub, the held values hoisted; or one request
+# through a fake SDK's transport, its credential resident in
+# options.apikey, that fails quoting the URLs it was handed or answers:
+# the error the SDK sees, the http and error events, and whether every
+# event reads clean.
+def _scrub(vin):
+    d = denull(vin)
+    station = Station({'config': None})
+    if 'text' in d:
+        for i, value in enumerate(d['held']):
+            station._hoist('held%d' % i, value)
+        out = station.redact(d['text'])
+        station.close()
+        return out
+    answer = d['answer']
+
+    def inner(fctx, fullurl, fetchdef):
+        if answer.get('fail'):
+            return None, RuntimeError(
+                'failed: GET %s (%s)' % (fullurl, fetchdef.get('url')))
+        return {'status': answer['status'], 'body': answer['body'],
+                'headers': {'content-length': str(len(answer['body']))}}, None
+
+    client = _Fake(mode='live', features=[])
+    utility = _Fake(fetcher=inner)
+    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
+                       'version': '1.0.0', 'target': 'py'},
+              'feature': {}, 'options': {'server': {}, 'auth': {'prefix': 'Bearer'}},
+              'entity': {}}
+    ctx = _Fake(client=client, utility=utility, options={'apikey': d['apikey']},
+                config=config, op=None, entity=None, result=None)
+    adapter = adapter_feature(station, None)
+    client.features.append(adapter)
+    adapter.init(ctx, {'active': True})
+
+    err = None
+    try:
+        _res, failure = utility.fetcher(ctx, d['url'], d['fetchdef'])
+        if failure is not None:
+            err = str(failure)
+    except Exception as e:
+        err = str(e)
+    every = json.dumps(station.events(), default=str)
+    out = {'events': [{'kind': 'http', 'status': e['http']['status']}
+                      if 'http' == e['kind'] else
+                      {'kind': 'error', 'message': e['err']['message']}
+                      for e in station.events() if e['kind'] in ('http', 'error')],
+           'clean': every == station.redact(every)}
+    if err is not None:
+        out['err'] = err
+    station.close()
+    return out
+
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and the completeness guard closes
@@ -420,6 +474,7 @@ DRIVERS = {
 
     'inject': _inject,
     'order': _order,
+    'scrub': _scrub,
 
     'degrade': _degrade,
 

@@ -414,6 +414,86 @@ const omni::Subject ORDER = [](const std::vector<omni::Json>& args) {
   return out;
 };
 
+// Held values over a text, or one request through a fake SDK's transport
+// with its credential resident, its failure handled as the generated SDK's
+// half handles one: the failure as the SDK sees it, and the http and error
+// events station recorded.
+const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  vs::StationOptions opts;
+  opts.has_config = true;
+  opts.proxy = "off";
+  vs::Station st(opts);
+  if (vin.has("text")) {
+    const auto& held = vin.get("held").listval;
+    for (size_t i = 0; i < held.size(); i++) {
+      st._hoist("held" + std::to_string(i), held[i].strval);
+    }
+    return omni::Json::str(st.redact(vin.get("text").strval));
+  }
+
+  std::string plugin = vin.get("plugin").strval;
+  vs::Jval main = vs::Jval::map();
+  main.set("name", vs::Jval::str(plugin));
+  main.set("slug", vs::Jval::str(plugin));
+  main.set("version", vs::Jval::str("1.0.0"));
+  vs::Jval auth = vs::Jval::map();
+  auth.set("prefix", vs::Jval::str("Bearer"));
+  vs::Jval options = vs::Jval::map();
+  options.set("server", vs::Jval::map());
+  options.set("auth", auth);
+  vs::Jval config = vs::Jval::map();
+  config.set("main", main);
+  config.set("options", options);
+  config.set("entity", vs::Jval::map());
+  int client = 0;
+  std::string name = st._register(&client, config, vs::Jval::map()).name;
+  st._plant(name, vin.get("apikey").strval);
+
+  omni::Json fetchdef = vin.get("fetchdef");
+  std::string url = vin.get("url").strval;
+  vs::Jval headers = to_station(fetchdef.get("headers"), false);
+  vs::Jval defurl = to_station(fetchdef.get("url"), false);
+  std::optional<vs::Injected> plan = st._inject(name, true, url, headers, defurl);
+  std::string sendurl = plan ? plan->url : url;
+  std::string senddef = plan && plan->defurl.isstr() ? plan->defurl.sval : defurl.sval;
+
+  omni::Json out = omni::Json::map();
+  omni::Json answer = vin.get("answer");
+  long long started = vs::now_ms();
+  if (answer.get("fail").isbool() && answer.get("fail").boolval) {
+    std::string msg = "failed: GET " + sendurl + " (" + senddef + ")";
+    st.emit_http(name, "", url, "GET", 0, started, 0);
+    st.emit_err(name, "", "", msg);
+    out.set("err", omni::Json::str(plan && plan->placed ? st.redact(msg) : msg));
+  } else {
+    std::string body = answer.get("body").strval;
+    st.emit_http(name, "", url, "GET", static_cast<int>(answer.get("status").numval), started,
+                 static_cast<long long>(body.size()));
+  }
+
+  omni::Json shown = omni::Json::list();
+  vs::Jval every = vs::Jval::list();
+  for (const auto& ev : st.events()) {
+    every.push(ev);
+    std::string kind = ev.get("kind").str_or("");
+    omni::Json row = omni::Json::map();
+    if ("http" == kind) {
+      row.set("status", to_omni(ev.get("http").get("status")));
+    } else if ("error" == kind) {
+      row.set("message", to_omni(ev.get("err").get("message")));
+    } else {
+      continue;
+    }
+    row.set("kind", omni::Json::str(kind));
+    shown.push(row);
+  }
+  std::string all = vs::canonical_serialize(every);
+  out.set("events", shown);
+  out.set("clean", omni::Json::boolean(all == st.redact(all)));
+  return out;
+};
+
 // Design 4.2's pipeline, and the whole of this port's config contract:
 // the entry is a RAW config in, and either the normalized output or the
 // expected error out. THE TWO STEPS ARE ONE PIPELINE - a port that split
@@ -504,6 +584,7 @@ const DriverRow DRIVERS[] = {
     {"event", &EVENT},
     {"inject", &INJECT},
     {"order", &ORDER},
+    {"scrub", &SCRUB},
 };
 
 // The sections this port deliberately does NOT run, with the reason - a

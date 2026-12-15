@@ -300,7 +300,7 @@ tables together cover **exactly** the sections the corpus carries. A
 section added to the corpus and not picked up here fails loudly; a
 stale driver or a stale pending pin fails too.
 
-All seventeen sections run. `PENDING` is empty: the wire's three
+All eighteen sections run. `PENDING` is empty: the wire's three
 sections, `degrade`, `envelope` and `redact`, run with the rest, since
 this port attaches to the proxy.
 
