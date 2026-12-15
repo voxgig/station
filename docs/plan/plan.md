@@ -238,6 +238,10 @@ every language, and can ship in 0.3.x:
   upstream body it fails to read as though it were whole, so a gzip
   body it cannot decode arrives empty, and a body cut short arrives
   complete, where a direct read fails, in every port (W2.20).
+- Found by the review of W5.8's rust part, with no issue: a lookup of
+  the proxy's name that stalls holds a call past its deadline, as the
+  system resolver takes none, in python's, java's, swift's and perl's
+  links; rust's was repaired with the finding (W2.21).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
