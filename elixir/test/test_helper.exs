@@ -1,5 +1,11 @@
 ExUnit.start()
 
+# A developer's own proxy token must not attach the suites to their proxy.
+home = Path.join(System.tmp_dir!(), "station-home-#{System.os_time()}")
+File.mkdir_p!(home)
+System.put_env("HOME", home)
+System.at_exit(fn _ -> File.rm_rf(home) end)
+
 # The carried adapter is built of Voxgig.Struct nodes, which a generated SDK
 # supplies. A suite that drives it compiles the struct port from its sibling
 # checkout, the way conform_test.exs compiles omni.

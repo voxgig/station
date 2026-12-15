@@ -104,11 +104,11 @@ from `.aon` sources with `@voxgig/model` and gate freshness in CI. **Do not
 step, and there is nothing to regenerate.
 
 `spec/README.md` carries the honest coverage count. typescript, the
-canonical port, javascript, go, python, ruby, java, perl, swift, dart
-and csharp run all fourteen sections. Five more run the eleven that
-need no wire client and pin the wire's three (`degrade`, `envelope`,
-`redact`) as pending until each has one; all fifteen carry a
-completeness guard. lua runs eight, with no guard. Read it before
+canonical port, javascript, go, python, ruby, java, perl, swift, dart,
+csharp and elixir run all fourteen sections. Four more run the eleven
+that need no wire client and pin the wire's three (`degrade`,
+`envelope`, `redact`) as pending until each has one; all fifteen carry
+a completeness guard. lua runs eight, with no guard. Read it before
 adding a section.
 
 ### 3. The one `.aontu` file must stay `.aontu`

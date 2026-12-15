@@ -1,10 +1,9 @@
 # voxgig/station - Elixir port (hex package: voxgig_station).
-#
-# Zero dependencies (design station.md 10, the modem principle): the
-# stdlib provides everything solo mode needs, and there is no Elixir
-# sekreto port to depend on - secrets are env-only and the library says
-# so (station.md 2.2). The struct seam (Voxgig.Struct) is resolved at
-# runtime inside a generated SDK, never declared here.
+
+# Zero dependencies (design station.md 10, the modem principle): OTP
+# provides everything, :crypto for the proxy's proof among it. No Elixir
+# sekreto port exists, so solo secrets are env-only (station.md 2.2), and
+# Voxgig.Struct is resolved at run time inside a generated SDK.
 
 defmodule Voxgig.Station.MixProject do
   use Mix.Project
@@ -21,7 +20,7 @@ defmodule Voxgig.Station.MixProject do
     ]
   end
 
-  def application, do: [extra_applications: []]
+  def application, do: [extra_applications: [:crypto]]
 
   defp package do
     [

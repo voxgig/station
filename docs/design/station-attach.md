@@ -5,8 +5,9 @@ against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
 to go, python, ruby, java, perl, swift, dart and csharp. W2.19 repairs
 the close in each of them, and gives each port's empty answer the
-shape its SDK's fetcher gives. The wire is [`station.md`](./station.md)
-§8, and the daemon that serves it is [`proxy/`](../../proxy/README.md).
+shape its SDK's fetcher gives. W5.8 then ports it to elixir, with both
+from the start. The wire is [`station.md`](./station.md) §8, and the
+daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
 the gaps the wire leaves open.
@@ -74,6 +75,12 @@ first reads up to 2 seconds more of it, which would carry a stalled
 answer past its deadline. `HttpClient` speaks TLS, so the link takes an
 `https` proxy URL.
 
+elixir's link keeps the probe, the sessions and the event batches in a
+process of its own, and sends a forward from the operation's own
+process. It reads and writes HTTP/1.1 itself, over `:gen_tcp`, with a
+connection per call that ends with the call, and carries no TLS, so an
+`https` URL reads as `not found: elixir attaches over http only`.
+
 ## 2. Sessions
 
 The proxy keys a session by instance, so the library registers each
@@ -113,6 +120,9 @@ call to the station after it falls due, so a process that stops calling
 lets its sessions lapse, and its next call registers again. dart keeps
 the heartbeat's clock in an isolate of its own, whose port leaves the
 application's isolate free to end, as Node's unreferenced timer does.
+elixir's link times the heartbeat with a message to its own process,
+and no process holds the VM open: the `elixir` command halts once its
+script has run.
 
 A grant renews only by re-registering (§3.4). The library re-registers
 before an R2 operation once two thirds of `grantTtlSeconds` have
@@ -138,7 +148,9 @@ in `status()`. A failed batch is dropped and counted too: events never
 fail or delay an operation (§14). The canonical's batch timer is
 unreferenced, so a program that ends without `close()` drops what is
 still queued. csharp's timer and threads are background ones, so such
-a program drops it too. dart's is an ordinary timer, as a Dart timer
+a program drops it too, and so does elixir's, whose link ends when the
+VM halts, or when the process that owns station's state table ends.
+dart's is an ordinary timer, as a Dart timer
 cannot be unreferenced, so such a program sends its last batch before
 it ends.
 
@@ -229,7 +241,10 @@ That is `URLSession` on Linux; Darwin's is not tested. A dart SDK's
 fetcher gives every body `application/json`, so dart adds that type to
 a body sent without one. A csharp SDK's fetcher sends text as
 `StringContent`, typed `application/json; charset=utf-8`, and bytes
-with no type, so csharp adds that type to text sent without one.
+with no type, so csharp adds that type to text sent without one. An
+elixir SDK's fetcher types every body `application/json`, and sends one
+only with a POST, PUT, PATCH or DELETE, so elixir adds that type to a
+body sent without one, and drops the body of any other method.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
@@ -244,7 +259,13 @@ them. perl reads every answer whole, as `HTTP::Tiny` does,
 and swift reads every forwarded answer whole, since a swift adapter
 builds the SDK's response from a status, the headers and the bytes. dart
 reads every forwarded answer whole too, and shapes it as a dart SDK's
-fetcher shapes the answer it reads, which is always whole. The SDK sees
+fetcher shapes the answer it reads, which is always whole. elixir reads
+every forwarded answer whole as well, and shapes it as an elixir SDK's
+fetcher shapes an answer it reads whole: the body decoded by its
+`Content-Encoding`, the header names in lower case, a repeated one
+keeping its last value, and the text read as JSON by that fetcher's
+own reader. That fetcher streams the body of a file it reads, which the
+link reads whole. The SDK sees
 a response that looks as though it had come straight from the API. A
 status that carries no body, such as 204 or 304, gets an empty one, in
 the shape the SDK's own fetcher gives it. Where the port streams the
@@ -307,7 +328,11 @@ Cancelling is not losing. An operation whose caller aborts its signal
 rejects with the caller's own reason, as a direct send would, and the
 link and its sessions stay as they were. A csharp SDK cancels through
 the `CancellationToken` it passes as `signal`. A dart SDK cannot cancel
-a request, so dart has no such case.
+a request, so dart has no such case. An elixir SDK's `signal` is a
+function of no arguments, which the link asks every 50 milliseconds
+while a forward waits; once it answers `true`, the link ends the call,
+and the SDK fails the operation `request_aborted`, as it fails a direct
+send its signal cancels.
 
 ## 7. Gaps the wire does not close
 
@@ -328,8 +353,8 @@ Each is recorded, and each fails safe rather than leaking.
    says why it stays out. It goes directly, with a warning, and fails
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
-   javascript, go, python, ruby, java, perl, swift, dart and csharp
-   probe TCP only.
+   javascript, go, python, ruby, java, perl, swift, dart, csharp and
+   elixir probe TCP only.
 4. **An adapter that cannot hand its request over.** A swift library
    builds no SDK response of its own: the generated adapter hands it a
    function that does, beside the body it sends. An adapter generated
@@ -340,8 +365,8 @@ Each is recorded, and each fails safe rather than leaking.
 ## 8. What the tests hold
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
-  go's, python's, ruby's, java's, perl's, swift's, dart's and csharp's
-  ports of it, start an in-process proxy that speaks protocol 1 and
+  go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's and
+  elixir's ports of it, start an in-process proxy that speaks protocol 1 and
   records what it receives. The suites pin:
   - the handshake and every degrade cause;
   - `require`'s wait;
@@ -358,7 +383,7 @@ Each is recorded, and each fails safe rather than leaking.
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all ten ports, runs against the daemon in
+- **The real daemon.** A second suite, in all eleven ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It
