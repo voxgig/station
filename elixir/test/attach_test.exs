@@ -1640,6 +1640,21 @@ defmodule Voxgig.Station.AttachTest do
              Enum.sort(for c <- Fake.calls(fake, "/v1/session"), do: c.method <> " " <> c.headers["station-session"])
   end
 
+  test "a session that registers after close's bound is ended all the same" do
+    with_token(@token)
+    fake = fake(delay: fn path, _body, n -> if "/v1/register" == path and 2 == n, do: 1600, else: 0 end)
+    st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+    until(fn -> attached?(st) end)
+    bound(st)
+    until(fn -> has_sessions?(st) end)
+    bound(st, slug: "beta")
+    until(fn -> 2 == length(Fake.calls(fake, "/v1/register")) end)
+    Station.close(st)
+    ended = fn -> Enum.sort(for c <- Fake.calls(fake, "/v1/session"), do: c.headers["station-session"]) end
+    assert ["s1"] == ended.(), "the late one still registering"
+    until(fn -> ["s1", "s2"] == ended.() end)
+  end
+
   test "an event queued while the link closes starts no flush" do
     with_token(@token)
     fake = fake(delay: fn path, _body, _n -> if "/v1/session" == path, do: 600, else: 0 end)
@@ -2049,6 +2064,29 @@ defmodule Voxgig.Station.AttachTest do
     assert "not an HTTP answer" == ProxyLink.describe(:bad_answer)
     assert "EHOSTUNREACH" == ProxyLink.describe(:ehostunreach)
     assert "{:tls_alert, :bad}" == ProxyLink.describe({:tls_alert, :bad})
+  end
+
+  test "a request the far end stops taking ends at its deadline, or at the caller's signal" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(listener)
+    base = Attach.http_base("http://127.0.0.1:#{port}")
+    body = :binary.copy("x", 16 * 1024 * 1024)
+    at = fn -> System.monotonic_time(:millisecond) end
+
+    stalled = fn opts ->
+      began = at.()
+      {ProxyLink.exchange(base, "POST", "/v1/forward", %{}, body, opts), at.() - began}
+    end
+
+    {outcome, took} = stalled.(deadline: 300)
+    assert {:error, :timeout, true} == outcome
+    assert took < 2000, "dropped at the deadline, not waited on"
+
+    stop = at.() + 300
+    {outcome, took} = stalled.(deadline: 30_000, signal: fn -> at.() >= stop end)
+    assert :aborted == outcome
+    assert took < 2000, "dropped at the signal, not waited on"
+    :gen_tcp.close(listener)
   end
 
   test "text is read as the fetcher reads it, and numbers print as javascript prints them" do
