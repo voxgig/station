@@ -211,7 +211,7 @@ it never resolved) and asserts that the sections the corpus carries are
 not picked up here fails loudly instead of never running; a section
 renamed or deleted while this port still lists it fails too.
 
-Eleven sections run. The wire's three, `degrade`, `envelope` and
+Twelve sections run. The wire's three, `degrade`, `envelope` and
 `redact`, are pinned pending: they pin what a library decides when it
 attaches to the proxy, and tier C has no wire client in v1 (design
 §8).
@@ -221,7 +221,7 @@ attaches to the proxy, and tier C has no wire client in v1 (design
 ```sh
 make test            # unit suite + conformance corpus
 ./build/unit         # unit suite only
-./build/conform      # corpus only (11 sections + the guard)
+./build/conform      # corpus only (12 sections + the guard)
 OMNI_HOME=/path/to/omni STRUCT_HOME=/path/to/struct make test
 make sync-shape      # after editing spec/config-shape.json
 make inspect         # which omni and struct checkouts were found

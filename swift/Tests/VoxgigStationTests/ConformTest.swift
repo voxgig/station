@@ -279,6 +279,57 @@ func redact(_ entry: OJson) -> OJson {
   return OJson.mapOf(out)
 }
 
+// One instance of a fake SDK, solo: one request through its transport, or one
+// operation through its hooks, as the generated feature calls them. The events
+// of that kind, less clock and corr.
+func eventsOf(_ entry: OJson) throws -> OJson {
+  let st = try memStation()
+  defer { st.close() }
+  let plugin = entry.get("plugin").asstr ?? ""
+  guard
+    let binding = try st.featureBinding(
+      NSObject(), ["station"], sdkConfig(plugin, plugin), .map([:]), .map([:]), "")?.binding
+  else {
+    return .list([])
+  }
+
+  let http = entry.get("http")
+  let kind = http.isnone ? "op" : "http"
+  if "http" == kind {
+    _ = try binding.transport(
+      nil, false, http.get("url").asstr ?? "", http.get("method").asstr ?? "", [:],
+      { _, _, _ in true }, { _ in (200, 0) })
+  } else {
+    let op = entry.get("op")
+    let entity = op.get("entity").asstr ?? ""
+    let name = op.get("name").asstr ?? ""
+    if case .list(let stages) = op.get("stages") {
+      for stage in stages {
+        let hook = (stage.asstr ?? "").split(separator: ":").map(String.init)
+        if "PrePoint" == hook[0] {
+          binding.opStart("op")
+        } else {
+          binding.opDone("op", entity, name, "PreDone" == hook[0] ? hook[1] : "unexpected")
+        }
+      }
+    }
+  }
+
+  var shown: [OJson] = []
+  for ev in st.events() where kind == ev.get("kind").asStr {
+    let body = ev.get(kind)
+    let keys = "http" == kind ? ["method", "host", "path", "status"] : ["entity", "op", "outcome"]
+    shown.append(
+      OJson.mapOf([
+        ("kind", .str(kind)),
+        ("plugin", omniJson(ev.get("plugin"))),
+        ("api", omniJson(ev.get("api"))),
+        (kind, OJson.mapOf(keys.map { ($0, omniJson(body.get($0))) })),
+      ]))
+  }
+  return .list(shown)
+}
+
 // One driver per section this port RUNS. testSectionsCovered holds the
 // table, with the pending pins, to exactly the corpus's sections.
 func drivers() -> [(String, Subject)] {
@@ -402,6 +453,7 @@ func drivers() -> [(String, Subject)] {
     ("instanceref", instanceref),
     ("feature", feature),
     ("errors", errors),
+    ("event", { args in try eventsOf(denull(args[0])) }),
     ("degrade", { args in degrade(denull(args[0])) }),
     ("envelope", { args in try envelope(denull(args[0])) }),
     ("redact", { args in redact(args[0]) }),

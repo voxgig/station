@@ -721,34 +721,6 @@ testcase('mock-no-inject', function()
     'Bearer [station:taskpad]')
 end)
 
-testcase('http-path', function()
-  local cases = {
-    { 'https://h/vault/projects%2Flaunch%20plan.md', 'h',
-      '/vault/projects%2Flaunch%20plan.md' },
-    { 'https://h', 'h', '/' },
-    { '/vault/projects%2Flaunch%20plan.md?x=1', '',
-      '/vault/projects%2Flaunch%20plan.md?x=1' },
-  }
-  local station = st.new({ config = st.NULL, proxy = 'off' })
-  local b = bind(station, { mode = 'test' })
-  for _, c in ipairs(cases) do
-    b.utility.fetcher({ client = b.client }, c[1], { method = 'GET', headers = {} })
-  end
-
-  local got = {}
-  for _, ev in ipairs(station:events()) do
-    if ev.kind == 'http' then
-      got[#got + 1] = ev.http.host .. ' ' .. ev.http.path
-    end
-  end
-  local want = {}
-  for _, c in ipairs(cases) do
-    want[#want + 1] = c[2] .. ' ' .. c[3]
-  end
-  checkeq(table.concat(got, ' | '), table.concat(want, ' | '),
-    'host and path of each request')
-end)
-
 testcase('http-whole-without-userinfo', function()
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local b = bind(station, { mode = 'test' })
@@ -764,19 +736,9 @@ testcase('http-whole-without-userinfo', function()
   end
 end)
 
-testcase('http-host', function()
+testcase('http-userinfo-to-last-at', function()
   local cases = {
-    { 'https://h:443/x', 'h', '/x' },
-    { 'http://h:80/x', 'h', '/x' },
-    { 'https://h:8443/x', 'h:8443', '/x' },
-    { 'https://u:p@h/x', 'h', '/x' },
     { 'https://u:p@ss@h/x', 'h', '/x' },
-    { 'http://[::1]:8080/x', '[::1]:8080', '/x' },
-    { 'http://[::1]/x', '[::1]', '/x' },
-    { 'https://H/x', 'h', '/x' },
-    { 'https://h:/x', 'h', '/x' },
-    { 'https://h:0443/x', 'h', '/x' },
-    { 'https://h:08443/x', 'h:8443', '/x' },
   }
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local b = bind(station, { mode = 'test' })
@@ -899,31 +861,6 @@ testcase('hooks', function()
   local ev = last[#last]
   checkeq(ev.op.entity, '')
   checkeq(ev.op.outcome, 'unexpected')
-end)
-
-testcase('one-op-event-per-operation', function()
-  local station = st.new({ config = st.NULL, proxy = 'off' })
-  local bridge = bind(station).adapter._binding
-  local function ops()
-    local out = {}
-    for _, ev in ipairs(station:events()) do
-      if ev.kind == 'op' then
-        out[#out + 1] = ev.op.outcome
-      end
-    end
-    return out
-  end
-
-  -- PreDone sees the error result; the pipeline then throws it.
-  local opctx = { op = { entity = 'task', name = 'load' }, result = { ok = false } }
-  bridge.PrePoint(opctx)
-  bridge.PreDone(opctx)
-  bridge.PreUnexpected(opctx)
-  bridge.PreUnexpected(opctx)
-  checkeq(table.concat(ops(), ','), 'err')
-
-  bridge.PreUnexpected({ op = { entity = 'task', name = 'load' } })
-  checkeq(#ops(), 1, 'an operation station never opened emits nothing')
 end)
 
 testcase('hosts-policy', function()

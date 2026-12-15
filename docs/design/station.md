@@ -1024,8 +1024,8 @@ may read them differently:
   parser report as sent (D-2026-11-11-2).
 None of these comes from an SDK given an `http` or `https` base with a
 host; a base that is not one fails every request anyway. A dot segment
-in a parameter is the SDK's to encode. No corpus section can see an
-event, so each port's own suite pins this.
+in a parameter is the SDK's to encode. The corpus's `event` section
+(§13) holds every port to the rule.
 
 `http.durationMs` runs to the response's headers. `http.bytes` is the
 response body's `Content-Length`, and a body that declares none is
@@ -1854,7 +1854,9 @@ placed correctly.
   `envelope` (forward serialization, `Station-Redact` and
   `Station-Credential` included, a body of bytes as base64, and
   how the proxy's answer maps back),
-  `event` (StationEvent shapes), `errors` (the §14 catalog: exact
+  `event` (what one instance's traffic and operations emit, solo:
+  §6's path and host rules, and one op event per operation),
+  `errors` (the §14 catalog: exact
   code strings and trigger conditions),
   `degrade` (the attached transitions: discovery, the handshake,
   routing, what each of the proxy's answers leads to, reprobe and

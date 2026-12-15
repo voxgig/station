@@ -35,6 +35,7 @@ import '../lib/src/attach.dart'
         wireHeaders;
 import '../lib/src/config_shape.dart';
 import '../lib/voxgig_station.dart';
+import 'station.dart' show FakeCtx, FakeOp, FakeResult, bindCtx, makeCtx;
 
 // Find a shared spec file by walking up from the working directory.
 String specfile([String name = 'station.json']) {
@@ -223,6 +224,68 @@ dynamic REDACT(List<dynamic> args) {
       vin['value'] ?? '', vin['carries']);
 }
 
+// The transport answers in a Future and the runner calls a subject
+// synchronously, so each event entry is run first and its events kept.
+final Map<String, dynamic> EVENTS = {};
+
+Future<void> runEvents(dynamic section) async {
+  for (final entry in section['set'] as List) {
+    final vin = denull(entry['in']);
+    EVENTS[jsonEncode(vin)] = await eventsOf(vin as Map);
+  }
+}
+
+dynamic EVENT(List<dynamic> args) => EVENTS[jsonEncode(denull(args[0]))];
+
+// One instance of a fake SDK, solo: one request through its transport, or one
+// operation through its hooks. The events of that kind, less clock and corr.
+Future<List<dynamic>> eventsOf(Map vin) async {
+  final st = Station({'config': null, 'proxy': 'off'});
+  final ctx = makeCtx();
+  ctx.config['main']['name'] = vin['plugin'];
+  ctx.config['main']['slug'] = vin['plugin'];
+  ctx.client.mode = 'test';
+  final binding = bindCtx(st, ctx)!;
+
+  final kind = null == vin['http'] ? 'op' : 'http';
+  if ('http' == kind) {
+    await ctx.utility.fetcher(FakeCtx(client: ctx.client), vin['http']['url'],
+        <String, dynamic>{'method': vin['http']['method'], 'headers': {}});
+  } else {
+    final opctx = makeCtx();
+    opctx.op = FakeOp(vin['op']['entity'], vin['op']['name']);
+    for (final stage in vin['op']['stages'] as List) {
+      final hook = '$stage'.split(':');
+      if (1 < hook.length) {
+        opctx.result = FakeResult(ok: 'ok' == hook[1]);
+      }
+      if ('PrePoint' == hook[0]) {
+        binding.prePoint(opctx);
+      } else if ('PreDone' == hook[0]) {
+        binding.preDone(opctx);
+      } else {
+        binding.preUnexpected(opctx);
+      }
+    }
+  }
+
+  final keys = 'http' == kind
+      ? ['method', 'host', 'path', 'status']
+      : ['entity', 'op', 'outcome'];
+  final shown = [
+    for (final e in st.events())
+      if (kind == e['kind'])
+        {
+          'kind': kind,
+          'plugin': e['plugin'],
+          'api': e['api'],
+          kind: {for (final k in keys) k: e[kind][k]},
+        }
+  ];
+  st.close();
+  return shown;
+}
+
 // One driver per section this port RUNS. `conform: sections covered` holds
 // the table, with the pending pins, to exactly the corpus's sections.
 final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
@@ -237,6 +300,7 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'feature': FEATURE,
   'instanceref': INSTANCEREF,
   'errors': ERRORS,
+  'event': EVENT,
   'degrade': DEGRADE,
   'envelope': ENVELOPE,
   'redact': REDACT,
@@ -250,7 +314,12 @@ void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
   final R = makeRunner(specfile()).runner('station');
 
   DRIVERS.forEach((name, driver) {
-    testcase('conform: $name', () => R.runset(R.set(name), driver));
+    testcase('conform: $name', () async {
+      if ('event' == name) {
+        await runEvents(R.set(name));
+      }
+      R.runset(R.set(name), driver);
+    });
   });
 
   testcase('conform: sections covered', () {

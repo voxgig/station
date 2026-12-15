@@ -6,7 +6,7 @@
 # the same file every port runs. Sections that need live SDK machinery
 # (inject, order, event correlation) live in the generated-SDK
 # integration flow; the corpus carries what a port can prove with no SDK
-# present.
+# present, and the events a fake SDK's binding records.
 #
 # omni is a sibling checkout, not a published package (yet), so its
 # Elixir sources are compiled at runtime from $OMNI_HOME or the usual
@@ -15,6 +15,7 @@
 defmodule Voxgig.Station.ConformTest do
   use ExUnit.Case, async: false
 
+  alias Voxgig.Station.Adapter
   alias Voxgig.Station.Attach
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
@@ -92,6 +93,7 @@ defmodule Voxgig.Station.ConformTest do
     "feature",
     "instanceref",
     "errors",
+    "event",
     "degrade",
     "envelope",
     "redact"
@@ -123,6 +125,56 @@ defmodule Voxgig.Station.ConformTest do
     assert File.read!(Path.expand("../../spec/config-shape.json", __DIR__)) == Shape.shape_text(),
            "lib/voxgig/station/config-shape.json differs from spec/config-shape.json: " <>
              "run `make sync-shape`"
+  end
+
+  # One instance of a fake SDK, solo: one request through its transport, or
+  # one operation through its hooks. The events of that kind, less clock and
+  # corr.
+  defp events_of(vin) do
+    st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
+    slug = vin["plugin"]
+    jm = &Voxgig.Struct.jm/1
+
+    kind =
+      case vin["http"] do
+        nil ->
+          op = vin["op"]
+          ctx = jm.(["op", jm.(["entity", op["entity"], "name", op["name"]])])
+
+          for stage <- op["stages"] do
+            case String.split(stage, ":") do
+              [hook, outcome] ->
+                Voxgig.Struct.setprop(ctx, "result", jm.(["ok", "ok" == outcome]))
+                Adapter.hook(%{station: st, slug: slug}, hook, ctx)
+
+              [hook] ->
+                Adapter.hook(%{station: st, slug: slug}, hook, ctx)
+            end
+          end
+
+          "op"
+
+        http ->
+          fctx = jm.(["client", jm.(["mode", "test"])])
+          inner = fn _fctx, _url, _def -> {jm.(["status", 200]), nil} end
+          Adapter.transport(st, slug, inner, fctx, http["url"], jm.(["method", http["method"]]))
+          "http"
+      end
+
+    keys = if "http" == kind, do: ~w(method host path status), else: ~w(entity op outcome)
+
+    shown =
+      for %{"kind" => ^kind} = ev <- Voxgig.Station.events(st) do
+        %{
+          "kind" => kind,
+          "plugin" => ev["plugin"],
+          "api" => ev["api"],
+          kind => Map.take(ev[kind], keys)
+        }
+      end
+
+    Voxgig.Station.close(st)
+    shown
   end
 
   defp driver("secretname", [vin | _]) do
@@ -200,6 +252,8 @@ defmodule Voxgig.Station.ConformTest do
   defp driver("instanceref", [vin | _]), do: Ref.instance_ref(vin["api"], denull(vin["opts"]))
 
   defp driver("errors", [vin | _]), do: Error.known_code?(vin)
+
+  defp driver("event", [vin | _]), do: events_of(denull(vin))
 
   # The wire's decisions (station-attach.md). One driver, one entry shape per
   # decision, each named by its key. omni reads every number as a float.

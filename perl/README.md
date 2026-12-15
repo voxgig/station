@@ -168,7 +168,7 @@ file every port runs — through the Perl
 (and `SEKRETO_HOME`, `STRUCT_HOME`) if the checkouts are not siblings of
 this repository.
 
-The suite runs all fourteen of the corpus's sections, and WHICH ones is
+The suite runs all fifteen of the corpus's sections, and WHICH ones is
 not a matter of what happens to be written out by hand: `t/conform.t`
 declares a `@DRIVERS` table (section name -> subject) and a `@PENDING`
 table (section name -> the reason it is not run), REGISTERS the

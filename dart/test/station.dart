@@ -625,28 +625,6 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     eq(ofKind(st, 'construct').length, 1, 'one construct event');
   });
 
-  testcase('one failed operation emits one op event', () {
-    final st = Station({'config': null, 'proxy': 'off'});
-    final binding = bindCtx(st, makeCtx())!;
-
-    // PreDone sees the error result; the pipeline then throws it.
-    final opctx = makeCtx();
-    opctx.op = FakeOp('pet', 'load');
-    opctx.result = FakeResult(ok: false);
-    binding.prePoint(opctx);
-    binding.preDone(opctx);
-    binding.preUnexpected(opctx);
-    binding.preUnexpected(opctx);
-    eq(ofKind(st, 'op').map((e) => e['op']['outcome']).join(','), 'err',
-        'one op event');
-
-    final unopened = makeCtx();
-    unopened.op = FakeOp('pet', 'load');
-    binding.preUnexpected(unopened);
-    eq(ofKind(st, 'op').length, 1,
-        'an operation station never opened emits nothing');
-  });
-
   testcase('binding a second client of the same SDK is station_bound_twice',
       () {
     final st = Station({'config': null, 'proxy': 'off'});
@@ -993,36 +971,6 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     eq(ofKind(st, 'http').length, 1, 'the mock attempt is still observed');
   });
 
-  testcase('the http event path keeps the request escapes', () async {
-    const cases = [
-      [
-        'https://h/vault/projects%2Flaunch%20plan.md',
-        'h',
-        '/vault/projects%2Flaunch%20plan.md'
-      ],
-      ['https://h', 'h', '/'],
-      [
-        '/vault/projects%2Flaunch%20plan.md?x=1',
-        '',
-        '/vault/projects%2Flaunch%20plan.md?x=1'
-      ],
-    ];
-    final st = Station({'config': null, 'proxy': 'off'});
-    final ctx = makeCtx();
-    bindCtx(st, ctx);
-    ctx.client.mode = 'test';
-    for (final c in cases) {
-      await ctx.utility.fetcher(FakeCtx(client: ctx.client), c[0],
-          <String, dynamic>{'method': 'GET', 'headers': {}});
-    }
-    eq(
-        ofKind(st, 'http')
-            .map((e) => '${e['http']['host']} ${e['http']['path']}')
-            .join(' | '),
-        cases.map((c) => '${c[1]} ${c[2]}').join(' | '),
-        'host and path of each request');
-  });
-
   testcase('an http event keeps no userinfo of a URL reported whole', () async {
     eq(withoutUserinfo('https://u:s3cret@h x/y'), 'https://h x/y', 'a space in the host');
     eq(withoutUserinfo('https://u:p@h:99999/x'), 'https://h:99999/x', 'a port out of range');
@@ -1039,37 +987,8 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     }
     for (final e in ofKind(st, 'http')) {
       final shown = '${e['http']['host']} ${e['http']['path']}';
-      check(!shown.contains('s3cret') && !shown.contains('u:p@'), shown);
+      check(!shown.contains('s3cret') && !shown.contains('@'), shown);
     }
-  });
-
-  testcase('the http event host reads as URL.host does', () async {
-    const cases = [
-      ['https://h:443/x', 'h', '/x'],
-      ['http://h:80/x', 'h', '/x'],
-      ['https://h:8443/x', 'h:8443', '/x'],
-      ['https://u:p@h/x', 'h', '/x'],
-      ['http://[::1]:8080/x', '[::1]:8080', '/x'],
-      ['http://[::1]/x', '[::1]', '/x'],
-      ['https://H/x', 'h', '/x'],
-      ['https://h:/x', 'h', '/x'],
-      ['https://h:0443/x', 'h', '/x'],
-      ['https://h:08443/x', 'h:8443', '/x'],
-    ];
-    final st = Station({'config': null, 'proxy': 'off'});
-    final ctx = makeCtx();
-    bindCtx(st, ctx);
-    ctx.client.mode = 'test';
-    for (final c in cases) {
-      await ctx.utility.fetcher(FakeCtx(client: ctx.client), c[0],
-          <String, dynamic>{'method': 'GET', 'headers': {}});
-    }
-    eq(
-        ofKind(st, 'http')
-            .map((e) => '${e['http']['host']} ${e['http']['path']}')
-            .join(' | '),
-        cases.map((c) => '${c[1]} ${c[2]}').join(' | '),
-        'host and path of each request');
   });
 
   testcase('a missing secret is station_secret_no_value on the op path',

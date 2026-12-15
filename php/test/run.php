@@ -189,6 +189,48 @@ $spec = $R['spec'];
 $runset = $R['runset'];
 
 /**
+ * One instance of a fake SDK, solo: one request through its transport, or
+ * one operation through its hooks. The events of that kind, less clock and
+ * corr.
+ */
+function events_of(array $vin): array
+{
+    $station = new Station(['config' => null]);
+    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+        'feature' => [], 'options' => [], 'entity' => []];
+    $b = bind($station,
+        fn($_c, $_u, $_d) => [['status' => 200, 'headers' => ['content-length' => '0']], null],
+        ['config' => $config]);
+    $b['client']->mode = 'test';
+
+    $kind = isset($vin['http']) ? 'http' : 'op';
+    if ('http' === $kind) {
+        ($b['utility']->fetcher)($b['ctx'], $vin['http']['url'],
+            ['method' => $vin['http']['method'], 'headers' => []]);
+    } else {
+        $b['ctx']->op = new FakeOp($vin['op']['entity'], $vin['op']['name']);
+        foreach ($vin['op']['stages'] as $stage) {
+            [$hook, $outcome] = array_pad(explode(':', $stage, 2), 2, null);
+            if (null !== $outcome) {
+                $b['ctx']->result = new FakeResult('ok' === $outcome);
+            }
+            $b['feature']->$hook($b['ctx']);
+        }
+    }
+
+    $keys = 'http' === $kind ? ['method', 'host', 'path', 'status'] : ['entity', 'op', 'outcome'];
+    $shown = [];
+    foreach ($station->events() as $e) {
+        if ($kind === $e['kind']) {
+            $shown[] = ['kind' => $kind, 'plugin' => $e['plugin'], 'api' => $e['api'],
+                $kind => array_intersect_key($e[$kind], array_flip($keys))];
+        }
+    }
+    $station->close();
+    return $shown;
+}
+
+/**
  * ONE DRIVER PER SECTION THIS PORT RUNS, keyed by the corpus section
  * name - the tests below are REGISTERED FROM THIS TABLE, so a section
  * listed here cannot silently not run, and `sections-covered` closes the
@@ -266,6 +308,8 @@ $DRIVERS = [
         denull($vin['opts'] ?? null)),
 
     'errors' => fn($code) => known_code($code),
+
+    'event' => fn($vin) => events_of(denull($vin)),
 ];
 
 $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';
@@ -620,38 +664,9 @@ testcase('no_injection_into_mock_transports', function () {
     eq(1, count(array_filter($st->events(), fn($e) => 'http' === $e['kind'])));
 });
 
-testcase('http_event_path_keeps_the_request_escapes', function () {
+testcase('http_event_userinfo_runs_to_the_last_at', function () {
     $cases = [
-        ['https://h/vault/projects%2Flaunch%20plan.md', 'h',
-            '/vault/projects%2Flaunch%20plan.md'],
-        ['https://h', 'h', '/'],
-        ['/vault/projects%2Flaunch%20plan.md?x=1', '',
-            '/vault/projects%2Flaunch%20plan.md?x=1'],
-    ];
-    $st = new Station(['config' => null]);
-    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null]);
-    $b['client']->mode = 'test';
-    foreach ($cases as [$url]) {
-        ($b['utility']->fetcher)($b['ctx'], $url, ['method' => 'GET', 'headers' => []]);
-    }
-    $http = array_values(array_filter($st->events(), fn($e) => 'http' === $e['kind']));
-    eq(array_map(fn($c) => [$c[1], $c[2]], $cases),
-        array_map(fn($e) => [$e['http']['host'], $e['http']['path']], $http));
-});
-
-testcase('http_event_host_reads_as_url_host', function () {
-    $cases = [
-        ['https://h:443/x', 'h', '/x'],
-        ['http://h:80/x', 'h', '/x'],
-        ['https://h:8443/x', 'h:8443', '/x'],
-        ['https://u:p@h/x', 'h', '/x'],
         ['https://u:p@ss@h/x', 'h', '/x'],
-        ['http://[::1]:8080/x', '[::1]:8080', '/x'],
-        ['http://[::1]/x', '[::1]', '/x'],
-        ['https://H/x', 'h', '/x'],
-        ['https://h:/x', 'h', '/x'],
-        ['https://h:0443/x', 'h', '/x'],
-        ['https://h:08443/x', 'h:8443', '/x'],
     ];
     $st = new Station(['config' => null]);
     $b = bind($st, fn($_c, $_u, $_d) => [okres(), null]);
@@ -1095,28 +1110,6 @@ testcase('a_transport_error_cause_chain_is_scrubbed', function () {
     } finally {
         ini_set('zend.exception_ignore_args', (string) $ignore);
     }
-});
-
-testcase('one_failed_operation_emits_one_op_event', function () {
-    $st = new Station(['config' => null]);
-    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null]);
-
-    // PreDone sees the error result; the pipeline then throws it.
-    $b['ctx']->op = new FakeOp('note', 'load');
-    $b['ctx']->result = new FakeResult(false);
-    $b['feature']->PrePoint($b['ctx']);
-    $b['feature']->PreDone($b['ctx']);
-    $b['feature']->PreUnexpected($b['ctx']);
-    $b['feature']->PreUnexpected($b['ctx']);
-
-    $op = array_values(array_filter($st->events(), fn($e) => 'op' === $e['kind']));
-    eq(['err'], array_map(fn($e) => $e['op']['outcome'], $op));
-
-    $unopened = clone $b['ctx'];
-    $unopened->meta = [];
-    $b['feature']->PreUnexpected($unopened);
-    eq(1, count(array_filter($st->events(), fn($e) => 'op' === $e['kind'])),
-        'an operation station never opened emits nothing');
 });
 
 testcase('a_status_0_response_after_a_placement_is_scrubbed', function () {

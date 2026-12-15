@@ -435,28 +435,19 @@ class TestBinding(unittest.TestCase):
         self.assertIn('[redacted]', str(err))
         self.assertIsNone(err.__context__)
 
-    def test_one_failed_operation_emits_one_op_event(self):
+    def test_an_op_event_carries_the_corr_prepoint_opened(self):
         st = Station({'config': None})
         ctx, _log = bind(st, mode='test')
         adapter = ctx.client.features[-1]
 
-        # PreDone sees the error result; the pipeline then throws it.
         opctx = types.SimpleNamespace(
             op=types.SimpleNamespace(entity='note', name='load'),
-            result=types.SimpleNamespace(ok=False, err=None), entity=None)
+            result=types.SimpleNamespace(ok=True, err=None), entity=None)
         adapter.PrePoint(opctx)
         adapter.PreDone(opctx)
-        adapter.PreUnexpected(opctx)
-        adapter.PreUnexpected(opctx)
 
         op = [e for e in st.events() if 'op' == e['kind']]
-        self.assertEqual(['err'], [e['op']['outcome'] for e in op])
         self.assertEqual(opctx._station['corr'], op[0]['corr'])
-
-        adapter.PreUnexpected(types.SimpleNamespace(
-            op=types.SimpleNamespace(entity='note', name='load'), entity=None))
-        self.assertEqual(1, len([e for e in st.events() if 'op' == e['kind']]),
-                         'an operation station never opened emits nothing')
         st.close()
 
     def test_no_injection_into_mock_transports(self):
@@ -469,37 +460,9 @@ class TestBinding(unittest.TestCase):
                          log[0]['fetchdef']['headers']['authorization'])
         st.close()
 
-    def test_http_event_path_keeps_the_request_escapes(self):
+    def test_http_event_userinfo_runs_to_the_last_at(self):
         cases = [
-            ('https://h/vault/projects%2Flaunch%20plan.md', 'h',
-             '/vault/projects%2Flaunch%20plan.md'),
-            ('https://h', 'h', '/'),
-            ('/vault/projects%2Flaunch%20plan.md?x=1', '',
-             '/vault/projects%2Flaunch%20plan.md?x=1'),
-            ('https://h/vault/a;b', 'h', '/vault/a;b'),
-        ]
-        st = Station({'config': None})
-        ctx, _log = bind(st, mode='test')
-        for url, _host, _path in cases:
-            ctx.utility.fetcher(ctx, url, {'method': 'GET', 'headers': {}})
-        http = [e['http'] for e in st.events() if 'http' == e['kind']]
-        self.assertEqual([(host, path) for _url, host, path in cases],
-                         [(h['host'], h['path']) for h in http])
-        st.close()
-
-    def test_http_event_host_reads_as_url_host(self):
-        cases = [
-            ('https://h:443/x', 'h', '/x'),
-            ('http://h:80/x', 'h', '/x'),
-            ('https://h:8443/x', 'h:8443', '/x'),
-            ('https://u:p@h/x', 'h', '/x'),
             ('https://u:p@ss@h/x', 'h', '/x'),
-            ('http://[::1]:8080/x', '[::1]:8080', '/x'),
-            ('http://[::1]/x', '[::1]', '/x'),
-            ('https://H/x', 'h', '/x'),
-            ('https://h:/x', 'h', '/x'),
-            ('https://h:0443/x', 'h', '/x'),
-            ('https://h:08443/x', 'h:8443', '/x'),
         ]
         st = Station({'config': None})
         ctx, _log = bind(st, mode='test')

@@ -1592,6 +1592,7 @@ namespace Voxgig.Station
             if (null != plugin)
             {
                 out_["plugin"] = plugin;
+                out_["api"] = Profile.RefApi(plugin);
             }
             if (null != corr)
             {

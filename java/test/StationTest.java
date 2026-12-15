@@ -207,6 +207,8 @@ public final class StationTest {
 
   static final Subject ERRORS = args -> StationError.isKnownCode(args[0]);
 
+  static final Subject EVENT = args -> eventsOf(denullmap(args[0]));
+
   // The wire's pure half (station-attach.md): one driver per section, each
   // entry naming the decision it runs by its one key.
   static final Subject DEGRADE = args -> degrade(denullmap(args[0]));
@@ -378,6 +380,54 @@ public final class StationTest {
         "envelope", sent);
   }
 
+  // One instance of a fake SDK, solo: one request through its transport, or
+  // one operation through its hooks, as the generated feature calls them. The
+  // events of that kind, less clock and corr.
+  static Object eventsOf(Map<String, Object> vin) {
+    Station st = memoryStation(map(), null);
+    String plugin = textat(vin, "plugin");
+    Map<String, Object> options = st.options(map());
+    st.featureBinding(new Object(), List.of("station"), null, sdkconfig(plugin, plugin),
+        options, Descriptor.asmap(Descriptor.getprop(options.get("feature"), "station")));
+
+    String kind = vin.containsKey("http") ? "http" : "op";
+    if ("http".equals(kind)) {
+      Map<String, Object> http = mapat(vin, "http");
+      st.transport(plugin, textat(http, "url"), map("method", textat(http, "method")),
+          false, null, (url, def) -> map("status", 200));
+    } else {
+      Map<String, Object> op = mapat(vin, "op");
+      String corr = null;
+      Long start = null;
+      for (String stage : textsof(op.get("stages"))) {
+        String[] hook = stage.split(":");
+        if ("PrePoint".equals(hook[0])) {
+          corr = st.nextCorr();
+          start = System.currentTimeMillis();
+        } else {
+          st.opEvent(plugin, corr, start, textat(op, "entity"), textat(op, "name"),
+              "PreDone".equals(hook[0]) ? hook[1] : "unexpected");
+        }
+      }
+    }
+
+    List<Object> shown = new ArrayList<>();
+    for (Map<String, Object> ev : st.events()) {
+      if (!kind.equals(ev.get("kind"))) {
+        continue;
+      }
+      Map<String, Object> body = Descriptor.asmap(ev.get(kind));
+      Map<String, Object> out = map("kind", kind, "plugin", ev.get("plugin"), "api", ev.get("api"));
+      out.put(kind, "http".equals(kind)
+          ? map("method", body.get("method"), "host", body.get("host"), "path", body.get("path"),
+              "status", body.get("status"))
+          : map("entity", body.get("entity"), "op", body.get("op"), "outcome", body.get("outcome")));
+      shown.add(out);
+    }
+    st.close();
+    return shown;
+  }
+
   static byte[] unhex(String coded) {
     byte[] out = new byte[coded.length() / 2];
     for (int i = 0; i < out.length; i++) {
@@ -414,6 +464,7 @@ public final class StationTest {
       new Driver("instanceref", INSTANCEREF),
       new Driver("feature", FEATURE),
       new Driver("errors", ERRORS),
+      new Driver("event", EVENT),
       new Driver("degrade", DEGRADE),
       new Driver("envelope", ENVELOPE),
       new Driver("redact", REDACT));
@@ -1671,33 +1722,6 @@ public final class StationTest {
       check(!shown.toString().contains("tok%21en%201"), shown.toString());
     });
 
-    testcase("hooks: one failed operation emits one op event", () -> {
-      Station st = memoryStation(map("TEST_PLUG_APIKEY", "real-key-3"), null);
-      bind(st, new Object(), st.options(map()));
-
-      // PreDone sees the error result; the pipeline then throws it.
-      String corr = st.nextCorr();
-      Long start = System.currentTimeMillis();
-      st.opEvent("test-plug", corr, start, "note", "load", "err");
-      st.opEvent("test-plug", corr, start, "note", "load", "unexpected");
-      st.opEvent("test-plug", corr, start, "note", "load", "unexpected");
-
-      List<Object> ops = new ArrayList<>();
-      for (Map<String, Object> ev : st.events()) {
-        if ("op".equals(ev.get("kind"))) {
-          ops.add(((Map<String, Object>) ev.get("op")).get("outcome"));
-        }
-      }
-      checkeq(ops, List.of("err"), "one op event");
-
-      st.opEvent("test-plug", null, null, "note", "load", "unexpected");
-      int count = 0;
-      for (Map<String, Object> ev : st.events()) {
-        count += "op".equals(ev.get("kind")) ? 1 : 0;
-      }
-      checkeq(count, 1, "an operation station never opened emits nothing");
-    });
-
     testcase("transport: no injection into mock transports", () -> {
       Station st = memoryStation(map("TEST_PLUG_APIKEY", "real-key-3"), null);
       bind(st, new Object(), st.options(map()));
@@ -1712,74 +1736,18 @@ public final class StationTest {
           "placeholder rides through untouched in mock mode");
     });
 
-    testcase("transport: the http event's path keeps the request's escapes", () -> {
-      Station st = memoryStation(map(), null);
-      bind(st, new Object(), st.options(map()));
-      String[][] cases = {
-          {"https://h/vault/projects%2Flaunch%20plan.md", "h",
-              "/vault/projects%2Flaunch%20plan.md"},
-          {"https://h", "h", "/"},
-          {"/vault/projects%2Flaunch%20plan.md?x=1", "",
-              "/vault/projects%2Flaunch%20plan.md?x=1"},
-      };
-      List<String> want = new ArrayList<>();
-      for (String[] c : cases) {
-        st.transport("test-plug", c[0], map("method", "GET"), false, null,
-            (url, def) -> map("status", 200));
-        want.add(c[1] + " " + c[2]);
-      }
-      List<String> got = new ArrayList<>();
-      for (Map<String, Object> ev : st.events()) {
-        if ("http".equals(ev.get("kind"))) {
-          Map<String, Object> hm = Descriptor.asmap(ev.get("http"));
-          got.add(hm.get("host") + " " + hm.get("path"));
-        }
-      }
-      checkeq(got, want, "host and path of each request");
-    });
-
-    testcase("transport: the http event's host reads as URL.host does", () -> {
-      Station st = memoryStation(map(), null);
-      bind(st, new Object(), st.options(map()));
-      String[][] cases = {
-          {"https://h:443/x", "h", "/x"},
-          {"http://h:80/x", "h", "/x"},
-          {"https://h:8443/x", "h:8443", "/x"},
-          {"https://u:p@h/x", "h", "/x"},
-          {"http://[::1]:8080/x", "[::1]:8080", "/x"},
-          {"http://[::1]/x", "[::1]", "/x"},
-          {"https://H/x", "h", "/x"},
-          {"https://h:/x", "h", "/x"},
-          {"https://h:0443/x", "h", "/x"},
-          {"https://h:08443/x", "h:8443", "/x"},
-      };
-      List<String> want = new ArrayList<>();
-      for (String[] c : cases) {
-        st.transport("test-plug", c[0], map("method", "GET"), false, null,
-            (url, def) -> map("status", 200));
-        want.add(c[1] + " " + c[2]);
-      }
-      List<String> got = new ArrayList<>();
-      for (Map<String, Object> ev : st.events()) {
-        if ("http".equals(ev.get("kind"))) {
-          Map<String, Object> hm = Descriptor.asmap(ev.get("http"));
-          got.add(hm.get("host") + " " + hm.get("path"));
-        }
-      }
-      checkeq(got, want, "host and path of each request");
-    });
-
     testcase("transport: an http event keeps no userinfo of a URL reported whole", () -> {
       Station st = memoryStation(map(), null);
       bind(st, new Object(), st.options(map()));
-      for (String url : new String[] { "https://u:s3cret@h x/y", "https://u:p@h:99999/x" }) {
+      for (String url : new String[] { "https://u:s3cret@h x/y", "https://u:p@h:99999/x",
+          "https://u:p@ss@h/x" }) {
         st.transport("test-plug", url, map("method", "GET"), false, null,
             (u, def) -> map("status", 200));
       }
       for (Map<String, Object> ev : st.events()) {
         if ("http".equals(ev.get("kind"))) {
           String shown = String.valueOf(ev.get("http"));
-          check(!shown.contains("s3cret") && !shown.contains("u:p@"), shown);
+          check(!shown.contains("s3cret") && !shown.contains("@"), shown);
         }
       }
     });

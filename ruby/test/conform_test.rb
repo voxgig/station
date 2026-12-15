@@ -8,7 +8,7 @@
 # the same file every port runs. Sections that need live SDK machinery
 # (inject, order, event correlation) live in the integration suites
 # against real generated SDKs; the corpus carries what a port can prove
-# with no SDK present.
+# with no SDK present, and the events a fake SDK's binding records.
 
 require_relative 'isolate'
 
@@ -81,6 +81,53 @@ def envelope(d)
   forward = a.forward_headers(r['session'], r['instance'], r['corr'], r['grant'],
                               r['redact'], r['credential'])
   { 'headers' => a.wire_headers(r['token'], '/v1/forward', forward), 'envelope' => sent }
+end
+
+EventClient = Struct.new(:mode, :features, :options)
+EventUtility = Struct.new(:fetcher)
+EventCtx = Struct.new(:client, :utility, :options, :config, :op, :result, :entity)
+EventOp = Struct.new(:entity, :name)
+EventResult = Struct.new(:ok, :err)
+
+# One instance of a fake SDK, solo: one request through its transport, or one
+# operation through its hooks. The events of that kind, less clock and corr.
+def events_of(vin)
+  station = VoxgigStation::Station.new('config' => nil)
+  options = { 'apikey' => '', 'feature' => { 'station' => { 'active' => true } } }
+  client = EventClient.new('test', [], options)
+  utility = EventUtility.new(lambda { |_c, _u, _d|
+    [{ 'status' => 200, 'headers' => { 'content-length' => '0' } }, nil]
+  })
+  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                         'version' => '1.0.0', 'target' => 'rb' },
+             'feature' => {}, 'options' => {}, 'entity' => {} }
+  ctx = EventCtx.new(client, utility, options, config)
+  feature = VoxgigStation.adapter_feature(station, {})
+  client.features << feature
+  feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
+
+  kind = vin['http'].nil? ? 'op' : 'http'
+  if 'http' == kind
+    utility.fetcher.call(ctx, vin['http']['url'], 'method' => vin['http']['method'], 'headers' => {})
+  else
+    opctx = EventCtx.new(client, utility, options, config, EventOp.new(vin['op']['entity'], vin['op']['name']))
+    vin['op']['stages'].each do |stage|
+      hook, outcome = stage.split(':')
+      opctx.result = EventResult.new('ok' == outcome) unless outcome.nil?
+      feature.public_send(hook, opctx)
+    end
+  end
+
+  shown = station.events.select { |e| kind == e['kind'] }.map do |e|
+    body = if 'http' == kind
+             { 'http' => e['http'].slice('method', 'host', 'path', 'status') }
+           else
+             { 'op' => e['op'].slice('entity', 'op', 'outcome') }
+           end
+    { 'kind' => e['kind'], 'plugin' => e['plugin'], 'api' => e['api'] }.merge(body)
+  end
+  station.close
+  shown
 end
 
 # One driver per section this port RUNS, keyed by the corpus section
@@ -160,6 +207,8 @@ DRIVERS = {
   'instanceref' => ->(vin) { VoxgigStation.instance_ref(vin['api'], vin['opts']) },
 
   'errors' => ->(code) { VoxgigStation.known_code?(code) },
+
+  'event' => ->(vin) { events_of(denull(vin)) },
 
   'degrade' => ->(vin) { degrade(denull(vin)) },
 

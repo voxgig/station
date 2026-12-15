@@ -733,6 +733,7 @@ public final class Station {
     ]
     if let plugin = plugin {
       out["plugin"] = .str(plugin)
+      out["api"] = .str(Profile.refapi(plugin))
     }
     if let corr = corr {
       out["corr"] = .str(corr)

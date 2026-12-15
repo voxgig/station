@@ -706,34 +706,6 @@ fn close_warns_of_a_declared_instance_never_built() {
 // --- op events --------------------------------------------------------------
 
 #[test]
-fn one_failed_operation_emits_one_op_event() {
-    let station = open_station(station_config(""));
-    let client: Rc<dyn Any> = Rc::new(());
-    let bound = bind(spec(client, &["test", "station"])).expect("bound");
-    let binding = &bound.binding;
-
-    // PreDone sees the error result; the pipeline then throws it.
-    binding.op_start("CTX9");
-    binding.op_done("CTX9", "note", "load", "err");
-    binding.op_done("CTX9", "note", "load", "unexpected");
-    binding.op_done("CTX9", "note", "load", "unexpected");
-
-    let op = events_of(&station, "op");
-    let outcomes: Vec<&str> = op
-        .iter()
-        .map(|e| e.op.as_ref().unwrap().outcome.as_str())
-        .collect();
-    assert_eq!(vec!["err"], outcomes);
-
-    binding.op_done("NEVER", "note", "load", "unexpected");
-    assert_eq!(
-        1,
-        events_of(&station, "op").len(),
-        "an operation station never opened emits nothing"
-    );
-}
-
-#[test]
 fn op_events_correlate_with_http_events() {
     let station = open_station(station_config(""));
     let client: Rc<dyn Any> = Rc::new(());
@@ -764,60 +736,8 @@ fn op_events_correlate_with_http_events() {
 }
 
 #[test]
-fn http_event_path_keeps_the_request_escapes() {
-    let cases = [
-        (
-            "https://h/vault/projects%2Flaunch%20plan.md",
-            "h",
-            "/vault/projects%2Flaunch%20plan.md",
-        ),
-        ("https://h", "h", "/"),
-        (
-            "/vault/projects%2Flaunch%20plan.md?x=1",
-            "",
-            "/vault/projects%2Flaunch%20plan.md?x=1",
-        ),
-    ];
-    let station = open_station(station_config(""));
-    let client: Rc<dyn Any> = Rc::new(());
-    let bound = bind(spec(client, &["test", "station"])).expect("bound");
-    for (url, _, _) in cases {
-        bound
-            .binding
-            .done_ok(None, "GET", url, voxgig_station::now_ms(), 200, 0);
-    }
-
-    let got: Vec<(String, String)> = events_of(&station, "http")
-        .iter()
-        .map(|ev| {
-            let http = ev.http.as_ref().unwrap();
-            (http.host.clone(), http.path.clone())
-        })
-        .collect();
-    let want: Vec<(String, String)> = cases
-        .iter()
-        .map(|(_, host, path)| (host.to_string(), path.to_string()))
-        .collect();
-    assert_eq!(want, got);
-    station.close();
-    Station::reset();
-}
-
-#[test]
-fn http_event_host_reads_as_url_host() {
-    let cases = [
-        ("https://h:443/x", "h", "/x"),
-        ("http://h:80/x", "h", "/x"),
-        ("https://h:8443/x", "h:8443", "/x"),
-        ("https://u:p@h/x", "h", "/x"),
-        ("https://u:p@ss@h/x", "h", "/x"),
-        ("http://[::1]:8080/x", "[::1]:8080", "/x"),
-        ("http://[::1]/x", "[::1]", "/x"),
-        ("https://H/x", "h", "/x"),
-        ("https://h:/x", "h", "/x"),
-        ("https://h:0443/x", "h", "/x"),
-        ("https://h:08443/x", "h:8443", "/x"),
-    ];
+fn http_event_userinfo_runs_to_the_last_at() {
+    let cases = [("https://u:p@ss@h/x", "h", "/x")];
     let station = open_station(station_config(""));
     let client: Rc<dyn Any> = Rc::new(());
     let bound = bind(spec(client, &["test", "station"])).expect("bound");

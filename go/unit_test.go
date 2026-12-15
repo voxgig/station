@@ -243,36 +243,6 @@ func TestMockModeNeverInjects(t *testing.T) {
 	}
 }
 
-func TestHTTPEventPathKeepsTheRequestEscapes(t *testing.T) {
-	st := newStation(t, map[string]string{})
-	h := bindOne(t, st, "fakepad", []string{"test", "station"}, okResponse(), "")
-	h.client.mode = "test"
-
-	cases := []struct{ url, host, path string }{
-		{"https://h/vault/projects%2Flaunch%20plan.md", "h",
-			"/vault/projects%2Flaunch%20plan.md"},
-		{"https://h", "h", "/"},
-		{"/vault/projects%2Flaunch%20plan.md?x=1", "",
-			"/vault/projects%2Flaunch%20plan.md?x=1"},
-	}
-	for _, c := range cases {
-		if _, err := h.client.fetcher(nil, c.url, map[string]any{"method": "GET"}); nil != err {
-			t.Fatal(err)
-		}
-	}
-
-	https := filterEvents(st.Events(), "http")
-	if len(cases) != len(https) {
-		t.Fatalf("expected %d http events, got %d", len(cases), len(https))
-	}
-	for i, c := range cases {
-		if c.host != https[i].HTTP.Host || c.path != https[i].HTTP.Path {
-			t.Errorf("%s: got host %q path %q, want host %q path %q",
-				c.url, https[i].HTTP.Host, https[i].HTTP.Path, c.host, c.path)
-		}
-	}
-}
-
 func TestHTTPEventKeepsNoUserinfoOfAURLReportedWhole(t *testing.T) {
 	st := newStation(t, map[string]string{})
 	h := bindOne(t, st, "fakepad", []string{"test", "station"}, okResponse(), "")
@@ -291,23 +261,13 @@ func TestHTTPEventKeepsNoUserinfoOfAURLReportedWhole(t *testing.T) {
 	}
 }
 
-func TestHTTPEventHostReadsAsURLHost(t *testing.T) {
+func TestHTTPEventUserinfoRunsToTheLastAt(t *testing.T) {
 	st := newStation(t, map[string]string{})
 	h := bindOne(t, st, "fakepad", []string{"test", "station"}, okResponse(), "")
 	h.client.mode = "test"
 
 	cases := []struct{ url, host, path string }{
-		{"https://h:443/x", "h", "/x"},
-		{"http://h:80/x", "h", "/x"},
-		{"https://h:8443/x", "h:8443", "/x"},
-		{"https://u:p@h/x", "h", "/x"},
 		{"https://u:p@ss@h/x", "h", "/x"},
-		{"http://[::1]:8080/x", "[::1]:8080", "/x"},
-		{"http://[::1]/x", "[::1]", "/x"},
-		{"https://H/x", "h", "/x"},
-		{"https://h:/x", "h", "/x"},
-		{"https://h:0443/x", "h", "/x"},
-		{"https://h:08443/x", "h:8443", "/x"},
 	}
 	for _, c := range cases {
 		if _, err := h.client.fetcher(nil, c.url, map[string]any{"method": "GET"}); nil != err {
@@ -728,30 +688,6 @@ func TestEventRingDropsOldestAndTapsSerialize(t *testing.T) {
 	}
 	if "solo" != status.Mode {
 		t.Fatalf("status mode: %s", status.Mode)
-	}
-}
-
-func TestOneFailedOperationEmitsOneOpEvent(t *testing.T) {
-	st := newStation(t, map[string]string{"FAKEPAD_APIKEY": "real-key-1"})
-	h := bindOne(t, st, "fakepad", []string{"station"}, okResponse(), "")
-
-	// PreDone sees the error result; the pipeline then throws it.
-	type opctxkey struct{ int }
-	opctx := &opctxkey{}
-	info := station.OpInfo{Entity: "note", Op: "load", Outcome: "err"}
-	h.binding.PrePoint(opctx)
-	h.binding.PreDone(opctx, info)
-	h.binding.PreUnexpected(opctx, info)
-	h.binding.PreUnexpected(opctx, info)
-
-	ops := filterEvents(st.Events(), "op")
-	if 1 != len(ops) || "err" != ops[0].Op.Outcome {
-		t.Fatalf("want one err op event, got %+v", ops)
-	}
-
-	h.binding.PreUnexpected(&opctxkey{1}, info)
-	if 1 != len(filterEvents(st.Events(), "op")) {
-		t.Fatal("an operation station never opened emitted an op event")
 	}
 }
 

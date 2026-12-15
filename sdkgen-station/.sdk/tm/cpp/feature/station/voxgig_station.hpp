@@ -5351,6 +5351,27 @@ class Station {
     emit(ev);
   }
 
+  // The correlation id of a new operation, open until op_event closes it.
+  std::string open_op() {
+    std::string corr = "c" + std::to_string(detail::next_corr());
+    std::lock_guard<std::mutex> lock(mutex_);
+    open_ops_.insert(corr);
+    return corr;
+  }
+
+  // The first terminal stage of an operation open_op opened emits; a
+  // correlation that is not open emits nothing.
+  void op_event(const std::string& name, const std::string& corr, const std::string& entity,
+                const std::string& op, const std::string& outcome, long long duration_ms) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (0 == open_ops_.erase(corr)) {
+        return;
+      }
+    }
+    emit_op(name, corr, entity, op, outcome, duration_ms);
+  }
+
 #if defined(SDK_CORE_TYPES_HPP)
   // -------------------------------------------------------------------
   // The SDK seam (compiled only inside a generated C++ SDK; see the
@@ -5748,8 +5769,7 @@ class Station {
   }
 
   // Op events from the hook bridge (design station.md 3 item 3). PrePoint
-  // opens the operation; its first terminal stage alone emits, and
-  // clearing the slot closes it.
+  // opens the operation; op_event lets its first terminal stage alone emit.
   void _op_event(const std::string& name, const ::sdk::CtxPtr& ctx,
                  const std::string& outcome) {
     std::string corr = _corr_of(ctx);
@@ -5757,7 +5777,6 @@ class Station {
       return;
     }
     long long start = _start_of(ctx);
-    ::sdk::map_put(ctx->shared, "station$", ::sdk::vmap());
 
     // ctx->op is the SDK's resolved Operation: name + entity, with '_'
     // as the generated C++ SDK's absence sentinel.
@@ -5773,7 +5792,7 @@ class Station {
       opname = "";
     }
 
-    emit_op(name, corr, entity, opname, outcome, now_ms() - start);
+    op_event(name, corr, entity, opname, outcome, now_ms() - start);
   }
 #endif  // SDK_CORE_TYPES_HPP
 
@@ -5798,6 +5817,7 @@ class Station {
   // api slug -> normalized descriptor + warnings (design 6.11).
   std::map<std::string, Normalized> descriptor_cache_;
   std::set<const void*> wrapped_;
+  std::set<std::string> open_ops_;
   bool require_proxy_ = false;
   bool closed_ = false;
 };
@@ -5877,10 +5897,9 @@ class FeatureBinding {
     if (!ctx || !ctx->shared.is_map()) {
       return;
     }
-    long long seq = detail::next_corr();
     ::sdk::Value st = ::sdk::vmap();
     ::sdk::map_put(st, "id", ::sdk::Value(ctx->id));
-    ::sdk::map_put(st, "corr", ::sdk::Value("c" + std::to_string(seq)));
+    ::sdk::map_put(st, "corr", ::sdk::Value(station_->open_op()));
     ::sdk::map_put(st, "start", ::sdk::Value(static_cast<int64_t>(now_ms())));
     ::sdk::map_put(ctx->shared, "station$", st);
   }
