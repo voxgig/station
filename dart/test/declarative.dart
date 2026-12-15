@@ -394,6 +394,37 @@ void declarativeCases(
     check(st.plugins().isEmpty, 'nothing was constructed');
   });
 
+  front("create holds the call's own order against station's pin", () {
+    final config = sdkConfig('Taskpad', 'taskpad')
+      ..['feature'] = <String, dynamic>{'ratelimit': {}, 'retry': {}};
+    final fake = fakeFactory(config);
+    var built = 0;
+    Station.provide(
+        'taskpad',
+        Factory(config, (Map<String, dynamic> options) {
+          built++;
+          return fake.construct(options);
+        }));
+    final st = profileStation(', "sdk": { "taskpad": {} }');
+
+    for (final feature in [
+      '{ "retry": { "order": { "after": "station" } } }',
+      '[{ "name": "ratelimit", "order": { "band": 150 } }]',
+    ]) {
+      final refused =
+          failure(() => st.create('taskpad', jsonDecode('{ "feature": $feature }')));
+      eq(refused[0], 'station_feature_order', feature);
+    }
+    eq(built, 0, 'nothing was constructed');
+
+    final kept = st.create(
+        'taskpad',
+        jsonDecode('{ "feature": [{ "name": "retry", "active": true },'
+            ' { "name": "ratelimit", "order": { "before": "station" } }] }')) as FrontClient;
+    eq(kept.featureNames.join(','), 'station,ratelimit,retry',
+        'a constraint that keeps the pin is honoured');
+  });
+
   front("create checks the call's own features before constructing", () {
     final config = sdkConfig('Taskpad', 'taskpad')
       ..['feature'] = jsonDecode('{ "retry": { "options": { "max": 3, "wait": 100 },'

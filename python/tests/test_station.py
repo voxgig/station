@@ -1283,6 +1283,20 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual(7, byname(listed.options['feature'])['retry']['retries'])
         st.close()
 
+    def test_create_holds_the_calls_own_order_against_stations_pin(self):
+        st = Station({'config': cfg(sdk={'pad$t': {}})})
+        for feature in ({'retry': {'order': {'after': 'station'}}},
+                        [{'name': 'ratelimit', 'order': {'band': 150}}]):
+            with self.assertRaises(StationError) as caught:
+                st.create('pad$t', {'feature': feature})
+            self.assertEqual('station_feature_order', caught.exception.code)
+        kept = st.create('pad$t', {'feature': [
+            {'name': 'retry', 'active': True},
+            {'name': 'ratelimit', 'order': {'before': 'station'}}]})
+        self.assertEqual(['station', 'ratelimit', 'retry'],
+                         [f['name'] for f in kept.options['feature']])
+        st.close()
+
     def test_create_checks_the_calls_own_features_before_constructing(self):
         built = []
 

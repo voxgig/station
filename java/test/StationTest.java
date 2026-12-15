@@ -1026,6 +1026,31 @@ public final class StationTest {
       }
     });
 
+    testcase("front door: create() holds the call's own order against station's pin", () -> {
+      Factory.resetFactories();
+      try {
+        Station.provide("pad", new Factory(PadSDK::new, padconfig()));
+        Station st = memoryStation(map("PAD_APIKEY", "k"), map("pad$t", map()));
+        for (Object feature : List.of(
+            map("retry", map("order", map("after", "station"))),
+            List.of(map("name", "ratelimit", "order", map("band", 150L))))) {
+          try {
+            st.create("pad$t", map("feature", feature));
+            check(false, "a constraint against station's pin must be refused");
+          } catch (StationError err) {
+            checkeq(err.code, "station_feature_order", "refused as station.json's is");
+          }
+        }
+        PadSDK kept = (PadSDK) st.create("pad$t", map("feature", List.of(
+            map("name", "retry", "active", true),
+            map("name", "ratelimit", "order", map("before", "station")))));
+        checkeq(featureNames(kept.options.get("feature")),
+            List.of("station", "ratelimit", "retry"), "a constraint that keeps the pin is honoured");
+      } finally {
+        Factory.resetFactories();
+      }
+    });
+
     testcase("front door: create() checks the call's own features before constructing", () -> {
       Factory.resetFactories();
       try {

@@ -250,10 +250,13 @@ every language, and can ship in 0.3.x:
   deadline. lua's cannot be bounded, as luasocket's lookup blocks and
   Lua has no thread to move it to, and the attach design says so.
 - Found by the review of W4.2's lua part, with no issue: `create()`
-  drops a per-call constraint against `station`, such as `retry =
+  dropped a per-call constraint against `station`, such as `retry =
   { order = { after = 'station' } }`, without a word, where the same
   constraint in `station.json` raises `station_feature_order`, in
-  every port with the front door (W2.22).
+  every port with the front door (W2.22). Each port now orders a
+  call's features with a `station` row, as `featuresOf()` orders the
+  declared ones, so the constraint is refused before anything is
+  constructed.
 - Found by the review of W5.8's lua part, with no issue: the events
   of an instance still registering when `close()` runs are dropped,
   as the close flushes before the registration settles, and the

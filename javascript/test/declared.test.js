@@ -302,6 +302,33 @@ describe('declarative-front-door', () => {
       { warmed: ['stripe$a', 'stripe$b'], missed: [] })
   })
 
+  test("create() holds the call's own order against station's pin", () => {
+    resetFactories()
+    try {
+      const stripe = bindingSDK('stripe', { retry: {}, cache: {} })
+      let built = 0
+      provide('stripe', {
+        construct: (o) => { built++; return new stripe.SDK(o) },
+        config: stripe.config,
+      })
+      const st = station({ 'stripe$t': {} })
+
+      throws(() => st.create('stripe$t', { feature: { retry: { order: { after: 'station' } } } }),
+        /station_feature_order/)
+      throws(() => st.create('stripe$t', { feature: [{ name: 'cache', order: { band: 150 } }] }),
+        /station_feature_order/)
+      equal(0, built)
+
+      const kept = st.create('stripe$t', {
+        feature: { retry: { active: true }, cache: { order: { before: 'station' } } },
+      })
+      deepStrictEqual(kept.options.feature.map((e) => e.name),
+        ['station', 'cache', 'retry'], 'a constraint that keeps the pin is honoured')
+      st.close()
+    }
+    finally { resetFactories() }
+  })
+
   test("create() checks the call's own features before constructing", () => {
     resetFactories()
     try {

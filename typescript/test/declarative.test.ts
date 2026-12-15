@@ -426,6 +426,26 @@ describe('declarative-front-door', () => {
     st.close()
   })
 
+  test("create() holds the call's own order against station's pin", () => {
+    const stripe = fakeSDK('stripe', { retry: {}, cache: {} })
+    provide('stripe', { construct: (o) => new stripe.SDK(o), config: stripe.config })
+
+    const st = station({ 'stripe$t': {} })
+
+    throws(() => st.create('stripe$t', { feature: { retry: { order: { after: 'station' } } } }),
+      /station_feature_order/)
+    throws(() => st.create('stripe$t', { feature: [{ name: 'cache', order: { band: 150 } }] }),
+      /station_feature_order/)
+    equal(0, stripe.builtCount())
+
+    const kept = st.create('stripe$t', {
+      feature: { retry: { active: true }, cache: { order: { before: 'station' } } },
+    })
+    deepStrictEqual(kept.options.feature.map((e: any) => e.name),
+      ['station', 'cache', 'retry'], 'a constraint that keeps the pin is honoured')
+    st.close()
+  })
+
   test('check() catches a feature typo without constructing anything', () => {
     const stripe = fakeSDK('stripe',
       { retry: { options: { retries: 2 }, strict: true } })

@@ -914,8 +914,9 @@ export class Station {
         faults.map((f) => f.message).join('; '))
     }
 
-    const feature = composefeatures(
-      resolveorder(merged).filter((o) => 'station' !== o.name))
+    const ordered = resolveorder({ ...merged, station: { active: true } })
+    checkpin(ordered)
+    const feature = composefeatures(ordered.filter((o) => 'station' !== o.name))
     if (null != own && 'object' === typeof own) { feature.push({ ...own, name: 'station' }) }
 
     const opts = { ...instanceOptions(block, overrides), feature }

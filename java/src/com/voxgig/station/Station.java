@@ -1516,7 +1516,7 @@ public class Station {
     // of one rule rather than a second rule. A caller's own per-call entry
     // rides through to options(), as on connect().
     List<Feature.Ordered> rows = new ArrayList<>();
-    for (Feature.Ordered row : Feature.resolveorder(merged)) {
+    for (Feature.Ordered row : orderPinned(merged)) {
       if (!"station".equals(row.name)) {
         rows.add(row);
       }
@@ -1720,14 +1720,22 @@ public class Station {
       merged.put("ratelimit", entry);
     }
 
-    // THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is
-    // never in `merged` - feature.station is reserved and rejected at
-    // validation (design 8.4) - so without it checkpin finds no station row
-    // and is a PERMANENT NO-OP: a constraint like
-    // `retry.order.after: "station"` would be treated as vacuous rather
-    // than rejected, and the reported order would omit the one feature
-    // whose position is supposedly pinned. `merged` itself stays the user's
-    // own merge result.
+    List<Feature.Ordered> ordered = orderPinned(merged);
+
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("ordered", Feature.featureNames(ordered));
+    out.put("merged", merged);
+    out.put("from", from);
+    return out;
+  }
+
+  // THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is
+  // never in `merged` - feature.station is reserved and rejected at
+  // validation (design 8.4) - so without it checkpin finds no station row
+  // and is a PERMANENT NO-OP: a constraint like
+  // `retry.order.after: "station"` would be treated as vacuous rather
+  // than rejected. `merged` itself stays the user's own merge result.
+  private static List<Feature.Ordered> orderPinned(Map<String, Object> merged) {
     Map<String, Object> withStation = new LinkedHashMap<>(merged);
     Map<String, Object> stationEntry = new LinkedHashMap<>();
     stationEntry.put("active", Boolean.TRUE);
@@ -1735,12 +1743,7 @@ public class Station {
 
     List<Feature.Ordered> ordered = Feature.resolveorder(withStation);
     Feature.checkpin(ordered);
-
-    Map<String, Object> out = new LinkedHashMap<>();
-    out.put("ordered", Feature.featureNames(ordered));
-    out.put("merged", merged);
-    out.put("from", from);
-    return out;
+    return ordered;
   }
 
   /** The fleet feature view's filter (design 8.7). */

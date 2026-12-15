@@ -1518,6 +1518,25 @@ class TestStation < Minitest::Test
     assert_equal 7, byname(listed.options['feature'])['retry']['max']
   end
 
+  def test_create_holds_the_calls_own_order_against_stations_pin
+    VoxgigStation::Station.provide('solar', SOLAR_FACTORY)
+    st = solar_station('sdk' => { 'solar$t' => {} })
+
+    [{ 'retry' => { 'order' => { 'after' => 'station' } } },
+     [{ 'name' => 'debug', 'order' => { 'band' => 150 } }]].each do |feature|
+      err = assert_raises(VoxgigStation::StationError) do
+        st.create('solar$t', 'feature' => feature)
+      end
+      assert_equal 'station_feature_order', err.code
+    end
+
+    kept = st.create('solar$t', 'feature' => [
+      { 'name' => 'retry', 'active' => true },
+      { 'name' => 'debug', 'order' => { 'before' => 'station' } },
+    ])
+    assert_equal ['station', 'debug', 'retry'], kept.options['feature'].map { |f| f['name'] }
+  end
+
   def test_create_checks_the_calls_own_features_before_constructing
     built = []
     VoxgigStation::Station.provide('solar', 'config' => SOLAR_CONFIG,

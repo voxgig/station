@@ -1373,8 +1373,12 @@ class Station:
         # already station_feature_reserved at validation, so this is the
         # second half of one rule rather than a second rule. A caller's
         # own per-call entry rides through to options(), as on connect().
+        for_order = dict(merged)
+        for_order['station'] = {'active': True}
+        ordered = resolve_order(for_order)
+        check_pin(ordered)
         feature = compose_features(
-            [o for o in resolve_order(merged) if 'station' != o['name']])
+            [o for o in ordered if 'station' != o['name']])
         if isinstance(own, dict):
             feature.append({**own, 'name': 'station'})
 

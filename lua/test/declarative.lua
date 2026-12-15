@@ -663,6 +663,27 @@ testcase('build runs the feature check', function()
   checkeq(#station:plugins(), 0, 'nothing was constructed')
 end)
 
+testcase('create holds the call\'s own order against station\'s pin', function()
+  local seen = {}
+  provide(sdk_config('Taskpad', 'taskpad', { ratelimit = {}, retry = {} }), seen)
+  local station = profile_station(', "sdk": { "taskpad": {} }')
+
+  for _, feature in ipairs({
+    '{ "retry": { "order": { "after": "station" } } }',
+    '[{ "name": "ratelimit", "order": { "band": 150 } }]',
+  }) do
+    local code = failure(function()
+      station:create('taskpad', st.parse_config('{ "feature": ' .. feature .. ' }'))
+    end)
+    checkeq(code, 'station_feature_order', feature)
+  end
+  checkeq(#seen, 0, 'nothing was constructed')
+
+  local kept = station:create('taskpad', st.parse_config('{ "feature": [{ "name": "retry", ' ..
+    '"active": true }, { "name": "ratelimit", "order": { "before": "station" } }] }'))
+  checkeq(kept.names, 'station,retry,ratelimit')
+end)
+
 testcase('create checks the call\'s own features before constructing', function()
   local seen = {}
   provide(sdk_config('Taskpad', 'taskpad', st.parse_config(

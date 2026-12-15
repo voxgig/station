@@ -1584,6 +1584,24 @@ testcase('an_unknown_feature_option_fails_at_build_not_silently', function () {
     eq('station_feature_option', $res['failed'][0]['code']);
 });
 
+testcase('create_holds_the_calls_own_order_against_stations_pin', function () {
+    $config = SDKCONFIG;
+    $config['feature']['cache'] = [];
+    provide('solar', ['construct' => fn(array $o) => new FakeSDK($o), 'config' => $config]);
+    $st = new Station(['config' => solarconfig(['solar$t' => []])]);
+
+    raises(fn() => $st->create('solar$t',
+        ['feature' => ['retry' => ['order' => ['after' => 'station']]]]), 'station_feature_order');
+    raises(fn() => $st->create('solar$t',
+        ['feature' => [['name' => 'cache', 'order' => ['band' => 150]]]]), 'station_feature_order');
+
+    $kept = $st->create('solar$t', ['feature' => [
+        ['name' => 'retry', 'active' => true],
+        ['name' => 'cache', 'order' => ['before' => 'station']]]]);
+    eq(['station', 'cache', 'retry'], array_column($kept->options['feature'], 'name'));
+    $st->close();
+});
+
 testcase('create_checks_the_calls_own_features_before_constructing', function () {
     $built = [];
     provide('solar', [

@@ -709,8 +709,9 @@ module VoxgigStation
       # already station_feature_reserved at validation, so this is the
       # second half of one rule rather than a second rule. A caller's own
       # per-call entry rides through to options(), as on connect().
-      feature = VoxgigStation.compose_features(
-        VoxgigStation.resolve_order(merged).reject { |o| 'station' == o['name'] })
+      ordered = VoxgigStation.resolve_order(merged.merge('station' => { 'active' => true }))
+      VoxgigStation.check_pin(ordered)
+      feature = VoxgigStation.compose_features(ordered.reject { |o| 'station' == o['name'] })
       feature << own.merge('name' => 'station') if own.is_a?(Hash)
 
       opts = VoxgigStation.instance_options(block, overrides)

@@ -1022,6 +1022,42 @@ int main(int argc, char** argv) {
     vs::reset_factories();
   });
 
+  testcase("create-holds-the-calls-own-order-against-stations-pin", [] {
+    vs::reset_factories();
+    auto built = std::make_shared<int>(0);
+    vs::Factory factory;
+    factory.config = petconfig();
+    factory.config.set("feature", vs::parse_json(R"({ "cache": {}, "retry": {} })"));
+    factory.construct = [built](const vs::Jval& options) -> std::shared_ptr<void> {
+      (*built)++;
+      return std::make_shared<vs::Jval>(options);
+    };
+    vs::provide("gnarly-pets", factory);
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "sdk": { "gnarly-pets": {} } } } })");
+    vs::Station st(opts);
+
+    for (const char* feature : {R"({ "retry": { "order": { "after": "station" } } })",
+                                R"([ { "name": "cache", "order": { "band": 150 } } ])"}) {
+      checkeq(thrown_code([&st, feature] {
+                st.create("gnarly-pets",
+                          vs::parse_json(std::string(R"({ "feature": )") + feature + " }"));
+              }),
+              "station_feature_order", feature);
+    }
+    check(0 == *built, "nothing was constructed");
+
+    vs::Jval kept = *std::static_pointer_cast<vs::Jval>(st.create("gnarly-pets",
+        vs::parse_json(R"({ "feature": [ { "name": "retry", "active": true },
+          { "name": "cache", "order": { "before": "station" } } ] })")));
+    checkeq(feature_names(kept.get("feature")), "station,cache,retry",
+            "a constraint that keeps the pin is honoured");
+    vs::reset_factories();
+  });
+
   testcase("create-checks-the-calls-own-features-before-constructing", [] {
     vs::reset_factories();
     auto built = std::make_shared<int>(0);

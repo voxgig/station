@@ -984,8 +984,12 @@ class Station
         // `feature.station` is already station_feature_reserved at
         // validation, so this is the second half of one rule. A caller's
         // own per-call entry rides through to options(), as on connect().
+        $fororder = $merged;
+        $fororder['station'] = ['active' => true];
+        $ordered = resolve_order($fororder);
+        check_pin($ordered);
         $rows = [];
-        foreach (resolve_order($merged) as $row) {
+        foreach ($ordered as $row) {
             if ('station' !== $row['name']) {
                 $rows[] = $row;
             }

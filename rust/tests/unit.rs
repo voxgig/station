@@ -1556,6 +1556,54 @@ fn strict_factory(built: Rc<RefCell<usize>>) -> Factory {
 }
 
 #[test]
+fn create_holds_the_calls_own_order_against_stations_pin() {
+    Station::reset();
+    reset_factories();
+    let built = Rc::new(RefCell::new(0usize));
+    let count = built.clone();
+    let mut factory = fake_factory();
+    let inner = factory.construct.clone();
+    factory.construct = Rc::new(move |options: &Json| {
+        *count.borrow_mut() += 1;
+        inner(options)
+    });
+    factory.config = parse(&canonical_serialize(&config()).replace(
+        r#""feature":{"test":{}}"#,
+        r#""feature":{"ratelimit":{},"retry":{},"test":{}}"#,
+    ));
+    provide("taskpad", factory).expect("provided");
+    let station = open_station(station_config(r#", "sdk": { "taskpad": {} }"#));
+
+    for feature in [
+        r#"{ "retry": { "order": { "after": "station" } } }"#,
+        r#"[{ "name": "ratelimit", "order": { "band": 150 } }]"#,
+    ] {
+        let err = station
+            .create(
+                "taskpad",
+                Some(&parse(&format!(r#"{{ "feature": {} }}"#, feature))),
+            )
+            .unwrap_err();
+        assert_eq!("station_feature_order", err.code, "{}", feature);
+    }
+    assert_eq!(0, *built.borrow(), "nothing was constructed");
+
+    let kept = station
+        .create(
+            "taskpad",
+            Some(&parse(
+                r#"{ "feature": [{ "name": "retry", "active": true },
+                     { "name": "ratelimit", "order": { "before": "station" } }] }"#,
+            )),
+        )
+        .expect("created");
+    assert_eq!(feature_list_names(&kept), ["station", "ratelimit", "retry"]);
+    station.close();
+    Station::reset();
+    reset_factories();
+}
+
+#[test]
 fn create_checks_the_calls_own_features_before_constructing() {
     Station::reset();
     reset_factories();

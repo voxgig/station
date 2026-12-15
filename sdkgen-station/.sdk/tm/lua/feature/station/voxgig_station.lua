@@ -6279,6 +6279,16 @@ function Station:autotag(name)
   end
 end
 
+-- `station` joins the order alone, never the merge: without it a pin
+-- against station would pass as vacuous.
+local function order_pinned(merged)
+  local fororder = M.map(shallowcopy(merged))
+  fororder.station = M.map({ active = true })
+  local ordered = M.resolve_order(fororder)
+  M.check_pin(ordered)
+  return ordered
+end
+
 function Station:build(name, as, overrides)
   if self.closed then
     fail('station_no_plugin', 'station is closed')
@@ -6315,7 +6325,7 @@ function Station:build(name, as, overrides)
   -- The list form carries the resolved order to the constructor. Station
   -- places its own entry, and a caller's per-call one rides on it.
   local ordered = {}
-  for _, o in ipairs(M.resolve_order(merged)) do
+  for _, o in ipairs(order_pinned(merged)) do
     if 'station' ~= o.name then
       ordered[#ordered + 1] = o
     end
@@ -6460,12 +6470,7 @@ function Station:features_of(name)
     merged.ratelimit = entry
   end
 
-  -- `station` joins the order alone, never the merge: without it a pin
-  -- against station would pass as vacuous.
-  local fororder = M.map(shallowcopy(merged))
-  fororder.station = M.map({ active = true })
-  local ordered = M.resolve_order(fororder)
-  M.check_pin(ordered)
+  local ordered = order_pinned(merged)
 
   local names = M.list({})
   for i, o in ipairs(ordered) do

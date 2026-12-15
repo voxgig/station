@@ -1005,7 +1005,7 @@ func (st *Station) Build(name string, as string, overrides map[string]any) (
 	if faults := CheckFeatures(merged, entry.Descriptor); 0 < len(faults) {
 		return nil, fail(faults[0].Code, FaultMessages(faults))
 	}
-	rows, err := ResolveOrder(merged,
+	rows, err := orderPinned(merged,
 		MergeFeatureOrder(sources, [][]string{resolved.Declared, extraOrder}))
 	if nil != err {
 		return nil, err
@@ -1188,6 +1188,20 @@ func (st *Station) FeaturesOf(name string) (*FeatureSet, error) {
 		merged["ratelimit"] = entry
 	}
 
+	ordered, err := orderPinned(merged, declared)
+	if nil != err {
+		return nil, err
+	}
+
+	return &FeatureSet{
+		Ordered: FeatureNames(ordered), Merged: merged, From: from,
+		Declared: declared,
+	}, nil
+}
+
+// orderPinned orders the features with station's own row, so a
+// constraint against station meets its pin rather than a missing name.
+func orderPinned(merged map[string]any, declared []string) ([]OrderedFeature, error) {
 	withStation := map[string]any{}
 	for k, v := range merged {
 		withStation[k] = v
@@ -1202,11 +1216,7 @@ func (st *Station) FeaturesOf(name string) (*FeatureSet, error) {
 	if err := CheckPin(ordered); nil != err {
 		return nil, err
 	}
-
-	return &FeatureSet{
-		Ordered: FeatureNames(ordered), Merged: merged, From: from,
-		Declared: declared,
-	}, nil
+	return ordered, nil
 }
 
 // Features is the fleet feature view: instance x feature, effective

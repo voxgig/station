@@ -701,7 +701,7 @@ impl Station {
                 declared.push(fname);
             }
         }
-        let kept: Vec<crate::feature::Ordered> = resolve_order(&merged, &declared)?
+        let kept: Vec<crate::feature::Ordered> = order_pinned(&merged, &declared)?
             .into_iter()
             .filter(|row| "station" != row.name)
             .collect();
@@ -897,25 +897,12 @@ impl Station {
             mergedmap.insert("ratelimit".to_string(), Json::Map(entry));
         }
 
-        // THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station`
-        // is never in `merged` - feature.station is reserved and rejected
-        // at validation (§8.4) - so without it check_pin finds no station
-        // rather than rejected, and the reported order would omit the one
-        // feature whose position is supposedly pinned.
-        let mut withstation = mergedmap.clone();
-        withstation.insert(
-            "station".to_string(),
-            jobj(vec![("active", Json::Bool(true))]),
-        );
-        let mut orderdeclared = declared.clone();
-        orderdeclared.push("station".to_string());
-
-        let ordered = resolve_order(&Json::Map(withstation), &orderdeclared)?;
-        check_pin(&ordered)?;
+        let merged = Json::Map(mergedmap);
+        let ordered = order_pinned(&merged, &declared)?;
 
         Ok(FeatureSet {
             ordered: feature_names(&ordered),
-            merged: Json::Map(mergedmap),
+            merged,
             from,
             declared,
         })
@@ -1526,6 +1513,29 @@ pub(crate) fn policy_hosts(block: &Json) -> Option<Vec<String>> {
         ),
         _ => None,
     }
+}
+
+// The implicit station entry, for ordering only: `station` is never in the
+// merge, as feature.station is reserved, so without it check_pin finds no
+// station, and a constraint against station meets no pin.
+fn order_pinned(
+    merged: &Json,
+    declared: &[String],
+) -> Result<Vec<crate::feature::Ordered>, StationError> {
+    let mut withstation = match merged {
+        Json::Map(entries) => entries.clone(),
+        _ => BTreeMap::new(),
+    };
+    withstation.insert(
+        "station".to_string(),
+        jobj(vec![("active", Json::Bool(true))]),
+    );
+    let mut orderdeclared = declared.to_vec();
+    orderdeclared.push("station".to_string());
+
+    let ordered = resolve_order(&Json::Map(withstation), &orderdeclared)?;
+    check_pin(&ordered)?;
+    Ok(ordered)
 }
 
 fn feature_named(item: &Json, name: &str) -> bool {
