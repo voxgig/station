@@ -24,8 +24,8 @@ defmodule Voxgig.StationTest do
     :ok
   end
 
-  # This port runs no `config` section yet, so the raw-text cases it
-  # carries are pinned here.
+  # Beside the corpus's text cases: the parser's decoded values, and the
+  # file's path in the message, which no corpus text carries.
   test "config: an unpaired surrogate escape is refused" do
     for literal <- [
           ~S("joplin$a\ud800"),
@@ -204,8 +204,8 @@ defmodule Voxgig.StationTest do
     end
 
     st = Station.new(%{"config" => config, "proxy" => "off"})
-    Station.register(st, make_ref(), sdk.("pad"), nil, nil)
-    Station.register(st, make_ref(), sdk.("billing"), nil, nil)
+    Station.register(st, make_ref(), sdk.("pad"), nil)
+    Station.register(st, make_ref(), sdk.("billing"), nil)
     before = length(Station.events(st))
     Station.close(st)
 

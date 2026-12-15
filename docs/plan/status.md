@@ -1,6 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-14**. `main`'s last code change is W8.7: the
+Snapshot, **2026-12-15**. `main`'s last code change is W4.2's elixir
+part: elixir validates `station.json` against the config shape at
+`open()`, with struct's elixir port taken from the generated SDK
+beside it, as station's adapter already took it, runs the `config`,
+`feature` and `instanceref` corpus sections and so eleven, pins the
+wire's three as pending behind a completeness guard, and carries the
+declarative front door. It is the fourth of W4.2's five ports, and
+elixir's attach follows it. Before it came W8.7: the
 canonical takes `@voxgig/plugin` 0.3.0, and its option ladder from
 plugin's `resolveoptions`, over a block shape that keeps §3.3's
 shallow merge. Before it came W2.19, which the review of W5.8's csharp
@@ -422,6 +429,15 @@ wrong status file is worse than none.**
   as W2.19's row says. perl's six fail it too. The daemon was not
   built, so the daemon suites skip. `make vendor-check`,
   `version-check`, `omni-isolation` and `comments comments-test` pass.
+- **W4.2's elixir part, run here on its branch**, on Elixir 1.18.4
+  and OTP 25. Rebased on W8.7's merge, and with the review's fix to
+  the factory table's lock, elixir's suite passes 87 tests. 56
+  mutations were made against the whole suite: 55 fail it,
+  among them a bogus corpus section, and the one left changes nothing,
+  as W4.2's row says. `make elixir-install-check`, `version-check`,
+  `omni-isolation` and `comments comments-test` pass. The comment gate
+  reads no Elixir; a script held the new files to its rules, and
+  passes them.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -447,7 +463,7 @@ wrong status file is worse than none.**
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
-| elixir | env only | **8** | **no** | **no** | 50 pass | — |
+| elixir | env only | 11, 3 pending | yes | yes | 87 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
@@ -507,16 +523,19 @@ sections and 81 tests: 61 against a fake proxy, one of them a program
 run on its own that must end when its work does, and one against
 IPv6's loopback, which skips where `::1` cannot be bound; seven of the
 link's own parts; ten for an `http` event's bytes; and three against
-the daemon, which CI skips until it builds one.
+the daemon, which CI skips until it builds one. W4.2 gives elixir the
+`config`, `feature` and `instanceref` sections, a guard and the shape
+copy's test, and 30 tests hold the front door and the feature order,
+so it passes 87, where `main` had 52 before it (run).
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
-`instance`, `instanceref` and `errors`. elixir and lua lack
-`config`, `feature` and `instanceref`. All sixteen read the `sdk`
+`instance`, `instanceref` and `errors`. lua lacks `config`,
+`feature` and `instanceref`. All sixteen read the `sdk`
 grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
 python, ruby, java, perl, swift, dart and csharp run them, and the
-other four ports with a guard pin them as pending until each has a
+other five ports with a guard pin them as pending until each has a
 wire client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
@@ -548,12 +567,12 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.2 is under way**: swift, dart and csharp have taken their parts,
-and elixir and lua follow, a pull request each.
+**W4.2 is under way**: swift, dart, csharp and elixir have taken their
+parts, and lua's follows.
 
 **W5.8 is under way**: go, python, ruby, java, perl, swift, dart and
 csharp attach, php's part waits on the owner, and the rest of tier A
-follows: elixir, once it has taken its part of W4.2. Tier B follows:
+follows: elixir, which has taken its part of W4.2. Tier B follows:
 rust, then lua.
 
 **W3.2 is done**, and takes effect in SDKs generated on sdkgen 4.62.0
@@ -575,10 +594,10 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W4.2** and **W5.8** for elixir, in `station.md` §2.2's order.
-   The attach suite each port ports from typescript's drives `create`
-   and `warm`, from the declarative front door, so each takes its part
-   of W4.2 before it attaches. That is why perl, which had it, went
+1. **W5.8** for elixir, which has taken its part of W4.2, in
+   `station.md` §2.2's order. The attach suite each port ports from
+   typescript's drives `create` and `warm`, from the declarative front
+   door, so each takes its part of W4.2 before it attaches. That is why perl, which had it, went
    first. go's, python's, ruby's, java's, perl's, swift's, dart's and
    csharp's attach parts are done. W5.3's testkit and W5.4's corpus
    sections hold each, as they hold theirs.
@@ -674,6 +693,31 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.2, elixir: elixir takes Stage 5's tranche** (2026-12-15).
+  elixir validates `station.json` against the config shape at
+  `open()` with the `Voxgig.Struct` the generated SDK beside it
+  carries, as station's adapter already took it: struct's elixir port
+  has no Hex package, so elixir still declares no dependency, and
+  `open()` with a config raises, saying so, when none is loaded. The
+  shape is a copy of `spec/config-shape.json` read at compile time,
+  which `make sync-shape` writes and a test compares. `feature.ex`
+  merges, orders and checks the features, `factory.ex` holds the
+  factory table, `ref.ex` the instance ref grammar, and `station.ex`
+  carries the front door: `provide/3`, `sdk`, `create`, `instances`,
+  `plugins`, `features`, `features_of`, `check` and `warm`, which
+  takes W2.17's rule. The conformance suite runs eleven sections from
+  a table of drivers and pins the wire's three as pending, and its
+  guard holds both against the corpus. 87 tests pass, and 55 of 56
+  mutations fail the suite; the one left changes nothing. The review
+  found that the factory table's lock let processes providing one api
+  at once all in; it now admits one at a time. `package`
+  is ignored with one warning per api at `open()`, as in rust, swift,
+  dart and csharp, and features of equal bands are ordered by name, as
+  in go, rust and swift, since an Elixir map keeps no order. An api's
+  descriptor is normalized once and shared by its instances, a
+  `plugins` row names the instance and gives the api as `api` and
+  `slug`, and an `http`, `error` or `op` event carries the instance's
+  api, as the canonical's do.
 - **W8.7: the option ladder through plugin's `resolveoptions`**
   (2026-12-14). typescript takes `@voxgig/plugin` 0.3.0, which keeps a
   class instance or a `Date` in a merged option as given (`plugin-8`),

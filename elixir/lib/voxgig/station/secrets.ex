@@ -112,27 +112,30 @@ defmodule Voxgig.Station.Secrets do
   # -- broker state (held by the station instance's ETS slot) --
   #
   # overrides: values hoisted by adopt() from a resident options apikey
-  # (design station.md 3.1); cache: one resolved value per plugin; held:
-  # every value this broker ever held, for the exact-value scrub.
+  # (design station.md 3.1), by instance; cache: one resolved value per
+  # secret name, which instances may share; held: every value this broker
+  # ever held, for the exact-value scrub.
 
   def broker, do: %{overrides: %{}, cache: %{}, held: []}
 
-  def hoist(broker, slug, value) do
-    %{broker | overrides: Map.put(broker.overrides, slug, value), held: [value | broker.held]}
+  def hoist(broker, instance, value) do
+    %{broker | overrides: Map.put(broker.overrides, instance, value), held: [value | broker.held]}
   end
+
+  def hoisted?(broker, instance), do: Map.has_key?(broker.overrides, instance)
 
   # Resolve the value for a plugin's secret name against the profile's
   # provider chain. Returns {:ok, value, broker'} | {:error, error} -
   # misses and store errors keep sekreto's distinction (design station.md
   # 5.2): a miss is station_secret_no_value, a store that could not answer
   # is station_secret_error, and never a retry against a weaker store.
-  def value(broker, providers, slug, name) do
+  def value(broker, providers, instance, name) do
     cond do
-      nil != broker.overrides[slug] ->
-        {:ok, broker.overrides[slug], broker}
+      nil != broker.overrides[instance] ->
+        {:ok, broker.overrides[instance], broker}
 
-      nil != broker.cache[slug] ->
-        {:ok, broker.cache[slug], broker}
+      nil != broker.cache[name] ->
+        {:ok, broker.cache[name], broker}
 
       not validname(name) ->
         {:error,
@@ -145,13 +148,13 @@ defmodule Voxgig.Station.Secrets do
         case resolve_chain(chain(providers), name) do
           {:ok, value} ->
             {:ok, value,
-             %{broker | cache: Map.put(broker.cache, slug, value), held: [value | broker.held]}}
+             %{broker | cache: Map.put(broker.cache, name, value), held: [value | broker.held]}}
 
           :miss ->
             {:error,
              Error.new(
                "station_secret_no_value",
-               "no store had \"" <> name <> "\" for plugin \"" <> to_string(slug) <> "\""
+               "no store had \"" <> name <> "\" for plugin \"" <> to_string(instance) <> "\""
              )}
 
           {:error, err} ->

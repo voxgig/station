@@ -81,6 +81,17 @@ rescue
     end
 end
 
+# open() validates with the struct the SDK carries.
+try do
+  Station.new(%{"config" => %{"station" => 1, "profiles" => %{"default" => %{"sdk" => %{"pad" => %{"secrets" => "x"}}}}}})
+  fail.("a config that breaks the shape was not refused")
+rescue
+  err in Voxgig.Station.Error ->
+    if "station_config_invalid" != err.code do
+      fail.("refused for the wrong reason: " <> Exception.message(err))
+    end
+end
+
 st =
   Station.open(%{
     "config" => %{
