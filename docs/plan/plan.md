@@ -258,10 +258,12 @@ every language, and can ship in 0.3.x:
   declared ones, so the constraint is refused before anything is
   constructed.
 - Found by the review of W5.8's lua part, with no issue: the events
-  of an instance still registering when `close()` runs are dropped,
-  as the close flushes before the registration settles, and the
-  registration then ends its session without posting them, in the
-  canonical and so in every port with a wire client (W2.23).
+  of an instance still registering when `close()` ran were dropped,
+  as the close flushed before the registration settled, and the
+  registration then ended its session without posting them, in the
+  canonical and so in every port with a wire client (W2.23). Such a
+  registration now posts what waited for its instance under the
+  session it made, then ends that session, inside the close's bound.
 - Found by the review of W5.8's lua part, with no issue: lua's and
   java's links connect to the first address the proxy's name resolves
   to alone, so `localhost` resolved to `::1` first never reaches a

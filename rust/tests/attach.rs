@@ -2411,6 +2411,72 @@ fn a_session_that_registers_while_the_link_closes_is_ended() {
 }
 
 #[test]
+fn a_registration_that_settles_while_the_link_closes_posts_its_events_then_ends() {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let fake = fake_with(
+        Plays::default(),
+        delay(|x, n| {
+            if "/v1/register" == x.path && 2 == n {
+                300
+            } else {
+                0
+            }
+        }),
+    );
+    let st = open(&fake.url(), None);
+    until("attached", || attached(&st));
+    let _acme = bound(VALUE);
+    until("a session", || has_sessions(&st));
+    let _beta = bound_as("beta", VALUE);
+    until("beta registering", || 2 == fake.calls("/v1/register").len());
+    let started = Instant::now();
+    st.close();
+    assert!(
+        started.elapsed() < Duration::from_millis(1000),
+        "close took {:?}",
+        started.elapsed()
+    );
+    let seen = fake.seen();
+    let under: Vec<usize> = (0..seen.len())
+        .filter(|&i| Some("s2") == seen[i].header("station-session"))
+        .collect();
+    let posted = under
+        .iter()
+        .copied()
+        .find(|&i| "/v1/events" == seen[i].path);
+    let ended = under
+        .iter()
+        .copied()
+        .find(|&i| "/v1/session" == seen[i].path);
+    assert!(
+        matches!((posted, ended), (Some(at), Some(end)) if at < end),
+        "posted at {:?}, ended at {:?}",
+        posted,
+        ended
+    );
+    let queued: Vec<String> = st
+        .events()
+        .into_iter()
+        .filter(|ev| Some("beta") == ev.plugin.as_deref())
+        .map(|ev| format!("{} beta", ev.kind))
+        .collect();
+    assert!(
+        queued.contains(&"construct beta".to_string()),
+        "{:?}",
+        queued
+    );
+    let got: Vec<String> = seen[posted.unwrap_or_default()]
+        .text()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(parse)
+        .map(|ev| format!("{} {}", jstr(&ev, "kind"), jstr(&ev, "plugin")))
+        .collect();
+    assert_eq!(queued, got);
+}
+
+#[test]
 fn a_session_that_registers_after_closes_bound_is_ended_all_the_same() {
     let mut s = scope();
     s.with_token(Some(TOKEN));

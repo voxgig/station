@@ -333,7 +333,7 @@ impl ProxyLink {
     pub fn renew(&self, reference: &str) -> Option<Session> {
         let mut core = self.shared.lock();
         if let Some(old) = core.sessions.remove(reference) {
-            end_session(&mut core, &self.shared, &old.id, false);
+            end_session(&mut core, &self.shared, &old.id, false, Vec::new());
         }
         await_session(core, &self.shared, reference, crate::attach::ATTACH_WAIT)
     }
@@ -726,7 +726,11 @@ fn registered(core: &mut Core, shared: &Arc<Shared>, tag: u64, result: Result<Se
             start_beat(core);
             schedule_flush(core);
         }
-        Ok(session) => end_session(core, shared, &session.id, true),
+        Ok(session) if State::Attached == core.state && core.closing => {
+            let own = take_own(core, &session.reference);
+            end_session(core, shared, &session.id, true, own);
+        }
+        Ok(session) => end_session(core, shared, &session.id, true, Vec::new()),
         Err(cause) => {
             if current {
                 lose_link(core, &cause);
@@ -736,7 +740,8 @@ fn registered(core: &mut Core, shared: &Arc<Shared>, tag: u64, result: Result<Se
     check_close(core, shared);
 }
 
-fn end_session(core: &mut Core, shared: &Arc<Shared>, id: &str, closing: bool) {
+// What waited for the session goes under it before it ends.
+fn end_session(core: &mut Core, shared: &Arc<Shared>, id: &str, closing: bool, own: Vec<String>) {
     let counted = closing && core.close.is_some();
     if counted {
         if let Some(close) = core.close.as_mut() {
@@ -744,11 +749,29 @@ fn end_session(core: &mut Core, shared: &Arc<Shared>, id: &str, closing: bool) {
         }
     }
     let (base, token) = (core.base.clone(), core.token.clone().unwrap_or_default());
+    let count = own.len() as u64;
+    let events = (!own.is_empty()).then(|| events_request(&token, id, &own));
+    let session = id.to_string();
     let mut headers = BTreeMap::new();
     headers.insert("station-session".to_string(), id.to_string());
     let headers = wire_headers(&token, "/v1/session", headers);
     spawn(shared, move |shared| {
         if let Some(base) = base {
+            if let Some((events, body)) = events {
+                let status = match exchange(
+                    &base,
+                    "POST",
+                    "/v1/events",
+                    &events,
+                    Some(body.as_bytes()),
+                    CALL_TIMEOUT,
+                    false,
+                ) {
+                    Exchanged::Answer { status, .. } => status,
+                    _ => 0,
+                };
+                posted(&mut shared.lock(), shared, &session, count, status);
+            }
             exchange(
                 &base,
                 "DELETE",
@@ -984,21 +1007,35 @@ fn send_queued(core: &mut Core, shared: &Arc<Shared>) {
     }
 }
 
-fn post(core: &Core, shared: &Arc<Shared>, id: String, lines: Vec<String>, beat: bool) {
-    let (base, token) = (core.base.clone(), core.token.clone().unwrap_or_default());
+fn events_request(token: &str, id: &str, lines: &[String]) -> (BTreeMap<String, String>, String) {
     let mut headers = BTreeMap::new();
-    headers.insert("station-session".to_string(), id.clone());
+    headers.insert("station-session".to_string(), id.to_string());
     headers.insert(
         "content-type".to_string(),
         "application/x-ndjson".to_string(),
     );
-    let headers = wire_headers(&token, "/v1/events", headers);
-    let count = lines.len() as u64;
     let body = if lines.is_empty() {
         String::new()
     } else {
         lines.join("\n") + "\n"
     };
+    (wire_headers(token, "/v1/events", headers), body)
+}
+
+// The events that waited for this instance's session, which a close ends at once.
+fn take_own(core: &mut Core, reference: &str) -> Vec<String> {
+    let (own, keep): (VecDeque<_>, VecDeque<_>) = core
+        .queue
+        .drain(..)
+        .partition(|(_, of)| of.as_deref() == Some(reference));
+    core.queue = keep;
+    own.into_iter().map(|(line, _)| line).collect()
+}
+
+fn post(core: &Core, shared: &Arc<Shared>, id: String, lines: Vec<String>, beat: bool) {
+    let (base, token) = (core.base.clone(), core.token.clone().unwrap_or_default());
+    let count = lines.len() as u64;
+    let (headers, body) = events_request(&token, &id, &lines);
     spawn(shared, move |shared| {
         let status = match base.map(|base| {
             exchange(
@@ -1103,7 +1140,7 @@ fn check_close(core: &mut Core, shared: &Arc<Shared>) {
             .map(|session| session.id.clone())
             .collect();
         for id in ids {
-            end_session(core, shared, &id, true);
+            end_session(core, shared, &id, true, Vec::new());
         }
         core.sessions.clear();
         if let Some(close) = core.close.as_mut() {

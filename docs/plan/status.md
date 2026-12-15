@@ -1,6 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W2.22:
+Snapshot, **2026-12-15**. `main`'s last code change is W2.23: a
+registration that settles while the link closes posts the events that
+waited for its instance under the session it made, then ends that
+session, inside the close's bound, in all thirteen ports with a wire
+client, where those events were dropped. Before it came W2.22:
 `create()` orders a call's own features with a `station` row, as
 `featuresOf()` orders the declared ones, so a per-call constraint
 against `station` raises `station_feature_order` before anything is
@@ -21,8 +25,8 @@ reads as a read that failed, staying attached, and its capture of the
 exchange says why. The review of W5.8's lua part found two gaps more,
 which the plan carries as W2.23 and W2.24: the events of an instance
 still registering when `close()` runs are dropped, in every port with
-a wire client, and lua's and java's links try only the first address
-of the proxy's name. Before it came W5.8's lua
+a wire client, which W2.23 has since closed, and lua's and java's
+links try only the first address of the proxy's name. Before it came W5.8's lua
 part, the last of tier B: lua attaches to the proxy, as typescript,
 javascript, go, python, ruby, java, perl, swift, dart, csharp, elixir
 and rust do, runs the wire's three corpus sections and so all
@@ -290,6 +294,11 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.23, run here on its branch.** The whole suites of the thirteen
+  ports with a wire client pass, and in each the new test fails with
+  the posting taken out. `make vendor-refresh` refreshed the lua and
+  perl payloads, and `make comments comments-test version-check
+  omni-isolation vendor-check` pass.
 - **W2.22, run here on its branch.** The whole suites of all sixteen
   ports pass, and in each the new test fails with `create()`'s old
   ordering put back. `make vendor-refresh` refreshed the c, cpp, lua
@@ -772,14 +781,14 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W2.23, W2.24,
-   W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
-   W2.24's repair in java's link is in the lookup W2.21 bounded.
+1. The rows still `NOT STARTED` in `progress.md`: W2.24, W3.12,
+   W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5. W2.24's
+   repair in java's link is in the lookup W2.21 bounded.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W8.7 and W4.2.
+   W2.20, W2.21, W2.22, W2.23, W8.7 and W4.2.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -863,6 +872,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.23: a close posts what waited for a late registration**
+  (2026-12-15). `close()` flushed before a registration still in
+  flight settled, and the registration then ended its session at once,
+  so the events that waited for its instance were dropped, even inside
+  the close's bound. In all thirteen ports with a wire client, a
+  registration that settles while the link closes now posts what was
+  queued for its instance under the session it made, then ends that
+  session, inside the bound; one that settles after the bound ends its
+  session, as before. Each port pins the batch, what it holds, and
+  that it reaches the proxy before the `DELETE`, and the pin fails in
+  each with the posting taken out.
 - **W2.22: a per-call constraint against `station` meets its pin**
   (2026-12-15). `create()` resolved the order of a call's merged
   features without a `station` row, so a per-call constraint that
@@ -927,9 +947,10 @@ git push origin --delete chore/comment-policy \
   java's, swift's and perl's did, which W2.21 cannot repair in lua.
   The review of
   voxgig/station#175 found two more: the events of an instance still
-  registering when `close()` runs are dropped, as the canonical drops
-  them (W2.23), and the link, like java's, connects to the first
-  address a name resolves to alone (W2.24).
+  registering when `close()` ran were dropped, as the canonical
+  dropped them, which W2.23 has since closed, and the link, like
+  java's, connects to the first address a name resolves to alone
+  (W2.24).
 - **W4.2, lua: the last of the five** (2026-12-15). lua validates
   `station.json` against the config shape at `open()`, with struct's
   lua port taken from the generated SDK it rides in, as

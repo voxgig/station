@@ -1240,6 +1240,56 @@ func TestAttachASessionThatRegistersWhileTheLinkClosesIsEnded(t *testing.T) {
 	}
 }
 
+func TestAttachARegistrationThatSettlesWhileTheLinkClosesPostsItsInstancesEventsThenEnds(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{delay: func(path string, _ string, n int) int {
+		if "/v1/register" == path && 2 == n {
+			return 300
+		}
+		return 0
+	}}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	until(t, "attached", 3000, attachedOf(st))
+	boundAcme(t, st)
+	until(t, "a session", 3000, sessionsOf(st))
+	boundNamed(t, st, "beta")
+	until(t, "the second registration", 3000, func() bool { return 2 == len(fake.calls("/v1/register")) })
+	started := time.Now()
+	st.Close()
+	if took := time.Since(started); took >= time.Second {
+		t.Fatalf("close took %v", took)
+	}
+	posted, ended := -1, -1
+	seen := fake.all()
+	for i, call := range seen {
+		if "s2" != call.headers.Get("Station-Session") {
+			continue
+		}
+		if "/v1/events" == call.path && -1 == posted {
+			posted = i
+		}
+		if "/v1/session" == call.path && -1 == ended {
+			ended = i
+		}
+	}
+	if -1 == posted || ended < posted {
+		t.Fatalf("posted at %d, ended at %d", posted, ended)
+	}
+	got := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(seen[posted].body), "\n") {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); nil != err {
+			t.Fatal(err)
+		}
+		kind, _ := ev["kind"].(string)
+		plugin, _ := ev["plugin"].(string)
+		got = append(got, kind+" "+plugin)
+	}
+	if !reflect.DeepEqual([]string{"construct beta"}, got) {
+		t.Fatalf("posted under s2: %v", got)
+	}
+}
+
 func TestAttachAnEventQueuedWhileTheLinkClosesStartsNoFlush(t *testing.T) {
 	withToken(t, attachToken)
 	fake := startFake(t, fakeOpts{delay: func(path string, _ string, _ int) int {

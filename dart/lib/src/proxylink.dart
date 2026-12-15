@@ -423,6 +423,7 @@ class ProxyLink {
             : <String, dynamic>{},
         _now());
     if ('attached' != state || _closing) {
+      if ('attached' == state) await _postOwn(ref, s.id);
       await _end(s.id);
       return null;
     }
@@ -430,6 +431,24 @@ class ProxyLink {
     _startBeat();
     _scheduleFlush();
     return s;
+  }
+
+  // The events that waited for this instance's session, which a close ends at once.
+  Future<void> _postOwn(String ref, String id) async {
+    final lines = <String>[];
+    final keep = <String>[];
+    final keepRef = <String?>[];
+    for (var i = 0; i < _queue.length; i++) {
+      if (ref == _queueRef[i]) {
+        lines.add(_queue[i]);
+      } else {
+        keep.add(_queue[i]);
+        keepRef.add(_queueRef[i]);
+      }
+    }
+    _queue = keep;
+    _queueRef = keepRef;
+    if (lines.isNotEmpty) await _post(id, lines);
   }
 
   Future<void> _end(String id) async {

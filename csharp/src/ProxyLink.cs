@@ -725,6 +725,7 @@ namespace Voxgig.Station
             object parsed = Attach.ParseJson(text);
             object id = Descriptor.GetProp(parsed, "session");
             string orphan = null;
+            List<string> own = null;
             ProxySession made = Locked(() =>
             {
                 if (200 != reply.Status || !(id is string sid))
@@ -736,6 +737,7 @@ namespace Voxgig.Station
                 if ("attached" != state || closing)
                 {
                     orphan = sid;
+                    own = "attached" == state ? TakeOwnLocked(@ref) : null;
                     return null;
                 }
                 var s = new ProxySession(sid, @ref, one.Instance,
@@ -747,9 +749,37 @@ namespace Voxgig.Station
             });
             if (null != orphan)
             {
+                if (null != own && 0 < own.Count)
+                {
+                    Post(orphan, own);
+                }
                 End(orphan);
             }
             return made;
+        }
+
+        // The events that waited for this instance's session, which a close ends at once.
+        private List<string> TakeOwnLocked(string @ref)
+        {
+            var own = new List<string>();
+            var keep = new List<string[]>();
+            foreach (string[] item in queue)
+            {
+                if (@ref == item[1])
+                {
+                    own.Add(item[0]);
+                }
+                else
+                {
+                    keep.Add(item);
+                }
+            }
+            queue.Clear();
+            foreach (string[] item in keep)
+            {
+                queue.Enqueue(item);
+            }
+            return own;
         }
 
         private void End(string id)

@@ -1038,8 +1038,12 @@ module VoxgigStation
         lose('register refused: ' + (failure.nil? ? 'status ' + status.to_s : failure['code']))
         return nil
       end
+      own = []
       made = locked do
-        next nil if 'attached' != @state || @closing
+        if 'attached' != @state || @closing
+          own = take_own_locked(ref) if 'attached' == @state
+          next nil
+        end
 
         sess = Session.new(sid, ref, known['instance'], binding_of(parsed['binding']), ProxyLink.mono)
         @sessions[ref] = sess
@@ -1047,8 +1051,17 @@ module VoxgigStation
         schedule_flush_locked
         sess
       end
-      end_session(sid) if made.nil?
+      if made.nil?
+        post(sid, own) unless own.empty?
+        end_session(sid)
+      end
       made
+    end
+
+    # The events that waited for this instance's session, which a close ends at once.
+    def take_own_locked(ref)
+      own, @queue = @queue.partition { |_line, r| ref == r }
+      own.map(&:first)
     end
 
     def end_session(sid)

@@ -948,6 +948,45 @@ public final class AttachTest {
       checkeq(ended, List.of("DELETE s1", "DELETE s2"), "both sessions ended");
     });
 
+    t.test("a registration that settles while the link closes posts its events, then ends", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> f.delay = (path, body, n) ->
+          "/v1/register".equals(path) && 2 == n ? 300 : 0);
+      Station st = t.station(fake.url, null, null, null);
+      until("attached", 3000, attachedOf(st));
+      boundAcme(st, new ArrayList<>());
+      until("a session", 3000, sessionsOf(st));
+      boundNamed(st, "beta", new ArrayList<>());
+      until("the second registration", 3000, () -> 2 == fake.calls("/v1/register").size());
+      long started = System.nanoTime();
+      st.close();
+      long took = (System.nanoTime() - started) / 1_000_000;
+      check(took < 1000, "close took " + took + "ms");
+      List<Seen> seen = fake.all();
+      int posted = -1;
+      int ended = -1;
+      for (int i = 0; i < seen.size(); i++) {
+        if (!"s2".equals(seen.get(i).get("station-session"))) {
+          continue;
+        }
+        if ("/v1/events".equals(seen.get(i).path) && -1 == posted) {
+          posted = i;
+        }
+        if ("/v1/session".equals(seen.get(i).path) && -1 == ended) {
+          ended = i;
+        }
+      }
+      check(-1 < posted && posted < ended, "posted at " + posted + ", ended at " + ended);
+      List<String> got = new ArrayList<>();
+      for (String line : seen.get(posted).body.split("\n")) {
+        if (!line.isEmpty()) {
+          Map<String, Object> ev = (Map<String, Object>) Json.parse(line);
+          got.add(ev.get("kind") + " " + ev.get("plugin"));
+        }
+      }
+      checkeq(got, List.of("construct beta"), "posted under s2");
+    });
+
     t.test("an event queued while the link closes starts no flush", () -> {
       t.withToken(ATTACH_TOKEN);
       FakeProxy fake = t.fake(f -> f.delay = (path, body, n) ->

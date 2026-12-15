@@ -4670,8 +4670,27 @@ function ProxyLink:_registered(ex, ref, epoch, instance)
     binding = binding_of(parsed.binding),
     at = mono(),
   }
+  if self.closing then
+    return self:_post_own(ref, sid)
+  end
   self:_start_beat()
   self:_schedule_flush()
+end
+
+-- The close ends this session next, so what waited for it goes now.
+function ProxyLink:_post_own(ref, sid)
+  local own, keep = {}, {}
+  for _, item in ipairs(self.queue) do
+    if item[2] == ref then
+      own[#own + 1] = item[1]
+    else
+      keep[#keep + 1] = item
+    end
+  end
+  self.queue = keep
+  if #own > 0 then
+    self:_post(sid, own)
+  end
 end
 
 function ProxyLink:_end_session(sid)

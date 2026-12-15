@@ -1770,6 +1770,46 @@ Future<void> main(List<String> args) async {
         'both sessions ended');
   });
 
+  attach(
+      'a registration that settles while the link closes posts its events,'
+      ' then ends', (s) async {
+    s.withToken(TOKEN);
+    final fake = await s.fake(
+        delay: (path, body, n) => '/v1/register' == path && 2 == n ? 300 : 0);
+    final st = s.station({'config': null, 'proxy': fake.url});
+    await until(() => attached(st));
+    bound(st);
+    await until(() => hasSessions(st));
+    bound(st, slug: 'beta');
+    await until(() => 2 == fake.calls('/v1/register').length);
+    final started = DateTime.now();
+    await st.close();
+    final took = DateTime.now().difference(started).inMilliseconds;
+    check(took < 1000, 'close took ${took}ms');
+    final seen = fake.seen.toList();
+    final under = [
+      for (var i = 0; i < seen.length; i++)
+        if ('s2' == seen[i].headers['station-session']) i
+    ];
+    final posted = under.where((i) => '/v1/events' == seen[i].path).firstOrNull;
+    final ended = under.where((i) => '/v1/session' == seen[i].path).firstOrNull;
+    check(null != posted && null != ended && posted < ended,
+        'posted at $posted, ended at $ended');
+    final queued = [
+      for (final ev in st.events())
+        if ('beta' == ev['plugin']) '${ev['kind']} ${ev['plugin']}'
+    ];
+    check(queued.contains('construct beta'), 'beta queued $queued');
+    deq(
+        [
+          for (final line in seen[posted!].body.split('\n'))
+            if ('' != line)
+              '${jsonDecode(line)['kind']} ${jsonDecode(line)['plugin']}'
+        ],
+        queued,
+        'posted under s2');
+  });
+
   attach('an event queued while the link closes starts no flush', (s) async {
     s.withToken(TOKEN);
     final fake = await s.fake(

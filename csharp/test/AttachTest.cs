@@ -1234,6 +1234,33 @@ internal static partial class Program
             Eq(ended, Vals("DELETE s1", "DELETE s2"), "both sessions ended");
         });
 
+        TestCase("attach: a registration that settles while the link closes posts its events, then ends", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f => f.Delay = (path, body, n) => "/v1/register" == path && 2 == n ? 300 : 0);
+            Station st = AttachStation(fake.Url, null, null, null);
+            Until("attached", 3000, AttachedOf(st));
+            BoundAcme(st, new List<Direct>());
+            Until("a session", 3000, SessionsOf(st));
+            BoundNamed(st, "beta", new List<Direct>());
+            Until("the second registration", 3000, () => 2 == fake.Calls("/v1/register").Count);
+            var started = Stopwatch.StartNew();
+            st.Close();
+            Check(started.ElapsedMilliseconds < 1000, "close took " + started.ElapsedMilliseconds + "ms");
+            var seen = fake.All();
+            var under = Enumerable.Range(0, seen.Count).Where(i => "s2" == seen[i].Get("station-session")).ToList();
+            int posted = under.Where(i => "/v1/events" == seen[i].Path).DefaultIfEmpty(-1).First();
+            int ended = under.Where(i => "/v1/session" == seen[i].Path).DefaultIfEmpty(-1).First();
+            Check(-1 < posted && posted < ended, "posted at " + posted + ", ended at " + ended);
+            List<string> queued = st.Events().Where(ev => "beta".Equals(ev.GetValueOrDefault("plugin")))
+                .Select(ev => ev["kind"] + " " + ev["plugin"]).ToList();
+            Check(queued.Contains("construct beta"), "beta queued " + string.Join(", ", queued));
+            List<string> got = seen[posted].Body.Split('\n').Where(line => 0 < line.Length)
+                .Select(line => (Dictionary<string, object>)Json.Parse(line))
+                .Select(ev => ev["kind"] + " " + ev["plugin"]).ToList();
+            Eq(got, queued, "posted under s2");
+        });
+
         TestCase("attach: an event queued while the link closes starts no flush", () =>
         {
             WithToken(AttachToken);

@@ -815,6 +815,30 @@ describe('attach', () => {
     finally { await fake.stop() }
   })
 
+  test('a registration that settles while the link closes posts its instance\'s events, then ends', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({ delay: (path, _body, n) => '/v1/register' === path && 2 === n ? 300 : 0 })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      await until(() => 'attached' === st.status().mode)
+      bound(st, 'acme')
+      await until(() => 1 === st.status().proxy.sessions.length)
+      bound(st, 'beta')
+      await until(() => 2 === fake.seen.filter((s) => '/v1/register' === s.path).length)
+      const started = Date.now()
+      await st.close()
+      ok(Date.now() - started < 1000, 'close took ' + (Date.now() - started) + 'ms')
+      const under = (path: string) => fake.seen.findIndex((s) =>
+        path === s.path && 's2' === s.headers['station-session'])
+      const posted = under('/v1/events')
+      ok(-1 < posted, fake.seen.map((s) => s.method + ' ' + s.path).join(' '))
+      deepStrictEqual(fake.seen[posted].body.split('\n').filter((l) => '' !== l)
+        .map((l) => JSON.parse(l)).map((e) => [e.kind, e.plugin]), [['construct', 'beta']])
+      ok(posted < under('/v1/session'))
+    }
+    finally { await fake.stop() }
+  })
+
   test('an event queued while the link closes starts no flush', async () => {
     withToken(TOKEN)
     const fake = await fakeProxy({ delay: (path) => '/v1/session' === path ? 600 : 0 })

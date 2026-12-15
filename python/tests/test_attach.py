@@ -624,6 +624,30 @@ class TestAttach(AttachCase):
         self.assertEqual([('DELETE', 's1'), ('DELETE', 's2')], sorted(
             (c.method, c.get('Station-Session')) for c in fake.calls('/v1/session')))
 
+    def test_a_registration_that_settles_while_the_link_closes_posts_its_events_then_ends(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(delay=lambda path, body, n: 300 if (
+            '/v1/register' == path and 2 == n) else 0)
+        st = self.attach_station(proxy=fake.url)
+        self.until('attached', 3000, attached_of(st))
+        bound_acme(st)
+        self.until('a session', 3000, sessions_of(st))
+        bound_named(st, 'beta')
+        self.until('the second registration', 3000,
+                   lambda: 2 == len(fake.calls('/v1/register')))
+        started = time.monotonic()
+        st.close()
+        self.assertLess(time.monotonic() - started, 1.0)
+        seen = fake.all()
+        under = [i for i, c in enumerate(seen) if 's2' == c.get('Station-Session')]
+        posted = [i for i in under if '/v1/events' == seen[i].path]
+        ended = [i for i in under if '/v1/session' == seen[i].path]
+        self.assertTrue(posted and ended and posted[0] < ended[0], [
+            (c.method, c.path, c.get('Station-Session')) for c in seen])
+        self.assertEqual([('construct', 'beta')], [
+            (ev['kind'], ev['plugin']) for ev in
+            (json.loads(line) for line in seen[posted[0]].body.split('\n') if line)])
+
     def test_an_event_queued_while_the_link_closes_starts_no_flush(self):
         self.with_token(ATTACH_TOKEN)
         fake = self.start_fake(

@@ -983,6 +983,56 @@ case('a session that registers while the link closes is ended', function()
   same(ended, { 'DELETE s1', 'DELETE s2' }, 'both sessions are ended')
 end)
 
+case('a registration that settles while the link closes posts its events, then ends', function()
+  K.with_token(ATTACH_TOKEN)
+  local fake = K.start_fake([[
+    return { delay = function(path, _, n)
+      return (path == '/v1/register' and n == 2) and 300 or 0
+    end }
+  ]])
+  local station = K.attach_station({ proxy = fake.url })
+  K.attached(station)
+  K.bound_acme(station)
+  K.a_session(station)
+  K.bound_named(station, 'beta')
+  K.wait_until('the second registration', 3000, function()
+    return fake:count('/v1/register') == 2
+  end)
+  local started = K.mono()
+  station:close()
+  check(K.mono() - started < 1000, 'within the close\'s bound')
+  local seen, posted, ended = fake:all(), nil, nil
+  for i, call in ipairs(seen) do
+    if call:get('Station-Session') == 's2' then
+      if call.path == '/v1/events' and posted == nil then
+        posted = i
+      end
+      if call.path == '/v1/session' and ended == nil then
+        ended = i
+      end
+    end
+  end
+  check(posted ~= nil and ended ~= nil and posted < ended,
+    'posted at ' .. tostring(posted) .. ', ended at ' .. tostring(ended))
+  local queued = {}
+  for _, ev in ipairs(station:events()) do
+    if ev.plugin == 'beta' then
+      queued[#queued + 1] = ev.kind .. ' beta'
+    end
+  end
+  local got = {}
+  for line in string.gmatch(posted and seen[posted].body or '', '[^\n]+') do
+    local ev = st.parse_json(line)
+    got[#got + 1] = ev.kind .. ' ' .. ev.plugin
+  end
+  local constructed = false
+  for _, one in ipairs(queued) do
+    constructed = constructed or one == 'construct beta'
+  end
+  check(constructed, 'beta queued ' .. table.concat(queued, ', '))
+  same(got, queued, 'what was queued for its instance')
+end)
+
 -- lua's close runs in the caller's thread, so no event can be queued during
 -- it; a registration that settles then is what could start a timer.
 case('a session that registers while the link closes starts no heartbeat', function()
