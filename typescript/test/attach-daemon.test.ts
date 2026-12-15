@@ -6,7 +6,7 @@ import Net from 'node:net'
 import Os from 'node:os'
 import Path from 'node:path'
 import { describe, test } from 'node:test'
-import { deepStrictEqual, equal, ok } from 'node:assert'
+import { deepStrictEqual, equal, ok, rejects } from 'node:assert'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
@@ -249,6 +249,40 @@ describe('attach-daemon', () => {
       const traffic = await wire('/v1/traffic?plugin=acme')
       equal(traffic.captures.length, 2)
       ok(!JSON.stringify(traffic).includes(VALUE), 'no capture holds the value: ' + JSON.stringify(traffic))
+      await st.close()
+    }))
+  test('a body the API cuts short fails its read, as it fails directly, and the station stays attached', SKIP,
+    () => withDaemon({ acme: {} }, (req, res) => {
+      if ('/gzip' === req.url) {
+        res.writeHead(200, { 'Content-Encoding': 'gzip' })
+        res.end('this is not gzip')
+      }
+      else if ('/short' === req.url) {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' })
+        res.write('{"partial":"seven', () => res.socket?.destroy())
+      }
+      else {
+        res.end('whole')
+      }
+    }, async ({ url, api, wire }) => {
+      for (const path of ['/short', '/gzip']) {
+        await rejects((await fetch(api + path)).text(), 'a direct read of ' + path + ' fails')
+      }
+
+      const st = new Station({ config: null, proxy: url })
+      await until(() => 'attached' === st.status().mode, 5000)
+      const { send } = boundTo(st)
+      for (const path of ['/short', '/gzip']) {
+        const res = await send(api + path)
+        equal(res.status, 200, 'the status came before the body failed')
+        await rejects(res.text(), 'the read of ' + path + ' through the proxy fails too')
+      }
+
+      equal(st.status().mode, 'attached', 'a body that failed is not a lost proxy')
+      equal(await (await send(api + '/whole')).text(), 'whole')
+      const caps = (await wire('/v1/traffic?plugin=acme')).captures
+      equal(caps.filter((c: any) => /upstream body failed/.test(c.reason ?? '')).length, 2,
+        'the daemon recorded both failures: ' + JSON.stringify(caps))
       await st.close()
     }))
 })

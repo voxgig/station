@@ -6,7 +6,8 @@ W5.12 repairs five defects its review found in both, and W5.8 ports it
 to go, python, ruby, java, perl, swift, dart and csharp. W2.19 repairs
 the close in each of them, and gives each port's empty answer the
 shape its SDK's fetcher gives. W5.8 then ports it to elixir, rust and
-lua, with both from the start. The wire is [`station.md`](./station.md) §8, and the
+lua, with both from the start. W2.20 has the daemon cut short an
+answer whose body it fails to read. The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -322,6 +323,14 @@ operation fails as a direct send would when the API's
 answer is lost. An answer with no `Station-Status` is the proxy's own:
 its error body is mapped as §5 says, and an answer with neither is not
 the proxy speaking, so the library detaches as for no answer.
+
+A body the daemon fails to read from the API, one that ends before
+its declared length or does not decode, cannot change a status
+already sent, so the daemon cuts the answer short: it ends the
+chunked body without its last chunk. A link reads that as any answer
+cut short, so the operation fails as a direct read of that body
+fails, and the link stays attached, as the proxy answered. The
+daemon's capture of the exchange says why, in its `reason`.
 
 A forward is bounded at 35 seconds until its headers arrive, since the
 body it streams may run longer. Every answer the library reads whole is

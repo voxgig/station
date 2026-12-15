@@ -1243,7 +1243,10 @@ Data:
   values, say — would blow a single-header limit in some attached
   language's HTTP stack even though the original response was fine.)
   The raw upstream body is the response body itself, passed through
-  chunked and binary-safe. The proxy's upstream client **never
+  chunked and binary-safe. A body the proxy fails to read, one that
+  ends before its declared length or does not decode, ends the
+  response cut short, as its status has gone, so the library's read
+  fails as a direct read would. The proxy's upstream client **never
   follows redirects**: a 3xx rides back like any other response, so
   a `Location` pointing off the `policy.hosts` allowlist cannot pull
   an automatic follow-up request — injected credentials attached —

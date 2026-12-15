@@ -157,10 +157,13 @@ struct Seen {
   }
 }
 
+/// `declared`, when set, is the length its head claims in place of the
+/// body's own.
 struct Reply {
   let status: Int
   let pairs: [(String, String)]
   let body: [UInt8]
+  var declared: Int? = nil
 }
 
 func reply(_ status: Int, _ body: String, _ pairs: (String, String)...) -> Reply {

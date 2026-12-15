@@ -79,6 +79,30 @@ class _Api(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_GET
 
 
+class _CutApi(BaseHTTPRequestHandler):
+    """/short sends part of the body it declares, and /gzip a body that
+    does not decode."""
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        if '/short' == self.path:
+            self.send_header('Content-Length', '100')
+            self.end_headers()
+            self.wfile.write(b'{"partial":"seven')
+            self.close_connection = True
+            return
+        data = b'this is not gzip' if '/gzip' == self.path else b'whole'
+        if '/gzip' == self.path:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
 def holds_none(case, what, value):
     case.assertNotIn(DAEMON_VALUE, json.dumps(value), what + ' holds the value')
 
@@ -118,14 +142,14 @@ class TestAttachDaemon(AttachCase):
         self.addCleanup(stop)
         return proc
 
-    def with_daemon(self, sdk, answer):
+    def with_daemon(self, sdk, answer, handler=_Api):
         """A daemon whose config declares `sdk`, in front of an API whose
         answer is `answer(request, body) -> (header pairs, text)`."""
         home = self.home()
         config = os.path.join(home, 'station.json')
         write_json(config, {'station': 1, 'profiles': {'default': {'sdk': sdk}}})
 
-        api = LoopbackServer(('127.0.0.1', 0), _Api)
+        api = LoopbackServer(('127.0.0.1', 0), handler)
         api.answer = answer
         threading.Thread(target=api.serve_forever,
                          kwargs={'poll_interval': 0.05}, daemon=True).start()
@@ -266,6 +290,29 @@ class TestAttachDaemon(AttachCase):
         self.assertNotIn('reqBody', capture, 'bytes are recorded by their size alone')
         self.assertEqual('you sent /up?key=[redacted]', capture['resBody'])
         holds_none(self, 'the capture', capture)
+
+    def test_fails_the_read_of_a_body_the_api_cuts_short_and_stays_attached(self):
+        url, api, wire = self.with_daemon({'acme': {}}, None, _CutApi)
+        u = urlsplit(api)
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+        try:
+            conn.request('GET', '/short')
+            with self.assertRaises(http.client.IncompleteRead, msg='a direct read fails'):
+                conn.getresponse().read()
+        finally:
+            conn.close()
+
+        st = self.daemon_station(url)
+        h = self.bound_to_daemon(st)
+        for path in ('/short', '/gzip'):
+            res, err = h.send(api + path)
+            self.assertIsInstance(err, http.client.IncompleteRead,
+                                  'the read of ' + path + ' through the proxy fails too, not ' + repr(res))
+        self.assertTrue(attached_of(st)(), 'a body that failed is not a lost proxy')
+        self.assertEqual('whole', body_text(self.must(h, api + '/whole')))
+        reasons = [c.get('reason') or '' for c in wire.call('GET', '/v1/traffic?plugin=acme')['captures']]
+        self.assertEqual(2, sum('upstream body failed' in r for r in reasons),
+                         'the daemon recorded both failures: ' + json.dumps(reasons))
 
     def test_renews_a_grant_the_testkit_clock_expires_and_sends_once_more(self):
         exchanges = [{

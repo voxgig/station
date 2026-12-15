@@ -12,7 +12,8 @@
 -- delay(path, body, n) gives the milliseconds to wait before answering the
 -- nth request on a path, and a client that hangs up meanwhile is a cut. drop names paths whose request is read and then
 -- left unanswered. api(req) answers as the API behind a proxy would,
--- with { pairs, body }, and raw = { bytes, hold } is a server written by hand.
+-- with { pairs, body }, and a length to declare in place of the body's,
+-- which closes short of it. raw = { bytes, hold } is a server written by hand.
 -- GET /__seen answers what was recorded, as a Lua chunk.
 
 local here = arg[0]:match('^(.*)/') or '.'
@@ -199,13 +200,13 @@ local function read_request(conn)
   return { method = method, target = target, pairs = pairs_, body = string.sub(rest, 1, length) }
 end
 
-local function respond(conn, path, status, pairs_, body)
+local function respond(conn, path, status, pairs_, body, declared)
   local data = body or ''
   local head = { 'HTTP/1.1 ' .. status .. ' ' .. (PHRASE[status] or 'Status') }
   for _, pair in ipairs(pairs_) do
     head[#head + 1] = pair[1] .. ': ' .. pair[2]
   end
-  head[#head + 1] = 'Content-Length: ' .. #data
+  head[#head + 1] = 'Content-Length: ' .. (declared or #data)
   head[#head + 1] = 'Connection: close'
   local out = table.concat(head, '\r\n') .. '\r\n\r\n'
 
@@ -271,8 +272,8 @@ local function serve(conn)
     return
   end
   if opt.api ~= nil then
-    local pairs_, body = opt.api(req)
-    return respond(conn, path, 200, pairs_, body)
+    local pairs_, body, declared = opt.api(req)
+    return respond(conn, path, 200, pairs_, body, declared)
   end
   if opt.raw ~= nil then
     send_all(conn, opt.raw[1])

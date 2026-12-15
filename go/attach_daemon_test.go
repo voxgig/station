@@ -395,3 +395,61 @@ func contains(list []string, one string) bool {
 	}
 	return false
 }
+
+// cutShort answers /short with part of the body it declares, and /gzip with
+// a body that does not decode.
+func cutShort(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/gzip":
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = io.WriteString(w, "this is not gzip")
+	case "/short":
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if nil != err {
+			panic(err)
+		}
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+			"Content-Length: 100\r\n\r\n{\"partial\":\"seven")
+		_ = buf.Flush()
+		_ = conn.Close()
+	default:
+		_, _ = io.WriteString(w, "whole")
+	}
+}
+
+func TestAttachDaemonFailsTheReadOfABodyTheAPICutsShortAndStaysAttached(t *testing.T) {
+	d := withDaemon(t, map[string]any{"acme": map[string]any{}}, cutShort)
+	for _, path := range []string{"/short", "/gzip"} {
+		res, err := loopback.Get(d.api + path)
+		if nil == err {
+			_, err = io.ReadAll(res.Body)
+			res.Body.Close()
+		}
+		if nil == err {
+			t.Fatalf("a direct read of %s fails", path)
+		}
+	}
+
+	st := daemonStation(t, d.url, nil)
+	h := boundToDaemon(t, st)
+	for _, path := range []string{"/short", "/gzip"} {
+		if res, err := h.send(nil, d.api+path, nil); nil == err {
+			t.Fatalf("the read of %s through the proxy fails too, not %v", path, res)
+		}
+	}
+	if !attachedOf(st)() {
+		t.Fatalf("a body that failed is not a lost proxy: %v", st.Status())
+	}
+	if "whole" != bodyText(t, mustSend(t, h, d.api+"/whole", nil)) {
+		t.Fatal("the next call reads whole")
+	}
+	failed := 0
+	for _, one := range d.wire.call(t, "GET", "/v1/traffic?plugin=acme", nil)["captures"].([]any) {
+		if reason, _ := one.(map[string]any)["reason"].(string); strings.Contains(reason, "upstream body failed") {
+			failed++
+		}
+	}
+	if 2 != failed {
+		t.Fatalf("the daemon recorded both failures, not %d", failed)
+	}
+}

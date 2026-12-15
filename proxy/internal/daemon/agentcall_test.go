@@ -300,3 +300,36 @@ func TestForwardR2FallbackFollowsTheDescriptor(t *testing.T) {
 		t.Fatal("the capture store holds the secret")
 	}
 }
+
+// A body that fails is the call's failure: the agent is not handed part of
+// one under the status it came with.
+func TestStationCallFailsOnABodyThatFails(t *testing.T) {
+	up := newUpstream(t)
+	cfgPath := stationJSONFor(t, `"127.0.0.1"`, "proxy", "full")
+	ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+	if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve: %d", resp.StatusCode)
+	}
+	registerDescriptor(t, ts, "voxgig-solardemo", fmt.Sprintf(`{"station":1,"name":"Solardemo",
+	  "slug":"voxgig-solardemo","base":%q,"auth":{"active":true,"prefix":""},
+	  "entities":{"planet":{"fields":{},"ops":{"list":{"points":[
+	    {"method":"GET","path":"/planet","select":{}}]}}}}}`, up.ts.URL))
+	up.respond = cutAfter("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", []byte(`{"partial":"seven`))
+
+	payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+		"plugin": "voxgig-solardemo", "entity": "planet", "op": "list",
+	})
+	if !isErr {
+		t.Fatalf("call succeeded with %v, want the body's failure", payload)
+	}
+	if code, _ := toolErrCode(t, payload); code != CodeUpstream {
+		t.Errorf("code = %q, want %q", code, CodeUpstream)
+	}
+	if msg, _ := payload["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "answered 200, and its body failed") {
+		t.Errorf("message = %q, want the status and the body's failure", msg)
+	}
+	entries := srv.captures.Snapshot()
+	if last := entries[len(entries)-1]; !strings.Contains(last.Reason, "upstream body failed") || last.ResBodyBytes != 17 {
+		t.Errorf("capture reason %q with %d bytes, want the body's failure with 17", last.Reason, last.ResBodyBytes)
+	}
+}
