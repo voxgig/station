@@ -332,6 +332,88 @@ const omni::Subject INJECT = [](const std::vector<omni::Json>& args) {
   return out;
 };
 
+// A fake SDK whose features init in the order given, each wrapping the
+// transport the one before it left, then each request as one operation,
+// emitting as the generated SDK's bridge does: what reached the wire, and
+// the http and op events station saw.
+const omni::Subject ORDER = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::string plugin = vin.get("plugin").strval;
+  std::vector<std::string> names;
+  for (const auto& feature : vin.get("features").listval) {
+    names.push_back(feature.strval);
+  }
+  vs::check_wrap_order(names);
+
+  vs::StationOptions opts;
+  opts.has_config = true;
+  opts.proxy = "off";
+  vs::Station st(opts);
+  const std::string url = "https://api.example.com/v1/notes";
+  std::vector<omni::Json> statuses = vin.get("statuses").listval;
+  std::vector<std::optional<int>> memo(names.size());
+  size_t sent = 0;
+  std::string corr;
+
+  std::function<int(long)> fetch = [&](long at) -> int {
+    if (0 > at) {
+      int status = sent < statuses.size() && statuses[sent].isnum()
+                       ? static_cast<int>(statuses[sent].numval)
+                       : 200;
+      sent++;
+      return status;
+    }
+    const std::string& name = names[at];
+    if ("test" == name) {
+      return 200;
+    }
+    if ("station" == name) {
+      long long started = vs::now_ms();
+      int status = fetch(at - 1);
+      st.emit_http(plugin, corr, url, "GET", status, started, 0);
+      return status;
+    }
+    if ("retry" == name) {
+      int status = fetch(at - 1);
+      for (int k = 0; k < 2 && 503 == status; k++) {
+        status = fetch(at - 1);
+      }
+      return status;
+    }
+    if ("cache" == name) {
+      if (!memo[at]) {
+        memo[at] = fetch(at - 1);
+      }
+      return *memo[at];
+    }
+    return fetch(at - 1);
+  };
+
+  long requests = static_cast<long>(vin.get("requests").numval);
+  for (long r = 0; r < requests; r++) {
+    corr = st.open_op();
+    int status = fetch(static_cast<long>(names.size()) - 1);
+    st.op_event(plugin, corr, "note", "list", status < 400 ? "ok" : "err", 0);
+  }
+
+  omni::Json shown = omni::Json::list();
+  for (const auto& ev : st.events()) {
+    std::string kind = ev.get("kind").str_or("");
+    if ("http" != kind && "op" != kind) {
+      continue;
+    }
+    std::string key = "http" == kind ? "status" : "outcome";
+    omni::Json row = omni::Json::map();
+    row.set("kind", omni::Json::str(kind));
+    row.set(key, to_omni(ev.get(kind).get(key)));
+    shown.push(row);
+  }
+  omni::Json out = omni::Json::map();
+  out.set("sent", omni::Json::num(static_cast<double>(sent)));
+  out.set("events", shown);
+  return out;
+};
+
 // Design 4.2's pipeline, and the whole of this port's config contract:
 // the entry is a RAW config in, and either the normalized output or the
 // expected error out. THE TWO STEPS ARE ONE PIPELINE - a port that split
@@ -421,6 +503,7 @@ const DriverRow DRIVERS[] = {
     {"errors", &ERRORS},
     {"event", &EVENT},
     {"inject", &INJECT},
+    {"order", &ORDER},
 };
 
 // The sections this port deliberately does NOT run, with the reason - a

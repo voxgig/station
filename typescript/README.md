@@ -97,7 +97,7 @@ corpus section, and a **completeness guard**, `sections-covered`, fails
 unless the table's sections, plus any pinned as pending, are exactly
 those `station.json` carries. A section added to the corpus therefore
 fails *here*, in the port the others are translated from, until it has a
-driver. All sixteen sections run here, the wire's three, `degrade`,
+driver. All seventeen sections run here, the wire's three, `degrade`,
 `envelope` and `redact`, among them, since this port attaches to the
 proxy. [`spec/README.md`](../spec/README.md) records which ports carry
 the same guard, and which pin the wire's sections as pending.

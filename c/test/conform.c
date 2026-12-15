@@ -552,6 +552,137 @@ static omni_result subject_inject(omni_subject *self, omni_json **args, size_t n
   return out;
 }
 
+/* A fake SDK whose features init in the order given, each wrapping the
+   transport the one before it left, then each request as one operation,
+   emitting as the generated adapter does: what reached the wire, and the
+   http and op events station saw. */
+typedef struct {
+  vxstn_station *st;
+  const char *plugin;
+  const char *corr;
+  const char *const *names;
+  omni_json *statuses;
+  size_t sent;
+  int64_t *memo;
+  bool *cached;
+} order_fake;
+
+static int64_t order_fetch(order_fake *fake, long at, const char *url) {
+  const char *name;
+  int64_t status;
+  int k;
+  if (0 > at) {
+    omni_json *scripted = NULL;
+    if (NULL != fake->statuses && OMNI_LIST == fake->statuses->type &&
+        fake->sent < fake->statuses->listlen) {
+      scripted = fake->statuses->list[fake->sent];
+    }
+    fake->sent++;
+    return NULL != scripted && OMNI_NUM == scripted->type ? (int64_t)scripted->numval : 200;
+  }
+  name = fake->names[at];
+  if (0 == strcmp(name, "test")) {
+    return 200;
+  }
+  if (0 == strcmp(name, "station")) {
+    int64_t started = vxstn_now_ms();
+    status = order_fetch(fake, at - 1, url);
+    vxstn_emit_http(fake->st, fake->plugin, fake->corr, "GET", url, status, started, 0);
+    return status;
+  }
+  if (0 == strcmp(name, "retry")) {
+    status = order_fetch(fake, at - 1, url);
+    for (k = 0; k < 2 && 503 == status; k++) {
+      status = order_fetch(fake, at - 1, url);
+    }
+    return status;
+  }
+  if (0 == strcmp(name, "cache")) {
+    if (!fake->cached[at]) {
+      fake->memo[at] = order_fetch(fake, at - 1, url);
+      fake->cached[at] = true;
+    }
+    return fake->memo[at];
+  }
+  return order_fetch(fake, at - 1, url);
+}
+
+static omni_result subject_order(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  omni_json *vin = 0 < nargs ? args[0] : NULL;
+  omni_json *features = omni_map_get(vin, "features");
+  omni_json *requests = omni_map_get(vin, "requests");
+  size_t n = NULL != features && OMNI_LIST == features->type ? features->listlen : 0;
+  const char **names = (const char **)calloc(0 == n ? 1 : n, sizeof(char *));
+  omni_json *shown;
+  order_fake fake;
+  vxstn_open_opts opts;
+  vxstn_error *err;
+  vxstn_val *events;
+  size_t i;
+  long r;
+  (void)self;
+
+  for (i = 0; i < n; i++) {
+    names[i] = omni_strval(features->list[i]);
+  }
+  err = vxstn_wrap_order_check(names, n);
+  if (NULL != err) {
+    out.err = omni_pool_strdup(POOL, err->message);
+    vxstn_error_free(err);
+    free(names);
+    return out;
+  }
+
+  memset(&fake, 0, sizeof(fake));
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  fake.st = vxstn_station_new(&opts, NULL);
+  fake.plugin = omni_strval(omni_map_get(vin, "plugin"));
+  fake.names = names;
+  fake.statuses = omni_map_get(vin, "statuses");
+  fake.memo = (int64_t *)calloc(0 == n ? 1 : n, sizeof(int64_t));
+  fake.cached = (bool *)calloc(0 == n ? 1 : n, sizeof(bool));
+  for (r = 0; NULL != requests && OMNI_NUM == requests->type && r < (long)requests->numval; r++) {
+    char *corr = vxstn_next_corr(fake.st);
+    int64_t status;
+    fake.corr = corr;
+    status = order_fetch(&fake, (long)n - 1, "https://api.example.com/v1/notes");
+    vxstn_emit_op(fake.st, fake.plugin, corr, "note", "list",
+                  vxstn_outcome(true, false, status < 400), 0);
+    free(corr);
+  }
+
+  shown = omni_list(POOL);
+  events = vxstn_events(fake.st);
+  for (i = 0; i < events->len; i++) {
+    const vxstn_val *e = events->items[i];
+    const char *kind = vxstn_strval(vxstn_map_get(e, "kind"));
+    omni_json *row;
+    if (NULL == kind || (0 != strcmp(kind, "http") && 0 != strcmp(kind, "op"))) {
+      continue;
+    }
+    row = omni_map(POOL);
+    omni_map_set(row, "kind", omni_str(POOL, kind));
+    if (0 == strcmp(kind, "http")) {
+      omni_map_set(row, "status", to_omni(vxstn_map_get(vxstn_map_get(e, "http"), "status")));
+    } else {
+      omni_map_set(row, "outcome", to_omni(vxstn_map_get(vxstn_map_get(e, "op"), "outcome")));
+    }
+    omni_list_push(shown, row);
+  }
+  out.val = omni_map(POOL);
+  omni_map_set(out.val, "sent", omni_num(POOL, (double)fake.sent));
+  omni_map_set(out.val, "events", shown);
+
+  vxstn_val_free(events);
+  vxstn_station_free(fake.st);
+  free(fake.memo);
+  free(fake.cached);
+  free(names);
+  return out;
+}
+
 static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json **, size_t)) {
   omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
   subject->call = call;
@@ -590,6 +721,7 @@ static const driver_row DRIVERS[] = {
     {"errors", subject_errors},
     {"event", subject_event},
     {"inject", subject_inject},
+    {"order", subject_order},
 };
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))

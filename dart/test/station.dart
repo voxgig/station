@@ -632,16 +632,6 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     return expectCode('station_bound_twice', () => bindCtx(st, makeCtx()));
   });
 
-  testcase('the wrap-position guard fails loudly', () {
-    final st = Station({'config': null, 'proxy': 'off'});
-    final ctx = makeCtx();
-    ctx.client.features.clear();
-    ctx.client.features.add(FakeFeature('test'));
-    ctx.client.features.add(FakeFeature('retry'));
-    ctx.client.features.add(FakeFeature('station'));
-    return expectCode('station_wrap_order', () => bindCtx(st, ctx));
-  });
-
   testcase('adopt hoists a resident credential and warns once', () {
     final st = Station({'config': null, 'proxy': 'off'});
     final ctx = makeCtx();

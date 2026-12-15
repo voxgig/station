@@ -7823,6 +7823,257 @@
      }
     ]
    },
+   "order": {
+    "set": [
+     {
+      "doc": true,
+      "id": "order#alone-one-request-one-event",
+      "in": {
+       "features": [
+        "station"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": []
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "order#retry-outside-sees-each-attempt",
+      "in": {
+       "features": [
+        "station",
+        "retry"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": [
+        503,
+        503,
+        200
+       ]
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 503
+        },
+        {
+         "kind": "http",
+         "status": 503
+        },
+        {
+         "kind": "http",
+         "status": 200
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        }
+       ],
+       "sent": 3
+      }
+     },
+     {
+      "id": "order#retry-gives-up-one-failed-op",
+      "in": {
+       "features": [
+        "station",
+        "retry"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": [
+        503,
+        503,
+        503
+       ]
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 503
+        },
+        {
+         "kind": "http",
+         "status": 503
+        },
+        {
+         "kind": "http",
+         "status": 503
+        },
+        {
+         "kind": "op",
+         "outcome": "err"
+        }
+       ],
+       "sent": 3
+      }
+     },
+     {
+      "id": "order#cache-hit-is-no-event",
+      "in": {
+       "features": [
+        "station",
+        "cache"
+       ],
+       "plugin": "taskpad",
+       "requests": 2,
+       "statuses": []
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "order#cache-outside-retry",
+      "in": {
+       "features": [
+        "station",
+        "retry",
+        "cache"
+       ],
+       "plugin": "taskpad",
+       "requests": 2,
+       "statuses": [
+        503,
+        200
+       ]
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 503
+        },
+        {
+         "kind": "http",
+         "status": 200
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        }
+       ],
+       "sent": 2
+      }
+     },
+     {
+      "id": "order#test-is-the-base-station-wraps-it",
+      "in": {
+       "features": [
+        "test",
+        "station",
+        "retry"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": [
+        503
+       ]
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        },
+        {
+         "kind": "op",
+         "outcome": "ok"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "err": "station_wrap_order",
+      "id": "order#outside-retry-refused",
+      "in": {
+       "features": [
+        "retry",
+        "station"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": []
+      }
+     },
+     {
+      "err": "station_wrap_order",
+      "id": "order#outside-test-and-retry-refused",
+      "in": {
+       "features": [
+        "test",
+        "retry",
+        "station"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": []
+      }
+     },
+     {
+      "err": "station_wrap_order",
+      "id": "order#below-test-refused",
+      "in": {
+       "features": [
+        "station",
+        "test"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": []
+      }
+     },
+     {
+      "err": "station_wrap_order: station must init immediately after the base transport; feature order is [cache, retry, station]",
+      "id": "order#refusal-message-in-full",
+      "in": {
+       "features": [
+        "cache",
+        "retry",
+        "station"
+       ],
+       "plugin": "taskpad",
+       "requests": 1,
+       "statuses": []
+      }
+     }
+    ]
+   },
    "placeholder": {
     "set": [
      {

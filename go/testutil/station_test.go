@@ -301,6 +301,10 @@ var (
 		return injectOf(denullmap(args[0]))
 	})
 
+	ORDER = omni.Subject(func(args ...any) (any, error) {
+		return orderOf(denullmap(args[0]))
+	})
+
 	DEGRADE = omni.Subject(func(args ...any) (any, error) {
 		return plain(degrade(denullmap(args[0]))), nil
 	})
@@ -459,6 +463,117 @@ func injectOf(in map[string]any) (any, error) {
 		"kept": map[string]any{
 			"apikey": options["apikey"], "url": fetchdef["url"], "headers": fetchdef["headers"]},
 	}), nil
+}
+
+// A fake SDK whose features init in the order given, each wrapping the
+// transport the one before it left, then each request as one operation: what
+// reached the wire, and the http and op events station saw.
+func orderOf(in map[string]any) (any, error) {
+	st, err := station.New(&station.Options{NoConfig: true})
+	if nil != err {
+		return nil, err
+	}
+	defer st.Close()
+
+	slug := textat(in, "plugin")
+	features := texts(in["features"])
+	statuses, _ := in["statuses"].([]any)
+	answer := func(status int) (any, error) {
+		return map[string]any{"status": status, "headers": map[string]any{"content-length": "0"}}, nil
+	}
+	statusOf := func(res any) int {
+		status, _ := entrymap(res)["status"].(int)
+		return status
+	}
+	sent := 0
+	client := &fakeSDK{fetcher: func(any, string, map[string]any) (any, error) {
+		status := 200
+		if sent < len(statuses) {
+			num, _ := statuses[sent].(float64)
+			status = int(num)
+		}
+		sent++
+		return answer(status)
+	}}
+	mode := "live"
+	for _, name := range features {
+		if "test" == name {
+			mode = "test"
+		}
+	}
+
+	var binding *station.FeatureBinding
+	for _, name := range features {
+		inner := client.fetcher
+		switch name {
+		case "station":
+			fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
+			binding = station.Bind(&station.BindSpec{
+				Client: client,
+				Config: map[string]any{
+					"main":    map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"},
+					"options": map[string]any{},
+					"entity":  map[string]any{},
+				},
+				SDKOptions:   map[string]any{"feature": map[string]any{"station": fopts}},
+				FeatureOpts:  fopts,
+				FeatureNames: features,
+				Mode:         func() string { return mode },
+				Fetch: func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+					return inner(opctx, fullurl, fetchdef)
+				},
+				SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+			})
+		case "test":
+			client.fetcher = func(any, string, map[string]any) (any, error) { return answer(200) }
+		case "retry":
+			client.fetcher = func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+				res, err := inner(opctx, fullurl, fetchdef)
+				for i := 0; i < 2 && nil == err && 503 == statusOf(res); i++ {
+					res, err = inner(opctx, fullurl, fetchdef)
+				}
+				return res, err
+			}
+		case "cache":
+			memo := map[string]any{}
+			client.fetcher = func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+				if res, hit := memo[fullurl]; hit {
+					return res, nil
+				}
+				res, err := inner(opctx, fullurl, fetchdef)
+				if nil == err {
+					memo[fullurl] = res
+				}
+				return res, err
+			}
+		}
+	}
+
+	for i := 0; i < numat(in, "requests"); i++ {
+		opctx := &struct{ int }{i}
+		binding.PrePoint(opctx)
+		res, err := client.fetcher(opctx, "https://api.example.com/v1/notes",
+			map[string]any{"method": "GET"})
+		if nil != err {
+			return nil, err
+		}
+		outcome := "ok"
+		if 400 <= statusOf(res) {
+			outcome = "err"
+		}
+		binding.PreDone(opctx, station.OpInfo{Entity: "note", Op: "list", Outcome: outcome})
+	}
+
+	events := []any{}
+	for _, ev := range st.Events() {
+		switch ev.Kind {
+		case "http":
+			events = append(events, map[string]any{"kind": ev.Kind, "status": ev.HTTP.Status})
+		case "op":
+			events = append(events, map[string]any{"kind": ev.Kind, "outcome": ev.Op.Outcome})
+		}
+	}
+	return plain(map[string]any{"sent": sent, "events": events}), nil
 }
 
 // omni compares maps, lists and numbers only in the types JSON decodes to.
@@ -649,6 +764,7 @@ var DRIVERS = []struct {
 	{"errors", ERRORS},
 	{"event", EVENT},
 	{"inject", INJECT},
+	{"order", ORDER},
 	{"degrade", DEGRADE},
 	{"envelope", ENVELOPE},
 	{"redact", REDACT},

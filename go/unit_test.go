@@ -376,13 +376,6 @@ func TestHoistOfResidentCredential(t *testing.T) {
 	}
 }
 
-func TestWrapOrderGuard(t *testing.T) {
-	st := newStation(t, map[string]string{})
-	expectPanicCode(t, "station_wrap_order", func() {
-		bindOne(t, st, "fakepad", []string{"test", "retry", "station"}, okResponse(), "")
-	})
-}
-
 func TestBoundTwice(t *testing.T) {
 	st := newStation(t, map[string]string{})
 

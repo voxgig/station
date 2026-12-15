@@ -328,20 +328,6 @@ subtest 'binding hoists a resident credential' => sub {
     is( $st->redact('r7'), '[redacted]', 'exact-value scrub, no floor' );
 };
 
-subtest 'wrap order guard trips when a wrapper precedes' => sub {
-    reset_env();
-    my $st  = Voxgig::Station->new( { config => undef } );
-    my $err = do {
-        local $@;
-        eval {
-            bind_client( $st, sub { return ( okres(), undef ) },
-                { pre_features => [ { name => 'retry' } ] } );
-        };
-        $@;
-    };
-    is( $err->code, 'station_wrap_order', 'guard trips' );
-};
-
 subtest 'wrap order guard ignores inert base strays' => sub {
     reset_env();
     my $st = Voxgig::Station->new( { config => undef } );

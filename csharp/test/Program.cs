@@ -3,8 +3,8 @@
 //
 // The station conformance suite: the pure-contract half of the design's
 // (13) corpus, from spec/station.json, through voxgig/omni - the same
-// file every port runs. Sections that need live SDK machinery (order,
-// event correlation) live in the consumer end-to-end suites against real
+// file every port runs. Sections that need live SDK machinery (event
+// correlation) live in the consumer end-to-end suites against real
 // generated SDKs; the corpus carries what a port can prove with no SDK
 // present. The focused unit cases below cover the station mechanics the
 // corpus cannot reach without an SDK: the event ring, the broker's
@@ -146,6 +146,9 @@ internal static partial class Program
     private static readonly Subject INJECT = args =>
         InjectOf((IDictionary<string, object>)Denull(args[0]));
 
+    private static readonly Subject ORDER = args =>
+        OrderOf((IDictionary<string, object>)Denull(args[0]));
+
     // One request through a fake SDK's transport, its credential resident in
     // the options' apikey: what the inner transport is handed, and what the
     // SDK's own fetchdef and options hold after the request. The generated
@@ -242,6 +245,107 @@ internal static partial class Program
         }
         st.Close();
         return shown;
+    }
+
+    // A fake SDK whose features init in the order given, each wrapping the
+    // transport the one before it left, then each request as one operation,
+    // as the generated feature calls them: what reached the wire, and the
+    // http and op events station saw.
+    private static Dictionary<string, object> OrderOf(IDictionary<string, object> vin)
+    {
+        Station st = MemoryStation(Map(), null);
+        string plugin = TextAt(vin, "plugin");
+        List<string> names = TextsOf(At(vin, "features"));
+        var options = st.Options(Map());
+        var config = SdkConfig(plugin, plugin);
+        Descriptor.AsMap(config["options"]).Remove("auth");
+        try
+        {
+            st.FeatureBinding(new object(), names, null, config, options,
+                Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
+        }
+        catch
+        {
+            st.Close();
+            throw;
+        }
+
+        var statuses = At(vin, "statuses") as IList<object> ?? new List<object>();
+        bool live = !names.Contains("test");
+        int sent = 0;
+        string corr = null;
+        Station.TransportFunc transport = (url, def) =>
+        {
+            int status = sent < statuses.Count ? (int)Convert.ToDouble(statuses[sent]) : 200;
+            sent++;
+            return Map("status", status);
+        };
+        foreach (string name in names)
+        {
+            Station.TransportFunc inner = transport;
+            if ("test" == name)
+            {
+                transport = (url, def) => Map("status", 200);
+            }
+            else if ("station" == name)
+            {
+                transport = (url, def) => st.Transport(plugin, url, def, live, corr, inner);
+            }
+            else if ("retry" == name)
+            {
+                transport = (url, def) =>
+                {
+                    object res = inner(url, def);
+                    for (int k = 0; k < 2 && 503 == StatusOf(res); k++)
+                    {
+                        res = inner(url, def);
+                    }
+                    return res;
+                };
+            }
+            else if ("cache" == name)
+            {
+                var memo = new Dictionary<string, object>();
+                transport = (url, def) =>
+                {
+                    if (!memo.TryGetValue(url, out object res))
+                    {
+                        res = inner(url, def);
+                        memo[url] = res;
+                    }
+                    return res;
+                };
+            }
+        }
+
+        for (int r = 0; r < NumAt(vin, "requests"); r++)
+        {
+            corr = st.NextCorr();
+            long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            object res = transport("https://api.example.com/v1/notes", Map("method", "GET"));
+            st.OpEvent(plugin, corr, start, "note", "list", 400 > StatusOf(res) ? "ok" : "err");
+        }
+
+        var events = new List<object>();
+        foreach (var ev in st.Events())
+        {
+            object kind = ev.GetValueOrDefault("kind");
+            if ("http".Equals(kind))
+            {
+                events.Add(Map("kind", "http", "status", Descriptor.GetProp(ev["http"], "status")));
+            }
+            else if ("op".Equals(kind))
+            {
+                events.Add(Map("kind", "op", "outcome", Descriptor.GetProp(ev["op"], "outcome")));
+            }
+        }
+        st.Close();
+        return Map("sent", sent, "events", events);
+    }
+
+    private static int StatusOf(object res)
+    {
+        return (int)Convert.ToDouble(Descriptor.GetProp(res, "status") ?? 0);
     }
 
     private static readonly Subject CONFIG = args =>
@@ -536,6 +640,7 @@ internal static partial class Program
         new Driver("errors", ERRORS),
         new Driver("event", EVENT),
         new Driver("inject", INJECT),
+        new Driver("order", ORDER),
         new Driver("degrade", DEGRADE),
         new Driver("envelope", ENVELOPE),
         new Driver("redact", REDACT),
@@ -1150,22 +1255,6 @@ internal static partial class Program
             catch (StationError err)
             {
                 Check("station_bound_twice" == err.Code, "bound twice code");
-            }
-        });
-
-        TestCase("binding: wrong wrap position fails loudly", () =>
-        {
-            Station st = MemoryStation(Map(), null);
-            try
-            {
-                st.FeatureBinding(new object(),
-                    new List<string> { "test", "retry", "station" },
-                    null, SdkConfig("TestPlug", "test-plug"), Map("feature", Map()), Map());
-                Check(false, "order guard must trip");
-            }
-            catch (StationError err)
-            {
-                Check("station_wrap_order" == err.Code, "order code");
             }
         });
 

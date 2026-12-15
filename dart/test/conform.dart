@@ -1,7 +1,7 @@
 // The station conformance suite: the pure-contract half of the design's
 // (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 // the same file every port runs. Sections that need live SDK machinery
-// (order, event correlation) live in the generated-SDK
+// (event correlation) live in the generated-SDK
 // integration flow; the corpus carries what a port can prove with no SDK
 // present.
 //
@@ -35,7 +35,7 @@ import '../lib/src/attach.dart'
         wireHeaders;
 import '../lib/src/config_shape.dart';
 import '../lib/voxgig_station.dart';
-import 'station.dart' show FakeCtx, FakeOp, FakeResult, bindCtx, makeCtx;
+import 'station.dart' show FakeCtx, FakeFeature, FakeOp, FakeResult, bindCtx, makeCtx;
 
 // Find a shared spec file by walking up from the working directory.
 String specfile([String name = 'station.json']) {
@@ -336,6 +336,106 @@ Future<Map<String, dynamic>> injectOf(Map vin) async {
   };
 }
 
+final Map<String, dynamic> ORDERS = {};
+
+Future<void> runOrders(dynamic section) async {
+  for (final entry in section['set'] as List) {
+    final vin = denull(entry['in']);
+    try {
+      ORDERS[jsonEncode(vin)] = await orderOf(vin as Map);
+    } on StationError catch (err) {
+      ORDERS[jsonEncode(vin)] = err;
+    }
+  }
+}
+
+dynamic ORDER(List<dynamic> args) {
+  final out = ORDERS[jsonEncode(denull(args[0]))];
+  if (out is StationError) {
+    throw out;
+  }
+  return out;
+}
+
+// A fake SDK whose features init in the order given, each wrapping the
+// transport the one before it left, then each request as one operation: what
+// reached the wire, and the http and op events station saw.
+Future<Map<String, dynamic>> orderOf(Map vin) async {
+  final st = Station({'config': null, 'proxy': 'off'});
+  final names = [for (final name in vin['features'] as List) '$name'];
+  final statuses = vin['statuses'] as List;
+  var sent = 0;
+  Map<String, dynamic> answer(int status) => <String, dynamic>{
+        'status': status,
+        'statusText': '',
+        'headers': {'content-length': '0'},
+        'body': '',
+        'json': () => null,
+      };
+  final ctx = makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
+    final status = sent < statuses.length ? statuses[sent] as int : 200;
+    sent++;
+    return answer(status);
+  });
+  ctx.config['main']['name'] = vin['plugin'];
+  ctx.config['main']['slug'] = vin['plugin'];
+  (ctx.config['options'] as Map).remove('auth');
+  ctx.client.mode = names.contains('test') ? 'test' : 'live';
+  ctx.client.features = [for (final name in names) FakeFeature(name)];
+
+  FeatureBinding? binding;
+  try {
+    for (final name in names) {
+      final inner = ctx.utility.fetcher;
+      if ('station' == name) {
+        binding = bindCtx(st, ctx);
+      } else if ('test' == name) {
+        ctx.utility.fetcher = (dynamic fctx, dynamic url, dynamic def) async => answer(200);
+      } else if ('retry' == name) {
+        ctx.utility.fetcher = (dynamic fctx, dynamic url, dynamic def) async {
+          var res = await inner(fctx, url, def);
+          for (var i = 0; i < 2 && 503 == res['status']; i++) {
+            res = await inner(fctx, url, def);
+          }
+          return res;
+        };
+      } else if ('cache' == name) {
+        final memo = <String, dynamic>{};
+        ctx.utility.fetcher = (dynamic fctx, dynamic url, dynamic def) async {
+          if (!memo.containsKey('$url')) {
+            memo['$url'] = await inner(fctx, url, def);
+          }
+          return memo['$url'];
+        };
+      }
+    }
+  } catch (_) {
+    st.close();
+    rethrow;
+  }
+
+  for (var i = 0; i < (vin['requests'] as int); i++) {
+    final opctx = makeCtx();
+    opctx.client = ctx.client;
+    opctx.op = FakeOp('note', 'list');
+    binding!.prePoint(opctx);
+    final res = await ctx.utility.fetcher(opctx, 'https://api.example.com/v1/notes',
+        <String, dynamic>{'method': 'GET', 'headers': {}});
+    opctx.result = FakeResult(ok: 400 > (res['status'] as int));
+    binding!.preDone(opctx);
+  }
+
+  final events = [
+    for (final e in st.events())
+      if ('http' == e['kind'])
+        {'kind': 'http', 'status': e['http']['status']}
+      else if ('op' == e['kind'])
+        {'kind': 'op', 'outcome': e['op']['outcome']}
+  ];
+  st.close();
+  return {'sent': sent, 'events': events};
+}
+
 // One driver per section this port RUNS. `conform: sections covered` holds
 // the table, with the pending pins, to exactly the corpus's sections.
 final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
@@ -352,6 +452,7 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'errors': ERRORS,
   'event': EVENT,
   'inject': INJECT,
+  'order': ORDER,
   'degrade': DEGRADE,
   'envelope': ENVELOPE,
   'redact': REDACT,
@@ -371,6 +472,9 @@ void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
       }
       if ('inject' == name) {
         await runInjects(R.set(name));
+      }
+      if ('order' == name) {
+        await runOrders(R.set(name));
       }
       R.runset(R.set(name), driver);
     });

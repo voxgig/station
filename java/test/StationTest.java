@@ -3,7 +3,7 @@
 //
 // The station conformance suite: the pure-contract half of the design's
 // (13) corpus, from spec/station.json, through voxgig/omni - the same file
-// every port runs. Sections that need live SDK machinery (order, event
+// every port runs. Sections that need live SDK machinery (event
 // correlation) live in the consumer end-to-end suites against real
 // generated SDKs; the corpus carries what a port can prove with no SDK
 // present. The focused unit cases below cover the station mechanics the
@@ -210,6 +210,7 @@ public final class StationTest {
   static final Subject EVENT = args -> eventsOf(denullmap(args[0]));
 
   static final Subject INJECT = args -> injectOf(denullmap(args[0]));
+  static final Subject ORDER = args -> orderOf(denullmap(args[0]));
 
   // The wire's pure half (station-attach.md): one driver per section, each
   // entry naming the decision it runs by its one key.
@@ -460,6 +461,79 @@ public final class StationTest {
         "url", fetchdef.get("url"), "headers", fetchdef.get("headers")));
   }
 
+  // A fake SDK whose features init in the order given, each wrapping the
+  // transport the one before it left, then each request as one operation:
+  // what reached the wire, and the http and op events station saw.
+  static Object orderOf(Map<String, Object> vin) {
+    Station st = memoryStation(map(), null);
+    String plugin = textat(vin, "plugin");
+    List<String> names = textsof(vin.get("features"));
+    List<Object> statuses = (List<Object>) vin.get("statuses");
+    boolean live = !names.contains("test");
+    Map<String, Object> options = st.options(map());
+    int[] sent = {0};
+    String[] corr = {null};
+    Station.Transport fetcher = (url, def) -> {
+      Object status = sent[0] < statuses.size() ? statuses.get(sent[0]) : 200;
+      sent[0]++;
+      return map("status", ((Number) status).intValue());
+    };
+    Map<String, Object> config = sdkconfig(plugin, plugin);
+    Descriptor.asmap(config.get("options")).remove("auth");
+    for (String name : names) {
+      Station.Transport inner = fetcher;
+      if ("station".equals(name)) {
+        try {
+          st.featureBinding(new Object(), names, null, config,
+              options, Descriptor.asmap(Descriptor.getprop(options.get("feature"), "station")));
+        } catch (StationError err) {
+          st.close();
+          throw err;
+        }
+        fetcher = (url, def) -> st.transport(plugin, url, def, live, corr[0], inner);
+      } else if ("test".equals(name)) {
+        fetcher = (url, def) -> map("status", 200);
+      } else if ("retry".equals(name)) {
+        fetcher = (url, def) -> {
+          Object res = inner.send(url, def);
+          for (int i = 0; i < 2 && 503 == numat(Descriptor.asmap(res), "status"); i++) {
+            res = inner.send(url, def);
+          }
+          return res;
+        };
+      } else if ("cache".equals(name)) {
+        Map<String, Object> memo = new LinkedHashMap<>();
+        fetcher = (url, def) -> {
+          if (!memo.containsKey(url)) {
+            memo.put(url, inner.send(url, def));
+          }
+          return memo.get(url);
+        };
+      }
+    }
+
+    for (int i = 0; i < numat(vin, "requests"); i++) {
+      corr[0] = st.nextCorr();
+      long start = System.currentTimeMillis();
+      Object res = fetcher.send("https://api.example.com/v1/notes", map("method", "GET"));
+      st.opEvent(plugin, corr[0], start, "note", "list",
+          numat(Descriptor.asmap(res), "status") < 400 ? "ok" : "err");
+    }
+
+    List<Object> events = new ArrayList<>();
+    for (Map<String, Object> ev : st.events()) {
+      Object kind = ev.get("kind");
+      Map<String, Object> body = Descriptor.asmap(ev.get(String.valueOf(kind)));
+      if ("http".equals(kind)) {
+        events.add(map("kind", "http", "status", body.get("status")));
+      } else if ("op".equals(kind)) {
+        events.add(map("kind", "op", "outcome", body.get("outcome")));
+      }
+    }
+    st.close();
+    return map("sent", sent[0], "events", events);
+  }
+
   static byte[] unhex(String coded) {
     byte[] out = new byte[coded.length() / 2];
     for (int i = 0; i < out.length; i++) {
@@ -498,6 +572,7 @@ public final class StationTest {
       new Driver("errors", ERRORS),
       new Driver("event", EVENT),
       new Driver("inject", INJECT),
+      new Driver("order", ORDER),
       new Driver("degrade", DEGRADE),
       new Driver("envelope", ENVELOPE),
       new Driver("redact", REDACT));
@@ -1609,17 +1684,6 @@ public final class StationTest {
         check(false, "second client must fail");
       } catch (StationError err) {
         check("station_bound_twice".equals(err.code), "bound twice code");
-      }
-    });
-
-    testcase("binding: wrong wrap position fails loudly", () -> {
-      Station st = memoryStation(map(), null);
-      try {
-        st.featureBinding(new Object(), List.of("test", "retry", "station"),
-            null, sdkconfig("TestPlug", "test-plug"), map("feature", map()), map());
-        check(false, "order guard must trip");
-      } catch (StationError err) {
-        check("station_wrap_order".equals(err.code), "order code");
       }
     });
 

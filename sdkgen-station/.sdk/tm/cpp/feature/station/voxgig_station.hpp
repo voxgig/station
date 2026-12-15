@@ -2635,6 +2635,39 @@ inline void check_pin(const std::vector<Ordered>& ordered) {
   }
 }
 
+// The position guard at bind (design station.md 3.3): names in init
+// order, first-inited innermost. Strays named "base" are skipped: the
+// generated makeFeature falls back to an inert BaseFeature for an
+// unknown name, which never wraps or records the transport.
+inline void check_wrap_order(const std::vector<std::string>& names) {
+  int self_at = -1;
+  int test_at = -1;
+  int at = 0;
+  for (const auto& name : names) {
+    if ("base" == name) {
+      continue;
+    }
+    if (-1 == self_at && "station" == name) {
+      self_at = at;
+    }
+    if (-1 == test_at && "test" == name) {
+      test_at = at;
+    }
+    at++;
+  }
+  int expected = -1 == test_at ? 0 : test_at + 1;
+  if (self_at != expected) {
+    std::string joined;
+    for (size_t i = 0; i < names.size(); i++) {
+      if (0 < i) joined += ", ";
+      joined += names[i];
+    }
+    throw StationError("station_wrap_order",
+                       "station must init immediately after the base transport; "
+                       "feature order is [" + joined + "]");
+  }
+}
+
 // THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is never
 // in `merged` - feature.station is reserved and rejected at validation
 // (design 8.4) - so without it check_pin finds no station row and is a
@@ -5990,44 +6023,15 @@ inline std::shared_ptr<FeatureBinding> feature_binding(const ::sdk::CtxPtr& ctx,
   // Position guard (design station.md 3.3): the wrap must sit
   // immediately outside the base transport - inside retry/cache/
   // ratelimit/netsim - or its http events stop being wire truth.
-  // Position in client->features IS init order, so verify it and fail
-  // loudly. One C++-specific tolerance (the lua/rb ports', for the
-  // same reason): the generated makeFeature FALLS BACK to an inert
-  // BaseFeature for unknown names, so an activated unknown entry adds
-  // a stray named "base". A base feature has a no-op init - it can
-  // never wrap or record the transport - so strays are excluded from
-  // the order check, which keeps the guard's actual meaning: nothing
-  // that could wrap sits between the base transport and station.
+  // Position in client->features IS init order.
   std::vector<std::string> names;
   for (const auto& f : client->features) {
     names.push_back(f ? f->getName() : "");
   }
-  int self_at = -1;
-  int test_at = -1;
-  int at = 0;
-  for (const auto& name : names) {
-    if ("base" == name) {
-      continue;
-    }
-    if (-1 == self_at && "station" == name) {
-      self_at = at;
-    }
-    if (-1 == test_at && "test" == name) {
-      test_at = at;
-    }
-    at++;
-  }
-  int expected = -1 == test_at ? 0 : test_at + 1;
-  if (self_at != expected) {
-    std::string joined;
-    for (size_t i = 0; i < names.size(); i++) {
-      if (0 < i) joined += ", ";
-      joined += names[i];
-    }
-    throw ctx->makeError("station_wrap_order",
-                         "station_wrap_order: station must init immediately after "
-                         "the base transport; feature order is [" +
-                             joined + "]");
+  try {
+    check_wrap_order(names);
+  } catch (const StationError& e) {
+    throw ctx->makeError(e.code(), e.what());
   }
 
   // Registration (design station.md 3 item 1): descriptor from the

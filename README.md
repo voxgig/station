@@ -55,7 +55,7 @@ orientation; that directory is the authority.
 The declarative-config column is the status the design's §12 promises
 this table. All sixteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
-feature management) and run the thirteen sections of the conformance
+feature management) and run the fourteen sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
 Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua, which attach
 to the proxy, also run the wire's three; the other three pin them as

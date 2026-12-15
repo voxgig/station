@@ -389,6 +389,90 @@ func injectOf(_ entry: OJson) throws -> OJson {
     ]))
 }
 
+// A fake SDK whose features init in the order given, each wrapping the
+// transport the one before it left, then each request as one operation, as
+// the generated feature calls them: what reached the wire, and the http and
+// op events station saw.
+func orderOf(_ entry: OJson) throws -> OJson {
+  let st = try memStation()
+  defer { st.close() }
+  let plugin = entry.get("plugin").asstr ?? ""
+  let names = (entry.get("features").aslist ?? []).map { $0.asstr ?? "" }
+  let config: SJson = .map([
+    "main": .map([
+      "name": .str(plugin), "slug": .str(plugin), "version": .str("1.0.0"),
+      "target": .str("swift"),
+    ]),
+    "options": .map(["server": .map([:])]),
+    "entity": .map([:]),
+  ])
+  guard
+    let binding = try st.featureBinding(NSObject(), names, config, .map([:]), .map([:]), "")?.binding
+  else {
+    return .null
+  }
+
+  let statuses = (entry.get("statuses").aslist ?? []).map { Int64($0.asnum ?? 200) }
+  let live = !names.contains("test")
+  var sent = 0
+  var transport: (String) throws -> Int64 = { _ in
+    let status: Int64 = sent < statuses.count ? statuses[sent] : 200
+    sent += 1
+    return status
+  }
+  for name in names {
+    let inner = transport
+    switch name {
+    case "test":
+      transport = { _ in 200 }
+    case "station":
+      transport = { url in
+        try binding.transport("op", live, url, "GET", [:], { _, _, _ in try inner(url) }, { ($0, 0) })
+      }
+    case "retry":
+      transport = { url in
+        var status = try inner(url)
+        var again = 0
+        while again < 2 && 503 == status {
+          status = try inner(url)
+          again += 1
+        }
+        return status
+      }
+    case "cache":
+      var memo: [String: Int64] = [:]
+      transport = { url in
+        if let hit = memo[url] {
+          return hit
+        }
+        let status = try inner(url)
+        memo[url] = status
+        return status
+      }
+    default:
+      break
+    }
+  }
+
+  let requests = Int(entry.get("requests").asnum ?? 0)
+  for _ in 0..<requests {
+    binding.opStart("op")
+    let status = try transport("https://api.example.com/v1/notes")
+    binding.opDone("op", "note", "list", 400 > status ? "ok" : "err")
+  }
+
+  var events: [OJson] = []
+  for ev in st.events() {
+    let kind = ev.get("kind").asStr ?? ""
+    if "http" == kind {
+      events.append(OJson.mapOf([("kind", .str(kind)), ("status", omniJson(ev.get("http").get("status")))]))
+    } else if "op" == kind {
+      events.append(OJson.mapOf([("kind", .str(kind)), ("outcome", omniJson(ev.get("op").get("outcome")))]))
+    }
+  }
+  return OJson.mapOf([("sent", .num(Double(sent))), ("events", .list(events))])
+}
+
 // One driver per section this port RUNS. testSectionsCovered holds the
 // table, with the pending pins, to exactly the corpus's sections.
 func drivers() -> [(String, Subject)] {
@@ -514,6 +598,7 @@ func drivers() -> [(String, Subject)] {
     ("errors", errors),
     ("event", { args in try eventsOf(denull(args[0])) }),
     ("inject", { args in try injectOf(denull(args[0])) }),
+    ("order", { args in try orderOf(denull(args[0])) }),
     ("degrade", { args in degrade(denull(args[0])) }),
     ("envelope", { args in try envelope(denull(args[0])) }),
     ("redact", { args in redact(args[0]) }),

@@ -4,7 +4,7 @@
 # The station conformance suite: the pure-contract half of the design's
 # (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (order, event correlation) live in t/station.t and the
+# (event correlation) live in t/station.t and the
 # generated-SDK integration flow; the corpus carries what a port can
 # prove with no SDK present.
 #
@@ -307,6 +307,92 @@ sub inject_of {
     };
 }
 
+# A fake SDK whose features init in the order given, each wrapping the
+# transport the one before it left, then each request as one operation: what
+# reached the wire, and the http and op events station saw.
+sub order_of {
+    my ($vin)    = @_;
+    my $station  = Voxgig::Station->new( { config => undef } );
+    my @names    = @{ $vin->{features} };
+    my @statuses = @{ $vin->{statuses} };
+    my $sent     = 0;
+    my $answer   = sub {
+        return ( { status => $_[0], headers => { 'content-length' => '0' } }, undef );
+    };
+    my $options = { apikey => '', feature => { station => { active => 1 } } };
+    my $client  = {
+        mode     => ( ( grep { 'test' eq $_ } @names ) ? 'test' : 'live' ),
+        features => [],
+        options  => $options,
+    };
+    my $utility = {
+        fetcher => sub {
+            my $status = $sent < @statuses ? $statuses[$sent] : 200;
+            $sent++;
+            return $answer->($status);
+        }
+    };
+    my $config = {
+        main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
+        feature => {},
+        options => {},
+        entity  => {},
+    };
+    my $ctx =
+      { client => $client, utility => $utility, options => $options, config => $config };
+    my $feature = adapter_feature( $station, {} );
+    push @{ $client->{features} }, map { 'station' eq $_ ? $feature : { name => $_ } } @names;
+
+    for my $name (@names) {
+        my $inner = $utility->{fetcher};
+        if ( 'station' eq $name ) {
+            eval { $feature->init( $ctx, { active => 1 } ); 1 } or do {
+                my $err = $@;
+                $station->close;
+                die $err;
+            };
+        }
+        elsif ( 'test' eq $name ) {
+            $utility->{fetcher} = sub { return $answer->(200) };
+        }
+        elsif ( 'retry' eq $name ) {
+            $utility->{fetcher} = sub {
+                my ( $res, $err ) = $inner->(@_);
+                for ( 1 .. 2 ) {
+                    last if defined $err || 503 != $res->{status};
+                    ( $res, $err ) = $inner->(@_);
+                }
+                return ( $res, $err );
+            };
+        }
+        elsif ( 'cache' eq $name ) {
+            my %memo;
+            $utility->{fetcher} = sub {
+                my $url = $_[1];
+                $memo{$url} //= [ $inner->(@_) ];
+                return @{ $memo{$url} };
+            };
+        }
+    }
+
+    for ( 1 .. $vin->{requests} ) {
+        my $opctx = { client => $client, op => { entity => 'note', name => 'list' } };
+        $feature->PrePoint($opctx);
+        my ($res) = $utility->{fetcher}
+          ->( $opctx, 'https://api.example.com/v1/notes', { method => 'GET', headers => {} } );
+        $opctx->{result} = { ok => ( $res->{status} < 400 ? 1 : 0 ) };
+        $feature->PreDone($opctx);
+    }
+
+    my @events = map {
+        'http' eq $_->{kind}
+          ? { kind => 'http', status  => $_->{http}{status} }
+          : { kind => 'op',   outcome => $_->{op}{outcome} }
+    } grep { 'http' eq $_->{kind} || 'op' eq $_->{kind} } @{ $station->events };
+    $station->close;
+    return { sent => $sent, events => \@events };
+}
+
 my @DRIVERS = (
     [
         secretname => sub {
@@ -416,6 +502,7 @@ my @DRIVERS = (
     [ event => sub { return events_of( denull( $_[0] ) ) } ],
 
     [ inject => sub { return inject_of( denull( $_[0] ) ) } ],
+    [ order  => sub { return order_of( denull( $_[0] ) ) } ],
 
     [ degrade  => sub { return degrade( denull( $_[0] ) ) } ],
     [ envelope => sub { return envelope( denull( $_[0] ) ) } ],

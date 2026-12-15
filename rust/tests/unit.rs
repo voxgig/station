@@ -254,24 +254,6 @@ fn bind_without_open_station_is_inert() {
 }
 
 #[test]
-fn bind_verifies_wrap_position() {
-    let station = open_station(station_config(""));
-    let client: Rc<dyn Any> = Rc::new(());
-
-    // station AFTER retry (outside a recording feature) must fail loudly.
-    let bad = spec(client, &["test", "retry", "station"]);
-    let panicked = catch_unwind(AssertUnwindSafe(|| bind(bad).map(|_| ()))).unwrap_err();
-    let text = panic_text(&panicked);
-    assert!(
-        text.contains("station_wrap_order"),
-        "wrap-order code in panic: {}",
-        text
-    );
-    station.close();
-    Station::reset();
-}
-
-#[test]
 fn bind_registers_plants_placeholder_and_dedupes() {
     let station = open_station(station_config(""));
     let client: Rc<dyn Any> = Rc::new(());

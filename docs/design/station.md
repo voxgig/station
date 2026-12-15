@@ -498,16 +498,17 @@ config-constructed features (`makeFeature` builds instances without
   `test` when `test` is active, otherwise before the first active
   feature by name, which is the one `makeOptions` puts first. A feature
   the caller supplies through `extend` is not counted;
-- the adapter verifies its position at runtime (mark the fetchdef,
-  detect an unmarked inner wrapper) and fails loudly with
+- the binding verifies its position when it binds, from the
+  features' names in init order, and fails loudly with
   `station_wrap_order` rather than silently reporting non-wire
   events;
 - injection is skipped entirely when the base transport is a mock
   (`test`, `netsim` replay), so real credentials never enter
   in-memory mock stores;
-- the `order` conformance-corpus section pins all of the above (a
-  retried op yields N station `http` events; a cache hit yields
-  none).
+- the `order` conformance-corpus section pins the guard and what the
+  position buys (a retried op yields N station `http` events; a cache
+  hit yields none). The adapter's anchor is pinned by the suites of
+  the ports that carry an adapter.
 
 ### 3.4 Lifecycle
 
@@ -2131,9 +2132,9 @@ disagree:
 - **Phase 2 — breadth and depth:** the library breadth has largely
   landed — go, py, rb, php, perl, java, rust, c, cpp, swift, dart,
   csharp, elixir and lua beside ts/js, all sixteen carrying the
-  declarative front door, green in CI: the twelve that attach to the
-  proxy run all fourteen corpus sections, and php, lua, c and cpp the
-  eleven that need no wire client, the wire's three pending
+  declarative front door, green in CI: the thirteen that attach to the
+  proxy run all seventeen corpus sections, and php, c and cpp the
+  fourteen that need no wire client, the wire's three pending
   (`spec/README.md`; scala and clojure wait for Phase 3 behind their
   §9.1 adapter prerequisites). Each resolves over its own sekreto port
   where one exists, and is env-only in solo mode where it does not

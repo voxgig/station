@@ -4,7 +4,7 @@
 -- The station conformance suite: the pure-contract half of the design's
 -- (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 -- the same file every port runs. Sections that need live SDK machinery
--- (order, event correlation) live in the unit suite's fake-seam
+-- (event correlation) live in the unit suite's fake-seam
 -- harness (test/station.lua) and, end to end, in generated-SDK runs;
 -- the corpus carries what a port can prove with no SDK present.
 --
@@ -336,6 +336,94 @@ local function inject_driver(vin)
   }))
 end
 
+-- A fake SDK whose features init in the order given, each wrapping the
+-- transport the one before it left, then each request as one operation: what
+-- reached the wire, and the http and op events station saw.
+local function order_driver(vin)
+  local d = tostation(vin, false)
+  local station = st.new({ config = st.NULL, proxy = 'off' })
+  local options = { apikey = '', feature = { station = { active = true } } }
+  local function answer(status)
+    return { status = status, headers = { ['content-length'] = '0' } }, nil
+  end
+  local sent = 0
+  local utility = { fetcher = function()
+    sent = sent + 1
+    local scripted = d.statuses[sent]
+    return answer(scripted and (math.tointeger(scripted) or scripted) or 200)
+  end }
+  local mode = 'live'
+  for _, name in ipairs(d.features) do
+    if name == 'test' then
+      mode = 'test'
+    end
+  end
+  local client = { mode = mode, features = {}, options = options }
+  local ctx = { client = client, utility = utility, options = options, config = {
+    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
+    feature = {}, options = { server = {} }, entity = {},
+  } }
+  local adapter = st.adapter_feature(station)
+  for at, name in ipairs(d.features) do
+    client.features[at] = name == 'station' and adapter or { name = name }
+  end
+
+  local ok, err = pcall(function()
+    for _, name in ipairs(d.features) do
+      local inner = utility.fetcher
+      if name == 'station' then
+        adapter:init(ctx, options.feature.station)
+      elseif name == 'test' then
+        utility.fetcher = function()
+          return answer(200)
+        end
+      elseif name == 'retry' then
+        utility.fetcher = function(fctx, url, def)
+          local res, ferr = inner(fctx, url, def)
+          local again = 0
+          while again < 2 and res and res.status == 503 do
+            res, ferr = inner(fctx, url, def)
+            again = again + 1
+          end
+          return res, ferr
+        end
+      elseif name == 'cache' then
+        local memo = {}
+        utility.fetcher = function(fctx, url, def)
+          if memo[url] == nil then
+            memo[url] = { inner(fctx, url, def) }
+          end
+          return memo[url][1], memo[url][2]
+        end
+      end
+    end
+  end)
+  if not ok then
+    station:close()
+    error(err, 0)
+  end
+
+  for _ = 1, d.requests do
+    local opctx = { client = client, op = { entity = 'note', name = 'list' } }
+    adapter._binding.PrePoint(opctx)
+    local res = utility.fetcher(opctx, 'https://api.example.com/v1/notes',
+      { method = 'GET', headers = {} })
+    opctx.result = { ok = res.status < 400 }
+    adapter._binding.PreDone(opctx)
+  end
+
+  local events = st.list({})
+  for _, ev in ipairs(station:events()) do
+    if ev.kind == 'http' then
+      events[#events + 1] = st.map({ kind = 'http', status = ev.http.status })
+    elseif ev.kind == 'op' then
+      events[#events + 1] = st.map({ kind = 'op', outcome = ev.op.outcome })
+    end
+  end
+  station:close()
+  return toomni(st.map({ sent = sent, events = events }))
+end
+
 -- One driver per section this port RUNS, registered by iterating this
 -- table; `sections-covered` holds it, with PENDING, to the corpus.
 local DRIVERS = {
@@ -412,6 +500,7 @@ local DRIVERS = {
 
   { 'event', event_driver },
   { 'inject', inject_driver },
+  { 'order', order_driver },
 
   { 'degrade', degrade_driver },
   { 'envelope', envelope_driver },
