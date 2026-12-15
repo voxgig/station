@@ -34,28 +34,28 @@ orientation; that directory is the authority.
 
 | port | dir | secrets | tested in CI | declarative config |
 |---|---|---|---|---|
-| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (15 sections), plugin conformance | full declarative front door |
-| JavaScript | `javascript/` | sekreto-js | unit, corpus (15 sections) | full declarative front door |
-| Go | `go/` | sekreto go | unit, corpus (15 sections) | full declarative front door |
-| Python | `python/` | sekreto py | unit, corpus (15 sections) | full declarative front door |
-| Ruby | `ruby/` | sekreto rb | unit, corpus (15 sections) | full declarative front door |
-| PHP | `php/` | sekreto php | unit, corpus (12) | full declarative front door |
-| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (15 sections) | full declarative front door |
-| Java | `java/` | sekreto java | unit, corpus (15 sections) | full declarative front door |
+| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (16 sections), plugin conformance | full declarative front door |
+| JavaScript | `javascript/` | sekreto-js | unit, corpus (16 sections) | full declarative front door |
+| Go | `go/` | sekreto go | unit, corpus (16 sections) | full declarative front door |
+| Python | `python/` | sekreto py | unit, corpus (16 sections) | full declarative front door |
+| Ruby | `ruby/` | sekreto rb | unit, corpus (16 sections) | full declarative front door |
+| PHP | `php/` | sekreto php | unit, corpus (13) | full declarative front door |
+| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (16 sections) | full declarative front door |
+| Java | `java/` | sekreto java | unit, corpus (16 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
-| C# | `csharp/` | sekreto csharp | unit, corpus (15 sections) | full declarative front door |
-| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (15 sections) | full declarative front door |
-| Dart | `dart/` | env-only, or the proxy's when attached | unit, corpus (15 sections) | full declarative front door |
-| Elixir | `elixir/` | env-only, or the proxy's when attached | unit, corpus (15 sections) | full declarative front door |
-| Lua | `lua/` | env-only, or the proxy's when attached (vendored into SDKs) | unit, corpus (15 sections) | full declarative front door |
-| Rust | `rust/` | sekreto rust | unit, corpus (15 sections) | full declarative front door |
-| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (12), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
-| C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (12) | full declarative front door |
+| C# | `csharp/` | sekreto csharp | unit, corpus (16 sections) | full declarative front door |
+| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (16 sections) | full declarative front door |
+| Dart | `dart/` | env-only, or the proxy's when attached | unit, corpus (16 sections) | full declarative front door |
+| Elixir | `elixir/` | env-only, or the proxy's when attached | unit, corpus (16 sections) | full declarative front door |
+| Lua | `lua/` | env-only, or the proxy's when attached (vendored into SDKs) | unit, corpus (16 sections) | full declarative front door |
+| Rust | `rust/` | sekreto rust | unit, corpus (16 sections) | full declarative front door |
+| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (13), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
+| C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (13) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises
 this table. All sixteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
-feature management) and run the twelve sections of the conformance
+feature management) and run the thirteen sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
 Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua, which attach
 to the proxy, also run the wire's three; the other three pin them as

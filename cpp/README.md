@@ -211,7 +211,7 @@ it never resolved) and asserts that the sections the corpus carries are
 not picked up here fails loudly instead of never running; a section
 renamed or deleted while this port still lists it fails too.
 
-Twelve sections run. The wire's three, `degrade`, `envelope` and
+Thirteen sections run. The wire's three, `degrade`, `envelope` and
 `redact`, are pinned pending: they pin what a library decides when it
 attaches to the proxy, and tier C has no wire client in v1 (design
 §8).

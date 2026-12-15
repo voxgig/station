@@ -4,8 +4,9 @@
  * The station conformance suite: the pure-contract half of the design's
  * (station.md 13) corpus, from spec/station.json, through voxgig/omni -
  * the same file every port runs. Sections that need live SDK machinery
- * (inject, event correlation) live in the generated-SDK integration
- * flow; the corpus carries what a port can prove with no SDK present.
+ * (event correlation) live in the generated-SDK integration flow; the
+ * corpus carries what a port can prove with no SDK present, driving the
+ * library as the generated adapter does.
  *
  * EVERY SECTION RUNS, OR IS PINNED IN `PENDING` WITH A REASON. The
  * tests are REGISTERED FROM THE `DRIVERS` TABLE below rather than written
@@ -470,6 +471,87 @@ static omni_result subject_event(omni_subject *self, omni_json **args, size_t na
   return out;
 }
 
+/* design 5.3 at the seam the generated adapter calls: vxstn_plant at
+   bind, vxstn_inject at send. The fetchdef goes in as const arguments,
+   so what the SDK keeps is the input itself. */
+static omni_result subject_inject(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  omni_json *vin = 0 < nargs ? args[0] : NULL;
+  omni_json *fetchdef = omni_map_get(vin, "fetchdef");
+  omni_json *authin = omni_map_get(vin, "auth");
+  const char *plugin = omni_strval(omni_map_get(vin, "plugin"));
+  const char *resident = omni_strval(omni_map_get(vin, "apikey"));
+  const char *mode = omni_strval(omni_map_get(vin, "mode"));
+  const char *url = omni_strval(omni_map_get(vin, "url"));
+  const char *defurl = omni_strval(omni_map_get(fetchdef, "url"));
+  vxstn_val *headers = to_station(omni_map_get(fetchdef, "headers"));
+  vxstn_val *config = vxstn_map();
+  vxstn_val *main_ = vxstn_map();
+  vxstn_val *options = vxstn_map();
+  vxstn_open_opts opts;
+  vxstn_station *st;
+  vxstn_binding *binding;
+  vxstn_val *plan = NULL;
+  vxstn_error *err = NULL;
+  char *config_json;
+  char *planted = NULL;
+  int client = 0;
+  (void)self;
+
+  vxstn_map_set(main_, "name", vxstn_str(plugin));
+  vxstn_map_set(main_, "slug", vxstn_str(plugin));
+  vxstn_map_set(main_, "version", vxstn_str("1.0.0"));
+  vxstn_map_set(config, "main", main_);
+  vxstn_map_set(options, "server", vxstn_map());
+  if (NULL != authin && OMNI_BOOL == authin->type && authin->boolval) {
+    vxstn_val *auth = vxstn_map();
+    vxstn_map_set(auth, "prefix", vxstn_str("Bearer"));
+    vxstn_map_set(options, "auth", auth);
+  }
+  vxstn_map_set(config, "options", options);
+  vxstn_map_set(config, "entity", vxstn_map());
+  config_json = vxstn_canonical(config);
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, config_json, NULL, NULL, &err);
+  if (NULL != binding) {
+    planted = vxstn_plant(st, binding->plugin, resident);
+    plan = vxstn_inject(st, binding->plugin, NULL != mode && 0 == strcmp(mode, "live"), url,
+                        headers, defurl, &err);
+  }
+
+  if (NULL != err) {
+    out.err = omni_pool_strdup(POOL, err->message);
+  } else {
+    omni_json *sent = omni_map(POOL);
+    omni_json *kept = omni_map(POOL);
+    omni_map_set(sent, "url",
+                 omni_str(POOL, NULL == plan ? url : vxstn_strval(vxstn_map_get(plan, "url"))));
+    omni_map_set(sent, "defurl",
+                 omni_str(POOL,
+                          NULL == plan ? defurl : vxstn_strval(vxstn_map_get(plan, "defurl"))));
+    omni_map_set(sent, "headers", to_omni(NULL == plan ? headers : vxstn_map_get(plan, "headers")));
+    omni_map_set(kept, "apikey", omni_str(POOL, NULL == planted ? resident : planted));
+    omni_map_set(kept, "url", omni_str(POOL, defurl));
+    omni_map_set(kept, "headers", to_omni(headers));
+    out.val = omni_map(POOL);
+    omni_map_set(out.val, "sent", sent);
+    omni_map_set(out.val, "kept", kept);
+  }
+
+  vxstn_error_free(err);
+  vxstn_val_free(plan);
+  free(planted);
+  vxstn_binding_free(binding);
+  vxstn_station_free(st);
+  free(config_json);
+  vxstn_val_free(config);
+  vxstn_val_free(headers);
+  return out;
+}
+
 static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json **, size_t)) {
   omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
   subject->call = call;
@@ -507,6 +589,7 @@ static const driver_row DRIVERS[] = {
     {"feature", subject_feature},
     {"errors", subject_errors},
     {"event", subject_event},
+    {"inject", subject_inject},
 };
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))

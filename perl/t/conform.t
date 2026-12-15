@@ -4,7 +4,7 @@
 # The station conformance suite: the pure-contract half of the design's
 # (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (inject, order, event correlation) live in t/station.t and the
+# (order, event correlation) live in t/station.t and the
 # generated-SDK integration flow; the corpus carries what a port can
 # prove with no SDK present.
 #
@@ -262,6 +262,51 @@ sub events_of {
     return \@shown;
 }
 
+# One request through a fake SDK's transport, its credential resident in
+# options->{apikey}: what the inner transport is handed, and what the SDK's
+# own fetchdef and options hold after the request.
+sub inject_of {
+    my ($vin)   = @_;
+    my $station = Voxgig::Station->new( { config => undef } );
+    my $options = { apikey => $vin->{apikey}, feature => { station => { active => 1 } } };
+    my $client  = { mode => $vin->{mode}, features => [], options => $options };
+    my $sent;
+    my $utility = {
+        fetcher => sub {
+            my ( $fctx, $url, $def ) = @_;
+            my $json = JSON::PP->new->canonical;
+            $sent = $json->decode(
+                $json->encode( { url => $url, defurl => $def->{url}, headers => $def->{headers} } ) );
+            return ( { status => 200, headers => { 'content-length' => '0' } }, undef );
+        }
+    };
+    my $sdkopts = { server => {} };
+    $sdkopts->{auth} = { prefix => 'Bearer' } if $vin->{auth};
+    my $config = {
+        main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
+        feature => {},
+        options => $sdkopts,
+        entity  => {},
+    };
+    my $ctx =
+      { client => $client, utility => $utility, options => $options, config => $config };
+    my $feature = adapter_feature( $station, {} );
+    push @{ $client->{features} }, $feature;
+    $feature->init( $ctx, { active => 1 } );
+
+    my $fetchdef = $vin->{fetchdef};
+    $utility->{fetcher}->( $ctx, $vin->{url}, $fetchdef );
+    $station->close;
+    return {
+        sent => $sent,
+        kept => {
+            apikey  => $options->{apikey},
+            url     => $fetchdef->{url},
+            headers => $fetchdef->{headers},
+        },
+    };
+}
+
 my @DRIVERS = (
     [
         secretname => sub {
@@ -369,6 +414,8 @@ my @DRIVERS = (
     [ errors => sub { return is_known_code( $_[0] ) } ],
 
     [ event => sub { return events_of( denull( $_[0] ) ) } ],
+
+    [ inject => sub { return inject_of( denull( $_[0] ) ) } ],
 
     [ degrade  => sub { return degrade( denull( $_[0] ) ) } ],
     [ envelope => sub { return envelope( denull( $_[0] ) ) } ],

@@ -3,14 +3,14 @@
 //
 // The station conformance suite: the pure-contract half of the design's
 // (13) corpus, from spec/station.json, through voxgig/omni - the same file
-// every port runs. Sections that need live SDK machinery (inject, order,
-// event correlation) live in the consumer end-to-end suites against real
+// every port runs. Sections that need live SDK machinery (order, event
+// correlation) live in the consumer end-to-end suites against real
 // generated SDKs; the corpus carries what a port can prove with no SDK
 // present. The focused unit cases below cover the station mechanics the
 // corpus cannot reach without an SDK: the event ring, the broker's
-// miss-vs-error and floor-less scrub, the binding guards, the transport
-// middleware's copy-on-inject, the shape mirror, the factory table and the
-// design 6 declarative front door.
+// miss-vs-error and floor-less scrub, the binding guards, the events and
+// scrub around the transport middleware's copy-on-inject, the shape
+// mirror, the factory table and the design 6 declarative front door.
 //
 // No third-party test framework: a failing omni check throws OmniError, so
 // `make test` stays dependency-free (the sekreto/omni pattern).
@@ -208,6 +208,8 @@ public final class StationTest {
   static final Subject ERRORS = args -> StationError.isKnownCode(args[0]);
 
   static final Subject EVENT = args -> eventsOf(denullmap(args[0]));
+
+  static final Subject INJECT = args -> injectOf(denullmap(args[0]));
 
   // The wire's pure half (station-attach.md): one driver per section, each
   // entry naming the decision it runs by its one key.
@@ -428,6 +430,36 @@ public final class StationTest {
     return shown;
   }
 
+  // One request through a fake SDK's transport, its credential resident in
+  // the options' apikey: what the inner transport is handed, and what the
+  // SDK's own fetchdef and options hold after the request. The generated
+  // wrap passes the client's mode as `live`.
+  static Object injectOf(Map<String, Object> vin) {
+    Station st = memoryStation(map(), null);
+    String plugin = textat(vin, "plugin");
+    Map<String, Object> options = st.options(map());
+    options.put("apikey", textat(vin, "apikey"));
+    Map<String, Object> config = sdkconfig(plugin, plugin);
+    if (!Boolean.TRUE.equals(vin.get("auth"))) {
+      Descriptor.asmap(config.get("options")).remove("auth");
+    }
+    st.featureBinding(new Object(), List.of("station"), null, config,
+        options, Descriptor.asmap(Descriptor.getprop(options.get("feature"), "station")));
+
+    Map<String, Object> fetchdef = mapat(vin, "fetchdef");
+    Map<String, Object> sent = new LinkedHashMap<>();
+    st.transport(plugin, textat(vin, "url"), fetchdef, "live".equals(textat(vin, "mode")), null,
+        (url, def) -> {
+          sent.put("url", url);
+          sent.put("defurl", def.get("url"));
+          sent.put("headers", new LinkedHashMap<>(Descriptor.asmap(def.get("headers"))));
+          return map("status", 200);
+        });
+    st.close();
+    return map("sent", sent, "kept", map("apikey", options.get("apikey"),
+        "url", fetchdef.get("url"), "headers", fetchdef.get("headers")));
+  }
+
   static byte[] unhex(String coded) {
     byte[] out = new byte[coded.length() / 2];
     for (int i = 0; i < out.length; i++) {
@@ -465,6 +497,7 @@ public final class StationTest {
       new Driver("feature", FEATURE),
       new Driver("errors", ERRORS),
       new Driver("event", EVENT),
+      new Driver("inject", INJECT),
       new Driver("degrade", DEGRADE),
       new Driver("envelope", ENVELOPE),
       new Driver("redact", REDACT));

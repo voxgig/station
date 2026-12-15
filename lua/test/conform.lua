@@ -4,7 +4,7 @@
 -- The station conformance suite: the pure-contract half of the design's
 -- (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 -- the same file every port runs. Sections that need live SDK machinery
--- (inject, order, event correlation) live in the unit suite's fake-seam
+-- (order, event correlation) live in the unit suite's fake-seam
 -- harness (test/station.lua) and, end to end, in generated-SDK runs;
 -- the corpus carries what a port can prove with no SDK present.
 --
@@ -294,6 +294,48 @@ local function event_driver(vin)
   return toomni(shown)
 end
 
+local function copied(t)
+  local out = st.map({})
+  for k, v in pairs(t or {}) do
+    out[k] = v
+  end
+  return out
+end
+
+-- One request through a fake SDK's transport, its credential resident in
+-- options.apikey: what the inner transport is handed, and what the SDK's
+-- own fetchdef and options hold after the request.
+local function inject_driver(vin)
+  local d = tostation(vin, false)
+  local station = st.new({ config = st.NULL, proxy = 'off' })
+  local options = { apikey = d.apikey, feature = { station = { active = true } } }
+  local sent
+  local utility = { fetcher = function(_, url, def)
+    sent = st.map({ url = url, defurl = def.url, headers = copied(def.headers) })
+    return { status = 200, headers = { ['content-length'] = '0' } }, nil
+  end }
+  local sdkopts = { server = {} }
+  if d.auth then
+    sdkopts.auth = { prefix = 'Bearer' }
+  end
+  local client = { mode = d.mode, features = {}, options = options }
+  local ctx = { client = client, utility = utility, options = options, config = {
+    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
+    feature = {}, options = sdkopts, entity = {},
+  } }
+  local adapter = st.adapter_feature(station)
+  client.features[1] = adapter
+  adapter:init(ctx, options.feature.station)
+
+  local fetchdef = d.fetchdef
+  utility.fetcher({ client = client }, d.url, fetchdef)
+  station:close()
+  return toomni(st.map({
+    sent = sent,
+    kept = st.map({ apikey = options.apikey, url = fetchdef.url, headers = fetchdef.headers }),
+  }))
+end
+
 -- One driver per section this port RUNS, registered by iterating this
 -- table; `sections-covered` holds it, with PENDING, to the corpus.
 local DRIVERS = {
@@ -369,6 +411,7 @@ local DRIVERS = {
   end },
 
   { 'event', event_driver },
+  { 'inject', inject_driver },
 
   { 'degrade', degrade_driver },
   { 'envelope', envelope_driver },

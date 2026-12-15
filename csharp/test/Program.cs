@@ -3,13 +3,13 @@
 //
 // The station conformance suite: the pure-contract half of the design's
 // (13) corpus, from spec/station.json, through voxgig/omni - the same
-// file every port runs. Sections that need live SDK machinery (inject,
-// order, event correlation) live in the consumer end-to-end suites
-// against real generated SDKs; the corpus carries what a port can prove
-// with no SDK present. The focused unit cases below cover the station
-// mechanics the corpus cannot reach without an SDK: the event ring, the
-// broker's miss-vs-error and floor-less scrub, the binding guards, and
-// the transport middleware's copy-on-inject.
+// file every port runs. Sections that need live SDK machinery (order,
+// event correlation) live in the consumer end-to-end suites against real
+// generated SDKs; the corpus carries what a port can prove with no SDK
+// present. The focused unit cases below cover the station mechanics the
+// corpus cannot reach without an SDK: the event ring, the broker's
+// miss-vs-error and floor-less scrub, the binding guards, and the events
+// and scrub around the transport middleware's copy-on-inject.
 //
 // No third-party test framework: a failing omni check throws OmniError,
 // so `make test` stays dependency-free (the sekreto/omni pattern).
@@ -142,6 +142,44 @@ internal static partial class Program
 
     private static readonly Subject EVENT = args =>
         EventsOf((IDictionary<string, object>)Denull(args[0]));
+
+    private static readonly Subject INJECT = args =>
+        InjectOf((IDictionary<string, object>)Denull(args[0]));
+
+    // One request through a fake SDK's transport, its credential resident in
+    // the options' apikey: what the inner transport is handed, and what the
+    // SDK's own fetchdef and options hold after the request. The generated
+    // wrap passes the client's mode as `live`.
+    private static Dictionary<string, object> InjectOf(IDictionary<string, object> vin)
+    {
+        Station st = MemoryStation(Map(), null);
+        string plugin = TextAt(vin, "plugin");
+        var options = st.Options(Map());
+        options["apikey"] = TextAt(vin, "apikey");
+        var config = SdkConfig(plugin, plugin);
+        if (!true.Equals(At(vin, "auth")))
+        {
+            Descriptor.AsMap(config["options"]).Remove("auth");
+        }
+        st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options,
+            Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
+
+        var fetchdef = (Dictionary<string, object>)MapAt(vin, "fetchdef");
+        var sent = new Dictionary<string, object>();
+        st.Transport(plugin, TextAt(vin, "url"), fetchdef, "live" == TextAt(vin, "mode"), null,
+            (url, def) =>
+            {
+                sent["url"] = url;
+                sent["defurl"] = def.GetValueOrDefault("url");
+                sent["headers"] = new Dictionary<string, object>(
+                    Descriptor.AsMap(def.GetValueOrDefault("headers")));
+                return Map("status", 200);
+            });
+        st.Close();
+        return Map("sent", sent, "kept", Map("apikey", options.GetValueOrDefault("apikey"),
+            "url", fetchdef.GetValueOrDefault("url"),
+            "headers", fetchdef.GetValueOrDefault("headers")));
+    }
 
     // One instance of a fake SDK, solo: one request through its transport, or
     // one operation through its hooks, as the generated feature calls them. The
@@ -497,6 +535,7 @@ internal static partial class Program
         new Driver("feature", FEATURE),
         new Driver("errors", ERRORS),
         new Driver("event", EVENT),
+        new Driver("inject", INJECT),
         new Driver("degrade", DEGRADE),
         new Driver("envelope", ENVELOPE),
         new Driver("redact", REDACT),

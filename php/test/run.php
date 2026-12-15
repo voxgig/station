@@ -231,6 +231,37 @@ function events_of(array $vin): array
 }
 
 /**
+ * One request through a fake SDK's transport, its credential resident in
+ * options['apikey']: what the inner transport is handed, and what the
+ * SDK's own fetchdef and options hold after the request.
+ *
+ * @param array<string, mixed> $vin
+ * @return array<string, mixed>
+ */
+function inject_of(array $vin): array
+{
+    $station = new Station(['config' => null]);
+    $options = ['server' => []];
+    if ($vin['auth']) {
+        $options['auth'] = ['prefix' => 'Bearer'];
+    }
+    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+        'feature' => [], 'options' => $options, 'entity' => []];
+    $sent = null;
+    $b = bind($station, function ($_c, $url, $def) use (&$sent) {
+        $sent = ['url' => $url, 'defurl' => $def['url'] ?? null, 'headers' => $def['headers'] ?? null];
+        return [['status' => 200, 'headers' => ['content-length' => '0']], null];
+    }, ['config' => $config, 'apikey' => $vin['apikey']]);
+    $b['client']->mode = $vin['mode'];
+
+    $fetchdef = $vin['fetchdef'];
+    ($b['utility']->fetcher)($b['ctx'], $vin['url'], $fetchdef);
+    $station->close();
+    return ['sent' => $sent, 'kept' => ['apikey' => $b['ctx']->options['apikey'],
+        'url' => $fetchdef['url'], 'headers' => $fetchdef['headers']]];
+}
+
+/**
  * ONE DRIVER PER SECTION THIS PORT RUNS, keyed by the corpus section
  * name - the tests below are REGISTERED FROM THIS TABLE, so a section
  * listed here cannot silently not run, and `sections-covered` closes the
@@ -310,6 +341,8 @@ $DRIVERS = [
     'errors' => fn($code) => known_code($code),
 
     'event' => fn($vin) => events_of(denull($vin)),
+
+    'inject' => fn($vin) => inject_of(denull($vin)),
 ];
 
 $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';

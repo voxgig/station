@@ -926,8 +926,10 @@ into `ctrl.explain`, `ctx.spec`, and every post-request hook. The
 middleware clones the fetchdef and its headers map before swapping;
 the object graph reachable from `ctx`/`spec`/`ctrl` holds only the
 placeholder, ever. The `inject` corpus section asserts exactly this
-(after a completed op, `ctrl.explain.fetchdef.headers` still holds
-the placeholder) in every language.
+in every language: the request goes out with the value, and the
+fetchdef the SDK holds, the one `ctrl.explain` stores, still carries
+the placeholder. Where generated code makes the copy (swift, rust, c,
+cpp), the section reads the plan the library hands it.
 
 **A placed query reaches error text.** A header never appears in an
 error message, but a URL does: an HTTP client that fails quotes the URL
@@ -1844,9 +1846,12 @@ placed correctly.
   `descriptor` (config-in → descriptor-out, including
   the legacy-config sentinel case), `canonical-serialize`
   (adversarial: non-ASCII names, large ints), `inject`
-  (placeholder/copy-on-inject: `ctrl.explain` still holds the
-  placeholder after an op), `order` (station sees N retry attempts;
-  cache hits produce no http event; `station_wrap_order` guard),
+  (§5.3 on one request: live at R1 the value goes in a copy of the
+  headers and of the URLs' queries, the fetchdef the SDK holds keeps
+  the placeholder, a resident credential is planted at bind, and
+  nothing is placed in test mode or while auth is inactive),
+  `order` (station sees N retry attempts; cache hits produce no http
+  event; `station_wrap_order` guard),
   `redact` (the R1-attached `Station-Redact` case, where the
   redacting instance is not the resolving one — §15: where the
   library places the value, which headers it names, and when

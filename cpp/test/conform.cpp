@@ -3,8 +3,9 @@
 // The station conformance suite: the pure-contract half of the design's
 // (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 // the same file every port runs. Sections that need live SDK machinery
-// (inject, event correlation) live in generated-SDK runs; the corpus
-// carries what a port can prove with no SDK present.
+// (event correlation) live in generated-SDK runs; the corpus carries what
+// a port can prove with no SDK present, driving the core as the SDK half
+// of the header does.
 //
 // EVERY SECTION RUNS, OR IS PINNED IN `PENDING` WITH A REASON. The
 // tests are REGISTERED FROM THE `DRIVERS` TABLE below rather than written
@@ -31,6 +32,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -278,6 +280,58 @@ const omni::Subject EVENT = [](const std::vector<omni::Json>& args) {
   return shown;
 };
 
+// Design 5.3 at the core calls the generated SDK's bridge makes: _plant
+// at bind, _inject at send. The fetchdef goes in as const arguments, so
+// what the SDK keeps is the input itself.
+const omni::Subject INJECT = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::string plugin = vin.get("plugin").strval;
+  std::string resident = vin.get("apikey").strval;
+  std::string url = vin.get("url").strval;
+  omni::Json fetchdef = vin.get("fetchdef");
+  vs::Jval headers = to_station(fetchdef.get("headers"), false);
+  vs::Jval defurl = to_station(fetchdef.get("url"), false);
+
+  vs::Jval main = vs::Jval::map();
+  main.set("name", vs::Jval::str(plugin));
+  main.set("slug", vs::Jval::str(plugin));
+  main.set("version", vs::Jval::str("1.0.0"));
+  vs::Jval options = vs::Jval::map();
+  options.set("server", vs::Jval::map());
+  if (vin.get("auth").isbool() && vin.get("auth").boolval) {
+    vs::Jval auth = vs::Jval::map();
+    auth.set("prefix", vs::Jval::str("Bearer"));
+    options.set("auth", auth);
+  }
+  vs::Jval config = vs::Jval::map();
+  config.set("main", main);
+  config.set("options", options);
+  config.set("entity", vs::Jval::map());
+
+  vs::StationOptions opts;
+  opts.has_config = true;
+  opts.proxy = "off";
+  vs::Station st(opts);
+  int client = 0;
+  std::string name = st._register(&client, config, vs::Jval::map()).name;
+  std::string planted = st._plant(name, resident);
+  std::optional<vs::Injected> plan =
+      st._inject(name, "live" == vin.get("mode").strval, url, headers, defurl);
+
+  omni::Json sent = omni::Json::map();
+  sent.set("url", omni::Json::str(plan ? plan->url : url));
+  sent.set("defurl", to_omni(plan && plan->defurl.isstr() ? plan->defurl : defurl));
+  sent.set("headers", to_omni(plan ? plan->headers : headers));
+  omni::Json kept = omni::Json::map();
+  kept.set("apikey", omni::Json::str(planted.empty() ? resident : planted));
+  kept.set("url", to_omni(defurl));
+  kept.set("headers", to_omni(headers));
+  omni::Json out = omni::Json::map();
+  out.set("sent", sent);
+  out.set("kept", kept);
+  return out;
+};
+
 // Design 4.2's pipeline, and the whole of this port's config contract:
 // the entry is a RAW config in, and either the normalized output or the
 // expected error out. THE TWO STEPS ARE ONE PIPELINE - a port that split
@@ -366,6 +420,7 @@ const DriverRow DRIVERS[] = {
     {"feature", &FEATURE},
     {"errors", &ERRORS},
     {"event", &EVENT},
+    {"inject", &INJECT},
 };
 
 // The sections this port deliberately does NOT run, with the reason - a

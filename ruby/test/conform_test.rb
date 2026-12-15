@@ -6,9 +6,9 @@
 # The station conformance suite: the pure-contract half of the design's
 # (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (inject, order, event correlation) live in the integration suites
-# against real generated SDKs; the corpus carries what a port can prove
-# with no SDK present, and the events a fake SDK's binding records.
+# (order, event correlation) live in the integration suites against
+# real generated SDKs; the corpus carries what a port can prove with no
+# SDK present, and what a fake SDK's binding records and sends.
 
 require_relative 'isolate'
 
@@ -130,6 +130,37 @@ def events_of(vin)
   shown
 end
 
+# One request through a fake SDK's transport, its credential resident in
+# options['apikey']: what the inner transport is handed, and what the SDK's
+# own fetchdef and options hold after the request.
+def inject_of(vin)
+  station = VoxgigStation::Station.new('config' => nil)
+  options = { 'apikey' => vin['apikey'], 'feature' => { 'station' => { 'active' => true } } }
+  client = EventClient.new(vin['mode'], [], options)
+  sent = nil
+  utility = EventUtility.new(lambda { |_c, url, fetchdef|
+    sent = JSON.parse(JSON.generate('url' => url, 'defurl' => fetchdef['url'],
+                                    'headers' => fetchdef['headers']))
+    [{ 'status' => 200, 'headers' => { 'content-length' => '0' } }, nil]
+  })
+  sdkopts = { 'server' => {} }
+  sdkopts['auth'] = { 'prefix' => 'Bearer' } if vin['auth']
+  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                         'version' => '1.0.0', 'target' => 'rb' },
+             'feature' => {}, 'options' => sdkopts, 'entity' => {} }
+  ctx = EventCtx.new(client, utility, options, config)
+  feature = VoxgigStation.adapter_feature(station, {})
+  client.features << feature
+  feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
+
+  fetchdef = vin['fetchdef']
+  utility.fetcher.call(ctx, vin['url'], fetchdef)
+  station.close
+  { 'sent' => sent,
+    'kept' => { 'apikey' => options['apikey'], 'url' => fetchdef['url'],
+                'headers' => fetchdef['headers'] } }
+end
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and `sections-covered` closes the
@@ -209,6 +240,8 @@ DRIVERS = {
   'errors' => ->(code) { VoxgigStation.known_code?(code) },
 
   'event' => ->(vin) { events_of(denull(vin)) },
+
+  'inject' => ->(vin) { inject_of(denull(vin)) },
 
   'degrade' => ->(vin) { degrade(denull(vin)) },
 

@@ -1,7 +1,7 @@
 // The station conformance suite: the pure-contract half of the design's
 // (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 // the same file every port runs. Sections that need live SDK machinery
-// (inject, order, event correlation) live in the generated-SDK
+// (order, event correlation) live in the generated-SDK
 // integration flow; the corpus carries what a port can prove with no SDK
 // present.
 //
@@ -286,6 +286,56 @@ Future<List<dynamic>> eventsOf(Map vin) async {
   return shown;
 }
 
+final Map<String, dynamic> INJECTS = {};
+
+Future<void> runInjects(dynamic section) async {
+  for (final entry in section['set'] as List) {
+    final vin = denull(entry['in']);
+    INJECTS[jsonEncode(vin)] = await injectOf(vin as Map);
+  }
+}
+
+dynamic INJECT(List<dynamic> args) => INJECTS[jsonEncode(denull(args[0]))];
+
+// One request through a fake SDK's transport, its credential resident in
+// options['apikey']: what the inner transport is handed, and what the SDK's
+// own fetchdef and options hold after the request.
+Future<Map<String, dynamic>> injectOf(Map vin) async {
+  final st = Station({'config': null, 'proxy': 'off'});
+  dynamic sent;
+  final ctx = makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
+    sent = jsonDecode(jsonEncode(
+        {'url': url, 'defurl': def['url'], 'headers': def['headers']}));
+    return <String, dynamic>{
+      'status': 200,
+      'statusText': 'OK',
+      'headers': {'content-length': '0'},
+      'body': '',
+      'json': () => null,
+    };
+  });
+  ctx.config['main']['name'] = vin['plugin'];
+  ctx.config['main']['slug'] = vin['plugin'];
+  ctx.options['apikey'] = vin['apikey'];
+  if (true != vin['auth']) {
+    (ctx.config['options'] as Map).remove('auth');
+  }
+  ctx.client.mode = vin['mode'];
+  bindCtx(st, ctx);
+
+  final fetchdef = vin['fetchdef'] as Map;
+  await ctx.utility.fetcher(FakeCtx(client: ctx.client), vin['url'], fetchdef);
+  st.close();
+  return {
+    'sent': sent,
+    'kept': {
+      'apikey': ctx.options['apikey'],
+      'url': fetchdef['url'],
+      'headers': fetchdef['headers'],
+    },
+  };
+}
+
 // One driver per section this port RUNS. `conform: sections covered` holds
 // the table, with the pending pins, to exactly the corpus's sections.
 final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
@@ -301,6 +351,7 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'instanceref': INSTANCEREF,
   'errors': ERRORS,
   'event': EVENT,
+  'inject': INJECT,
   'degrade': DEGRADE,
   'envelope': ENVELOPE,
   'redact': REDACT,
@@ -317,6 +368,9 @@ void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
     testcase('conform: $name', () async {
       if ('event' == name) {
         await runEvents(R.set(name));
+      }
+      if ('inject' == name) {
+        await runInjects(R.set(name));
       }
       R.runset(R.set(name), driver);
     });
