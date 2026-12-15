@@ -51,8 +51,11 @@ defmodule Voxgig.Station.Adapter do
   @compile {:no_warn_undefined, Voxgig.Struct}
 
   alias Voxgig.Station
+  alias Voxgig.Station.Attach
   alias Voxgig.Station.Error
+  alias Voxgig.Station.Json
   alias Voxgig.Station.Profile
+  alias Voxgig.Station.ProxyLink
   alias Voxgig.Station.Ref
   alias Voxgig.Station.Secrets
 
@@ -348,25 +351,20 @@ defmodule Voxgig.Station.Adapter do
     corr = corr_of(fctx)
 
     try do
-      # Fail-closed means traffic (station.md 2.1): with the proxy
-      # deferred, `require` can never attach, so every operation fails
-      # here - the operation path, never the constructor.
-      if Station.require_proxy?(station) do
-        err = Error.new("station_no_proxy", "proxy: \"require\" is set and no proxy is attached")
-        Station.emit_err(station, slug, corr, err)
-        throw({:station_ret, {nil, err}})
+      entry = Station.plugin_entry(station, slug)
+      rung = if nil != entry, do: entry.rung, else: "none"
+      live = live?(fctx)
+      require = "require" == Station.proxy_mode(station)
+
+      # Fail-closed means traffic (station.md 2.1): under `require` every
+      # operation waits, bounded, for attachment - the operation path, never
+      # the constructor.
+      if require and Map.has_key?(Station.routed(station, rung, live), "raise") do
+        throw({:station_ret, no_proxy_require(station, slug, corr)})
       end
 
-      entry = Station.plugin_entry(station, slug)
-      placeholder = Secrets.placeholder_for(slug)
-      client = S.getprop(fctx, "client")
-      live = nil != client and "live" == S.getprop(client, "mode")
       block = Station.block_for(station, slug)
       policy = if is_map(block), do: block["policy"], else: nil
-
-      # Policy mode (design station.md 16): `block` is the kill switch, and
-      # record, replay and mock need the proxy solo mode lacks, so each
-      # fails closed here as `require` does.
       mode = if is_map(policy) and nil != policy["mode"], do: policy["mode"], else: "live"
 
       if "live" != mode and live do
@@ -378,11 +376,19 @@ defmodule Voxgig.Station.Adapter do
                 slug <> "\" is policy mode \"block\", the kill switch (§16)"
             )
           else
+            link = Station.link_of(station)
+
             Error.new(
               "station_no_proxy",
               "policy mode \"" <>
                 to_string(mode) <>
-                "\" for plugin \"" <> slug <> "\" needs an attached proxy, and none is attached"
+                "\" for plugin \"" <>
+                slug <>
+                "\" needs " <>
+                if(nil != link and ProxyLink.attached?(link),
+                  do: "a proxy that serves it, and the attached one does not",
+                  else: "an attached proxy, and none is attached"
+                )
             )
           end
 
@@ -428,6 +434,61 @@ defmodule Voxgig.Station.Adapter do
           fetchdef
         end
 
+      next = Station.routed(station, rung, live)
+      link = Station.link_of(station)
+
+      cond do
+        Map.has_key?(next, "raise") ->
+          if require,
+            do: no_proxy_require(station, slug, corr),
+            else: no_proxy_r2(station, slug, corr)
+
+        "forward" == next["then"] and nil != link ->
+          via_proxy(station, link, slug, entry, inner, fctx, fullurl, senddef, fetchdef)
+
+        true ->
+          direct(station, slug, entry, inner, fctx, fullurl, senddef, fetchdef)
+      end
+    catch
+      {:station_ret, ret} -> ret
+    end
+  end
+
+  defp no_proxy_require(station, slug, corr) do
+    err =
+      Error.new(
+        "station_no_proxy",
+        "proxy: \"require\" is set and no proxy is attached" <> Station.cause_of(station)
+      )
+
+    Station.emit_err(station, slug, corr, err)
+    {nil, err}
+  end
+
+  # station.md 14: an R2 instance never falls back to the library's own chain.
+  defp no_proxy_r2(station, slug, corr) do
+    err =
+      Error.new(
+        "station_no_proxy",
+        "instance \"" <>
+          slug <>
+          "\" resolves its secret through the proxy (resolve: proxy), and no proxy is attached" <>
+          Station.cause_of(station)
+      )
+
+    Station.emit_err(station, slug, corr, err)
+    {nil, err}
+  end
+
+  defp direct(station, slug, entry, inner, fctx, fullurl, senddef, fetchdef) do
+    corr = corr_of(fctx)
+    live = live?(fctx)
+
+    if live and nil != entry and "R2" == entry.rung do
+      no_proxy_r2(station, slug, corr)
+    else
+      placeholder = Secrets.placeholder_for(slug)
+
       # Injection: at the last boundary, below every recording feature,
       # and never into mock transports (station.md 3.3) - in test/mock
       # modes the placeholder rides through untouched, so real
@@ -438,16 +499,7 @@ defmodule Voxgig.Station.Adapter do
       # ctx/spec/ctrl keeps the placeholder, ever (station.md 5.3).
       {senddef, sendurl, placed} =
         if live and nil != entry and "R1" == entry.rung do
-          value =
-            case Station.secret_value(station, slug) do
-              {:ok, value} ->
-                value
-
-              {:error, err} ->
-                Station.emit_err(station, slug, corr, err)
-                throw({:station_ret, {nil, err}})
-            end
-
+          value = secret_of(station, slug, corr)
           d = if senddef == fetchdef, do: S.clone(fetchdef), else: senddef
           headers = S.getprop(d, "headers")
           {sendurl, sent} = Secrets.substitute(fullurl, plain(headers), placeholder, value)
@@ -490,13 +542,400 @@ defmodule Voxgig.Station.Adapter do
         Station.emit_err(station, slug, corr, err)
         {res, scrubbed(station, err, placed)}
       else
-        status = int_of(if S.ismap(res), do: S.getprop(res, "status"), else: nil)
-        Station.emit_http(station, slug, corr, fullurl, method, status, started, bytes_of(res))
-        {res, err}
+        responded(station, slug, corr, fullurl, method, res, started, if(live, do: :whole))
       end
-    catch
-      {:station_ret, ret} -> ret
     end
+  end
+
+  defp secret_of(station, slug, corr) do
+    case Station.secret_value(station, slug) do
+      {:ok, value} ->
+        value
+
+      {:error, err} ->
+        Station.emit_err(station, slug, corr, err)
+        throw({:station_ret, {nil, err}})
+    end
+  end
+
+  # http.bytes is the declared Content-Length, else what was read. A direct
+  # answer arrives read whole, so only a live one counts its body: the test
+  # mock answers with a body no response carried.
+  defp responded(station, slug, corr, fullurl, method, res, started, read) do
+    status = int_of(if S.ismap(res), do: S.getprop(res, "status"), else: nil)
+
+    bytes =
+      case declared_length(res) do
+        nil when is_integer(read) -> read
+        nil when :whole == read -> body_bytes(res)
+        nil -> 0
+        n -> n
+      end
+
+    Station.emit_http(station, slug, corr, fullurl, method, status, started, bytes)
+    {res, nil}
+  end
+
+  # The envelope (design station.md 8.2, station-attach.md 4). A gap the
+  # wire cannot carry goes direct with a warning, or refuses where that
+  # would leak.
+  defp via_proxy(station, link, slug, entry, inner, fctx, fullurl, senddef, fetchdef) do
+    rung = if nil != entry, do: entry.rung, else: "none"
+
+    op = %{
+      station: station,
+      link: link,
+      slug: slug,
+      entry: entry,
+      rung: rung,
+      r2: "R2" == rung,
+      proxy: Station.proxy_mode(station),
+      inner: inner,
+      fctx: fctx,
+      fullurl: fullurl,
+      senddef: senddef,
+      fetchdef: fetchdef,
+      corr: corr_of(fctx)
+    }
+
+    case ProxyLink.session(link, slug) do
+      nil ->
+        sideways(
+          op,
+          "instance \"" <>
+            slug <> "\" is not registered with the proxy" <> Station.cause_of(station)
+        )
+
+      session ->
+        value = if "R1" == rung, do: secret_of(station, slug, op.corr), else: ""
+        method = S.getprop(senddef, "method")
+        body = S.getprop(senddef, "body")
+        streamed = nil != body and not is_binary(body) and nil != Enumerable.impl_for(body)
+        given = plain(S.getprop(senddef, "headers"))
+
+        # The fetcher sends a body with these methods alone.
+        sent =
+          if String.downcase(to_string(method || "GET")) in ["post", "put", "patch", "delete"] and
+               (is_binary(body) or streamed),
+             do: body
+
+        # A grant comes only with a registration, so an approval given since
+        # the last one shows up only on the next.
+        session =
+          if op.r2 and nil == session.binding["grant"],
+            do: ProxyLink.renew(link, slug) || session,
+            else: session
+
+        op =
+          Map.merge(op, %{
+            value: value,
+            method: method,
+            body: sent,
+            given: if(is_map(given), do: given, else: %{}),
+            started: Station.now_ms()
+          })
+
+        attempt(op, session, 0)
+    end
+  end
+
+  defp sideways(op, why) do
+    if Map.has_key?(Attach.aside(op.proxy, op.rung), "raise") do
+      err = Error.new("station_no_proxy", why)
+      Station.emit_err(op.station, op.slug, op.corr, err)
+      {nil, err}
+    else
+      Station.warn_once(op.station, op.slug, why <> "; it goes directly instead")
+      direct(op.station, op.slug, op.entry, op.inner, op.fctx, op.fullurl, op.senddef, op.fetchdef)
+    end
+  end
+
+  defp attempt(op, session, n) do
+    %{station: station, link: link, slug: slug, r2: r2} = op
+
+    session =
+      if r2 and ProxyLink.ageing?(session),
+        do: ProxyLink.renew(link, slug) || session,
+        else: session
+
+    # What a forward can carry is the binding's to say, and a renewal may
+    # change it.
+    carries = session.binding["carries"]
+
+    put =
+      Attach.placed(op.rung, op.fullurl, op.given, Secrets.placeholder_for(slug), op.value, carries)
+
+    if Map.has_key?(put, "gap") do
+      sideways(
+        op,
+        "the credential of \"" <>
+          slug <>
+          "\" goes in the URL, where the proxy " <>
+          if(r2, do: "cannot place it", else: "would capture it") <> " (station-attach.md §7)"
+      )
+    else
+      env = Attach.envelope_of(op.fullurl, op.method, typed(put["headers"], op.body), op.body, carries)
+      grant = session.binding["grant"]
+      state = session.binding["state"]
+
+      cond do
+        nil == env ->
+          sideways(
+            op,
+            "the request body of \"" <>
+              slug <>
+              "\" is " <>
+              if(Attach.carried?(carries, "body"), do: "neither text nor bytes", else: "not text") <>
+              ", which the proxy cannot carry (station-attach.md §7)"
+          )
+
+        r2 and nil == grant ->
+          err =
+            Error.new(
+              "station_no_proxy",
+              "the proxy holds no grant for \"" <>
+                slug <>
+                "\": it reports state \"" <>
+                to_string(state) <>
+                "\" and resolve \"" <>
+                to_string(session.binding["resolve"] || "library") <>
+                "\"" <>
+                if("pending" == state,
+                  do: "; approve it with `voxgig-station approve " <> slug <> "`",
+                  else: ""
+                )
+            )
+
+          Station.emit_err(station, slug, op.corr, err)
+          {nil, err}
+
+        true ->
+          out =
+            ProxyLink.forward(link, session, op.corr, env, %{
+              grant: if(r2, do: grant),
+              redact: put["redact"],
+              credential: put["credential"],
+              signal: S.getprop(op.senddef, "signal")
+            })
+
+          outcome(op, n, out, [] != put["redact"] or nil != put["credential"])
+      end
+    end
+  end
+
+  # The fetcher types a body its headers leave untyped.
+  defp typed(headers, nil), do: headers
+
+  defp typed(headers, _body) do
+    if Enum.any?(Map.keys(headers), &("content-type" == String.downcase(to_string(&1)))),
+      do: headers,
+      else: Map.put(headers, "content-type", "application/json")
+  end
+
+  defp outcome(op, n, out, secret) do
+    %{station: station, slug: slug, corr: corr, fullurl: fullurl, method: method, started: started} =
+      op
+
+    cond do
+      Map.has_key?(out, "response") ->
+        case relayed(out["response"], reader_of(op.inner)) do
+          {:ok, res, read} ->
+            responded(station, slug, corr, fullurl, method, res, started, read)
+
+          {:error, message} ->
+            Station.emit_http(station, slug, corr, fullurl, method, 0, started, 0)
+            Station.emit_err(station, slug, corr, message)
+            {nil, message}
+        end
+
+      # Cancelled as a direct send would be, and the link stays as it is.
+      Map.has_key?(out, "aborted") ->
+        err = "request aborted by its signal"
+        Station.emit_http(station, slug, corr, fullurl, method, 0, started, 0)
+        Station.emit_err(station, slug, corr, err)
+        {nil, err}
+
+      # The upstream answered, and its body was cut short, as a direct read
+      # may be.
+      Map.has_key?(out, "failed") ->
+        Station.emit_http(station, slug, corr, fullurl, method, 0, started, 0)
+        Station.emit_err(station, slug, corr, out["failed"])
+        {nil, scrubbed(station, out["failed"], secret)}
+
+      true ->
+        next = Attach.after_forward(op.proxy, op.rung, n, out)
+        fresh = if "renew" == next["then"], do: ProxyLink.renew(op.link, slug)
+
+        cond do
+          nil != fresh -> attempt(op, fresh, n + 1)
+          "renew" == next["then"] -> settle(op, Attach.after_forward(op.proxy, op.rung, n + 1, out), out, secret)
+          true -> settle(op, next, out, secret)
+        end
+    end
+  end
+
+  defp settle(op, next, out, secret) do
+    %{station: station, slug: slug, corr: corr, fullurl: fullurl, method: method, started: started} =
+      op
+
+    if true == next["detach"] do
+      ProxyLink.lose(
+        op.link,
+        if(Map.has_key?(out, "lost"),
+          do: "lost: " <> out["message"],
+          else: "refused: " <> out["refused"]
+        )
+      )
+    end
+
+    cond do
+      "direct" == next["then"] ->
+        direct(station, slug, op.entry, op.inner, op.fctx, fullurl, op.senddef, op.fetchdef)
+
+      Map.has_key?(out, "lost") ->
+        Station.emit_http(station, slug, corr, fullurl, method, 0, started, 0)
+
+        if Map.has_key?(next, "raise") do
+          err =
+            Error.new(
+              "station_no_proxy",
+              "the proxy was lost during the operation (" <> out["message"] <> ")"
+            )
+
+          Station.emit_err(station, slug, corr, err)
+          {nil, err}
+        else
+          err = "proxy lost during the operation: " <> out["message"]
+          Station.emit_err(station, slug, corr, err)
+          {nil, scrubbed(station, err, secret)}
+        end
+
+      not Map.has_key?(next, "raise") ->
+        message = Station.redact(station, to_string(out["message"]))
+        Station.emit_http(station, slug, corr, fullurl, method, 0, started, 0)
+        Station.emit_err(station, slug, corr, message)
+        {nil, message}
+
+      true ->
+        message = Station.redact(station, to_string(out["message"]))
+        code = next["raise"]
+
+        err =
+          Error.new(
+            code,
+            cond do
+              true == next["detach"] ->
+                "the proxy refused the operation (" <> out["refused"] <> ": " <> message <> ")"
+
+              code == out["refused"] ->
+                message
+
+              true ->
+                "the proxy refused a request this library built: " <> message
+            end
+          )
+
+        Station.emit_err(station, slug, corr, err)
+        {nil, err}
+    end
+  end
+
+  # The fetcher's own answer (its answered/3), from what the proxy relayed:
+  # the body read whole and decoded, its JSON parsed once.
+  defp relayed(response, reader) do
+    raw = if response["empty"], do: "", else: response["body"]
+
+    headers =
+      Enum.reduce(response["headers"], S.jm([]), fn [name, value], acc ->
+        S.setprop(acc, String.downcase(name), value)
+      end)
+
+    case decoded(raw, S.getprop(headers, "content-encoding")) do
+      {:ok, text} ->
+        {json, unreadable} =
+          if "" != String.trim(text) do
+            case reader.(text) do
+              {:ok, node} -> {node, false}
+              _ -> {nil, true}
+            end
+          else
+            {nil, false}
+          end
+
+        status = response["status"]
+
+        res =
+          S.jm([
+            "status",
+            status,
+            "statusText",
+            if(status < 400, do: "OK", else: "Error"),
+            "headers",
+            headers,
+            "json",
+            fn -> json end,
+            "body",
+            Attach.lossy_text(text),
+            "bytes",
+            fn -> text end,
+            "unreadable",
+            unreadable
+          ])
+
+        {:ok, res, byte_size(raw)}
+
+      error ->
+        error
+    end
+  end
+
+  # The generated fetcher's own JSON reader, which keeps a body's key order;
+  # station's where the transport is not that fetcher.
+  defp reader_of(inner) do
+    with true <- is_function(inner),
+         {:module, mod} <- Function.info(inner, :module),
+         true <- Code.ensure_loaded?(mod) and function_exported?(mod, :safe_json, 1) do
+      &mod.safe_json/1
+    else
+      _ -> &own_json/1
+    end
+  end
+
+  defp own_json(text) do
+    {:ok, to_node(Json.parse(text))}
+  rescue
+    _ -> :error
+  end
+
+  defp decoded("", _encoding), do: {:ok, ""}
+
+  defp decoded(body, encoding) do
+    enc = encoding |> to_string() |> String.trim() |> String.downcase()
+
+    try do
+      case enc do
+        e when e in ["gzip", "x-gzip"] ->
+          {:ok, :zlib.gunzip(body)}
+
+        "deflate" ->
+          {:ok,
+           try do
+             :zlib.uncompress(body)
+           rescue
+             _ -> :zlib.unzip(body)
+           end}
+
+        _ ->
+          {:ok, body}
+      end
+    rescue
+      e -> {:error, "response body is not valid " <> enc <> " data: " <> Exception.message(e)}
+    end
+  end
+
+  defp live?(fctx) do
+    client = S.getprop(fctx, "client")
+    nil != client and "live" == S.getprop(client, "mode")
   end
 
   # A transport error may quote its URL, which carries a query-placed value,
@@ -532,27 +971,44 @@ defmodule Voxgig.Station.Adapter do
   defp int_of(v) when is_float(v), do: trunc(v)
   defp int_of(_), do: 0
 
-  defp bytes_of(res) do
+  defp declared_length(res) do
     headers = if S.ismap(res), do: S.getprop(res, "headers"), else: nil
 
-    if S.ismap(headers) do
-      cl =
+    declared =
+      if S.ismap(headers) do
         Enum.find_value(S.keysof(headers), fn k ->
           if "content-length" == String.downcase(to_string(k)), do: S.getprop(headers, k)
         end)
-
-      case cl do
-        nil ->
-          0
-
-        v ->
-          case Integer.parse(to_string(v)) do
-            {n, _} -> n
-            :error -> 0
-          end
       end
-    else
-      0
+
+    case declared do
+      nil ->
+        nil
+
+      v ->
+        case Integer.parse(String.trim(to_string(v))) do
+          {n, _} -> n
+          :error -> 0
+        end
+    end
+  end
+
+  defp body_bytes(res) do
+    bytes = if S.ismap(res), do: S.getprop(res, "bytes")
+    body = if S.ismap(res), do: S.getprop(res, "body")
+
+    cond do
+      is_function(bytes, 0) ->
+        case bytes.() do
+          read when is_binary(read) -> byte_size(read)
+          _ -> 0
+        end
+
+      is_binary(body) ->
+        byte_size(body)
+
+      true ->
+        0
     end
   end
 

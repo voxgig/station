@@ -1,14 +1,20 @@
 # station - Elixir
 
 Elixir port of the canonical TypeScript implementation
-(`typescript/src/`). Solo mode only so far (the wire client is W5.8's):
-plugin registry, profiles validated at `open()`, the declarative front
-door, env-only secret broker with placeholder injection, the feature
-merge and its order, bounded event ring + tap, descriptor normalizer
-and canonical serializer.
+(`typescript/src/`): plugin registry, profiles validated at `open()`,
+the declarative front door, env-only secret broker with placeholder
+injection, the feature merge and its order, bounded event ring + tap,
+descriptor normalizer and canonical serializer.
+
+It attaches to the local proxy as the canonical library does
+([`station-attach.md`](../docs/design/station-attach.md)): with the
+daemon running, a live operation goes through it, and without one
+`auto` stays solo with one warning event and `require` fails operations
+closed with `station_no_proxy`. The link speaks HTTP/1.1 itself, over
+`:gen_tcp`, from a process of its own, so attaching adds no dependency.
 
 ```sh
-make test        # mix test: unit suites, the front door, and the
+make test        # mix test: unit suites, the front door, attaching, and the
                  # spec/station.json corpus through the sibling
                  # voxgig/omni checkout (OMNI_HOME); struct's elixir
                  # port comes from a voxgig/struct checkout (STRUCT_HOME)
@@ -110,7 +116,7 @@ application passes: the generated adapter does not hand it over.
 | `features(st, filter)` | the fleet feature view: instance × feature, with provenance |
 | `features_of(st, name)` | one instance's merged features, order, and which level set each value |
 | `check(st)` | construct every active declared instance now, and report every failure |
-| `warm(st, names)` | resolve secrets, once per distinct secret name |
+| `warm(st, names)` | resolve secrets, once per distinct secret name; an R2 instance is warm when the proxy holds a grant for it |
 | `options(st, name, extra)` | the inverted binding, with the instance name |
 
 `features(st, "taskpad")` takes the text as an instance name or an api.
@@ -118,9 +124,10 @@ A map or keyword filter names the `instance` (a name or an api) or the
 `api`, and its `feature` narrows the view to the instances that set that
 feature, and each row to it.
 
-The front door is synchronous. Secrets here come from the process
-environment, and instances that share one secret name cost one read
-between them.
+The front door is synchronous: for an R2 instance, `warm` waits for the
+proxy to attach and register it, as that instance's operations do.
+Secrets here come from the process environment, and instances that
+share one secret name cost one read between them.
 
 An Elixir map keeps no declared order, so §8.4's last tie-break, the
 declared order, cannot hold here: features in one band with no
@@ -145,8 +152,10 @@ section pins every code for every port) and is never raised.
 
 | File | Contents |
 |---|---|
-| `lib/voxgig/station.ex` | the core: ambient instance, registry, the front door, broker + policy decisions, events |
-| `lib/voxgig/station/adapter.ex` | the struct-facing half: feature binding, wrap-position guard, transport middleware, hook bridge, carried adapter |
+| `lib/voxgig/station.ex` | the core: ambient instance, registry, the front door, broker + policy decisions, events, and the link's state and status |
+| `lib/voxgig/station/attach.ex` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
+| `lib/voxgig/station/proxylink.ex` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over HTTP/1.1 it reads and writes itself |
+| `lib/voxgig/station/adapter.ex` | the struct-facing half: feature binding, wrap-position guard, transport middleware and each operation's route, directly or through the proxy, hook bridge, carried adapter |
 | `lib/voxgig/station/descriptor.ex` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
 | `lib/voxgig/station/profile.ex` | station.json lookup + profile resolution |
 | `lib/voxgig/station/shape.ex` | `normalize_config` + `validate_config`, over struct's validate (ports `shape.ts`) |
@@ -159,6 +168,28 @@ section pins every code for every port) and is never raised.
 | `lib/voxgig/station/error.ex` | the station.md 14 error catalog |
 | `lib/voxgig/station/json.ex` | dependency-free JSON parser for station.json |
 
+## Testing
+
+`test/conform_test.exs` carries two tables: `@drivers`, the sections
+this port runs, and `@pending`, the sections it deliberately does not,
+each with its reason. `conform: sections covered` reads
+`spec/station.json` and asserts that the two together cover exactly the
+sections the corpus carries, so a section added to the corpus and not
+picked up here fails, and so does a stale driver or pin. All fourteen
+sections run, and `@pending` is empty: the wire's three, `degrade`,
+`envelope` and `redact`, run with the rest, since this port attaches to
+the proxy.
+
+`test/test_helper.exs` gives the run a home of its own: a station
+opened with the default `proxy: "auto"` reads the token file under
+`HOME`, so without it the suites would attach to a daemon the developer
+runs. `test/attach_test.exs` runs the link against a fake proxy, and
+against the daemon `make -C ../proxy build` builds, or the one
+`STATION_PROXY_BIN` names, with `HOME` in a folder of its own, so the
+token it reads is the one that daemon wrote. Those cases skip, naming
+why, without the binary, and the IPv6 case skips where `::1` cannot
+bind.
+
 ## Notes
 
 - **Secrets are env-only, and the library says so** (design station.md
@@ -166,7 +197,9 @@ section pins every code for every port) and is never raised.
   environment directly under the sekreto env key of the secret name
   (`voxgig_solardemo.apikey` -> `VOXGIG_SOLARDEMO_APIKEY`). A chain
   naming any other store warns at construction and errors (never falls
-  through) when resolution reaches it.
+  through) when resolution reaches it. A vault reaches an Elixir
+  application through the proxy, with `resolve: proxy`: the proxy's
+  sekreto runs the chain, and the value never enters the process.
 - A station instance is a tagged reference whose state lives in a public
   named ETS table - deliberately the generated SDKs' vendored
   `Voxgig.Struct` heap arrangement, hazards included (the table dies
@@ -178,3 +211,59 @@ section pins every code for every port) and is never raised.
   SDK present, and the suites load struct's elixir port from a
   checkout.
 - Zero dependencies; the JSON parser is the omni port's, with integers.
+  OTP's `:crypto`, which the proxy's proof needs, is declared among
+  `extra_applications`, so a release carries it.
+- **The link is a process of its own.** The probe, the registrations,
+  the heartbeats and the event batches run there, so none holds the
+  caller, and an operation that needs the proxy waits for the probe, up
+  to 3 seconds. A forward runs in the operation's own process. The link
+  ends with the process that owns station's state table, and when the
+  VM halts, so a program that ends without `close/1` drops what is
+  queued, as the canonical's does.
+- **A connection per call.** Each call to the proxy opens a connection
+  of its own, asks the proxy to close it, and closes it once the answer
+  is read. Its deadline covers the connection as well as the answer,
+  except the body of an answer the proxy relays, which is read past it,
+  as the canonical reads one. The link reads and writes HTTP/1.1
+  itself and carries no TLS, so an `https` proxy URL reads as
+  `not found: elixir attaches over http only`.
+- **A forwarded body gets the type the SDK's own send gives it.** An
+  Elixir SDK's fetcher types every body `application/json`, and sends
+  one only with a POST, PUT, PATCH or DELETE, so the envelope carries
+  that type where the request names none, and no body for any other
+  method.
+- **Every forwarded answer is read whole** and shaped as the SDK's
+  fetcher shapes an answer it reads whole: the body decoded by its
+  `Content-Encoding`, as lossy text and as bytes, the header names in
+  lower case, a repeated one keeping its last value, and the text read
+  as JSON by the fetcher's own reader, which the link finds through the
+  fetcher the adapter wraps. A fetcher of any other kind leaves the
+  text to station's reader, which keeps no key order. A 204, 205 or
+  304 gives an empty body. An Elixir SDK streams the body of a file it
+  reads, which arrives whole through the proxy.
+- **Bytes travel as bytes.** Text and bytes are both binaries: a body
+  that is valid UTF-8 travels as text, and any other only as base64, to
+  a proxy whose binding carries `body`. A stream goes directly, with
+  one warning, and fails `station_no_proxy` under `require` or R2
+  (`station-attach.md` §7).
+- **A cancellation ends a forward.** An Elixir SDK's `signal` is a
+  function of no arguments. The link asks it every 50 milliseconds
+  while a forward waits, and once it answers `true` ends the call; the
+  SDK fails the operation `request_aborted`, as it fails a direct send,
+  and the link stays attached.
+- **An `http` event's `bytes`** is a declared `Content-Length`, read as
+  the canonical's `parseInt` reads it, so `7x` counts 7 and a length
+  that is no number counts none; else the bytes the link read; else, for
+  a live operation, the length of the body the SDK read whole. The
+  `test` feature's mock counts none.
+- **The `app` a registration names** is the `app` in the nearest
+  `mix.exs` up from the application root, the `folder` that `open()`
+  searches for `station.json`, else the working directory, without
+  leaving its repository; else `RELEASE_NAME`; else the file name of
+  the script the `elixir` command ran. A `mix.exs` is read as text,
+  never compiled, so an `app` it computes is not seen.
+- **The token file** is read as UTF-8 with each malformed byte
+  replaced, and trimmed as JavaScript's `trim()` trims, as the
+  canonical's is: it strips a byte order mark and keeps U+0085, where
+  Elixir's `String.trim/1` does the opposite of each. It is found under
+  `HOME`, else `USERPROFILE`.

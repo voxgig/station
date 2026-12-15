@@ -33,12 +33,14 @@
 
 defmodule Voxgig.Station do
   alias Voxgig.Station.Adapter
+  alias Voxgig.Station.Attach
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Events
   alias Voxgig.Station.Factory
   alias Voxgig.Station.Feature
   alias Voxgig.Station.Profile
+  alias Voxgig.Station.ProxyLink
   alias Voxgig.Station.Secrets
   alias Voxgig.Station.Shape
 
@@ -116,12 +118,17 @@ defmodule Voxgig.Station do
 
     profile = Profile.resolve(config, Profile.select(o["profile"]))
     proxy = if nil != o["proxy"], do: o["proxy"], else: "auto"
+    require = "require" == proxy
 
     state = %{
+      ver: 0,
       opts: o,
       raw: config,
       profile: profile,
-      require_proxy: "require" == proxy,
+      proxy_mode: if(proxy in ["off", "require"], do: proxy, else: "auto"),
+      link: nil,
+      link_status: nil,
+      warned: MapSet.new(),
       closed: false,
       registry: %{},
       order: [],
@@ -136,15 +143,29 @@ defmodule Voxgig.Station do
     station = {:station, id}
     :ets.insert(@table, {id, state})
 
-    if "auto" == proxy do
-      # The probe is deferred with the proxy itself; absence degrades to
-      # solo with a single warning event naming the cause (station.md 14).
+    # The probe runs in the background (station.md 2.1); absence degrades to
+    # solo with a warning naming the cause (station.md 14), and `require`
+    # fails each operation instead.
+    warn = fn cause ->
       emit(station, %{
         "t" => now_ms(),
         "kind" => "station",
-        "meta" => %{"warn" => "proxy absent (not found); running solo"}
+        "meta" => %{
+          "warn" =>
+            if(require,
+              do:
+                "proxy not attached (" <>
+                  cause <> "); every operation fails station_no_proxy until it is",
+              else: "proxy absent (" <> cause <> "); running solo"
+            )
+        }
       })
     end
+
+    root = Path.expand(o["folder"] || File.cwd!())
+    owner = :ets.info(@table, :owner)
+    link = if is_pid(owner), do: ProxyLink.start(proxy, warn, Attach.app_name(root), owner)
+    update!(station, &%{&1 | link: link})
 
     # Env-only honesty (design station.md 2.2): a chain naming stores
     # this port has no sekreto for is SAID, at construction, not
@@ -330,7 +351,8 @@ defmodule Voxgig.Station do
         Descriptor.secretname_default(declared)
 
     auth_active = true == descriptor["auth"]["active"]
-    rung = if auth_active, do: "R1", else: "none"
+    via_proxy = "proxy" == mapof(block)["resolve"]
+    rung = if auth_active, do: if(via_proxy, do: "R2", else: "R1"), else: "none"
 
     binding = %{
       plugin: name,
@@ -350,11 +372,8 @@ defmodule Voxgig.Station do
       secretname: if(auth_active, do: secretname, else: nil)
     }
 
-    put!(station, %{
-      state
-      | registry: Map.put(state.registry, name, entry),
-        order: state.order ++ [name]
-    })
+    update!(station, &%{&1 | registry: Map.put(&1.registry, name, entry), order: &1.order ++ [name]})
+    if nil != state.link, do: ProxyLink.bind(state.link, name, descriptor, declared)
 
     Enum.each(warnings, fn warning ->
       emit(station, %{
@@ -393,15 +412,14 @@ defmodule Voxgig.Station do
 
       _ ->
         {descriptor, _} = out = Descriptor.normalize(config, nil)
-        put!(station, %{state | descriptors: Map.put(state.descriptors, descriptor["slug"], out)})
+        update!(station, &%{&1 | descriptors: Map.put(&1.descriptors, descriptor["slug"], out)})
         out
     end
   end
 
   @doc false
   def hoist(station, name, value) do
-    state = state!(station)
-    put!(station, %{state | broker: Secrets.hoist(state.broker, name, value)})
+    update!(station, &%{&1 | broker: Secrets.hoist(&1.broker, name, value)})
 
     emit(station, %{
       "t" => now_ms(),
@@ -420,9 +438,6 @@ defmodule Voxgig.Station do
   end
 
   # --- transport decisions (called by Voxgig.Station.Adapter's wrap) ---
-
-  @doc false
-  def require_proxy?(station), do: state!(station).require_proxy
 
   @doc false
   def plugin_entry(station, name), do: state!(station).registry[name]
@@ -446,7 +461,7 @@ defmodule Voxgig.Station do
 
     case Secrets.value(state.broker, state.profile["providers"], name, secretname) do
       {:ok, value, broker} ->
-        put!(station, %{state!(station) | broker: broker})
+        update!(station, &%{&1 | broker: broker})
         {:ok, value}
 
       {:error, err} ->
@@ -484,8 +499,7 @@ defmodule Voxgig.Station do
 
       _ ->
         client = build(station, name, nil, nil)
-        state = state!(station)
-        put!(station, %{state | clients: Map.put(state.clients, name, client)})
+        update!(station, &%{&1 | clients: Map.put(&1.clients, name, client)})
         client
     end
   end
@@ -555,8 +569,7 @@ defmodule Voxgig.Station do
     feature = if is_map(own), do: feature ++ [Map.put(own, "name", "station")], else: feature
 
     if nil != as and as != name do
-      state = state!(station)
-      put!(station, %{state | alias_of: Map.put(state.alias_of, as, name)})
+      update!(station, &%{&1 | alias_of: Map.put(&1.alias_of, as, name)})
     end
 
     # The instance name reaches the adapter as on the imperative path (7.5).
@@ -756,6 +769,12 @@ defmodule Voxgig.Station do
           not Map.has_key?(state.registry, name) and not Map.has_key?(declared, name) ->
             {warmed, [name | missed], plan}
 
+          # R2 runs no chain here: warm means the proxy holds a grant for it.
+          r2?(state, name) ->
+            if granted?(state, name),
+              do: {[name | warmed], missed, plan},
+              else: {warmed, [name | missed], plan}
+
           Secrets.hoisted?(state.broker, name) ->
             {[name | warmed], missed, plan}
 
@@ -777,12 +796,30 @@ defmodule Voxgig.Station do
     %{"warmed" => Enum.sort(warmed), "missed" => Enum.sort(missed)}
   end
 
+  defp r2?(state, name) do
+    entry = state.registry[name]
+
+    (nil != entry and "R2" == entry.rung) or
+      "proxy" == mapof(Profile.block_of(state.profile, declared_ref(state, name)))["resolve"]
+  end
+
+  defp granted?(state, name) do
+    link = state.link
+
+    session =
+      if nil != link and Map.has_key?(state.registry, name) and
+           ProxyLink.attached(link, Attach.attach_wait()),
+         do: ProxyLink.session(link, name)
+
+    nil != session and nil != session.binding["grant"]
+  end
+
   defp secret_resolve(station, name, secretname) do
     state = state!(station)
 
     case Secrets.value(state.broker, state.profile["providers"], name, secretname) do
       {:ok, _value, broker} ->
-        put!(station, %{state!(station) | broker: broker})
+        update!(station, &%{&1 | broker: broker})
         :ok
 
       {:error, _err} ->
@@ -838,22 +875,21 @@ defmodule Voxgig.Station do
   # Callbacks are serialized, and a raising tap never fails the operation
   # that emitted the event.
   def tap(station, fun) do
-    state = state!(station)
     ref = make_ref()
-    put!(station, %{state | buffer: Events.tap(state.buffer, ref, fun)})
+    update!(station, &%{&1 | buffer: Events.tap(&1.buffer, ref, fun)})
 
     fn ->
-      s = state!(station)
-      put!(station, %{s | buffer: Events.untap(s.buffer, ref)})
+      update!(station, &%{&1 | buffer: Events.untap(&1.buffer, ref)})
       nil
     end
   end
 
   def status(station) do
     state = state!(station)
+    proxy = if nil != state.link, do: ProxyLink.status(state.link), else: state.link_status
 
-    %{
-      "mode" => "solo",
+    out = %{
+      "mode" => if(nil != proxy and "attached" == proxy["state"], do: "attached", else: "solo"),
       "profile" => state.profile["name"],
       "plugins" =>
         Enum.map(state.order, fn name ->
@@ -862,20 +898,22 @@ defmodule Voxgig.Station do
         end),
       "events" => Events.status(state.buffer)
     }
+
+    if nil != proxy, do: Map.put(out, "proxy", proxy), else: out
   end
 
   def redact(station, text), do: Secrets.scrub(state!(station).broker, text)
 
   def refresh_secrets(station) do
-    state = state!(station)
-    put!(station, %{state | broker: Secrets.refresh(state.broker)})
+    update!(station, &%{&1 | broker: Secrets.refresh(&1.broker)})
     nil
   end
 
-  # close: flush (solo: nothing in flight), then warn of what validation
-  # cannot see - a typo'd key silently configuring nothing is the worst
-  # outcome for a secrets-and-policy file. Idempotent; drops the ambient
-  # slot when this instance holds it.
+  # close: warn of what validation cannot see - a typo'd key silently
+  # configuring nothing is the worst outcome for this file - then flush
+  # the events still queued for the proxy and end its sessions, within
+  # the link's bound. Idempotent; drops the ambient slot when this
+  # instance holds it.
   def close(station) do
     state = state!(station)
 
@@ -884,11 +922,16 @@ defmodule Voxgig.Station do
         emit(station, %{"t" => now_ms(), "kind" => "station", "meta" => %{"warn" => warn}})
       end)
 
-      put!(station, %{state!(station) | closed: true})
+      update!(station, &%{&1 | closed: true})
 
       case :persistent_term.get(@ambient_key, nil) do
         {^station, _key} -> reset()
         _ -> nil
+      end
+
+      if nil != state.link do
+        final = ProxyLink.close(state.link)
+        update!(station, &%{&1 | link: nil, link_status: final || &1.link_status})
       end
     end
 
@@ -919,13 +962,79 @@ defmodule Voxgig.Station do
 
   def closed?(station), do: state!(station).closed
 
+  # --- the proxy, for the adapter's transport (station-attach.md) ---
+
+  @doc false
+  def link_of(station), do: state!(station).link
+
+  @doc false
+  def proxy_mode(station), do: state!(station).proxy_mode
+
+  # A lost proxy is probed again first (station-attach.md 6), and an
+  # operation that must wait for the probe waits once.
+  @doc false
+  def routed(station, rung, live) do
+    state = state!(station)
+    mode = state.proxy_mode
+
+    case state.link do
+      nil ->
+        Attach.route(mode, "off", rung, live)
+
+      link ->
+        first = Attach.route(mode, ProxyLink.link_state(link), rung, live)
+
+        if "wait" == first["then"] do
+          ProxyLink.attached(link, Attach.attach_wait())
+          Attach.route(mode, ProxyLink.link_state(link, true), rung, live)
+        else
+          first
+        end
+    end
+  end
+
+  @doc false
+  def cause_of(station) do
+    link = state!(station).link
+    cause = if nil != link, do: (ProxyLink.status(link) || %{})["cause"]
+    if is_binary(cause) and "" != cause, do: " (" <> cause <> ")", else: ""
+  end
+
+  @doc false
+  def warn_once(station, name, warn) do
+    {fresh, _} =
+      modify!(station, fn state ->
+        key = {name, warn}
+
+        if MapSet.member?(state.warned, key),
+          do: {false, state},
+          else: {true, %{state | warned: MapSet.put(state.warned, key)}}
+      end)
+
+    if fresh do
+      emit(station, %{
+        "t" => now_ms(),
+        "kind" => "station",
+        "plugin" => name,
+        "api" => Profile.refapi(name),
+        "meta" => %{"warn" => warn}
+      })
+    end
+
+    nil
+  end
+
   # --- event emission (shared by this module and the adapter) ---
 
   @doc false
   def emit(station, ev) do
-    state = state!(station)
-    {buffer, taps} = Events.emit(state.buffer, ev)
-    put!(station, %{state | buffer: buffer})
+    {taps, state} =
+      modify!(station, fn state ->
+        {buffer, taps} = Events.emit(state.buffer, ev)
+        {taps, %{state | buffer: buffer}}
+      end)
+
+    if nil != state.link, do: ProxyLink.queue_event(state.link, ev)
 
     # Taps run OUTSIDE the state write (they may re-enter events/status),
     # serialized, and a throwing tap must not fail the operation that
@@ -1083,7 +1192,24 @@ defmodule Voxgig.Station do
             "or the handle belongs to another VM"
   end
 
-  defp put!({:station, id}, state), do: :ets.insert(@table, {id, state})
+  # The caller and the process the link emits a background warning from
+  # both write a station, so a write lands only on the state it was
+  # computed from.
+  defp update!(station, fun) do
+    {_, state} = modify!(station, &{nil, fun.(&1)})
+    state
+  end
+
+  defp modify!({:station, id} = station, fun) do
+    old = state!(station)
+    {value, new} = fun.(old)
+    spec = [{{id, %{ver: old.ver}}, [], [{:const, {id, %{new | ver: old.ver + 1}}}]}]
+
+    case :ets.select_replace(@table, spec) do
+      1 -> {value, new}
+      0 -> modify!(station, fun)
+    end
+  end
 
   defp textual?(v), do: is_binary(v) and "" != v
 

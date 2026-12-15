@@ -1,13 +1,21 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W4.2's elixir
-part: elixir validates `station.json` against the config shape at
-`open()`, with struct's elixir port taken from the generated SDK
-beside it, as station's adapter already took it, runs the `config`,
-`feature` and `instanceref` corpus sections and so eleven, pins the
-wire's three as pending behind a completeness guard, and carries the
-declarative front door. It is the fourth of W4.2's five ports, and
-elixir's attach follows it. Before it came W8.7: the
+Snapshot, **2026-12-15**. `main`'s last code change is W5.8's elixir
+part: elixir attaches to the proxy, as typescript, javascript, go,
+python, ruby, java, perl, swift, dart and csharp do, runs the wire's
+three corpus sections and so all fourteen, and holds attach against a
+fake proxy and against the real daemon, where it renews a grant the
+testkit's clock expires. Its link is a process of its own that speaks
+HTTP/1.1 over `:gen_tcp`, with a connection of its own for each call,
+so it takes no new dependency. Tier A is done but for php's part, and
+tier B follows: rust, then lua. Before it came W4.2's elixir part:
+elixir validates `station.json` against the config shape at `open()`,
+with struct's elixir port taken from the generated SDK beside it, as
+station's adapter already took it, runs the `config`, `feature` and
+`instanceref` corpus sections, and carries the declarative front door,
+whose factory table admits one provider of an api at a time since the
+review of its pull request. It is the fourth of W4.2's five ports.
+Before it came W8.7: the
 canonical takes `@voxgig/plugin` 0.3.0, and its option ladder from
 plugin's `resolveoptions`, over a block shape that keeps §3.3's
 shallow merge. Before it came W2.19, which the review of W5.8's csharp
@@ -438,6 +446,15 @@ wrong status file is worse than none.**
   `omni-isolation` and `comments comments-test` pass. The comment gate
   reads no Elixir; a script held the new files to its rules, and
   passes them.
+- **W5.8's elixir part, run here on its branch**, on Elixir 1.18.4
+  and OTP 25. Rebased on W4.2's merge, with the daemon built, elixir's
+  suite passes 171 tests and skips one, the IPv6 case, which this
+  machine cannot bind, and without it 168 pass and four skip. The
+  attach suite passed 10 runs in a row, before the rebase, which
+  touched none of the link's code. 150 mutations were made against
+  the whole suite: 146 fail it, and the four left are as W5.8's row
+  says. `make elixir-install-check`, `version-check`, `omni-isolation`
+  and `comments comments-test` pass.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -463,7 +480,7 @@ wrong status file is worse than none.**
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
-| elixir | env only | 11, 3 pending | yes | yes | 87 pass | — |
+| elixir | env only | 14 | yes | yes | 172 tests: 169 pass, 3 skipped | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
@@ -526,7 +543,12 @@ link's own parts; ten for an `http` event's bytes; and three against
 the daemon, which CI skips until it builds one. W4.2 gives elixir the
 `config`, `feature` and `instanceref` sections, a guard and the shape
 copy's test, and 30 tests hold the front door and the feature order,
-so it passes 87, where `main` had 52 before it (run).
+so it passes 87, where `main` had 52 before it (run). W5.8 gives
+elixir the wire's three sections and 82 tests: 73 against a fake
+proxy or with no proxy at all, one of them a program run on its own
+that must end when its work does, and one against IPv6's loopback,
+which skips where `::1` cannot be bound; six of the link's own parts;
+and three against the daemon, which CI skips until it builds one.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -534,8 +556,8 @@ The eleven sections are `secretname`, `placeholder`, `substitute`,
 `feature` and `instanceref`. All sixteen read the `sdk`
 grammar. The corpus has three more, the wire's:
 `degrade`, `envelope` and `redact` (W5.4). typescript, javascript, go,
-python, ruby, java, perl, swift, dart and csharp run them, and the
-other five ports with a guard pin them as pending until each has a
+python, ruby, java, perl, swift, dart, csharp and elixir run them, and
+the other four ports with a guard pin them as pending until each has a
 wire client, c and cpp for all of v1.
 
 **What green does not cover.** The suites that run against real
@@ -561,7 +583,7 @@ one, and on a struct from before the change each refuses it.
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
 | `proxy/` | About 11,300 lines with tests. Builds against CI's sekreto pin since W5.1, and has 98 tests since W5.3, which added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)). No CI lane until its patch is applied. |
-| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart and csharp (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's and csharp's suites run against a fake proxy and the real daemon. All ten renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and the rest of tier A follows in W5.8: elixir, after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
+| attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart, csharp and elixir (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's and elixir's suites run against a fake proxy and the real daemon. All eleven renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner, and tier B follows in W5.8: rust, then lua, after its part of W4.2. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
 
@@ -570,10 +592,9 @@ one, and on a struct from before the change each refuses it.
 **W4.2 is under way**: swift, dart, csharp and elixir have taken their
 parts, and lua's follows.
 
-**W5.8 is under way**: go, python, ruby, java, perl, swift, dart and
-csharp attach, php's part waits on the owner, and the rest of tier A
-follows: elixir, which has taken its part of W4.2. Tier B follows:
-rust, then lua.
+**W5.8 is under way**: go, python, ruby, java, perl, swift, dart,
+csharp and elixir attach, and php's part waits on the owner, so tier A
+is done but for php. Tier B follows: rust, then lua.
 
 **W3.2 is done**, and takes effect in SDKs generated on sdkgen 4.62.0
 or later: voxgig/sdkgen#605 was first released in 4.61.0, and
@@ -594,18 +615,17 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W5.8** for elixir, which has taken its part of W4.2, in
-   `station.md` §2.2's order. The attach suite each port ports from
-   typescript's drives `create` and `warm`, from the declarative front
-   door, so each takes its part of W4.2 before it attaches. That is why perl, which had it, went
-   first. go's, python's, ruby's, java's, perl's, swift's, dart's and
-   csharp's attach parts are done. W5.3's testkit and W5.4's corpus
-   sections hold each, as they hold theirs.
-2. Tier B: rust's attach, which needs no part of W4.2, then lua's
-   part of W4.2 and its attach.
-3. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6, W5.9,
+1. **W5.8**'s tier B, in `station.md` §2.2's order: rust's attach,
+   which needs no part of W4.2, then lua's part of W4.2 and its
+   attach. The attach suite each port ports from typescript's drives
+   `create` and `warm`, from the declarative front door, so lua takes
+   its part of W4.2 before it attaches. Tier A's attach parts are done
+   but php's: go's, python's, ruby's, java's, perl's, swift's, dart's,
+   csharp's and elixir's. W5.3's testkit and W5.4's corpus sections
+   hold each, as they hold theirs.
+2. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6, W5.9,
    W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
-4. **W3.8**'s swift part and **W5.8**'s php part, once the owner
+3. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19 and
@@ -693,6 +713,30 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, elixir: elixir attaches to the proxy** (2026-12-15).
+  `elixir/lib/voxgig/station/attach.ex` holds the decisions the corpus
+  runs, `proxylink.ex` the link, and `adapter.ex` the routing and the
+  shaping of what the proxy relays, so elixir runs all fourteen corpus
+  sections with no new dependency. The link is a process of its own,
+  which holds the probe, the sessions and their heartbeat, the event
+  batches and the reprobe backoff, and never holds its caller: a
+  forward goes from the operation's own process. It speaks HTTP/1.1
+  itself over `:gen_tcp`, with a connection of its own for each call,
+  and carries no TLS, so it reads an `https` URL as not found, saying
+  elixir attaches over http only. No process holds the VM open, and a
+  test runs a program that attaches, sends an operation and ends
+  without `close/1`, which must end within its bound. `warm/2` calls
+  an R2 instance warm only once the proxy holds a grant for its
+  session. The port gains 82 tests, 73 of them against a fake proxy or
+  with no proxy at all and three against the daemon. 150 mutations
+  were made against the whole suite: 146 fail it, two change nothing,
+  one is reached only when the link closes between an operation's
+  session and its send, and one needs IPv6, which this machine cannot
+  bind; the deadline's stop for a relayed body is shown by a double
+  mutation. Found and left: a relayed answer's repeated header keeps
+  its last value and its `statusText` is `OK` or `Error`, as an elixir
+  SDK's fetcher gives them; a file the SDK reads arrives through the
+  proxy read whole; and no port's envelope carries a `User-Agent`.
 - **W4.2, elixir: elixir takes Stage 5's tranche** (2026-12-15).
   elixir validates `station.json` against the config shape at
   `open()` with the `Voxgig.Struct` the generated SDK beside it

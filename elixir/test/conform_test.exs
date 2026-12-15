@@ -15,6 +15,7 @@
 defmodule Voxgig.Station.ConformTest do
   use ExUnit.Case, async: false
 
+  alias Voxgig.Station.Attach
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Feature
@@ -90,13 +91,14 @@ defmodule Voxgig.Station.ConformTest do
     "instance",
     "feature",
     "instanceref",
-    "errors"
+    "errors",
+    "degrade",
+    "envelope",
+    "redact"
   ]
 
-  @no_wire "no wire client yet: W5.8 attaches elixir after its part of W4.2"
-
   # A section this port does not run, named with the reason.
-  @pending %{"degrade" => @no_wire, "envelope" => @no_wire, "redact" => @no_wire}
+  @pending %{}
 
   for section <- @drivers do
     test "conform: " <> section, %{pack: pack} do
@@ -198,4 +200,92 @@ defmodule Voxgig.Station.ConformTest do
   defp driver("instanceref", [vin | _]), do: Ref.instance_ref(vin["api"], denull(vin["opts"]))
 
   defp driver("errors", [vin | _]), do: Error.known_code?(vin)
+
+  # The wire's decisions (station-attach.md). One driver, one entry shape per
+  # decision, each named by its key. omni reads every number as a float.
+  defp driver("degrade", [vin | _]) do
+    d = denull(vin)
+
+    cond do
+      Map.has_key?(d, "open") ->
+        o = d["open"]
+        Attach.opening(o["proxy"], o["env"], true == o["token"])
+
+      Map.has_key?(d, "probe") ->
+        Attach.probe_request(d["probe"]["token"], d["probe"]["nonce"])
+
+      Map.has_key?(d, "handshake") ->
+        h = d["handshake"]
+        health = if is_map(h["health"]), do: Map.update(h["health"], "status", nil, &int/1)
+        Attach.verdict(h["token"], h["nonce"], health)
+
+      Map.has_key?(d, "route") ->
+        r = d["route"]
+        Attach.route(r["proxy"], r["link"], r["rung"], true == r["live"])
+
+      Map.has_key?(d, "aside") ->
+        Attach.aside(d["aside"]["proxy"], d["aside"]["rung"])
+
+      Map.has_key?(d, "after") ->
+        a = d["after"]
+        Attach.after_forward(a["proxy"], a["rung"], int(a["attempt"]), a)
+
+      Map.has_key?(d, "reprobe") ->
+        Attach.reprobes?(d["reprobe"]["proxy"], true == d["reprobe"]["ever"])
+
+      true ->
+        Attach.backoff_min()
+        |> Stream.iterate(&Attach.next_backoff/1)
+        |> Enum.take(int(d["backoff"]))
+    end
+  end
+
+  # A request as the SDK hands it over, or the proxy's answer as raw header
+  # pairs. A body of bytes is spelled in hex.
+  defp driver("envelope", [vin | _]) do
+    d = denull(vin)
+
+    case d do
+      %{"answer" => a} ->
+        Attach.answer_of(Enum.map(a["headers"], fn [k, v] -> {k, v} end), a["body"])
+
+      %{"request" => r} ->
+        body =
+          case r["body"] do
+            %{"hex" => hex} -> Base.decode16!(hex, case: :mixed)
+            other -> other
+          end
+
+        case Attach.envelope_of(r["url"], r["method"], r["headers"], body, r["carries"]) do
+          nil ->
+            %{"gap" => "body"}
+
+          envelope ->
+            %{
+              "headers" =>
+                Attach.wire_headers(
+                  r["token"],
+                  "/v1/forward",
+                  Attach.forward_headers(
+                    r["session"],
+                    r["instance"],
+                    r["corr"],
+                    r["grant"],
+                    r["redact"],
+                    r["credential"]
+                  )
+                ),
+              "envelope" => envelope
+            }
+        end
+    end
+  end
+
+  defp driver("redact", [vin | _]) do
+    v = denull(vin)
+    Attach.placed(v["rung"], v["url"], v["headers"], v["placeholder"], v["value"] || "", v["carries"])
+  end
+
+  defp int(n) when is_float(n), do: trunc(n)
+  defp int(n), do: n
 end
