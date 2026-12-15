@@ -182,6 +182,70 @@ local function feature_driver(vin)
     tostation(u.get(vin, 'overlay'), true), u.get(vin, 'api'), u.get(vin, 'ref'))))
 end
 
+-- The `after` entry is its own outcome: `lost` or `refused` beside the rest.
+local function degrade_driver(vin)
+  local d = tostation(vin, false)
+  local A = st.attach
+  if d.open ~= nil then
+    return toomni(A.opening(d.open.proxy, d.open.env, d.open.token))
+  end
+  if d.probe ~= nil then
+    return toomni(A.probe_request(d.probe.token, d.probe.nonce))
+  end
+  if d.handshake ~= nil then
+    local h = d.handshake
+    return toomni(A.verdict(h.token, h.nonce, h.health))
+  end
+  if d.route ~= nil then
+    local r = d.route
+    return toomni(A.route(r.proxy, r.link, r.rung, r.live))
+  end
+  if d.aside ~= nil then
+    return toomni(A.aside(d.aside.proxy, d.aside.rung))
+  end
+  if d.after ~= nil then
+    local a = d.after
+    return toomni(A.after(a.proxy, a.rung, a.attempt, a))
+  end
+  if d.reprobe ~= nil then
+    return A.reprobes(d.reprobe.proxy, d.reprobe.ever)
+  end
+  local waits, wait = st.list({}), A.BACKOFF_MIN
+  while #waits < d.backoff do
+    waits[#waits + 1] = wait
+    wait = A.next_backoff(wait)
+  end
+  return toomni(waits)
+end
+
+local function envelope_driver(vin)
+  local d = tostation(vin, false)
+  local A = st.attach
+  if d.answer ~= nil then
+    local raw = {}
+    for _, pair in ipairs(d.answer.headers or {}) do
+      raw[#raw + 1] = pair[1]
+      raw[#raw + 1] = pair[2]
+    end
+    return toomni(A.answer_of(raw, d.answer.body))
+  end
+  local r = d.request
+  local body = r.body
+  if type(body) == 'table' then
+    body = (string.gsub(body.hex, '%x%x', function(h) return string.char(tonumber(h, 16)) end))
+  end
+  local sent = A.envelope_of(r.url, r.method, r.headers, body, r.carries)
+  if sent == nil then
+    return toomni(st.map({ gap = 'body' }))
+  end
+  local forward = A.forward_headers(r.session, r.instance, r.corr, r.grant, r.redact,
+    r.credential)
+  return toomni(st.map({
+    headers = A.wire_headers(r.token, '/v1/forward', forward),
+    envelope = sent,
+  }))
+end
+
 -- One driver per section this port RUNS, registered by iterating this
 -- table; `sections-covered` holds it, with PENDING, to the corpus.
 local DRIVERS = {
@@ -255,16 +319,19 @@ local DRIVERS = {
   { 'errors', function(code)
     return st.known_code(code)
   end },
-}
 
-local NO_WIRE = 'no wire client yet: W5.8 attaches lua after its part of W4.2'
+  { 'degrade', degrade_driver },
+  { 'envelope', envelope_driver },
+
+  { 'redact', function(vin)
+    local d = tostation(vin, false)
+    return toomni(st.attach.placed(d.rung, d.url, d.headers, d.placeholder,
+      d.value == nil and '' or d.value, d.carries))
+  end },
+}
 
 -- A section this port does not run, named with the reason.
-local PENDING = {
-  degrade = NO_WIRE,
-  envelope = NO_WIRE,
-  redact = NO_WIRE,
-}
+local PENDING = {}
 
 for _, driver in ipairs(DRIVERS) do
   testcase(driver[1], function()

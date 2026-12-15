@@ -1057,6 +1057,50 @@ testcase('require-proxy', function()
     'expected station_no_proxy, got: ' .. tostring(err))
 end)
 
+-- The link with no luasocket, in a process that cannot load it.
+testcase('a link without luasocket is solo, naming why', function()
+  local home = os.tmpname()
+  os.remove(home)
+  os.execute('mkdir -p "' .. home .. '/.voxgig/station"')
+  local token = io.open(home .. '/.voxgig/station/token', 'w')
+  token:write('a-token\n')
+  token:close()
+  local here = arg[0]:match('^(.*)/') or '.'
+  local script = home .. '/run.lua'
+  local handle = io.open(script, 'w')
+  handle:write([[
+    package.preload.socket = function() error('module not found', 0) end
+    package.path = ']] .. here .. [[/../src/?.lua;' .. package.path
+    dofile(']] .. here .. [[/structhome.lua')
+    local st = require('voxgig_station')
+    for _, proxy in ipairs({ 'auto', 'require' }) do
+      local station = st.new({ config = st.NULL, proxy = proxy })
+      for _, ev in ipairs(station:events()) do
+        print(ev.meta.warn)
+      end
+      print(station:status().proxy.state)
+      local res, err = station:_transport('acme', function() return { status = 200 }, nil end,
+        { client = { mode = 'live' } }, 'http://api.test/x', { method = 'GET', headers = {} })
+      print(res ~= nil and res.status or err.message)
+      station:close()
+      print(station:status().proxy.state)
+    end
+  ]])
+  handle:close()
+  local pipe = io.popen('HOME="' .. home .. '" VOXGIG_STATION_URL= ' ..
+    (os.getenv('LUA') or 'lua5.4') .. ' ' .. script .. ' 2>&1')
+  local out = pipe:read('a')
+  pipe:close()
+  os.execute('rm -rf "' .. home .. '"')
+  local cause = 'not found: lua attaches with luasocket, which is not installed'
+  checkeq(out, table.concat({
+    'proxy absent (' .. cause .. '); running solo', 'solo', '200', 'closed',
+    'proxy not attached (' .. cause .. '); every operation fails station_no_proxy until it is',
+    'solo', 'station_no_proxy: proxy: "require" is set and no proxy is attached (' .. cause .. ')',
+    'closed', '',
+  }, '\n'), 'each goes as solo does, naming why')
+end)
+
 testcase('noauth', function()
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local config = make_config()

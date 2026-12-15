@@ -1,6 +1,6 @@
 # station - Lua
 
-Lua 5.3+/5.4 port of the station library core (solo mode). A port of
+Lua 5.3+/5.4 port of the station library. A port of
 the canonical TypeScript implementation (`typescript/src/`); behaviour
 must match, case for case, through the shared conformance corpus
 (`spec/station.json`, run via [voxgig/omni](https://github.com/voxgig/omni)).
@@ -108,17 +108,75 @@ that belongs to another api. And a Lua table keeps no declared order,
 so features in the same band are ordered by name, as in go, rust, swift
 and elixir.
 
+## Attaching to the proxy
+
+A station attaches to the local proxy (`station-attach.md`) as every
+port with a wire client does: `proxy` is `'auto'`, `'require'`,
+`'off'` or the proxy's URL, and `status().mode` says `attached` or
+`solo`.
+
+- **luasocket is the one dependency**, and the lua SDK's own fetcher
+  already takes it. Without it a station runs solo, and the warning
+  names `not found: lua attaches with luasocket, which is not
+  installed`.
+- **The link has no thread.** Every exchange with the proxy is a
+  luasocket connection that never blocks, moved on whenever the
+  application calls the station: an operation, `status()`, `warm()` or
+  `close()`. So the probe is in flight until a call finds its answer,
+  and a heartbeat or an events batch goes at the first call after it
+  falls due. A process that stops calling lets its sessions lapse, and
+  the next call registers again. An operation that needs the proxy
+  waits for it, as the canonical does. Only resolving the proxy's host
+  name blocks, which a numeric address such as the default `127.0.0.1`
+  never needs.
+- **HTTP only.** luasocket reads no TLS, so an `https` proxy URL reads
+  as absence, and the warning names `not found: lua attaches over http
+  only`. The proxy listens on loopback, over http, by default.
+- **Reading HTTP/1.1 itself, the link refuses what Node's parser
+  refuses**, as perl's does: a repeated `Content-Length`, a
+  `Content-Length` beside a `Transfer-Encoding`, a malformed one, and a
+  chunk size that is not hex or runs past fifteen digits. A 1xx answer
+  is passed over.
+- **A forwarded answer is shaped as the SDK's fetcher shapes the one it
+  reads.** It is read whole and decoded by its `Content-Encoding`:
+  gzip, x-gzip, or deflate with or without zlib's wrapper. Header names
+  are in lower case, `statusText` is `OK` or `Error`, and `json()` reads
+  the body with dkjson where the SDK has it. A body that does not
+  decode fails as the fetcher's does, `response body is not valid
+  <coding> data: ...`. A call that reads a stream gets an ltn12 source
+  over the bytes as sent, and `cancel`.
+- **A signal is honoured only while a stream is awaited**, as the
+  fetcher checks it only there: a read that streams ends at its signal
+  with `request aborted`, and leaves the link as it was, and a whole
+  read waits out its signal.
+- **A forwarded body gets no type the SDK's send would not give it.**
+  luasocket adds none to a body sent without one, so the envelope adds
+  none either.
+- **An `http` event's `bytes`** is a declared `Content-Length`, read as
+  `parseInt` reads it, else the octets of a body the fetcher read
+  whole. A body that streams counts none unless it declares a length.
+- **The `app` a registration names** is the file name of the main
+  script, as a rockspec is named by its version and there is no folder
+  to read one from.
+- **The token file** is read under `HOME` at each call, as valid UTF-8
+  only, and trimmed of white space and NUL, as perl's is.
+
 ## Test
 
 ```sh
-make test           # unit suite, front door, conformance corpus
+make test           # unit suite, front door, conformance corpus, attach
 lua5.4 test/station.lua
 lua5.4 test/declarative.lua
 lua5.4 test/conform.lua       # needs a sibling omni checkout or OMNI_HOME
+lua5.4 test/attach.lua        # needs luasocket
+lua5.4 test/attach_daemon.lua # needs luasocket and the daemon
 ```
 
 Every suite needs a voxgig/struct checkout (`STRUCT_HOME`, or a
 sibling), which stands in for the generated SDK's copy. The conformance
-suite runs eleven sections from a table of drivers and pins the wire's
-three (`degrade`, `envelope`, `redact`) as pending until lua has a wire
-client; its `sections-covered` guard holds both against the corpus.
+suite runs all fourteen sections from a table of drivers; its
+`sections-covered` guard holds them against the corpus. The attach
+suite runs the link against a fake proxy, a child process of its own,
+and skips, saying so, without luasocket. The daemon suite runs it
+against `voxgig-station testkit`, from `STATION_PROXY_BIN` or the one
+`make -C ../proxy build` leaves, and skips without it.

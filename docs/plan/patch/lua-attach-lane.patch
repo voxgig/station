@@ -1,0 +1,32 @@
+From e1fee7c1160986edcfbed450efd827f0e0478d70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 16:41:40 +0000
+Subject: [PATCH] ci: the lua lane installs luasocket, so lua's attach suites
+ run (W5.8)
+
+W5.8 gives lua two suites: attaching against a fake proxy
+(test/attach.lua), and attaching against the real daemon
+(test/attach_daemon.lua), which skips, naming why, where no daemon is
+built, as in this lane. lua/Makefile's test target runs both, and the
+lane runs that target, but each skips, saying so, without luasocket,
+which lua's link speaks through, and the lane installs lua5.4 alone.
+Ubuntu's lua-socket carries luasocket for Lua 5.4.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
+---
+ .github/workflows/build.yml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..ef82d64 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -153,3 +153,3 @@ jobs:
+       - name: setup lua
+-        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4
++        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4 lua-socket
+ 
+-- 
+2.43.0
+

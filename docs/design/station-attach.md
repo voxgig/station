@@ -5,8 +5,8 @@ against a proxy that says it carries them. W5.6 ports it to javascript,
 W5.12 repairs five defects its review found in both, and W5.8 ports it
 to go, python, ruby, java, perl, swift, dart and csharp. W2.19 repairs
 the close in each of them, and gives each port's empty answer the
-shape its SDK's fetcher gives. W5.8 then ports it to elixir and rust,
-with both from the start. The wire is [`station.md`](./station.md) §8, and the
+shape its SDK's fetcher gives. W5.8 then ports it to elixir, rust and
+lua, with both from the start. The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
 timeouts, the session bookkeeping, how errors and responses map, and
@@ -90,6 +90,15 @@ reads and writes HTTP/1.1 itself, over `std::net::TcpStream`, with a
 connection per call that ends with the call, and carries no TLS, so an
 `https` URL reads as `not found: rust attaches over http only`.
 
+lua's link has no thread either. As perl's does, it moves every
+exchange with the proxy on whenever the application calls the station,
+each a luasocket connection that never blocks, and only resolving the
+proxy's host name blocks. luasocket reads no TLS, so an `https` URL
+reads as `not found: lua attaches over http only`. luasocket is the one
+dependency attaching takes, and the lua SDK's own fetcher takes it, so
+a station without it runs solo, naming `not found: lua attaches with
+luasocket, which is not installed`.
+
 ## 2. Sessions
 
 The proxy keys a session by instance, so the library registers each
@@ -124,9 +133,9 @@ registers as the instance it was made from, such as `acme$prod`. A
 session lives while traffic or events touch it, 5 minutes by default.
 The library sends a heartbeat, an empty events batch, for each session
 every third of the shortest `ttlSeconds` it holds, and at least once a
-minute. perl sends a heartbeat, and an events batch (§3), at the first
-call to the station after it falls due, so a process that stops calling
-lets its sessions lapse, and its next call registers again. dart keeps
+minute. perl and lua send a heartbeat, and an events batch (§3), at the
+first call to the station after it falls due, so a process that stops
+calling lets its sessions lapse, and its next call registers again. dart keeps
 the heartbeat's clock in an isolate of its own, whose port leaves the
 application's isolate free to end, as Node's unreferenced timer does.
 elixir's link times the heartbeat with a message to its own process,
@@ -258,7 +267,8 @@ elixir SDK's fetcher types every body `application/json`, and sends one
 only with a POST, PUT, PATCH or DELETE, so elixir adds that type to a
 body sent without one, and drops the body of any other method. A rust
 SDK's fetcher, `ureq`, adds no type to a body sent without one, so
-rust adds none.
+rust adds none, and nor does lua, as a lua SDK sends through luasocket,
+which adds none either.
 
 The answer's `Station-Status` becomes the response status, and each
 `Station-Up-<name>` header becomes `<name>`, repeats kept. The body is
@@ -289,7 +299,14 @@ read as JSON by that fetcher's own reader. A `raw` answer is decoded
 from gzip, read to one byte past `maxBuffer` and not at all past a
 declared length beyond it, unless it is a file, and handed on as text
 where it is UTF-8 and as bytes where it is not; sdkgen 4.73's SDK reads
-a file it would have streamed from those bytes. The SDK sees
+a file it would have streamed from those bytes. lua reads every
+forwarded answer whole too, and shapes it as a lua SDK's fetcher shapes
+the answer it reads: the body decoded by its `Content-Encoding`, gzip,
+x-gzip, or deflate with or without zlib's wrapper, the header names in
+lower case, a repeated one joined with a comma, as luasocket joins it,
+and the text read as JSON by dkjson where the SDK has it. A call that
+reads a stream gets the ltn12 source that fetcher gives, over the bytes
+as relayed, undecoded, as the fetcher decodes no stream. The SDK sees
 a response that looks as though it had come straight from the API. A
 status that carries no body, such as 204 or 304, gets an empty one, in
 the shape the SDK's own fetcher gives it. Where the port streams the
@@ -359,7 +376,12 @@ and the SDK fails the operation `request_aborted`, as it fails a direct
 send its signal cancels. A rust SDK checks its signal itself, before
 its transport runs and once it returns, and its own fetcher runs to
 its end in between, so the link needs none: an operation through the
-proxy cancels where a direct one does.
+proxy cancels where a direct one does. A lua SDK's fetcher asks its
+`signal`, a function, only while a stream it reads stalls, so lua's
+link asks it only while a forward that reads a stream waits: once it
+answers `true`, the link ends the call, and the operation fails
+`request aborted`, as the fetcher fails it. A forward read whole waits
+out its signal, as the fetcher's whole read does.
 
 ## 7. Gaps the wire does not close
 
@@ -381,7 +403,7 @@ Each is recorded, and each fails safe rather than leaking.
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
    javascript, go, python, ruby, java, perl, swift, dart, csharp,
-   elixir and rust probe TCP only.
+   elixir, rust and lua probe TCP only.
 4. **An adapter that cannot hand its request over.** A swift library
    builds no SDK response of its own: the generated adapter hands it a
    function that does, beside the body it sends. An adapter generated
@@ -395,8 +417,9 @@ Each is recorded, and each fails safe rather than leaking.
 
 - **A fake proxy.** typescript's `attach` suite, and javascript's,
   go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's,
-  elixir's and rust's ports of it, start an in-process proxy that speaks protocol 1 and
-  records what it receives. The suites pin:
+  elixir's, rust's and lua's ports of it, start an in-process proxy that speaks protocol 1 and
+  records what it receives, but for lua's, which runs as a child
+  process, as Lua has no thread to serve one on. The suites pin:
   - the handshake and every degrade cause;
   - `require`'s wait;
   - registration, the heartbeat and the event batches;
@@ -413,7 +436,7 @@ Each is recorded, and each fails safe rather than leaking.
     backoff after a failed reprobe, and a token file written after
     construction;
   - `close()`.
-- **The real daemon.** A second suite, in all twelve ports, runs against the daemon in
+- **The real daemon.** A second suite, in all thirteen ports, runs against the daemon in
   `proxy/` when it is built. It forwards to a local API and reads the
   captured exchange back from `/v1/traffic`: once with a credential in
   a header, and once with one in the URL query and a body of bytes. It
