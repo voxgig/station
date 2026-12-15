@@ -489,16 +489,6 @@ final class StationTest: XCTestCase {
     }
   }
 
-  func testBindingWrongWrapPositionFailsLoudly() throws {
-    let st = try memStation()
-    do {
-      _ = try bind(st, NSObject(), .map([:]), "", ["test", "retry", "station"])
-      XCTFail("order guard must trip")
-    } catch let err as StationError {
-      XCTAssertEqual("station_wrap_order", err.code, "order code")
-    }
-  }
-
   func testBindingInertBaseEntriesAreSkippedByGuard() throws {
     // The generated makeFeature's default case absorbs an unknown
     // activation name as an inert BaseFeature (name "base") - it

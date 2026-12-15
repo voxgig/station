@@ -1,6 +1,8 @@
 
 use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -237,6 +239,156 @@ fn inject_of(vin: &Json) -> Json {
             ]),
         ),
     ])
+}
+
+// A fake SDK whose features init in the order given, each wrapping the
+// transport the one before it left, then each request as one operation: what
+// reached the wire, and the http and op events station saw.
+fn order_of(vin: &Json) -> Result<Json, String> {
+    type Fetch = Rc<dyn Fn(&str) -> i64>;
+    Station::reset();
+    let station = Station::open(StationOptions {
+        proxy: Some("off".to_string()),
+        ..StationOptions::no_config()
+    });
+    let plugin = jstr(vin, "plugin");
+    let names = texts_at(vin, "features").unwrap_or_default();
+    let statuses: Vec<i64> = jlist(vin, "statuses")
+        .map(|items| {
+            items
+                .iter()
+                .map(|n| match n {
+                    Json::Num(x) => *x as i64,
+                    _ => 200,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let live = !names.iter().any(|n| "test" == n);
+    let sent = Rc::new(Cell::new(0usize));
+    let wire = sent.clone();
+    let mut fetcher: Fetch = Rc::new(move |_url: &str| {
+        let at = wire.get();
+        wire.set(at + 1);
+        statuses.get(at).copied().unwrap_or(200)
+    });
+
+    let mut binding = None;
+    for name in &names {
+        let inner = fetcher.clone();
+        match name.as_str() {
+            "station" => {
+                let main = voxgig_station::jobj(vec![
+                    ("name", jtext(plugin.as_str())),
+                    ("slug", jtext(plugin.as_str())),
+                    ("version", jtext("1.0.0")),
+                    ("target", jtext("rust")),
+                ]);
+                let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
+                let spec = BindSpec {
+                    client: Rc::new(()),
+                    config: voxgig_station::jobj(vec![("main", main)]),
+                    feature_names: names.clone(),
+                    active_features: voxgig_station::jobj(vec![("station", active.clone())]),
+                    feature_opts: active,
+                    options_base: String::new(),
+                    config_base: String::new(),
+                    resident_apikey: String::new(),
+                };
+                let bound = std::panic::catch_unwind(AssertUnwindSafe(|| bind(spec)))
+                    .map_err(|payload| {
+                        station.close();
+                        match payload.downcast::<String>() {
+                            Ok(text) => *text,
+                            Err(payload) => payload
+                                .downcast::<&str>()
+                                .map(|text| text.to_string())
+                                .unwrap_or_default(),
+                        }
+                    })?
+                    .expect("bound");
+                let wrap = bound.binding.clone();
+                binding = Some(bound.binding);
+                fetcher = Rc::new(move |url: &str| {
+                    let empty = BTreeMap::new();
+                    let call = Call {
+                        live,
+                        fullurl: url,
+                        method: "GET",
+                        headers: &empty,
+                        body: Body::None,
+                    };
+                    let corr = wrap.corr_of("op");
+                    match wrap.send(corr.clone(), &call) {
+                        Way::Direct(_) => {}
+                        _ => panic!("a solo station sends directly"),
+                    }
+                    let started = voxgig_station::now_ms();
+                    let status = inner(url);
+                    wrap.done_ok(corr, "GET", url, started, status, 0);
+                    status
+                });
+            }
+            "test" => fetcher = Rc::new(|_url: &str| 200),
+            "retry" => {
+                fetcher = Rc::new(move |url: &str| {
+                    let mut status = inner(url);
+                    for _ in 0..2 {
+                        if 503 != status {
+                            break;
+                        }
+                        status = inner(url);
+                    }
+                    status
+                })
+            }
+            "cache" => {
+                let memo: RefCell<BTreeMap<String, i64>> = RefCell::new(BTreeMap::new());
+                fetcher = Rc::new(move |url: &str| {
+                    let hit = memo.borrow().get(url).copied();
+                    hit.unwrap_or_else(|| {
+                        let status = inner(url);
+                        memo.borrow_mut().insert(url.to_string(), status);
+                        status
+                    })
+                })
+            }
+            _ => {}
+        }
+    }
+
+    let binding = binding.expect("a station feature");
+    let requests = match jget(vin, "requests") {
+        Some(Json::Num(n)) => *n as usize,
+        _ => 0,
+    };
+    for _ in 0..requests {
+        binding.op_start("op");
+        let status = fetcher("https://api.example.com/v1/notes");
+        let outcome = if status < 400 { "ok" } else { "err" };
+        binding.op_done("op", "note", "list", outcome);
+    }
+
+    let mut events = vec![];
+    for ev in station.events() {
+        match (&ev.http, &ev.op) {
+            (Some(http), _) => events.push(voxgig_station::jobj(vec![
+                ("kind", jtext("http")),
+                ("status", Json::Num(http.status as f64)),
+            ])),
+            (_, Some(op)) => events.push(voxgig_station::jobj(vec![
+                ("kind", jtext("op")),
+                ("outcome", jtext(op.outcome.as_str())),
+            ])),
+            _ => {}
+        }
+    }
+    let out = voxgig_station::jobj(vec![
+        ("sent", Json::Num(sent.get() as f64)),
+        ("events", Json::List(events)),
+    ]);
+    station.close();
+    Ok(out)
 }
 
 // One instance of a fake SDK, solo: one request through its transport, or one
@@ -618,6 +770,7 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("errors", errors),
         ("event", Rc::new(|args: &[OJson]| Ok(s2o(&events_of(&o2s(&args[0])))))),
         ("inject", Rc::new(|args: &[OJson]| Ok(s2o(&inject_of(&o2s(&args[0])))))),
+        ("order", Rc::new(|args: &[OJson]| order_of(&o2s(&args[0])).map(|out| s2o(&out)))),
         ("degrade", degrade),
         ("envelope", envelope),
         ("redact", redact),

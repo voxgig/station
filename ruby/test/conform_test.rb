@@ -6,7 +6,7 @@
 # The station conformance suite: the pure-contract half of the design's
 # (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (order, event correlation) live in the integration suites against
+# (event correlation) live in the integration suites against
 # real generated SDKs; the corpus carries what a port can prove with no
 # SDK present, and what a fake SDK's binding records and sends.
 
@@ -161,6 +161,78 @@ def inject_of(vin)
                 'headers' => fetchdef['headers'] } }
 end
 
+OrderFeature = Struct.new(:name)
+
+# A fake SDK whose features init in the order given, each wrapping the
+# transport the one before it left, then each request as one operation: what
+# reached the wire, and the http and op events station saw.
+def order_of(vin)
+  station = VoxgigStation::Station.new('config' => nil)
+  names = vin['features']
+  statuses = vin['statuses']
+  sent = 0
+  answer = ->(status) { [{ 'status' => status, 'headers' => { 'content-length' => '0' } }, nil] }
+  options = { 'apikey' => '', 'feature' => { 'station' => { 'active' => true } } }
+  client = EventClient.new(names.include?('test') ? 'test' : 'live', [], options)
+  utility = EventUtility.new(lambda { |_c, _u, _d|
+    status = statuses[sent] || 200
+    sent += 1
+    answer.call(status)
+  })
+  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                         'version' => '1.0.0', 'target' => 'rb' },
+             'feature' => {}, 'options' => {}, 'entity' => {} }
+  ctx = EventCtx.new(client, utility, options, config)
+  feature = VoxgigStation.adapter_feature(station, {})
+  names.each { |name| client.features << ('station' == name ? feature : OrderFeature.new(name)) }
+  names.each do |name|
+    inner = utility.fetcher
+    case name
+    when 'station'
+      begin
+        feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
+      rescue StandardError
+        station.close
+        raise
+      end
+    when 'test'
+      utility.fetcher = ->(_c, _u, _d) { answer.call(200) }
+    when 'retry'
+      utility.fetcher = lambda { |c, u, d|
+        res, err = inner.call(c, u, d)
+        2.times do
+          break unless err.nil? && 503 == res['status']
+
+          res, err = inner.call(c, u, d)
+        end
+        [res, err]
+      }
+    when 'cache'
+      memo = {}
+      utility.fetcher = ->(c, u, d) { memo[u] ||= inner.call(c, u, d) }
+    end
+  end
+
+  vin['requests'].times do
+    opctx = EventCtx.new(client, utility, options, config, EventOp.new('note', 'list'))
+    feature.PrePoint(opctx)
+    res, = utility.fetcher.call(opctx, 'https://api.example.com/v1/notes',
+                                'method' => 'GET', 'headers' => {})
+    opctx.result = EventResult.new(res['status'] < 400)
+    feature.PreDone(opctx)
+  end
+
+  events = station.events.select { |e| %w[http op].include?(e['kind']) }.map do |e|
+    if 'http' == e['kind']
+      { 'kind' => 'http', 'status' => e['http']['status'] }
+    else
+      { 'kind' => 'op', 'outcome' => e['op']['outcome'] }
+    end
+  end
+  station.close
+  { 'sent' => sent, 'events' => events }
+end
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and `sections-covered` closes the
@@ -242,6 +314,7 @@ DRIVERS = {
   'event' => ->(vin) { events_of(denull(vin)) },
 
   'inject' => ->(vin) { inject_of(denull(vin)) },
+  'order' => ->(vin) { order_of(denull(vin)) },
 
   'degrade' => ->(vin) { degrade(denull(vin)) },
 

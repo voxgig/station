@@ -3,7 +3,7 @@
 // The station conformance suite: the pure-contract half of the design's
 // §13 corpus, from spec/station.json, through voxgig/omni - the same
 // file every port runs. Sections that need live SDK machinery
-// (order, event correlation) live in the integration suites
+// (event correlation) live in the integration suites
 // against real generated SDKs; the corpus carries what a port can prove
 // with no SDK present.
 
@@ -130,6 +130,8 @@ const DRIVERS = {
 
   inject: (vin) => injectOf(denull(vin)),
 
+  order: (vin) => orderOf(denull(vin)),
+
   // The wire's decisions (station-attach.md). One driver, one entry shape per
   // decision, each named by its key.
   degrade: (vin) => {
@@ -240,6 +242,68 @@ async function injectOf(vin) {
   await ctx.utility.fetcher({ client }, vin.url, fetchdef)
   st.close()
   return { sent, kept: { apikey: ctx.options.apikey, url: fetchdef.url, headers: fetchdef.headers } }
+}
+
+// A fake SDK whose features init in the order given, each wrapping the
+// transport the one before it left, then each request as one operation: what
+// reached the wire, and the http and op events station saw.
+async function orderOf(vin) {
+  const st = new Station({ config: null })
+  const features = vin.features
+  const client = {
+    _features: features.map((name) => ({ name })),
+    _mode: features.includes('test') ? 'test' : 'live',
+  }
+  let sent = 0
+  const ctx = {
+    client,
+    utility: { fetcher: async () => ({ status: vin.statuses[sent++] ?? 200 }) },
+    options: { feature: {} },
+    config: {
+      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
+      options: { server: {} },
+      entity: {},
+    },
+  }
+  let binding = null
+  for (const name of features) {
+    const inner = ctx.utility.fetcher
+    if ('station' === name) {
+      try {
+        binding = featureBinding(ctx, { station: st })
+      } catch (err) {
+        st.close()
+        throw err
+      }
+    } else if ('test' === name) {
+      ctx.utility.fetcher = async () => ({ status: 200 })
+    } else if ('retry' === name) {
+      ctx.utility.fetcher = async (fctx, url, def) => {
+        let res = await inner(fctx, url, def)
+        for (let i = 0; i < 2 && 503 === res.status; i++) { res = await inner(fctx, url, def) }
+        return res
+      }
+    } else if ('cache' === name) {
+      const memo = new Map()
+      ctx.utility.fetcher = async (fctx, url, def) => {
+        if (!memo.has(url)) { memo.set(url, await inner(fctx, url, def)) }
+        return memo.get(url)
+      }
+    }
+  }
+  for (let i = 0; i < vin.requests; i++) {
+    const opctx = { client, op: { entity: 'note', name: 'list' } }
+    binding.PrePoint(opctx)
+    const res = await ctx.utility.fetcher(opctx, 'https://api.example.com/v1/notes', { method: 'GET' })
+    opctx.result = { ok: res.status < 400 }
+    binding.PreDone(opctx)
+  }
+  const events = st.events().filter((e) => 'http' === e.kind || 'op' === e.kind)
+    .map((e) => 'http' === e.kind
+      ? { kind: e.kind, status: e.http.status }
+      : { kind: e.kind, outcome: e.op.outcome })
+  st.close()
+  return { sent, events }
 }
 
 // The sections this port deliberately does NOT run, with the reason -

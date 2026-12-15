@@ -228,7 +228,7 @@ its own. It needs the network, and so is not part of `make test`.
 | `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge (wholesale `secrets.providers` replacement) |
 | `src/com/voxgig/station/EventBuffer.java` | the bounded ring, tap, drop counts |
 | `src/com/voxgig/station/StationError.java` | the §14 error-code catalog |
-| `test/StationTest.java` | the shared conformance suite, all sixteen sections, + focused unit cases |
+| `test/StationTest.java` | the shared conformance suite, all seventeen sections, + focused unit cases |
 | `test/com/voxgig/station/AttachTest.java` | attaching, against a fake proxy that speaks the wire (`AttachKit.java`) |
 | `test/com/voxgig/station/AttachDaemonTest.java` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
 | `test/com/voxgig/station/BytesTest.java` | the bytes an `http` event counts |
@@ -241,9 +241,9 @@ The conformance suite runs [`spec/station.json`](../spec/station.json)
 [voxgig/omni](https://github.com/voxgig/omni) runner: `secretname`,
 `placeholder`, `substitute`, `descriptor`, `descriptorwarnings`,
 `canonical`, `config`, `instance`, `instanceref`, `feature`, `errors`,
-`event`, `inject`, and the wire's three, `degrade`, `envelope` and
-`redact`. What needs live SDK machinery (order, and the correlation
-`event` leaves out) is covered by the focused unit cases here against the
+`event`, `inject`, `order`, and the wire's three, `degrade`, `envelope`
+and `redact`. What needs live SDK machinery (the correlation `event`
+leaves out) is covered by the focused unit cases here against the
 library's own seam, and end-to-end by the generated-SDK consumer suites.
 
 **The completeness guard.** `DRIVERS` names every corpus section this

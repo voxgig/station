@@ -7,15 +7,16 @@ run by every station port through [voxgig/omni](https://github.com/voxgig/omni)
 Sections here are the pure-contract half: `secretname`, `placeholder`,
 `substitute`, `descriptor`, `descriptorwarnings`, `canonical`, `config`,
 `feature`, `instance`, `instanceref`, `errors`, `event`, what one
-instance's traffic and operations emit, and `inject`, how its credential
-reaches a request. Three more, `degrade`,
+instance's traffic and operations emit, `inject`, how its credential
+reaches a request, and `order`, where its station wrap must sit among
+the SDK's features. Three more, `degrade`,
 `envelope` and `redact`, are the wire's: what a library decides when it
 attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
 **Coverage is not uniform, and this is the honest count.**
 `typescript`, `javascript`, `go`, `python`, `ruby`, `java`, `perl`,
-`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all sixteen
-sections. Three more run the thirteen that need no wire client, and pin
+`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all seventeen
+sections. Three more run the fourteen that need no wire client, and pin
 the wire's three as pending, each with its reason: `php` until W5.8
 gives it a wire client; and `c` and `cpp` for all of v1, since tier C
 has no wire client (§8). All sixteen carry a COMPLETENESS GUARD - a test asserting that the sections
@@ -103,6 +104,26 @@ instance's placeholder is not this one's. Where generated code makes
 the copy (`swift`, `rust`, `c`, `cpp`), the driver calls the library as
 that code does, and reads the plan it gets back.
 
+`order` is §3.3 on a fake SDK whose `features` init in the order
+given, each wrapping the transport the one before it left, so the
+first is innermost. `test` replaces the transport with a mock that
+answers 200 and puts the client in test mode; `station` binds, and its
+position guard reads the names in init order; `retry` sends again
+while the answer is 503, at most twice more; `cache` answers a URL it
+has answered before. The wire answers `statuses` in turn, then 200.
+Each of `requests` operations sends one GET. The answer is how many
+requests reached the wire, `sent`, and the `http` and `op` events,
+each by its status or outcome. Station must init right after the base
+transport: first, or right after `test`. From there it sees each retry
+attempt as an `http` event and a cache hit as none, and any other
+place is refused, `station_wrap_order`, with the order named. The
+carried adapter's anchor, which puts an adopted SDK's station in that
+place, is pinned by the suites of the ports that carry one. A feature
+named `base`, the inert one some generated SDKs make of a name they do
+not know, is outside this section: the guards of `ruby`, `perl`,
+`swift`, `csharp`, `elixir`, `lua`, `c` and `cpp` skip it, and the
+other eight count it.
+
 `degrade` is the library's half of attaching (`station-attach.md` §1,
 §5 and §6), as pure decisions. One driver reads one entry shape per
 decision, each named by its key:
@@ -142,10 +163,9 @@ since this file runs libraries. The redaction a library does on its
 own, in events and errors, is not here: it goes in a section of its
 own (W4.6), which every tier runs.
 
-What needs live SDK machinery - `order` (wrap position, retry
-attempts, cache hits), the `corr` that ties an operation's `op` and
-`http` events together, which `event` leaves out, and injection on a
-real wire - is exercised by each port's integration suite against real
+What needs live SDK machinery - a real SDK's own init order, the
+`corr` that ties an operation's `op` and `http` events together, which
+`event` leaves out, and injection on a real wire - is exercised by each port's integration suite against real
 generated SDKs
 (`typescript/test/quickstart.test.ts`, `typescript/test/pets.test.ts`),
 because a JSON corpus cannot construct an SDK. So is the part of

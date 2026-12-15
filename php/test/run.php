@@ -262,6 +262,87 @@ function inject_of(array $vin): array
 }
 
 /**
+ * A fake SDK whose features init in the order given, each wrapping the
+ * transport the one before it left, then each request as one operation:
+ * what reached the wire, and the http and op events station saw.
+ *
+ * @param array<string, mixed> $vin
+ * @return array<string, mixed>
+ */
+function order_of(array $vin): array
+{
+    $station = new Station(['config' => null]);
+    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+        'feature' => [], 'options' => [], 'entity' => []];
+    $statuses = $vin['statuses'];
+    $sent = 0;
+    $answer = fn($status) => [['status' => $status, 'headers' => ['content-length' => '0']], null];
+    $wrap = function (string $name, callable $inner) use ($answer): callable {
+        if ('test' === $name) {
+            return fn($_c, $_u, $_d) => $answer(200);
+        }
+        if ('retry' === $name) {
+            return function ($c, $u, $d) use ($inner) {
+                [$res, $err] = $inner($c, $u, $d);
+                for ($i = 0; $i < 2 && null === $err && 503 === $res['status']; $i++) {
+                    [$res, $err] = $inner($c, $u, $d);
+                }
+                return [$res, $err];
+            };
+        }
+        $memo = [];
+        return function ($c, $u, $d) use ($inner, &$memo) {
+            if (!array_key_exists($u, $memo)) {
+                $memo[$u] = $inner($c, $u, $d);
+            }
+            return $memo[$u];
+        };
+    };
+
+    $names = $vin['features'];
+    $at = array_search('station', $names, true);
+    $fetcher = function ($_c, $_u, $_d) use ($statuses, &$sent, $answer) {
+        return $answer($statuses[$sent++] ?? 200);
+    };
+    foreach (array_slice($names, 0, $at) as $name) {
+        $fetcher = $wrap($name, $fetcher);
+    }
+    try {
+        $b = bind($station, $fetcher, ['config' => $config,
+            'pre_features' => array_map(fn($n) => new FakeFeature($n), array_slice($names, 0, $at)),
+            'post_features' => array_map(fn($n) => new FakeFeature($n), array_slice($names, $at + 1))]);
+    } catch (\Throwable $err) {
+        $station->close();
+        throw $err;
+    }
+    $b['client']->mode = in_array('test', $names, true) ? 'test' : 'live';
+    foreach (array_slice($names, $at + 1) as $name) {
+        $b['utility']->fetcher = $wrap($name, $b['utility']->fetcher);
+    }
+
+    for ($i = 0; $i < $vin['requests']; $i++) {
+        $b['ctx']->op = new FakeOp('note', 'list');
+        $b['ctx']->result = null;
+        $b['feature']->PrePoint($b['ctx']);
+        [$res] = ($b['utility']->fetcher)($b['ctx'], 'https://api.example.com/v1/notes',
+            ['method' => 'GET', 'headers' => []]);
+        $b['ctx']->result = new FakeResult($res['status'] < 400);
+        $b['feature']->PreDone($b['ctx']);
+    }
+
+    $events = [];
+    foreach ($station->events() as $e) {
+        if ('http' === $e['kind']) {
+            $events[] = ['kind' => 'http', 'status' => $e['http']['status']];
+        } elseif ('op' === $e['kind']) {
+            $events[] = ['kind' => 'op', 'outcome' => $e['op']['outcome']];
+        }
+    }
+    $station->close();
+    return ['sent' => $sent, 'events' => $events];
+}
+
+/**
  * ONE DRIVER PER SECTION THIS PORT RUNS, keyed by the corpus section
  * name - the tests below are REGISTERED FROM THIS TABLE, so a section
  * listed here cannot silently not run, and `sections-covered` closes the
@@ -343,6 +424,8 @@ $DRIVERS = [
     'event' => fn($vin) => events_of(denull($vin)),
 
     'inject' => fn($vin) => inject_of(denull($vin)),
+
+    'order' => fn($vin) => order_of(denull($vin)),
 ];
 
 $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';
@@ -582,13 +665,6 @@ testcase('binding_hoists_a_resident_credential', function () {
     eq('Bearer resident-1', $seen);
     // ...and the scrub covers it, whatever its length (no 4-char floor).
     eq('[redacted]', $st->redact('resident-1'));
-});
-
-testcase('wrap_order_guard_trips_when_a_wrapper_precedes', function () {
-    $st = new Station(['config' => null]);
-    raises(fn() => bind($st, fn($_c, $_u, $_d) => [okres(), null],
-        ['pre_features' => [new FakeFeature('retry')]]),
-        'station_wrap_order');
 });
 
 testcase('second_bind_of_same_client_is_inert', function () {

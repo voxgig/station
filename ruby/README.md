@@ -161,7 +161,7 @@ drifts.
 | `lib/voxgig_station/events.rb` | bounded ring buffer + tap |
 | `lib/voxgig_station/error.rb` | the error-code catalog (design station.md 14) |
 | `voxgig_station.gemspec` | the gem: its files, and the two dependencies it declares |
-| `test/conform_test.rb` | the shared spec/station.json corpus, all sixteen sections, via voxgig/omni |
+| `test/conform_test.rb` | the shared spec/station.json corpus, all seventeen sections, via voxgig/omni |
 | `test/station_test.rb` | binding/middleware/event and declarative-surface unit tests |
 | `test/attach_test.rb` | attaching, against a fake proxy that speaks the wire (`test/attachkit.rb`) |
 | `test/attach_daemon_test.rb` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
@@ -170,7 +170,7 @@ drifts.
 
 ## Conformance
 
-The suite runs the corpus's sixteen sections. Which ones is not a
+The suite runs the corpus's seventeen sections. Which ones is not a
 matter of what happens to be written out by hand:
 `test/conform_test.rb` declares a `DRIVERS` table (section name ->
 subject) and a `PENDING` table (section name -> the reason it is not
@@ -184,7 +184,7 @@ instead of silently not running, and a section dropped from `DRIVERS` to
 make a red test go away must be moved to `PENDING` with a written
 reason.
 
-All sixteen sections run, the wire's three, `degrade`, `envelope` and
+All seventeen sections run, the wire's three, `degrade`, `envelope` and
 `redact`, among them, since this port attaches to the proxy, so
 `PENDING` is empty.
 

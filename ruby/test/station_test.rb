@@ -384,15 +384,6 @@ class TestStation < Minitest::Test
     assert_equal '[redacted]', st.redact('resident-1')
   end
 
-  def test_wrap_order_guard_trips_when_a_wrapper_precedes
-    st = VoxgigStation::Station.new('config' => nil)
-    err = assert_raises(VoxgigStation::StationError) do
-      bind(st, ->(_c, _u, _d) { [okres, nil] },
-        'pre_features' => [FakeFeature.new('retry')])
-    end
-    assert_equal 'station_wrap_order', err.code
-  end
-
   def test_wrap_order_guard_ignores_inert_base_strays
     st = VoxgigStation::Station.new('config' => nil)
     b = bind(st, ->(_c, _u, _d) { [okres, nil] },

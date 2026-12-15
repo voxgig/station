@@ -4,7 +4,7 @@
 # The station conformance suite: the pure-contract half of the design's
 # (station.md 13) corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (order, event correlation) live in the generated-SDK integration
+# (event correlation) live in the generated-SDK integration
 # flow; the corpus carries what a port can prove with no SDK present, and
 # what a fake SDK's binding records and sends.
 #
@@ -95,6 +95,7 @@ defmodule Voxgig.Station.ConformTest do
     "errors",
     "event",
     "inject",
+    "order",
     "degrade",
     "envelope",
     "redact"
@@ -230,6 +231,110 @@ defmodule Voxgig.Station.ConformTest do
     }
   end
 
+  # A fake SDK whose features init in the order given, each wrapping the
+  # transport the one before it left, then each request as one operation:
+  # what reached the wire, and the http and op events station saw.
+  defp order_of(vin) do
+    st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
+    {:ok, state} = Agent.start_link(fn -> %{"sent" => 0} end)
+
+    try do
+      order_run(vin, st, state)
+    after
+      Agent.stop(state)
+      Voxgig.Station.close(st)
+    end
+  end
+
+  defp order_run(vin, st, state) do
+    jm = &Voxgig.Struct.jm/1
+    getprop = &Voxgig.Struct.getprop/2
+    setprop = &Voxgig.Struct.setprop/3
+    names = vin["features"]
+    slug = vin["plugin"]
+    answer = fn status -> {jm.(["status", status, "headers", jm.([])]), nil} end
+
+    wire = fn _fctx, _url, _fetchdef ->
+      at = Agent.get_and_update(state, &{&1["sent"], Map.update!(&1, "sent", fn n -> n + 1 end)})
+      answer.(Enum.at(vin["statuses"], at) || 200)
+    end
+
+    config =
+      Adapter.to_node(%{
+        "main" => %{"slug" => slug, "name" => slug, "version" => "1.0.0"},
+        "options" => %{"server" => %{}},
+        "entity" => %{}
+      })
+
+    mode = if "test" in names, do: "test", else: "live"
+    client = jm.(["mode", mode, "features", Enum.map(names, &jm.(["name", &1]))])
+    utility = jm.(["fetcher", wire])
+    options = jm.(["feature", jm.([])])
+    ctx = jm.(["client", client, "utility", utility, "options", options, "config", config])
+
+    binding =
+      names
+      |> Enum.with_index()
+      |> Enum.reduce(nil, fn {name, at}, binding ->
+        inner = getprop.(utility, "fetcher")
+
+        case name do
+          "station" ->
+            Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
+
+          "test" ->
+            setprop.(utility, "fetcher", fn _fctx, _url, _fetchdef -> answer.(200) end)
+            binding
+
+          "retry" ->
+            setprop.(utility, "fetcher", fn fctx, url, fetchdef ->
+              Enum.reduce_while(1..2, inner.(fctx, url, fetchdef), fn _, {res, _} = out ->
+                if 503 == getprop.(res, "status"),
+                  do: {:cont, inner.(fctx, url, fetchdef)},
+                  else: {:halt, out}
+              end)
+            end)
+
+            binding
+
+          "cache" ->
+            setprop.(utility, "fetcher", fn fctx, url, fetchdef ->
+              key = {at, url}
+
+              case Agent.get(state, &Map.get(&1, key)) do
+                nil ->
+                  out = inner.(fctx, url, fetchdef)
+                  Agent.update(state, &Map.put(&1, key, out))
+                  out
+
+                out ->
+                  out
+              end
+            end)
+
+            binding
+        end
+      end)
+
+    for _ <- 1..trunc(vin["requests"])//1 do
+      opctx = jm.(["client", client, "op", jm.(["entity", "note", "name", "list"])])
+      Adapter.hook(binding, "PrePoint", opctx)
+      fetcher = getprop.(utility, "fetcher")
+      {res, _err} = fetcher.(opctx, "https://api.example.com/v1/notes", jm.(["method", "GET"]))
+      setprop.(opctx, "result", jm.(["ok", getprop.(res, "status") < 400]))
+      Adapter.hook(binding, "PreDone", opctx)
+    end
+
+    events =
+      for ev <- Voxgig.Station.events(st), ev["kind"] in ["http", "op"] do
+        if "http" == ev["kind"],
+          do: %{"kind" => "http", "status" => ev["http"]["status"]},
+          else: %{"kind" => "op", "outcome" => ev["op"]["outcome"]}
+      end
+
+    %{"sent" => Agent.get(state, & &1["sent"]), "events" => events}
+  end
+
   defp driver("secretname", [vin | _]) do
     secretname = Descriptor.secretname_default(vin["slug"])
 
@@ -309,6 +414,7 @@ defmodule Voxgig.Station.ConformTest do
   defp driver("event", [vin | _]), do: events_of(denull(vin))
 
   defp driver("inject", [vin | _]), do: inject_of(denull(vin))
+  defp driver("order", [vin | _]), do: order_of(denull(vin))
 
   # The wire's decisions (station-attach.md). One driver, one entry shape per
   # decision, each named by its key. omni reads every number as a float.

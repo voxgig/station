@@ -1,6 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W4.6's second
+Snapshot, **2026-12-15**. `main`'s last code change is W4.6's third
+section: the corpus's `order` holds all sixteen ports to §3.3's wrap
+position. Station alone, or right outside `test`, sees each retry
+attempt as an http event and a cache hit as none, and any other place
+is refused, `station_wrap_order`. cpp kept that guard in the half of
+its header that compiles only inside a generated SDK, out of the
+corpus's reach; the library now carries it, and the generated code
+calls it. Before it came W4.6's second
 section: the corpus's `inject` holds all sixteen ports to §5.3 on one
 request. Live at R1 the value goes in a copy of the headers and of the
 URLs' queries, the fetchdef the SDK holds keeps the placeholder, a
@@ -798,9 +805,9 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.6 is in progress**: `event` and `inject` are done, and `order`,
-and the solo halves of `redact` and `degrade`, follow, each in its own
-pull request.
+**W4.6 is in progress**: `event`, `inject` and `order` are done, and
+the solo halves of `redact` and `degrade` follow, each in its own pull
+request.
 
 **W4.2 is done**: swift, dart, csharp, elixir and lua have taken their
 parts, and every port carries the declarative front door.

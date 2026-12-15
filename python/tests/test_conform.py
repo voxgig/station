@@ -4,7 +4,7 @@
 # The station conformance suite: the pure-contract half of the design's
 # station.md 13 corpus, from spec/station.json, through voxgig/omni -
 # the same file every port runs. Sections that need live SDK machinery
-# (order, event correlation) live in the integration suites
+# (event correlation) live in the integration suites
 # against real generated SDKs; the corpus carries what a port can prove
 # with no SDK present.
 
@@ -299,6 +299,84 @@ def _inject(vin):
                      'headers': fetchdef['headers']}}
 
 
+# A fake SDK whose features init in the order given, each wrapping the
+# transport the one before it left, then each request as one operation:
+# what reached the wire, and the http and op events station saw.
+def _order(vin):
+    d = denull(vin)
+    station = Station({'config': None})
+    names = d['features']
+    statuses = d['statuses']
+    sent = [0]
+
+    def answer(status):
+        return {'status': status, 'headers': {'content-length': '0'}}, None
+
+    def wire(fctx, fullurl, fetchdef):
+        status = statuses[sent[0]] if sent[0] < len(statuses) else 200
+        sent[0] += 1
+        return answer(status)
+
+    def retry(inner):
+        def fetcher(fctx, fullurl, fetchdef):
+            res, err = inner(fctx, fullurl, fetchdef)
+            for _ in range(2):
+                if err is not None or 503 != res['status']:
+                    break
+                res, err = inner(fctx, fullurl, fetchdef)
+            return res, err
+        return fetcher
+
+    def cache(inner):
+        memo = {}
+
+        def fetcher(fctx, fullurl, fetchdef):
+            if fullurl not in memo:
+                memo[fullurl] = inner(fctx, fullurl, fetchdef)
+            return memo[fullurl]
+        return fetcher
+
+    client = _Fake(mode='test' if 'test' in names else 'live', features=[])
+    utility = _Fake(fetcher=wire)
+    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
+                       'version': '1.0.0', 'target': 'py'},
+              'feature': {}, 'options': {}, 'entity': {}}
+    ctx = _Fake(client=client, utility=utility, options={'apikey': ''},
+                config=config, op=None, entity=None, result=None)
+    adapter = adapter_feature(station, None)
+    client.features.extend(
+        adapter if 'station' == name else _Fake(name=name) for name in names)
+    for name in names:
+        if 'station' == name:
+            try:
+                adapter.init(ctx, {'active': True})
+            except Exception:
+                station.close()
+                raise
+        elif 'test' == name:
+            utility.fetcher = lambda fctx, fullurl, fetchdef: answer(200)
+        elif 'retry' == name:
+            utility.fetcher = retry(utility.fetcher)
+        elif 'cache' == name:
+            utility.fetcher = cache(utility.fetcher)
+
+    for _ in range(d['requests']):
+        opctx = _Fake(client=client, op=_Fake(entity='note', name='list'),
+                      entity=None, result=None)
+        adapter.PrePoint(opctx)
+        res, _ = utility.fetcher(opctx, 'https://api.example.com/v1/notes',
+                                 {'method': 'GET', 'headers': {}})
+        opctx.result = _Fake(ok=res['status'] < 400, err=None)
+        adapter.PreDone(opctx)
+
+    events = [{'kind': 'http', 'status': e['http']['status']}
+              if 'http' == e['kind'] else
+              {'kind': 'op', 'outcome': e['op']['outcome']}
+              for e in station.events() if e['kind'] in ('http', 'op')]
+    station.close()
+    return {'sent': sent[0], 'events': events}
+
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and the completeness guard closes
@@ -341,6 +419,7 @@ DRIVERS = {
     'event': _event,
 
     'inject': _inject,
+    'order': _order,
 
     'degrade': _degrade,
 
