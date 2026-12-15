@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -23,7 +23,7 @@ use voxgig_station::attach::{
     app_name, envelope_of, http_base, js_string, lossy_text, new_nonce, opening, proof, read_token,
     token_path, FLUSH_DELAY,
 };
-use voxgig_station::proxylink::{describe, exchange, Exchanged, ProxyLink, Reason};
+use voxgig_station::proxylink::{describe, exchange, resolve, Exchanged, ProxyLink, Reason};
 use voxgig_station::{
     bind, canonical_serialize, encode_query_value, jget, jobj, jstr, reset_factories, BindSpec,
     Binding, Body, Call, ConfigSource, Factory, Failure, Json, Relayed, Station, StationOptions,
@@ -3039,6 +3039,44 @@ fn a_request_the_far_end_stops_taking_ends_at_its_deadline() {
         .expect("ended at its deadline");
     assert_eq!(Some(("timed out".to_string(), true)), outcome);
     drop(listener);
+}
+
+fn stalls(_host: &str, _port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    thread::sleep(Duration::from_secs(5));
+    Ok(Vec::new())
+}
+
+fn finds(_host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))])
+}
+
+fn refuses(_host: &str, _port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    panic!("an address needs no lookup")
+}
+
+#[test]
+fn a_lookup_that_stalls_ends_at_its_deadline() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let until = Instant::now() + Duration::from_millis(300);
+        let found = resolve("proxy.example", 8080, until, stalls);
+        let _ = tx.send(found.map_err(|reason| describe(&reason)));
+    });
+    let outcome = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("ended at its deadline");
+    assert_eq!(Err("timed out".to_string()), outcome);
+
+    let until = Instant::now() + Duration::from_millis(300);
+    let found = resolve("proxy.example", 8080, until, finds).map_err(|r| describe(&r));
+    assert_eq!(Ok(vec![SocketAddr::from(([127, 0, 0, 1], 8080))]), found);
+    for (host, addr) in [
+        ("127.0.0.1", SocketAddr::from(([127, 0, 0, 1], 8080))),
+        ("::1", SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 8080))),
+    ] {
+        let found = resolve(host, 8080, until, refuses).map_err(|r| describe(&r));
+        assert_eq!(Ok(vec![addr]), found);
+    }
 }
 
 // One connection, answered with these bytes and closed: cleanly once the

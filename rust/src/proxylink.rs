@@ -6,8 +6,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1270,11 +1271,42 @@ fn left_of(until: Instant) -> Result<Duration, Reason> {
     }
 }
 
+pub type Lookup = fn(&str, u16) -> std::io::Result<Vec<SocketAddr>>;
+
+pub fn system_lookup(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    (host, port).to_socket_addrs().map(|found| found.collect())
+}
+
+/// The system resolver takes no deadline, so a name is looked up on a
+/// thread of its own, waited for only as long as the time left.
+pub fn resolve(
+    host: &str,
+    port: u16,
+    until: Instant,
+    lookup: Lookup,
+) -> Result<Vec<SocketAddr>, Reason> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let (tx, rx) = mpsc::channel();
+    let name = host.to_string();
+    let looking = thread::Builder::new()
+        .name("station-resolve".to_string())
+        .spawn(move || {
+            let _ = tx.send(lookup(&name, port));
+        });
+    if looking.is_err() {
+        return Err(Reason::NotFound);
+    }
+    match rx.recv_timeout(left_of(until)?) {
+        Ok(Ok(addrs)) => Ok(addrs),
+        Err(RecvTimeoutError::Timeout) => Err(Reason::Timeout),
+        _ => Err(Reason::NotFound),
+    }
+}
+
 fn connect(base: &Base, until: Instant) -> Result<TcpStream, Reason> {
-    let addrs: Vec<SocketAddr> = match (base.host.as_str(), base.port).to_socket_addrs() {
-        Ok(found) => found.collect(),
-        Err(_) => return Err(Reason::NotFound),
-    };
+    let addrs = resolve(&base.host, base.port, until, system_lookup)?;
     let mut last = Reason::NotFound;
     for addr in addrs {
         match TcpStream::connect_timeout(&addr, left_of(until)?) {

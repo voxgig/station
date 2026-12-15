@@ -1,7 +1,12 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W5.8's rust
-part: rust attaches to the proxy, as typescript, javascript, go,
+Snapshot, **2026-12-15**. `main`'s last code change is the repair the
+review of W5.8's rust part asked of rust's link: a name in the proxy's
+URL is looked up on a thread of its own, waited for no longer than the
+call's deadline, so a lookup that stalls no longer holds a forward,
+the probe or a registration past it. python's, java's, swift's and
+perl's links share the gap, which the plan carries as W2.21. Before it
+came W5.8's rust part: rust attaches to the proxy, as typescript, javascript, go,
 python, ruby, java, perl, swift, dart, csharp and elixir do, runs the
 wire's three corpus sections and so all fourteen, and holds attach
 against a fake proxy and against the real daemon, where it renews a
@@ -490,6 +495,15 @@ wrong status file is worse than none.**
   through a fake proxy and, 4.73's, through the daemon, as that row
   says. `make rust-install-check`, `version-check`, `omni-isolation`,
   `vendor-check` and `comments comments-test` pass.
+- **The repair the review of W5.8's rust part asked for, run here on
+  its branch**, on Rust 1.97.0. With the daemon built, rust's suites
+  pass 144 tests: 77 in the attach suite, 65 in the unit suite and the
+  corpus crate's two. The new test fails when the lookup is made on
+  the caller's thread, and when an address is looked up. A lookup that
+  answered after three seconds held python's link and perl's three
+  seconds past a deadline of 300 ms, and the canonical's request shape
+  ended at its deadline. `make rust-install-check`, `version-check`,
+  `omni-isolation`, `vendor-check` and `comments comments-test` pass.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -509,7 +523,7 @@ wrong status file is worse than none.**
 | php | sekreto | 11, 3 pending | yes | yes | 94 pass | — |
 | perl | sekreto | 14 | yes | yes | 89 pass | vendored into SDKs |
 | java (kotlin rides it) | sekreto | 14 | yes | yes | 75 pass | — |
-| rust | sekreto | 14 | yes | yes | 76, 65 and 2 pass | — |
+| rust | sekreto | 14 | yes | yes | 77, 65 and 2 pass | — |
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12 and the secret store pass | vendored into SDKs, env only |
 | cpp | env only | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
@@ -585,12 +599,12 @@ that must end when its work does, and one against IPv6's loopback,
 which skips where `::1` cannot be bound; seven of the link's own
 parts; and three against the daemon, which CI skips until it builds
 one. Two of them came with the repairs its review asked for.
-W5.8 gives rust the wire's three sections and 76 tests: 65 that drive
+W5.8 gives rust the wire's three sections and 77 tests: 65 that drive
 a station, or its link alone, against a fake proxy or with no proxy
 at all, one of them against IPv6's loopback, which returns early
-where `::1` cannot be bound; eight of the link's own parts; and three
+where `::1` cannot be bound; nine of the link's own parts; and three
 against the daemon, which return early, naming why, where CI builds
-none.
+none. One of them came with the repair its review asked for.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -665,7 +679,7 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    but php's: go's, python's, ruby's, java's, perl's, swift's, dart's,
    csharp's and elixir's. W5.3's testkit and W5.4's corpus sections
    hold each, as they hold theirs.
-2. The rows still `NOT STARTED` in `progress.md`: W2.20, W3.12, W4.6,
+2. The rows still `NOT STARTED` in `progress.md`: W2.20, W2.21, W3.12, W4.6,
    W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
 3. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
@@ -755,6 +769,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, rust: the review's repair to the link** (2026-12-15). The
+  review of voxgig/station#172 found that a name in the proxy's URL
+  was looked up by the system resolver, which takes no deadline,
+  before the call's own applied, so a lookup that stalled held a
+  forward, the probe or a registration past it. The link now looks a
+  name up on a thread of its own, waited for no longer than the time
+  left, and an address, as the default `127.0.0.1` is, is not looked
+  up at all. A test pins it, and fails without the repair. python's,
+  java's, swift's and perl's links share the gap, which the plan
+  carries as W2.21.
 - **W5.8, rust: rust attaches to the proxy** (2026-12-15).
   `rust/src/attach.rs` holds the decisions the corpus runs,
   `proxylink.rs` the link, and `binding.rs` the routing, and the
