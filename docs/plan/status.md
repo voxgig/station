@@ -430,8 +430,9 @@ wrong status file is worse than none.**
   built, so the daemon suites skip. `make vendor-check`,
   `version-check`, `omni-isolation` and `comments comments-test` pass.
 - **W4.2's elixir part, run here on its branch**, on Elixir 1.18.4
-  and OTP 25. Rebased on W8.7's merge, elixir's suite passes 86
-  tests. 55 mutations were made against the whole suite: 54 fail it,
+  and OTP 25. Rebased on W8.7's merge, and with the review's fix to
+  the factory table's lock, elixir's suite passes 87 tests. 56
+  mutations were made against the whole suite: 55 fail it,
   among them a bogus corpus section, and the one left changes nothing,
   as W4.2's row says. `make elixir-install-check`, `version-check`,
   `omni-isolation` and `comments comments-test` pass. The comment gate
@@ -462,7 +463,7 @@ wrong status file is worse than none.**
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
-| elixir | env only | 11, 3 pending | yes | yes | 86 pass | — |
+| elixir | env only | 11, 3 pending | yes | yes | 87 pass | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
@@ -524,8 +525,8 @@ IPv6's loopback, which skips where `::1` cannot be bound; seven of the
 link's own parts; ten for an `http` event's bytes; and three against
 the daemon, which CI skips until it builds one. W4.2 gives elixir the
 `config`, `feature` and `instanceref` sections, a guard and the shape
-copy's test, and 29 tests hold the front door and the feature order,
-so it passes 86, where `main` had 52 before it (run).
+copy's test, and 30 tests hold the front door and the feature order,
+so it passes 87, where `main` had 52 before it (run).
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -706,8 +707,10 @@ git push origin --delete chore/comment-policy \
   `plugins`, `features`, `features_of`, `check` and `warm`, which
   takes W2.17's rule. The conformance suite runs eleven sections from
   a table of drivers and pins the wire's three as pending, and its
-  guard holds both against the corpus. 86 tests pass, and 54 of 55
-  mutations fail the suite; the one left changes nothing. `package`
+  guard holds both against the corpus. 87 tests pass, and 55 of 56
+  mutations fail the suite; the one left changes nothing. The review
+  found that the factory table's lock let processes providing one api
+  at once all in; it now admits one at a time. `package`
   is ignored with one warning per api at `open()`, as in rust, swift,
   dart and csharp, and features of equal bands are ordered by name, as
   in go, rust and swift, since an Elixir map keeps no order. An api's

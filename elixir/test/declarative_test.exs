@@ -178,6 +178,28 @@ defmodule Voxgig.Station.DeclarativeTest do
     assert_raise ArgumentError, fn -> Station.provide("bad", sdk_config("Bad", "bad"), "nope") end
   end
 
+  test "of many processes providing one api at once, one wins and the rest conflict" do
+    me = self()
+
+    racers =
+      for n <- 1..12 do
+        config = sdk_config("Pad#{n}", "taskpad")
+
+        Task.async(fn ->
+          send(me, {:ready, self()})
+          receive do: (:go -> nil)
+          failure(fn -> Station.provide("taskpad", config, fake_construct(config)) end)
+        end)
+      end
+
+    for _ <- racers, do: assert_receive({:ready, _})
+    for racer <- racers, do: send(racer.pid, :go)
+    outcomes = Task.await_many(racers)
+
+    assert 1 == Enum.count(outcomes, &(&1 == {"", ""})), inspect(outcomes)
+    assert 11 == Enum.count(outcomes, &match?({"station_factory_conflict", _}, &1))
+  end
+
   test "order: an entry that is not a map is active unless it is false" do
     ordered = Feature.resolve_order(%{"a" => nil, "b" => true, "c" => false})
     assert ["a", "b"] == Enum.map(ordered, & &1.name)

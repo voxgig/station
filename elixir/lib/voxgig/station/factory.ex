@@ -18,7 +18,8 @@ defmodule Voxgig.Station.Factory do
             "a factory constructs with a module's new/1 or a function of the options"
     end
 
-    :global.trans({__MODULE__, api}, fn ->
+    # {resource, requester}: every caller sharing a requester holds it at once.
+    :global.trans({@key, self()}, fn ->
       case table()[api] do
         nil ->
           # No per-instance features: the entry is shared by every instance.
