@@ -18,7 +18,9 @@
 #ifndef VOXGIG_STATION_INT_H
 #define VOXGIG_STATION_INT_H
 
+#ifndef VXSTN_SDK_SEKRETO
 #define VXSTN_ENV_ONLY 1
+#endif
 
 #include "voxgig_station.h"
 

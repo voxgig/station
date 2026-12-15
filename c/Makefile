@@ -86,8 +86,8 @@ MINIVAULT_LIB = $(BUILD)/libsekretominivault.a
 
 TESTS = $(BUILD)/unit $(BUILD)/unit-envonly $(BUILD)/conform $(BUILD)/secrets
 
-.PHONY: build test suites check-core asan valgrind clean inspect sync-shape \
-  struct-check plugin-check
+.PHONY: build test suites check-core payload-check asan valgrind clean inspect \
+  sync-shape struct-check plugin-check
 
 # Fail with the reason rather than a page of "voxgig_struct.h: No such
 # file or directory".
@@ -142,8 +142,8 @@ $(BUILD)/station/%.o: src/%.c $(STATION_HDR)
 	@mkdir -p $(@D)
 	$(CC) -c $< $(CFLAGS) $(SANITIZE) -I $(STRUCT_DIR)/c/src -o $@
 
-# The sdkgen-station payload's build: VXSTN_ENV_ONLY in every station
-# source, and no sekreto.
+# The sdkgen-station payload's build in an SDK that compiles no sekreto:
+# VXSTN_ENV_ONLY in every station source.
 $(BUILD)/envonly/%.o: src/%.c $(STATION_HDR)
 	@mkdir -p $(@D)
 	$(CC) -c $< $(CFLAGS) $(SANITIZE) -DVXSTN_ENV_ONLY -I $(STRUCT_DIR)/c/src -o $@
@@ -191,13 +191,18 @@ build: struct-check plugin-check
 check-core: build
 	@./test/checkcore.sh $(BUILD) $(SEKRETO_DIR)
 
+# The payload laid out as a generated SDK lays it out: test/payload.sh.
+payload-check: plugin-check
+	@CC="$(CC)" CFLAGS="$(CFLAGS)" ./test/payload.sh $(BUILD) \
+	  ../sdkgen-station/.sdk/tm/c/feature/station $(SEKRETO_DIR) $(PLUGIN_DIR)
+
 suites: build
 	$(RUN) ./$(BUILD)/unit
 	$(RUN) ./$(BUILD)/unit-envonly
 	$(RUN) ./$(BUILD)/conform
 	$(RUN_SECRETS) ./$(BUILD)/secrets
 
-test: check-core suites
+test: check-core payload-check suites
 
 # Leak detection is on for the secret-store suite, which frees what it
 # opens, apart from the tree struct's validator builds (test/leaks.supp);

@@ -19,9 +19,10 @@
  * minivault resolves only when the caller links its object and hands its
  * definition in vxstn_open_opts.plugins, and a chain naming one that was
  * not handed in fails open() with sekreto's refusal. Built with
- * VXSTN_ENV_ONLY, as the sdkgen-station payload is, the broker reads the
- * process environment under the envkey of the secret name instead, and
- * says so in status() and with a warning event at open.
+ * VXSTN_ENV_ONLY, as the sdkgen-station payload is in an SDK that
+ * compiles no sekreto, the broker reads the process environment under
+ * the envkey of the secret name instead, and says so in status() and
+ * with a warning event at open.
  *
  * The library is C99 + POSIX (getenv/clock): it carries its own tiny
  * JSON value model (vxstn_val) because the canonical serializer needs one
@@ -55,7 +56,7 @@
  * wildcard, so the sources are: voxgig_station.{h,c}, voxgig_station_int.h,
  * voxgig_station_{shape,feature,factory,secrets}.c and the generated
  * config_shape.h. Edit HERE first, then refresh the vendored copy - the
- * files must stay byte-identical, apart from the VXSTN_ENV_ONLY define
+ * files must stay byte-identical, apart from the VXSTN_ENV_ONLY switch
  * the copy of voxgig_station_int.h carries.
  */
 
