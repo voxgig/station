@@ -732,6 +732,26 @@ class TestAttach(AttachCase):
         self.assertEqual(['proxy absent (not found: timed out); running solo'], warns(st))
         self.assertEqual([], fake.calls('/v1/health'), 'the probe ended before the lookup')
 
+    def test_a_names_addresses_are_tried_in_turn_until_one_answers(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake()
+        port = urlsplit(fake.url).port
+        system = proxylink._lookup
+
+        # The fake listens on 127.0.0.1 alone, so neither address before it
+        # answers, and ::1 may have no socket at all.
+        def finds(_host, _port):
+            return [found for ip in ('::1', '127.0.0.2', '127.0.0.1')
+                    for found in socket.getaddrinfo(ip, port, type=socket.SOCK_STREAM,
+                                                    flags=socket.AI_NUMERICHOST)]
+
+        proxylink._lookup = finds
+        self.addCleanup(setattr, proxylink, '_lookup', system)
+        st = self.attach_station(proxy='http://proxy.example:%d' % port)
+        self.until('attached', 3000, attached_of(st))
+        h, _ = bound_acme(st)
+        self.assertEqual(201, self.must(h, 'http://api.test/x')['status'])
+
     def test_a_probe_answered_on_a_closing_connection_fails_at_its_deadline(self):
         # A byte comes sooner than the socket's own timeout, so only the
         # deadline ends the read, on the socket the answer took.

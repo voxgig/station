@@ -11,6 +11,7 @@ answer whose body it fails to read, and W2.21 bounds a lookup of the
 proxy's name by the call's deadline in python, java, swift and perl.
 W2.23 has a registration that settles while the link closes post what
 waited for its instance before it ends that session, in all thirteen.
+W2.24 has each link try the addresses of the proxy's name in turn.
 The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
@@ -357,6 +358,16 @@ luasocket's lookup blocks, and Lua has no thread or child process to
 move it to, so a name in a lua station's proxy URL holds the process
 for as long as the system's resolver takes. An address, as the default
 `127.0.0.1` is, needs no lookup in any port.
+
+A link tries the addresses a name has in turn, in the order the
+resolver gives them, until one connects or the bound passes. One that
+refuses, or that the machine cannot reach, as `::1` is on a machine
+without IPv6, is passed over, so `localhost` reaches a daemon
+listening on `127.0.0.1` alone whichever address it resolves to
+first. typescript's and javascript's links leave this to Node's
+`autoSelectFamily`, on by default since Node 20, so an application
+that turns it off for the process turns it off for the link. elixir's
+tries a name's IPv4 addresses first, then its IPv6 ones.
 
 The library keeps its own policy checks in front of the envelope.
 `mode`, `hosts` and the redirect rule refuse before anything is sent,

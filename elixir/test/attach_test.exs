@@ -1349,6 +1349,39 @@ defmodule Voxgig.Station.AttachTest do
     until(fn -> "/v1/register" in Fake.cut(fake) end)
   end
 
+  # Erlang reads its own host table only with `file` among its lookups.
+  defp names(entries) do
+    lookup = :inet_db.res_option(:lookup)
+    :inet_db.set_lookup([:file | lookup -- [:file]])
+    for {ip, name} <- entries, do: :inet_db.add_host(ip, [name])
+
+    on_exit(fn ->
+      for {ip, _} <- entries, do: :inet_db.del_host(ip)
+      :inet_db.set_lookup(lookup)
+    end)
+  end
+
+  test "a name's addresses are tried in turn until one answers" do
+    with_token(@token)
+    fake = fake()
+    names([{{127, 0, 0, 2}, ~c"proxy.example"}, {{127, 0, 0, 1}, ~c"proxy.example"}])
+    st = station(%{"config" => nil, "proxy" => "http://proxy.example:#{fake.port}"})
+    until(fn -> attached?(st) end)
+    {res, nil} = send_op(bound(st), "http://api.test/x")
+    assert 201 == S.getprop(res, "status")
+  end
+
+  @tag skip: @no_ipv6
+  test "a name's IPv6 addresses are tried once its IPv4 ones fail" do
+    with_token(@token)
+    fake = fake(family: :inet6)
+    names([{{127, 0, 0, 2}, ~c"proxy.example"}, {{0, 0, 0, 0, 0, 0, 0, 1}, ~c"proxy.example"}])
+    st = station(%{"config" => nil, "proxy" => "http://proxy.example:#{fake.port}"})
+    until(fn -> attached?(st) end)
+    {res, nil} = send_op(bound(st), "http://api.test/x")
+    assert 201 == S.getprop(res, "status")
+  end
+
   @tag skip: @no_ipv6
   test "an IPv6 literal reaches the proxy" do
     with_token(@token)

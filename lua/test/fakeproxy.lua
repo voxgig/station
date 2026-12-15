@@ -278,7 +278,7 @@ local function serve(conn)
   if opt.raw ~= nil then
     send_all(conn, opt.raw[1])
     if (opt.raw[2] or 0) > 0 then
-      sleep(opt.raw[2])
+      held(conn, opt.raw[2])
     end
     return
   end

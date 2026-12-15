@@ -175,6 +175,29 @@ case('an https url runs solo, as lua attaches over http only', function()
     { 'proxy absent (not found: lua attaches over http only); running solo' }, 'the cause')
 end)
 
+case("a name's addresses are tried in turn until one answers", function()
+  K.with_token(ATTACH_TOKEN)
+  local fake = K.start_fake()
+  local dns = require('socket').dns
+  local system = dns.getaddrinfo
+  -- The fake listens on 127.0.0.1 alone, so neither address before it answers.
+  dns.getaddrinfo = function(name)
+    if 'proxy.example' == name then
+      return {
+        { family = 'inet6', addr = '::1' },
+        { family = 'inet', addr = '127.0.0.2' },
+        { family = 'inet', addr = '127.0.0.1' },
+      }
+    end
+    return system(name)
+  end
+  K.cleanup(function() dns.getaddrinfo = system end)
+  local station = K.attach_station({ proxy = 'http://proxy.example:' .. fake.port })
+  K.attached(station)
+  local h = K.bound_acme(station)
+  eq(must(h, 'http://api.test/x').status, 201, 'through the proxy')
+end)
+
 case('require fails each operation naming the cause', function()
   K.with_token(ATTACH_TOKEN)
   local fake = K.start_fake()

@@ -670,12 +670,14 @@ def _connector(until):
     def create(address, timeout, source_address=None):
         last = None
         for family, kind, proto, _, addr in _resolve(address[0], address[1], until):
-            sock = socket.socket(family, kind, proto)
+            sock = None
             try:
+                sock = socket.socket(family, kind, proto)
                 sock.settimeout(max(0.001, until - time.monotonic()))
                 sock.connect(addr)
             except OSError as e:
-                sock.close()
+                if sock is not None:
+                    sock.close()
                 last = e
                 continue
             sock.settimeout(timeout)

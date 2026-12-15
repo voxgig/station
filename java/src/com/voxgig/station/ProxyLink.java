@@ -1216,20 +1216,20 @@ final class ProxyLink {
 
   /** How a name is looked up: the system's resolver, but in tests. */
   interface Lookup {
-    InetAddress of(String host) throws IOException;
+    InetAddress[] of(String host) throws IOException;
   }
 
-  static volatile Lookup lookup = InetAddress::getByName;
+  static volatile Lookup lookup = InetAddress::getAllByName;
 
   private static final Pattern IPV4 = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
 
   // The system resolver takes no deadline, so a name is looked up on a
   // thread of its own, waited for only as long as the time left.
-  static InetAddress resolve(String host, Deadline deadline, Lookup by) throws IOException {
+  static InetAddress[] resolve(String host, Deadline deadline, Lookup by) throws IOException {
     if (0 <= host.indexOf(':') || IPV4.matcher(host).matches()) {
-      return InetAddress.getByName(host);
+      return new InetAddress[] {InetAddress.getByName(host)};
     }
-    CompletableFuture<InetAddress> found = new CompletableFuture<>();
+    CompletableFuture<InetAddress[]> found = new CompletableFuture<>();
     POOL.execute(() -> {
       try {
         found.complete(by.of(host));
@@ -1525,10 +1525,7 @@ final class ProxyLink {
       if (0 >= deadline.left()) {
         throw new TimedOut();
       }
-      InetAddress addr = resolve(bare(base.host), deadline, lookup);
-      tcp = new Socket(Proxy.NO_PROXY);
-      deadline.hold(tcp);
-      tcp.connect(new InetSocketAddress(addr, base.port), (int) Math.max(1, deadline.left()));
+      connect(resolve(bare(base.host), deadline, lookup), base.port);
       tcp.setSoTimeout(Math.max(1, idle));
       tcp.setTcpNoDelay(true);
       sock = base.secure ? secure(base) : tcp;
@@ -1536,6 +1533,25 @@ final class ProxyLink {
       out.write(request(base, method, path, headers, body));
       out.flush();
       in = sock.getInputStream();
+    }
+
+    private void connect(InetAddress[] addrs, int port) throws IOException {
+      IOException last = new UnknownHostException("no address");
+      for (InetAddress addr : addrs) {
+        tcp = new Socket(Proxy.NO_PROXY);
+        deadline.hold(tcp);
+        try {
+          tcp.connect(new InetSocketAddress(addr, port), (int) Math.max(1, deadline.left()));
+          return;
+        } catch (IOException err) {
+          Deadline.shut(tcp);
+          if (deadline.fired() || deadline.aborted() || 0 >= deadline.left()) {
+            throw err;
+          }
+          last = err;
+        }
+      }
+      throw last;
     }
 
     private Socket secure(Attach.Base base) throws IOException {

@@ -742,6 +742,25 @@ attach_case 'a probe whose lookup stalls fails at its deadline' => sub {
     is( count_of( $fake, '/v1/health' ), 0, 'the proxy never heard from it' );
 };
 
+attach_case 'a name\'s addresses are tried in turn until one answers' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake();
+    # The fake listens on 127.0.0.1 alone, so neither address before it answers.
+    local $Voxgig::Station::ProxyLink::Exchange::LOOKUP = sub {
+        my $port = $_[1];
+        return map {
+            my ( undef, @found ) = Socket::getaddrinfo( $_, $port,
+                { socktype => Socket::SOCK_STREAM(), flags => Socket::AI_NUMERICHOST() } );
+            @found
+        } '::1', '127.0.0.2', '127.0.0.1';
+    };
+    ( my $named = $fake->url ) =~ s/127\.0\.0\.1/proxy.example/;
+    my $st = attach_station( proxy => $named );
+    attached($st);
+    my ($h) = bound_acme($st);
+    is( must( $h, 'http://api.test/x' )->{status}, 201, 'through the proxy' );
+};
+
 attach_case 'require waits for the lookup of a proxy its URL names' => sub {
     with_token(ATTACH_TOKEN);
     my $fake = start_fake();
