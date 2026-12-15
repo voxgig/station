@@ -3608,26 +3608,38 @@ function Exchange.new(a)
 
   -- A name is looked up once, before the connection, with no bound:
   -- luasocket's lookup blocks, and Lua has no thread to move it to.
-  local sock = wire_socket()
-  local found, lookup = sock.dns.getaddrinfo(a.base.hostname)
+  local found, lookup = wire_socket().dns.getaddrinfo(a.base.hostname)
   if type(found) ~= 'table' or found[1] == nil then
     return self:_fail({ kind = 'dns', message = tostring(lookup) })
   end
-  local made, err
-  if 'inet6' == found[1].family then
-    made, err = sock.tcp6()
-  else
-    made, err = sock.tcp()
-  end
-  if made == nil then
-    return self:_fail(socket_error(err))
-  end
-  made:settimeout(0)
-  self.sock = made
-  self.addr = found[1].addr
+  self.found = found
+  self.tried = 0
   self.port = a.base.port
   self.sent = 0
-  return self
+  return self:_next()
+end
+
+-- The name's next address, once the last could not be reached.
+function Exchange:_next(err)
+  while self.tried < #self.found do
+    self.tried = self.tried + 1
+    local one = self.found[self.tried]
+    local sock = wire_socket()
+    local made, failed
+    if 'inet6' == one.family then
+      made, failed = sock.tcp6()
+    else
+      made, failed = sock.tcp()
+    end
+    if made ~= nil then
+      made:settimeout(0)
+      self.sock = made
+      self.addr = one.addr
+      return self
+    end
+    err = socket_error(failed)
+  end
+  return self:_fail(err)
 end
 
 function Exchange:want()
@@ -3654,7 +3666,13 @@ function Exchange:step(now)
     elseif 'timeout' == err or 'Operation already in progress' == err then
       return self:_expire(now)
     else
-      return self:_fail(socket_error(err))
+      self.sock:close()
+      self.sock = nil
+      self:_next(socket_error(err))
+      if self.done then
+        return
+      end
+      return self:step(now)
     end
   end
 

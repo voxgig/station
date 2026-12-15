@@ -1,6 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W2.23: a
+Snapshot, **2026-12-15**. `main`'s last code change is W2.24: each
+link tries the addresses a name in the proxy's URL resolves to in
+turn, until one connects, where lua's and java's tried the first
+alone, python's stopped at an address it could not make a socket for,
+and elixir's tried a name's IPv6 addresses only when it had no IPv4
+one. Before it came W2.23: a
 registration that settles while the link closes posts the events that
 waited for its instance under the session it made, then ends that
 session, inside the close's bound, in all thirteen ports with a wire
@@ -24,9 +29,9 @@ answer short, which each of the thirteen ports with a wire client
 reads as a read that failed, staying attached, and its capture of the
 exchange says why. The review of W5.8's lua part found two gaps more,
 which the plan carries as W2.23 and W2.24: the events of an instance
-still registering when `close()` runs are dropped, in every port with
-a wire client, which W2.23 has since closed, and lua's and java's
-links try only the first address of the proxy's name. Before it came W5.8's lua
+still registering when `close()` ran were dropped, in every port with
+a wire client, and lua's and java's links tried only the first address
+of the proxy's name. W2.23 and W2.24 have since closed both. Before it came W5.8's lua
 part, the last of tier B: lua attaches to the proxy, as typescript,
 javascript, go, python, ruby, java, perl, swift, dart, csharp, elixir
 and rust do, runs the wire's three corpus sections and so all
@@ -294,6 +299,16 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.24, run here on its branch.** The whole suites of typescript,
+  javascript, python, java, perl, swift, elixir and lua pass, and in
+  each the new test fails with the link trying the first address
+  alone; python's fails too with its socket made outside the attempt
+  again. elixir's IPv6 case was skipped, as this machine has no IPv6,
+  and CI's runs it. Node's HTTP client, and go's, ruby's, dart's and
+  csharp's, each set up as its link sets it up, reached the third of
+  three addresses an `LD_PRELOAD` shim over `getaddrinfo` gave a name.
+  `make vendor-refresh` refreshed the lua payload, and `make comments
+  comments-test version-check omni-isolation vendor-check` pass.
 - **W2.23, run here on its branch.** The whole suites of the thirteen
   ports with a wire client pass, and in each the new test fails with
   the posting taken out. `make vendor-refresh` refreshed the lua and
@@ -781,14 +796,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W2.24, W3.12,
-   W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5. W2.24's
-   repair in java's link is in the lookup W2.21 bounded.
+1. The rows still `NOT STARTED` in `progress.md`: W3.12, W4.6,
+   W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W8.7 and W4.2.
+   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7 and W4.2.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -872,6 +886,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.24: a link tries each address of the proxy's name**
+  (2026-12-15). lua's and java's links connected to the first address
+  a name in the proxy's URL resolved to alone, so `localhost` resolved
+  to `::1` first never reached a daemon listening on `127.0.0.1`, its
+  default. Each now tries the name's addresses in turn until one
+  connects or the deadline passes. The same check found python's
+  connector, which W2.21 wrote, ending the call at an address it could
+  not make a socket for, as `::1` is on a machine without IPv6, and
+  elixir's trying a name's IPv6 addresses only when it had no IPv4
+  one; both now go on to the next. The other ports already tried each
+  address, and eight of the thirteen pin it.
 - **W2.23: a close posts what waited for a late registration**
   (2026-12-15). `close()` flushed before a registration still in
   flight settled, and the registration then ended its session at once,
@@ -949,8 +974,8 @@ git push origin --delete chore/comment-policy \
   voxgig/station#175 found two more: the events of an instance still
   registering when `close()` ran were dropped, as the canonical
   dropped them, which W2.23 has since closed, and the link, like
-  java's, connects to the first address a name resolves to alone
-  (W2.24).
+  java's, connected to the first address a name resolves to alone,
+  which W2.24 has since closed.
 - **W4.2, lua: the last of the five** (2026-12-15). lua validates
   `station.json` against the config shape at `open()`, with struct's
   lua port taken from the generated SDK it rides in, as

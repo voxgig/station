@@ -706,6 +706,20 @@ final class AttachTest: XCTestCase {
     XCTAssertEqual(0, fake.calls("/v1/health").count)
   }
 
+  // The fake listens on 127.0.0.1 alone, so neither address before it answers.
+  func testANamesAddressesAreTriedInTurnUntilOneAnswers() throws {
+    withToken(attachToken)
+    let fake = try self.fake()
+    let saved = Exchange.lookup
+    addTeardownBlock { Exchange.lookup = saved }
+    Exchange.lookup = { _, port in
+      try ["::1", "127.0.0.2", "127.0.0.1"].flatMap { try Exchange.addresses($0, port, AI_NUMERICHOST) }
+    }
+    let st = try attachStation("http://proxy.example:\(fake.port)")
+    try until("attached", 3000) { isAttached(st) }
+    XCTAssertEqual(201, try Acme(st).send("http://api.test/x").status)
+  }
+
   // A byte comes sooner than any read's own bound, so only the deadline ends it.
   func testAProbeAnsweredOnAClosingConnectionFailsAtItsDeadline() throws {
     withToken(attachToken)

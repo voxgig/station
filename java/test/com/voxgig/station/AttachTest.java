@@ -753,7 +753,10 @@ public final class AttachTest {
         pause(3000);
         throw new java.net.UnknownHostException(host);
       };
-      ProxyLink.Lookup finds = host -> InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1});
+      ProxyLink.Lookup finds = host -> new InetAddress[] {
+        InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1}),
+        InetAddress.getByAddress(host, new byte[] {127, 0, 0, 2}),
+      };
       ProxyLink.Lookup refuses = host -> {
         throw new AssertionError("an address needs no lookup");
       };
@@ -768,9 +771,11 @@ public final class AttachTest {
       }
       ProxyLink.Deadline more = new ProxyLink.Deadline(300, null);
       t.cleanup(more::stop);
-      checkeq(ProxyLink.resolve("proxy.example", more, finds).getHostAddress(), "127.0.0.1", "found");
-      checkeq(ProxyLink.resolve("127.0.0.1", more, refuses).getHostAddress(), "127.0.0.1", "v4");
-      checkeq(ProxyLink.resolve("::1", more, refuses).getHostAddress(), "0:0:0:0:0:0:0:1", "v6");
+      InetAddress[] found = ProxyLink.resolve("proxy.example", more, finds);
+      checkeq(found.length, 2, "every address");
+      checkeq(found[1].getHostAddress(), "127.0.0.2", "found");
+      checkeq(ProxyLink.resolve("127.0.0.1", more, refuses)[0].getHostAddress(), "127.0.0.1", "v4");
+      checkeq(ProxyLink.resolve("::1", more, refuses)[0].getHostAddress(), "0:0:0:0:0:0:0:1", "v6");
 
       java.util.concurrent.CompletableFuture<Void> signal = new java.util.concurrent.CompletableFuture<>();
       ProxyLink.Deadline signalled = new ProxyLink.Deadline(5000, signal);
@@ -794,7 +799,7 @@ public final class AttachTest {
       ProxyLink.Lookup system = ProxyLink.lookup;
       ProxyLink.lookup = host -> {
         pause(3000);
-        return InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1});
+        return new InetAddress[] {InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1})};
       };
       t.cleanup(() -> ProxyLink.lookup = system);
       Station st = t.station("http://proxy.example:" + fake.port, null, null, null);
@@ -802,6 +807,24 @@ public final class AttachTest {
       checkeq(warnsOnce(st, 1), List.of("proxy absent (not found: timed out); running solo"),
           "warns");
       checkeq(fake.calls("/v1/health").size(), 0, "the probe ended before the lookup");
+    });
+
+    t.test("a name's addresses are tried in turn until one answers", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> { });
+      ProxyLink.Lookup system = ProxyLink.lookup;
+      // The fake listens on 127.0.0.1 alone, so neither address before it answers.
+      ProxyLink.lookup = host -> new InetAddress[] {
+        InetAddress.getByName("::1"),
+        InetAddress.getByAddress(host, new byte[] {127, 0, 0, 2}),
+        InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1}),
+      };
+      t.cleanup(() -> ProxyLink.lookup = system);
+      Station st = t.station("http://proxy.example:" + fake.port, null, null, null);
+      until("attached", 3000, attachedOf(st));
+      Harness h = boundAcme(st, new ArrayList<>());
+      h.must("http://api.test/x");
+      checkeq(fake.calls("/v1/forward").size(), 1, "forwarded");
     });
 
     t.test("a probe answered on a closing connection fails at its deadline", () -> {

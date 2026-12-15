@@ -1,5 +1,6 @@
 
 import Crypto from 'node:crypto'
+import Dns from 'node:dns'
 import Fs from 'node:fs'
 import Http from 'node:http'
 import Os from 'node:os'
@@ -961,6 +962,28 @@ describe('attach', () => {
     }
     finally {
       (Http as any).request = real
+      await fake.stop()
+    }
+  })
+
+  test('a name\'s addresses are tried in turn until one answers', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    const real = Dns.lookup
+    // The fake listens on 127.0.0.1 alone, so neither address before it answers.
+    const found = [{ address: '::1', family: 6 }, { address: '127.0.0.2', family: 4 },
+      { address: '127.0.0.1', family: 4 }]
+    ;(Dns as any).lookup = (host: string, opts: any, cb: any) => {
+      if ('proxy.example' !== host) { return (real as any)(host, opts, cb) }
+      process.nextTick(() => opts.all ? cb(null, found) : cb(null, found[0].address, found[0].family))
+    }
+    try {
+      const st = new Station({ config: null, proxy: 'http://proxy.example:' + new URL(fake.url).port })
+      await until(() => 'attached' === st.status().mode)
+      await st.close()
+    }
+    finally {
+      (Dns as any).lookup = real
       await fake.stop()
     }
   })

@@ -871,22 +871,29 @@ defmodule Voxgig.Station.ProxyLink do
   end
 
   defp connect(base, until) do
-    {address, family} =
-      case :inet.parse_address(String.to_charlist(base.host)) do
-        {:ok, ip} when tuple_size(ip) == 8 -> {ip, :inet6}
-        {:ok, ip} -> {ip, :inet}
-        _ -> {String.to_charlist(base.host), :inet}
-      end
-
     port = base.port || 80
-    opts = [:binary, family, active: false, packet: :raw, nodelay: true]
+    opts = [:binary, active: false, packet: :raw, nodelay: true]
 
-    case :gen_tcp.connect(address, port, opts, remaining(until)) do
-      {:error, :nxdomain} when :inet == family and not is_tuple(address) ->
-        :gen_tcp.connect(address, port, [:binary, :inet6, active: false, packet: :raw], remaining(until))
+    case :inet.parse_address(String.to_charlist(base.host)) do
+      {:ok, ip} when tuple_size(ip) == 8 -> :gen_tcp.connect(ip, port, [:inet6 | opts], remaining(until))
+      {:ok, ip} -> :gen_tcp.connect(ip, port, [:inet | opts], remaining(until))
+      _ -> connect_name(String.to_charlist(base.host), port, opts, until)
+    end
+  end
 
-      other ->
-        other
+  # gen_tcp tries each of a name's addresses in the one family it is given,
+  # so the IPv6 ones are tried once the IPv4 ones fail.
+  defp connect_name(name, port, opts, until) do
+    case :gen_tcp.connect(name, port, [:inet | opts], remaining(until)) do
+      {:error, reason} = failed when :timeout != reason ->
+        case :gen_tcp.connect(name, port, [:inet6 | opts], remaining(until)) do
+          {:ok, _} = made -> made
+          other when :nxdomain == reason -> other
+          _ -> failed
+        end
+
+      made ->
+        made
     end
   end
 

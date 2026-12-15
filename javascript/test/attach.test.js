@@ -1,6 +1,7 @@
 // A port of typescript/test/attach.test.ts, which is canonical.
 
 const Crypto = require('node:crypto')
+const Dns = require('node:dns')
 const Fs = require('node:fs')
 const Http = require('node:http')
 const Os = require('node:os')
@@ -946,6 +947,28 @@ describe('attach', () => {
     }
     finally {
       Http.request = real
+      await fake.stop()
+    }
+  })
+
+  test('a name\'s addresses are tried in turn until one answers', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy()
+    const real = Dns.lookup
+    // The fake listens on 127.0.0.1 alone, so neither address before it answers.
+    const found = [{ address: '::1', family: 6 }, { address: '127.0.0.2', family: 4 },
+      { address: '127.0.0.1', family: 4 }]
+    Dns.lookup = (host, opts, cb) => {
+      if ('proxy.example' !== host) { return real(host, opts, cb) }
+      process.nextTick(() => opts.all ? cb(null, found) : cb(null, found[0].address, found[0].family))
+    }
+    try {
+      const st = new Station({ config: null, proxy: 'http://proxy.example:' + new URL(fake.url).port })
+      await until(() => 'attached' === st.status().mode)
+      await st.close()
+    }
+    finally {
+      Dns.lookup = real
       await fake.stop()
     }
   })

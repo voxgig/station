@@ -265,9 +265,12 @@ every language, and can ship in 0.3.x:
   registration now posts what waited for its instance under the
   session it made, then ends that session, inside the close's bound.
 - Found by the review of W5.8's lua part, with no issue: lua's and
-  java's links connect to the first address the proxy's name resolves
-  to alone, so `localhost` resolved to `::1` first never reaches a
-  daemon listening on `127.0.0.1` (W2.24).
+  java's links connected to the first address the proxy's name
+  resolves to alone, so `localhost` resolved to `::1` first never
+  reached a daemon listening on `127.0.0.1` (W2.24). Each link now
+  tries the name's addresses in turn until one connects; python's now
+  passes over an address it cannot make a socket for, and elixir's
+  tries a name's IPv6 addresses once its IPv4 ones fail.
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
