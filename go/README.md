@@ -192,7 +192,7 @@ not, each with a written reason. `TestSectionsCovered` reads
 `spec/station.json` as raw JSON and asserts that DRIVERS + PENDING
 exactly equals the sections the corpus carries — so a section added
 upstream fails loudly here instead of silently not running, and a
-driver left behind by a rename fails the other way. All seventeen
+driver left behind by a rename fails the other way. All eighteen
 sections run, the wire's three, `degrade`, `envelope` and `redact`,
 among them, since this port attaches to the proxy, so `PENDING` is
 empty.

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -305,6 +306,10 @@ var (
 		return orderOf(denullmap(args[0]))
 	})
 
+	SCRUB = omni.Subject(func(args ...any) (any, error) {
+		return scrubOf(denullmap(args[0]))
+	})
+
 	DEGRADE = omni.Subject(func(args ...any) (any, error) {
 		return plain(degrade(denullmap(args[0]))), nil
 	})
@@ -463,6 +468,84 @@ func injectOf(in map[string]any) (any, error) {
 		"kept": map[string]any{
 			"apikey": options["apikey"], "url": fetchdef["url"], "headers": fetchdef["headers"]},
 	}), nil
+}
+
+// One instance of a fake SDK, live with auth, its credential resident in
+// options.apikey, bound to st: the binding hoists it.
+func bindResident(st *station.Station, slug string, apikey string,
+	fetch station.TransportFunc) *fakeSDK {
+	client := &fakeSDK{fetcher: fetch}
+	inner := client.fetcher
+	fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
+	station.Bind(&station.BindSpec{
+		Client: client,
+		Config: map[string]any{
+			"main": map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"},
+			"options": map[string]any{"server": map[string]any{},
+				"auth": map[string]any{"prefix": "Bearer"}},
+			"entity": map[string]any{},
+		},
+		SDKOptions:   map[string]any{"apikey": apikey, "feature": map[string]any{"station": fopts}},
+		FeatureOpts:  fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return "live" },
+		Fetch: func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+			return inner(opctx, fullurl, fetchdef)
+		},
+		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+	})
+	return client
+}
+
+// A text through the scrub, the held values hoisted; or one request through a
+// fake SDK's transport, its credential resident in options.apikey, that fails
+// quoting the URLs it was handed or answers: the error the SDK sees, the http
+// and error events, and whether every event reads clean.
+func scrubOf(in map[string]any) (any, error) {
+	st, err := station.New(&station.Options{NoConfig: true})
+	if nil != err {
+		return nil, err
+	}
+	defer st.Close()
+
+	if text, ok := in["text"].(string); ok {
+		held, _ := in["held"].([]any)
+		for i, value := range held {
+			bindResident(st, "held"+strconv.Itoa(i), value.(string),
+				func(any, string, map[string]any) (any, error) { return nil, nil })
+		}
+		return st.Redact(text), nil
+	}
+
+	answer := entrymap(in["answer"])
+	client := bindResident(st, textat(in, "plugin"), textat(in, "apikey"),
+		func(_ any, fullurl string, fetchdef map[string]any) (any, error) {
+			if fail, _ := answer["fail"].(bool); fail {
+				defurl, _ := fetchdef["url"].(string)
+				return nil, errors.New("failed: GET " + fullurl + " (" + defurl + ")")
+			}
+			body := textat(answer, "body")
+			return map[string]any{"status": numat(answer, "status"), "body": body,
+				"headers": map[string]any{"content-length": strconv.Itoa(len(body))}}, nil
+		})
+
+	out := map[string]any{}
+	if _, failure := client.fetcher(nil, textat(in, "url"), entrymap(in["fetchdef"])); nil != failure {
+		out["err"] = failure.Error()
+	}
+	every, _ := json.Marshal(st.Events())
+	events := []any{}
+	for _, ev := range st.Events() {
+		switch ev.Kind {
+		case "http":
+			events = append(events, map[string]any{"kind": "http", "status": ev.HTTP.Status})
+		case "error":
+			events = append(events, map[string]any{"kind": "error", "message": ev.Err.Message})
+		}
+	}
+	out["events"] = events
+	out["clean"] = string(every) == st.Redact(string(every))
+	return plain(out), nil
 }
 
 // A fake SDK whose features init in the order given, each wrapping the
@@ -765,6 +848,7 @@ var DRIVERS = []struct {
 	{"event", EVENT},
 	{"inject", INJECT},
 	{"order", ORDER},
+	{"scrub", SCRUB},
 	{"degrade", DEGRADE},
 	{"envelope", ENVELOPE},
 	{"redact", REDACT},

@@ -262,6 +262,64 @@ function inject_of(array $vin): array
 }
 
 /**
+ * A text through the scrub, the held values hoisted; or one request through
+ * a fake SDK's transport, its credential resident in options['apikey'], that
+ * fails quoting the URLs it was handed or answers: the error the SDK sees,
+ * the http and error events, and whether every event reads clean.
+ *
+ * @param array<string, mixed> $vin
+ * @return mixed
+ */
+function scrub_of(array $vin): mixed
+{
+    $station = new Station(['config' => null]);
+    if (array_key_exists('text', $vin)) {
+        foreach ($vin['held'] as $i => $value) {
+            $station->_hoist('held' . $i, $value);
+        }
+        $out = $station->redact($vin['text']);
+        $station->close();
+        return $out;
+    }
+    $answer = $vin['answer'];
+    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+        'feature' => [], 'options' => ['server' => [], 'auth' => ['prefix' => 'Bearer']], 'entity' => []];
+    $b = bind($station, function ($_c, $url, $def) use ($answer) {
+        if (!empty($answer['fail'])) {
+            return [null, new \RuntimeException('failed: GET ' . $url . ' (' . ($def['url'] ?? '') . ')')];
+        }
+        return [['status' => $answer['status'], 'body' => $answer['body'],
+            'headers' => ['content-length' => (string) strlen($answer['body'])]], null];
+    }, ['config' => $config, 'apikey' => $vin['apikey']]);
+    $b['client']->mode = 'live';
+
+    $err = null;
+    try {
+        [$_res, $failure] = ($b['utility']->fetcher)($b['ctx'], $vin['url'], $vin['fetchdef']);
+        if (null !== $failure) {
+            $err = $failure instanceof \Throwable ? $failure->getMessage() : (string) $failure;
+        }
+    } catch (\Throwable $e) {
+        $err = $e->getMessage();
+    }
+    $every = json_encode($station->events(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $events = [];
+    foreach ($station->events() as $e) {
+        if ('http' === $e['kind']) {
+            $events[] = ['kind' => 'http', 'status' => $e['http']['status']];
+        } elseif ('error' === $e['kind']) {
+            $events[] = ['kind' => 'error', 'message' => $e['err']['message']];
+        }
+    }
+    $out = ['events' => $events, 'clean' => $every === $station->redact($every)];
+    if (null !== $err) {
+        $out['err'] = $err;
+    }
+    $station->close();
+    return $out;
+}
+
+/**
  * A fake SDK whose features init in the order given, each wrapping the
  * transport the one before it left, then each request as one operation:
  * what reached the wire, and the http and op events station saw.
@@ -426,6 +484,7 @@ $DRIVERS = [
     'inject' => fn($vin) => inject_of(denull($vin)),
 
     'order' => fn($vin) => order_of(denull($vin)),
+    'scrub' => fn($vin) => scrub_of(denull($vin)),
 ];
 
 $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';

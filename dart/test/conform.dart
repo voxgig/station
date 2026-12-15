@@ -436,6 +436,85 @@ Future<Map<String, dynamic>> orderOf(Map vin) async {
   return {'sent': sent, 'events': events};
 }
 
+final Map<String, dynamic> SCRUBS = {};
+
+Future<void> runScrubs(dynamic section) async {
+  for (final entry in section['set'] as List) {
+    final vin = denull(entry['in']);
+    SCRUBS[jsonEncode(vin)] = await scrubOf(vin as Map);
+  }
+}
+
+dynamic SCRUB(List<dynamic> args) => SCRUBS[jsonEncode(denull(args[0]))];
+
+// A transport failure whose text is its message alone.
+class WireFailure implements Exception {
+  final String message;
+
+  WireFailure(this.message);
+
+  @override
+  String toString() => message;
+}
+
+// Held values over a text, or one request through a fake SDK's transport
+// with its credential resident: the failure as the SDK sees it, and the
+// http and error events station recorded.
+Future<dynamic> scrubOf(Map vin) async {
+  final st = Station({'config': null, 'proxy': 'off'});
+  if (vin.containsKey('text')) {
+    final held = vin['held'] as List;
+    for (var i = 0; i < held.length; i++) {
+      st.hoist('held$i', held[i]);
+    }
+    final out = st.redact(vin['text']);
+    st.close();
+    return out;
+  }
+
+  final answer = vin['answer'] as Map;
+  final ctx = makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
+    if (true == answer['fail']) {
+      throw WireFailure('failed: GET $url (${def['url']})');
+    }
+    final body = answer['body'] as String;
+    return <String, dynamic>{
+      'status': answer['status'],
+      'statusText': '',
+      'headers': {'content-length': '${utf8.encode(body).length}'},
+      'body': body,
+      'json': () => null,
+    };
+  });
+  ctx.config['main']['name'] = vin['plugin'];
+  ctx.config['main']['slug'] = vin['plugin'];
+  ctx.options['apikey'] = vin['apikey'];
+  ctx.client.mode = 'live';
+  bindCtx(st, ctx);
+
+  final out = <String, dynamic>{};
+  try {
+    final res = await ctx.utility
+        .fetcher(FakeCtx(client: ctx.client), vin['url'], vin['fetchdef']);
+    if (res is Error || res is Exception) {
+      out['err'] = res.toString();
+    }
+  } catch (e) {
+    out['err'] = e.toString();
+  }
+  final every = jsonEncode(st.events());
+  out['events'] = [
+    for (final ev in st.events())
+      if ('http' == ev['kind'])
+        {'kind': 'http', 'status': ev['http']['status']}
+      else if ('error' == ev['kind'])
+        {'kind': 'error', 'message': ev['err']['message']}
+  ];
+  out['clean'] = every == st.redact(every);
+  st.close();
+  return out;
+}
+
 // One driver per section this port RUNS. `conform: sections covered` holds
 // the table, with the pending pins, to exactly the corpus's sections.
 final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
@@ -453,6 +532,7 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'event': EVENT,
   'inject': INJECT,
   'order': ORDER,
+  'scrub': SCRUB,
   'degrade': DEGRADE,
   'envelope': ENVELOPE,
   'redact': REDACT,
@@ -475,6 +555,9 @@ void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
       }
       if ('order' == name) {
         await runOrders(R.set(name));
+      }
+      if ('scrub' == name) {
+        await runScrubs(R.set(name));
       }
       R.runset(R.set(name), driver);
     });

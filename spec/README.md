@@ -8,15 +8,16 @@ Sections here are the pure-contract half: `secretname`, `placeholder`,
 `substitute`, `descriptor`, `descriptorwarnings`, `canonical`, `config`,
 `feature`, `instance`, `instanceref`, `errors`, `event`, what one
 instance's traffic and operations emit, `inject`, how its credential
-reaches a request, and `order`, where its station wrap must sit among
-the SDK's features. Three more, `degrade`,
+reaches a request, `order`, where its station wrap must sit among the
+SDK's features, and `scrub`, how a held value is kept out of its events
+and out of the errors it passes back. Three more, `degrade`,
 `envelope` and `redact`, are the wire's: what a library decides when it
 attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
 **Coverage is not uniform, and this is the honest count.**
 `typescript`, `javascript`, `go`, `python`, `ruby`, `java`, `perl`,
-`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all seventeen
-sections. Three more run the fourteen that need no wire client, and pin
+`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all eighteen
+sections. Three more run the fifteen that need no wire client, and pin
 the wire's three as pending, each with its reason: `php` until W5.8
 gives it a wire client; and `c` and `cpp` for all of v1, since tier C
 has no wire client (§8). All sixteen carry a COMPLETENESS GUARD - a test asserting that the sections
@@ -124,6 +125,31 @@ not know, is outside this section: the guards of `ruby`, `perl`,
 `swift`, `csharp`, `elixir`, `lua`, `c` and `cpp` skip it, and the
 other eight count it.
 
+`scrub` is the redaction a library does on its own (§5.3 and §7). An
+entry with `text` holds each value in `held` and scrubs the text: every
+form of every held value is found in the original text, the value
+itself and its query-encoded form (its UTF-8 bytes, `A-Za-z0-9-._~`
+kept, every other byte as uppercase `%XX`), and the union of what is
+found is replaced by `[redacted]`. Forms that overlap make one span;
+matches side by side stay two. There is no length floor, an empty value
+holds nothing, and case counts. The other entries bind one instance of
+a fake SDK, live, its credential resident in `apikey`, and send one GET
+through its transport: `fetchdef` is the SDK's own request and `url`
+the one the transport is handed. The wire either fails, quoting both
+URLs as an HTTP client quotes what it was given, `failed: GET <url>
+(<fetchdef url>)`, or answers `status` and `body`. The answer is `err`,
+the message of the error the SDK gets back, only when there is one; the
+`http` and `error` events, each by its status or message; and `clean`,
+whether the events hold no form of a held value anywhere. The error
+event's message is always scrubbed, and reads as the error's own, a
+code it carries going beside it rather than in front. The error the
+SDK gets back is scrubbed only once a value was placed in a query, of
+the URL or of the fetchdef's `url`: a header never appears in an error
+message. A value the API echoes in a body reaches no event, since a
+solo event carries no body. `go`, `java`, `rust`, `csharp` and `swift`
+cannot hoist from a test, so their drivers bind an instance for each
+held value with that value resident, which hoists it.
+
 `degrade` is the library's half of attaching (`station-attach.md` §1,
 §5 and §6), as pure decisions. One driver reads one entry shape per
 decision, each named by its key:
@@ -160,8 +186,7 @@ half, scrubbing what those headers carried from the exchange it
 captures, a credential echoed in the response body included, is pinned
 by the proxy's own tests (`proxy/internal/daemon/capture_test.go`),
 since this file runs libraries. The redaction a library does on its
-own, in events and errors, is not here: it goes in a section of its
-own (W4.6), which every tier runs.
+own, in events and errors, is `scrub`'s, which every tier runs.
 
 What needs live SDK machinery - a real SDK's own init order, the
 `corr` that ties an operation's `op` and `http` events together, which

@@ -947,7 +947,9 @@ a later form apart (a held `%` turns `secret%21` into
 of replacements avoids that for two forms that overlap. sekreto's own
 raw-value redact runs after it, for the same reason. A port whose
 errors are immutable returns an equivalent error carrying the scrubbed
-text, and only when scrubbing changed it.
+text, and only when scrubbing changed it. The `scrub` corpus section
+pins the union and when each error is scrubbed: the error event always,
+the error the SDK gets back only once a value was placed in a query.
 
 **The scrub reaches the whole chain behind the error**, because a
 cause can quote the URL when the error itself does not: Node's
@@ -1853,6 +1855,11 @@ placed correctly.
   nothing is placed in test mode or while auth is inactive),
   `order` (station sees N retry attempts; cache hits produce no http
   event; `station_wrap_order` guard),
+  `scrub` (the solo half of `redact`: the exact-value scrub of every
+  form of every held value, no length floor, and a transport failure,
+  in its error event and in the error the SDK gets back once a value
+  was placed in a query; a credential echoed in a response body
+  reaches no event),
   `redact` (the R1-attached `Station-Redact` case, where the
   redacting instance is not the resolving one — §15: where the
   library places the value, which headers it names, and when
@@ -1866,10 +1873,9 @@ placed correctly.
   code strings and trigger conditions),
   `degrade` (the attached transitions: discovery, the handshake,
   routing, what each of the proxy's answers leads to, reprobe and
-  backoff). The solo halves of `redact` (headers and body fields in
-  events and errors, including a credential echoed in a response
-  body) and of `degrade` (what a library that is not attached does)
-  go in sections of their own, which every tier runs. Non-blocking
+  backoff). The solo half of `degrade` (what a library that is not
+  attached does) goes in a section of its own, which every tier runs,
+  as `scrub` does for `redact`. Non-blocking
   open takes a clock, so it stays in the integration suites.
   The `feature` section pins the pure half of
   `station-declarative-config.md` §8 — the three-level merge with its
@@ -2133,8 +2139,8 @@ disagree:
   landed — go, py, rb, php, perl, java, rust, c, cpp, swift, dart,
   csharp, elixir and lua beside ts/js, all sixteen carrying the
   declarative front door, green in CI: the thirteen that attach to the
-  proxy run all seventeen corpus sections, and php, c and cpp the
-  fourteen that need no wire client, the wire's three pending
+  proxy run all eighteen corpus sections, and php, c and cpp the
+  fifteen that need no wire client, the wire's three pending
   (`spec/README.md`; scala and clojure wait for Phase 3 behind their
   §9.1 adapter prerequisites). Each resolves over its own sekreto port
   where one exists, and is env-only in solo mode where it does not

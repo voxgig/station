@@ -228,7 +228,7 @@ its own. It needs the network, and so is not part of `make test`.
 | `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge (wholesale `secrets.providers` replacement) |
 | `src/com/voxgig/station/EventBuffer.java` | the bounded ring, tap, drop counts |
 | `src/com/voxgig/station/StationError.java` | the §14 error-code catalog |
-| `test/StationTest.java` | the shared conformance suite, all seventeen sections, + focused unit cases |
+| `test/StationTest.java` | the shared conformance suite, all eighteen sections, + focused unit cases |
 | `test/com/voxgig/station/AttachTest.java` | attaching, against a fake proxy that speaks the wire (`AttachKit.java`) |
 | `test/com/voxgig/station/AttachDaemonTest.java` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
 | `test/com/voxgig/station/BytesTest.java` | the bytes an `http` event counts |

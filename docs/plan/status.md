@@ -1,6 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W4.6's third
+Snapshot, **2026-12-15**. `main`'s last code change is W4.6's fourth
+section: the corpus's `scrub` holds all sixteen ports to the redaction
+a library does on its own. Every form of every held value is found in
+the original text and the union redacted, with no length floor, and a
+transport failure is scrubbed in its error event, and in the error the
+SDK gets back once a value was placed in a query. rust's error event
+put an SDK's code in front of the SDK's message; it now carries the
+message alone, the code beside it. Before it came W4.6's third
 section: the corpus's `order` holds all sixteen ports to §3.3's wrap
 position. Station alone, or right outside `test`, sees each retry
 attempt as an http event and a cache hit as none, and any other place
@@ -805,9 +812,9 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.6 is in progress**: `event`, `inject` and `order` are done, and
-the solo halves of `redact` and `degrade` follow, each in its own pull
-request.
+**W4.6 is in progress**: `event`, `inject`, `order` and `scrub`, the
+solo half of `redact`, are done, and the solo half of `degrade`
+follows, in its own pull request.
 
 **W4.2 is done**: swift, dart, csharp, elixir and lua have taken their
 parts, and every port carries the declarative front door.
@@ -836,8 +843,9 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W4.6's other sections, then the rows still `NOT STARTED` in
-   `progress.md`: W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+1. W4.6's last section, the solo half of `degrade`, then the rows
+   still `NOT STARTED` in `progress.md`: W5.9, W6.1 to W6.4, W7.2,
+   W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of

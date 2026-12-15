@@ -473,6 +473,79 @@ func orderOf(_ entry: OJson) throws -> OJson {
   return OJson.mapOf([("sent", .num(Double(sent))), ("events", .list(events))])
 }
 
+// Held values over a text, or one request through a fake SDK's transport
+// with its credential resident, the plan applied as the generated adapter
+// applies it: the failure as the SDK sees it, and the http and error events
+// station recorded.
+func scrubOf(_ entry: OJson) throws -> OJson {
+  let st = try memStation()
+  defer { st.close() }
+  if let text = entry.get("text").asstr {
+    for (i, value) in (entry.get("held").aslist ?? []).enumerated() {
+      _ = try bindResident(st, "held\(i)", value.asstr ?? "")
+    }
+    return .str(st.redact(text))
+  }
+
+  guard
+    let binding = try bindResident(
+      st, entry.get("plugin").asstr ?? "", entry.get("apikey").asstr ?? "")?.binding
+  else {
+    return .null
+  }
+  let fetchdef = entry.get("fetchdef")
+  let defurl = fetchdef.get("url").asstr ?? ""
+  let fullurl = entry.get("url").asstr ?? ""
+  var headers: [String: String] = [:]
+  if case .map(let hm) = stationJson(fetchdef.get("headers")) {
+    for (k, v) in hm {
+      headers[k] = v.asStr
+    }
+  }
+  let answer = entry.get("answer")
+  let send: Binding.Send<(Int64, Int64)> = { place, injected, _ in
+    let sendurl = place(fullurl)
+    let senddef = nil == injected ? defurl : place(defurl)
+    if case .bool(true) = answer.get("fail") {
+      throw WireError(description: "failed: GET \(sendurl) (\(senddef))")
+    }
+    let body = answer.get("body").asstr ?? ""
+    return (Int64(answer.get("status").asnum ?? 0), Int64(body.utf8.count))
+  }
+
+  var shown: [(String, OJson)] = []
+  do {
+    _ = try binding.transport(nil, true, fullurl, "GET", headers, send) { ($0.0, $0.1) }
+  } catch {
+    shown.append(("err", .str("\(error)")))
+  }
+
+  let every = eventText(st)
+  var events: [OJson] = []
+  for ev in st.events() {
+    let kind = ev.get("kind").asStr ?? ""
+    if "http" == kind {
+      events.append(OJson.mapOf([("kind", .str(kind)), ("status", omniJson(ev.get("http").get("status")))]))
+    } else if "error" == kind {
+      events.append(OJson.mapOf([("kind", .str(kind)), ("message", omniJson(ev.get("err").get("message")))]))
+    }
+  }
+  shown.append(("events", .list(events)))
+  shown.append(("clean", .bool(every == st.redact(every))))
+  return OJson.mapOf(shown)
+}
+
+func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Bound? {
+  let config: SJson = .map([
+    "main": .map([
+      "name": .str(name), "slug": .str(name), "version": .str("1.0.0"), "target": .str("swift"),
+    ]),
+    "options": .map(["server": .map([:]), "auth": .map(["prefix": .str("Bearer")])]),
+    "entity": .map([:]),
+  ])
+  return try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]), apikey)
+}
+
 // One driver per section this port RUNS. testSectionsCovered holds the
 // table, with the pending pins, to exactly the corpus's sections.
 func drivers() -> [(String, Subject)] {
@@ -599,6 +672,7 @@ func drivers() -> [(String, Subject)] {
     ("event", { args in try eventsOf(denull(args[0])) }),
     ("inject", { args in try injectOf(denull(args[0])) }),
     ("order", { args in try orderOf(denull(args[0])) }),
+    ("scrub", { args in try scrubOf(denull(args[0])) }),
     ("degrade", { args in degrade(denull(args[0])) }),
     ("envelope", { args in try envelope(denull(args[0])) }),
     ("redact", { args in redact(args[0]) }),

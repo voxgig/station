@@ -233,6 +233,57 @@ def order_of(vin)
   { 'sent' => sent, 'events' => events }
 end
 
+# A text through the scrub, the held values hoisted; or one request through a
+# fake SDK's transport, its credential resident in options.apikey, that fails
+# quoting the URLs it was handed or answers: the error the SDK sees, the http
+# and error events, and whether every event reads clean.
+def scrub_of(vin)
+  station = VoxgigStation::Station.new('config' => nil)
+  if vin.key?('text')
+    vin['held'].each_with_index { |value, i| station._hoist("held#{i}", value) }
+    out = station.redact(vin['text'])
+    station.close
+    return out
+  end
+  answer = vin['answer']
+  options = { 'apikey' => vin['apikey'], 'feature' => { 'station' => { 'active' => true } } }
+  client = EventClient.new('live', [], options)
+  utility = EventUtility.new(lambda { |_c, url, fetchdef|
+    next [nil, RuntimeError.new("failed: GET #{url} (#{fetchdef['url']})")] if answer['fail']
+
+    [{ 'status' => answer['status'], 'body' => answer['body'],
+       'headers' => { 'content-length' => answer['body'].bytesize.to_s } }, nil]
+  })
+  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                         'version' => '1.0.0', 'target' => 'rb' },
+             'feature' => {}, 'options' => { 'server' => {}, 'auth' => { 'prefix' => 'Bearer' } },
+             'entity' => {} }
+  ctx = EventCtx.new(client, utility, options, config)
+  feature = VoxgigStation.adapter_feature(station, {})
+  client.features << feature
+  feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
+
+  err = nil
+  begin
+    _res, failure = utility.fetcher.call(ctx, vin['url'], vin['fetchdef'])
+    err = failure.message unless failure.nil?
+  rescue StandardError => e
+    err = e.message
+  end
+  every = JSON.generate(station.events)
+  events = station.events.select { |e| %w[http error].include?(e['kind']) }.map do |e|
+    if 'http' == e['kind']
+      { 'kind' => 'http', 'status' => e['http']['status'] }
+    else
+      { 'kind' => 'error', 'message' => e['err']['message'] }
+    end
+  end
+  out = { 'events' => events, 'clean' => every == station.redact(every) }
+  out['err'] = err unless err.nil?
+  station.close
+  out
+end
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and `sections-covered` closes the
@@ -315,6 +366,7 @@ DRIVERS = {
 
   'inject' => ->(vin) { inject_of(denull(vin)) },
   'order' => ->(vin) { order_of(denull(vin)) },
+  'scrub' => ->(vin) { scrub_of(denull(vin)) },
 
   'degrade' => ->(vin) { degrade(denull(vin)) },
 

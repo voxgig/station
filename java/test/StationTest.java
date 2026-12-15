@@ -211,6 +211,7 @@ public final class StationTest {
 
   static final Subject INJECT = args -> injectOf(denullmap(args[0]));
   static final Subject ORDER = args -> orderOf(denullmap(args[0]));
+  static final Subject SCRUB = args -> scrubOf(denullmap(args[0]));
 
   // The wire's pure half (station-attach.md): one driver per section, each
   // entry naming the decision it runs by its one key.
@@ -534,6 +535,67 @@ public final class StationTest {
     return map("sent", sent[0], "events", events);
   }
 
+  // Held values over a text, or one request through a fake SDK's transport
+  // with its credential resident: the failure as the SDK sees it, and the
+  // http and error events station recorded.
+  static Object scrubOf(Map<String, Object> vin) {
+    Station st = memoryStation(map(), null);
+    if (vin.containsKey("text")) {
+      List<String> held = textsof(vin.get("held"));
+      for (int i = 0; i < held.size(); i++) {
+        bindResident(st, "held" + i, held.get(i));
+      }
+      String out = st.redact(textat(vin, "text"));
+      st.close();
+      return out;
+    }
+
+    String plugin = textat(vin, "plugin");
+    Map<String, Object> answer = mapat(vin, "answer");
+    bindResident(st, plugin, textat(vin, "apikey"));
+    String err = null;
+    try {
+      st.transport(plugin, textat(vin, "url"), mapat(vin, "fetchdef"), true, null,
+          (url, def) -> {
+            if (flagat(answer, "fail")) {
+              throw new RuntimeException("failed: GET " + url + " (" + def.get("url") + ")");
+            }
+            String body = textat(answer, "body");
+            return map("status", numat(answer, "status"), "body", body,
+                "headers", map("content-length",
+                    String.valueOf(body.getBytes(StandardCharsets.UTF_8).length)));
+          });
+    } catch (RuntimeException failure) {
+      err = failure.getMessage();
+    }
+
+    String every = Json.stringify(st.events());
+    List<Object> events = new ArrayList<>();
+    for (Map<String, Object> ev : st.events()) {
+      Object kind = ev.get("kind");
+      if ("http".equals(kind)) {
+        events.add(map("kind", "http", "status", Descriptor.asmap(ev.get("http")).get("status")));
+      } else if ("error".equals(kind)) {
+        events.add(map("kind", "error", "message", Descriptor.asmap(ev.get("err")).get("message")));
+      }
+    }
+    Map<String, Object> out = map("events", events, "clean", every.equals(st.redact(every)));
+    if (null != err) {
+      out.put("err", err);
+    }
+    st.close();
+    return out;
+  }
+
+  static void bindResident(Station st, String name, String apikey) {
+    Map<String, Object> options = st.options(map());
+    options.put("apikey", apikey);
+    Map<String, Object> config = sdkconfig(name, name);
+    Descriptor.asmap(config.get("options")).put("auth", map("prefix", "Bearer"));
+    st.featureBinding(new Object(), List.of("station"), null, config,
+        options, Descriptor.asmap(Descriptor.getprop(options.get("feature"), "station")));
+  }
+
   static byte[] unhex(String coded) {
     byte[] out = new byte[coded.length() / 2];
     for (int i = 0; i < out.length; i++) {
@@ -573,6 +635,7 @@ public final class StationTest {
       new Driver("event", EVENT),
       new Driver("inject", INJECT),
       new Driver("order", ORDER),
+      new Driver("scrub", SCRUB),
       new Driver("degrade", DEGRADE),
       new Driver("envelope", ENVELOPE),
       new Driver("redact", REDACT));

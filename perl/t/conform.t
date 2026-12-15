@@ -393,6 +393,71 @@ sub order_of {
     return { sent => $sent, events => \@events };
 }
 
+# A text through the scrub, the held values hoisted; or one request through a
+# fake SDK's transport, its credential resident in options.apikey, that fails
+# quoting the URLs it was handed or answers: the error the SDK sees, the http
+# and error events, and whether every event reads clean.
+sub scrub_of {
+    my ($vin) = @_;
+    my $station = Voxgig::Station->new( { config => undef } );
+    if ( exists $vin->{text} ) {
+        my $i = 0;
+        $station->_hoist( 'held' . $i++, $_ ) for @{ $vin->{held} };
+        my $out = $station->redact( $vin->{text} );
+        $station->close;
+        return $out;
+    }
+    my $answer  = $vin->{answer};
+    my $options = { apikey => $vin->{apikey}, feature => { station => { active => 1 } } };
+    my $client  = { mode => 'live', features => [], options => $options };
+    my $utility = {
+        fetcher => sub {
+            my ( $fctx, $url, $def ) = @_;
+            return ( undef, "failed: GET $url ($def->{url})" ) if $answer->{fail};
+            return (
+                {
+                    status  => $answer->{status},
+                    body    => $answer->{body},
+                    headers => { 'content-length' => length( $answer->{body} ) . '' },
+                },
+                undef
+            );
+        }
+    };
+    my $config = {
+        main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
+        feature => {},
+        options => { server => {}, auth => { prefix => 'Bearer' } },
+        entity  => {},
+    };
+    my $ctx =
+      { client => $client, utility => $utility, options => $options, config => $config };
+    my $feature = adapter_feature( $station, {} );
+    push @{ $client->{features} }, $feature;
+    $feature->init( $ctx, { active => 1 } );
+
+    my $err;
+    my $ok = eval {
+        my ( undef, $failure ) = $utility->{fetcher}->( $ctx, $vin->{url}, $vin->{fetchdef} );
+        $err = "$failure" if defined $failure;
+        1;
+    };
+    $err = "$@" unless $ok;
+    my $every  = JSON::PP->new->canonical->allow_blessed->convert_blessed->encode( $station->events );
+    my @events = map {
+        'http' eq $_->{kind}
+          ? { kind => 'http',  status  => $_->{http}{status} }
+          : { kind => 'error', message => $_->{err}{message} }
+    } grep { 'http' eq $_->{kind} || 'error' eq $_->{kind} } @{ $station->events };
+    my $out = {
+        events => \@events,
+        clean  => ( $every eq $station->redact($every) ? JSON::PP::true : JSON::PP::false ),
+    };
+    $out->{err} = $err if defined $err;
+    $station->close;
+    return $out;
+}
+
 my @DRIVERS = (
     [
         secretname => sub {
@@ -503,6 +568,7 @@ my @DRIVERS = (
 
     [ inject => sub { return inject_of( denull( $_[0] ) ) } ],
     [ order  => sub { return order_of( denull( $_[0] ) ) } ],
+    [ scrub  => sub { return scrub_of( denull( $_[0] ) ) } ],
 
     [ degrade  => sub { return degrade( denull( $_[0] ) ) } ],
     [ envelope => sub { return envelope( denull( $_[0] ) ) } ],

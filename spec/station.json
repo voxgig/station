@@ -8491,6 +8491,267 @@
      }
     ]
    },
+   "scrub": {
+    "set": [
+     {
+      "doc": true,
+      "id": "scrub#value-exact",
+      "in": {
+       "held": [
+        "s3cret"
+       ],
+       "text": "Bearer s3cret"
+      },
+      "out": "Bearer [redacted]"
+     },
+     {
+      "id": "scrub#every-occurrence",
+      "in": {
+       "held": [
+        "s3cret"
+       ],
+       "text": "s3cret, then s3cret again"
+      },
+      "out": "[redacted], then [redacted] again"
+     },
+     {
+      "doc": true,
+      "id": "scrub#query-encoded-form",
+      "in": {
+       "held": [
+        "tok!en 1"
+       ],
+       "text": "token=tok%21en%201"
+      },
+      "out": "token=[redacted]"
+     },
+     {
+      "id": "scrub#raw-and-encoded-forms",
+      "in": {
+       "held": [
+        "tok!en 1"
+       ],
+       "text": "raw tok!en 1, encoded tok%21en%201"
+      },
+      "out": "raw [redacted], encoded [redacted]"
+     },
+     {
+      "id": "scrub#utf8-encoded-form",
+      "in": {
+       "held": [
+        "päss"
+       ],
+       "text": "p=p%C3%A4ss&q=päss"
+      },
+      "out": "p=[redacted]&q=[redacted]"
+     },
+     {
+      "doc": true,
+      "id": "scrub#no-length-floor",
+      "in": {
+       "held": [
+        "ab"
+       ],
+       "text": "x ab y"
+      },
+      "out": "x [redacted] y"
+     },
+     {
+      "id": "scrub#adjacent-matches-stay-apart",
+      "in": {
+       "held": [
+        "ab"
+       ],
+       "text": "abab"
+      },
+      "out": "[redacted][redacted]"
+     },
+     {
+      "doc": true,
+      "id": "scrub#held-inside-an-encoded-form",
+      "in": {
+       "held": [
+        "%",
+        "secret!"
+       ],
+       "text": "token=secret%21"
+      },
+      "out": "token=[redacted]"
+     },
+     {
+      "id": "scrub#held-inside-an-encoded-form-either-order",
+      "in": {
+       "held": [
+        "secret!",
+        "%"
+       ],
+       "text": "token=secret%21"
+      },
+      "out": "token=[redacted]"
+     },
+     {
+      "id": "scrub#overlapping-forms-one-span",
+      "in": {
+       "held": [
+        "ab!",
+        "!c"
+       ],
+       "text": "x=ab%21c&y=!c"
+      },
+      "out": "x=[redacted]&y=[redacted]"
+     },
+     {
+      "id": "scrub#case-sensitive",
+      "in": {
+       "held": [
+        "Secret"
+       ],
+       "text": "secret SECRET Secret"
+      },
+      "out": "secret SECRET [redacted]"
+     },
+     {
+      "id": "scrub#nothing-held",
+      "in": {
+       "held": [],
+       "text": "Bearer s3cret"
+      },
+      "out": "Bearer s3cret"
+     },
+     {
+      "id": "scrub#empty-value-holds-nothing",
+      "in": {
+       "held": [
+        ""
+       ],
+       "text": "abc"
+      },
+      "out": "abc"
+     },
+     {
+      "doc": true,
+      "id": "scrub#failure-quoting-a-placed-query",
+      "in": {
+       "answer": {
+        "fail": true
+       },
+       "apikey": "tok!en 1",
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
+      },
+      "out": {
+       "clean": true,
+       "err": "failed: GET https://api.example.com/v1/notes?token=[redacted] (https://api.example.com/v1/notes?token=[redacted])",
+       "events": [
+        {
+         "kind": "http",
+         "status": 0
+        },
+        {
+         "kind": "error",
+         "message": "failed: GET https://api.example.com/v1/notes?token=[redacted] (https://api.example.com/v1/notes?token=[redacted])"
+        }
+       ]
+      }
+     },
+     {
+      "id": "scrub#failure-quoting-only-the-fetchdef-url",
+      "in": {
+       "answer": {
+        "fail": true
+       },
+       "apikey": "tok!en 1",
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "clean": true,
+       "err": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes?token=[redacted])",
+       "events": [
+        {
+         "kind": "http",
+         "status": 0
+        },
+        {
+         "kind": "error",
+         "message": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes?token=[redacted])"
+        }
+       ]
+      }
+     },
+     {
+      "id": "scrub#failure-after-a-header-placement",
+      "in": {
+       "answer": {
+        "fail": true
+       },
+       "apikey": "s3cret",
+       "fetchdef": {
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "clean": true,
+       "err": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes)",
+       "events": [
+        {
+         "kind": "http",
+         "status": 0
+        },
+        {
+         "kind": "error",
+         "message": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes)"
+        }
+       ]
+      }
+     },
+     {
+      "doc": true,
+      "id": "scrub#echo-in-a-response-body",
+      "in": {
+       "answer": {
+        "body": "invalid key s3cret",
+        "status": 401
+       },
+       "apikey": "s3cret",
+       "fetchdef": {
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "clean": true,
+       "events": [
+        {
+         "kind": "http",
+         "status": 401
+        }
+       ]
+      }
+     }
+    ]
+   },
    "secretname": {
     "set": [
      {
