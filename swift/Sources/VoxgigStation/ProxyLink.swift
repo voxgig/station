@@ -485,14 +485,14 @@ final class ProxyLink {
 
     let text = String(decoding: reply.body, as: UTF8.self)
     let parsed = (try? Json.parse(text)) ?? .null
-    let (made, orphan): (Session?, String?) = locked {
+    let (made, orphan, own): (Session?, String?, [String]) = locked {
       guard 200 == reply.status, let id = parsed.get("session").asStr else {
         let code = Attach.wireError(text)?.code ?? "status \(reply.status)"
         loseLocked("register refused: " + code)
-        return (nil, nil)
+        return (nil, nil, [])
       }
       if "attached" != state || closing {
-        return (nil, id)
+        return (nil, id, "attached" == state ? takeOwnLocked(ref) : [])
       }
       seq += 1
       let s = Session(
@@ -501,12 +501,22 @@ final class ProxyLink {
       sessions[ref] = s
       startBeatLocked()
       scheduleFlushLocked()
-      return (s, nil)
+      return (s, nil, [])
     }
     if let orphan = orphan {
+      if !own.isEmpty {
+        post(orphan, own)
+      }
       end(orphan)
     }
     return made
+  }
+
+  // The events that waited for this instance's session, which a close ends at once.
+  private func takeOwnLocked(_ ref: String) -> [String] {
+    let own = queue.filter { ref == $0.ref }.map { $0.line }
+    queue.removeAll { ref == $0.ref }
+    return own
   }
 
   private func end(_ id: String) {

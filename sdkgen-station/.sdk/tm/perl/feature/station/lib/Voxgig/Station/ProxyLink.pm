@@ -422,8 +422,26 @@ sub _registered {
         binding  => _binding_of( $parsed->{binding} ),
         at       => _mono(),
     };
+    return $self->_post_own( $ref, $sid ) if $self->{closing};
     $self->_start_beat;
     $self->_schedule_flush;
+    return;
+}
+
+# The close ends this session next, so what waited for it goes now.
+sub _post_own {
+    my ( $self, $ref, $sid ) = @_;
+    my ( @own, @keep );
+    for my $item ( @{ $self->{queue} } ) {
+        if ( defined $item->[1] && $ref eq $item->[1] ) {
+            push @own, $item->[0];
+        }
+        else {
+            push @keep, $item;
+        }
+    }
+    $self->{queue} = \@keep;
+    $self->_post( $sid, \@own ) if @own;
     return;
 }
 

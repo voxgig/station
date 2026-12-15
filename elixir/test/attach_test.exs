@@ -1640,6 +1640,37 @@ defmodule Voxgig.Station.AttachTest do
              Enum.sort(for c <- Fake.calls(fake, "/v1/session"), do: c.method <> " " <> c.headers["station-session"])
   end
 
+  test "a registration that settles while the link closes posts its events, then ends" do
+    with_token(@token)
+    fake = fake(delay: fn path, _body, n -> if "/v1/register" == path and 2 == n, do: 300, else: 0 end)
+    st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+    until(fn -> attached?(st) end)
+    bound(st)
+    until(fn -> has_sessions?(st) end)
+    bound(st, slug: "beta")
+    until(fn -> 2 == length(Fake.calls(fake, "/v1/register")) end)
+    started = System.monotonic_time(:millisecond)
+    Station.close(st)
+    assert System.monotonic_time(:millisecond) - started < 1000
+
+    seen = Enum.with_index(Fake.seen(fake))
+    under = for {c, i} <- seen, "s2" == c.headers["station-session"], do: {c, i}
+    posted = Enum.find(under, fn {c, _} -> "/v1/events" == c.path end)
+    ended = Enum.find(under, fn {c, _} -> "/v1/session" == c.path end)
+    assert posted && ended && elem(posted, 1) < elem(ended, 1), inspect(for {c, _} <- seen, do: {c.method, c.path})
+
+    queued = for %{"plugin" => "beta"} = ev <- Station.events(st), do: ev["kind"] <> " beta"
+    assert "construct beta" in queued
+
+    got =
+      for line <- String.split(elem(posted, 0).body, "\n"), "" != line do
+        ev = Json.parse(line)
+        ev["kind"] <> " " <> ev["plugin"]
+      end
+
+    assert queued == got
+  end
+
   test "a session that registers after close's bound is ended all the same" do
     with_token(@token)
     fake = fake(delay: fn path, _body, n -> if "/v1/register" == path and 2 == n, do: 1600, else: 0 end)

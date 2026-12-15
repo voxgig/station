@@ -442,6 +442,7 @@ class ProxyLink:
             return None
         with self._locked():
             orphan = 'attached' != self.state or self._closing
+            own = self._take_own_locked(ref) if orphan and 'attached' == self.state else []
             if not orphan:
                 s = ProxySession(sid, ref, known['instance'],
                                  _binding_of(parsed.get('binding')))
@@ -449,9 +450,18 @@ class ProxyLink:
                 self._start_beat_locked()
                 self._schedule_flush_locked()
         if orphan:
+            if own:
+                self._post(sid, own)
             self._end(sid)
             return None
         return s
+
+    def _take_own_locked(self, ref):
+        # The events that waited for this instance's session, which a close
+        # ends at once.
+        own = [line for line, r in self._queue if ref == r]
+        self._queue = [(line, r) for line, r in self._queue if ref != r]
+        return own
 
     def _end(self, sid):
         try:

@@ -723,6 +723,7 @@ final class ProxyLink {
     Object parsed = Attach.parseJson(text);
     Object id = Descriptor.getprop(parsed, "session");
     Session s = null;
+    List<String> own = List.of();
     lock.lock();
     try {
       if (200 != reply.status || !(id instanceof String)) {
@@ -737,14 +738,35 @@ final class ProxyLink {
         sessions.put(ref, s);
         startBeatLocked();
         scheduleFlushLocked();
+      } else if ("attached".equals(state)) {
+        own = takeOwnLocked(ref);
       }
     } finally {
       unlock();
     }
     if (null == s) {
+      if (!own.isEmpty()) {
+        post((String) id, own);
+      }
       end((String) id);
     }
     return s;
+  }
+
+  // The events that waited for this instance's session, which a close ends at once.
+  private List<String> takeOwnLocked(String ref) {
+    List<String> own = new ArrayList<>();
+    List<String[]> keep = new ArrayList<>();
+    for (String[] item : queue) {
+      if (ref.equals(item[1])) {
+        own.add(item[0]);
+      } else {
+        keep.add(item);
+      }
+    }
+    queue.clear();
+    queue.addAll(keep);
+    return own;
   }
 
   private void end(String id) {

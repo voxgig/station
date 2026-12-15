@@ -258,6 +258,10 @@ defmodule Voxgig.Station.ProxyLink do
           st = %{st | sessions: Map.put(st.sessions, ref, s)}
           {s, schedule_flush(start_beat(st))}
 
+        {:ok, s} when :attached == st.state and st.closing and nil != ref ->
+          {own, st} = take_own(st, ref)
+          {nil, end_session(st, s.id, :closing, own)}
+
         {:ok, s} ->
           {nil, end_session(st, s.id, :closing)}
 
@@ -340,6 +344,8 @@ defmodule Voxgig.Station.ProxyLink do
   end
 
   def handle_info({:beat_posted, id, status}, st), do: noreply(posted(st, id, 0, status))
+
+  def handle_info({:own_posted, id, count, status}, st), do: noreply(posted(st, id, count, status))
 
   def handle_info(:beat, st) do
     if :attached == st.state and not st.closing do
@@ -476,12 +482,14 @@ defmodule Voxgig.Station.ProxyLink do
     end
   end
 
-  defp end_session(st, id, why) do
+  # What waited for the session goes under it before it ends.
+  defp end_session(st, id, why, own \\ []) do
     link = self()
     base = st.base
     token = st.token
 
     spawn(fn ->
+      if [] != own, do: send(link, {:own_posted, id, length(own), post_lines(base, token, id, own)})
       delete_session(base, token, id)
       send(link, {:ended, why})
     end)
@@ -694,27 +702,37 @@ defmodule Voxgig.Station.ProxyLink do
   defp post(st, id, lines, kind) do
     link = self()
     base = st.base
-
-    headers =
-      Attach.wire_headers(st.token, "/v1/events", %{
-        "station-session" => id,
-        "content-type" => "application/x-ndjson"
-      })
-
-    body = if [] == lines, do: "", else: Enum.join(lines, "\n") <> "\n"
+    token = st.token
 
     spawn(fn ->
-      status =
-        case exchange(base, "POST", "/v1/events", headers, body, deadline: Attach.call_timeout()) do
-          {:ok, status, _raw, _body} -> status
-          _ -> 0
-        end
+      status = post_lines(base, token, id, lines)
 
       case kind do
         :posted -> send(link, {:posted, id, length(lines), status})
         :beat_posted -> send(link, {:beat_posted, id, status})
       end
     end)
+  end
+
+  defp post_lines(base, token, id, lines) do
+    headers =
+      Attach.wire_headers(token, "/v1/events", %{
+        "station-session" => id,
+        "content-type" => "application/x-ndjson"
+      })
+
+    body = if [] == lines, do: "", else: Enum.join(lines, "\n") <> "\n"
+
+    case exchange(base, "POST", "/v1/events", headers, body, deadline: Attach.call_timeout()) do
+      {:ok, status, _raw, _body} -> status
+      _ -> 0
+    end
+  end
+
+  # The events that waited for this instance's session, which a close ends at once.
+  defp take_own(st, ref) do
+    {own, keep} = Enum.split_with(:queue.to_list(st.queue), fn {_line, r} -> ref == r end)
+    {Enum.map(own, &elem(&1, 0)), %{st | queue: :queue.from_list(keep), queued: length(keep)}}
   end
 
   # A 404 to a batch means the proxy has dropped that session.

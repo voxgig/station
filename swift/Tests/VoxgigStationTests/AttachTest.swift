@@ -873,6 +873,36 @@ final class AttachTest: XCTestCase {
       fake.calls("/v1/session").map { $0.method + " " + ($0.get("station-session") ?? "") }.sorted())
   }
 
+  func testARegistrationThatSettlesWhileTheLinkClosesPostsItsEventsThenEnds() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.delay = { path, _, n in "/v1/register" == path && 2 == n ? 300 : 0 }
+    }
+    let st = try attachStation(fake.url)
+    try until("attached", 3000) { isAttached(st) }
+    _ = try Acme(st)
+    try until("a session", 3000) { hasSessions(st) }
+    _ = try Acme(st, slug: "beta")
+    try until("the second registration", 3000) { 2 == fake.calls("/v1/register").count }
+    let started = Date()
+    st.close()
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1.0)
+    let seen = fake.all()
+    let under = seen.indices.filter { "s2" == seen[$0].get("station-session") }
+    let posted = under.first { "/v1/events" == seen[$0].path }
+    let ended = under.first { "/v1/session" == seen[$0].path }
+    guard let at = posted, let end = ended, at < end else {
+      return XCTFail("posted at \(String(describing: posted)), ended at \(String(describing: ended))")
+    }
+    let got = seen[at].body.split(separator: "\n").compactMap { line -> String? in
+      guard let ev = try? jsonObject(String(line)) else {
+        return nil
+      }
+      return "\(ev["kind"] as? String ?? "") \(ev["plugin"] as? String ?? "")"
+    }
+    XCTAssertEqual(["construct beta"], got)
+  }
+
   func testAnEventQueuedWhileTheLinkClosesStartsNoFlush() throws {
     withToken(attachToken)
     let fake = try self.fake { $0.delay = { path, _, _ in "/v1/session" == path ? 600 : 0 } }

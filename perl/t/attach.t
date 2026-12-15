@@ -866,6 +866,33 @@ attach_case 'a session that registers while the link closes is ended' => sub {
     );
 };
 
+attach_case 'a registration that settles while the link closes posts its events, then ends' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake( delay => sub { '/v1/register' eq $_[0] && 2 == $_[2] ? 300 : 0 } );
+    my $st   = attach_station( proxy => $fake->url );
+    attached($st);
+    bound_acme($st);
+    a_session($st);
+    bound_named( $st, 'beta' );
+    wait_until( 'the second registration', 3000, sub { 2 == count_of( $fake, '/v1/register' ) } );
+    my $started = mono();
+    $st->close;
+    cmp_ok( mono() - $started, '<', 1000, 'within the close\'s bound' );
+    my @seen  = $fake->all;
+    my @under = grep { ( $seen[$_]->get('Station-Session') // '' ) eq 's2' } 0 .. $#seen;
+    my ($posted) = grep { '/v1/events' eq $seen[$_]->path } @under;
+    my ($ended)  = grep { '/v1/session' eq $seen[$_]->path } @under;
+    ok( defined $posted && defined $ended && $posted < $ended, 'posted under its session, then ended' );
+    is_deeply(
+        [
+            map { my $ev = JSON::PP->new->decode($_); [ $ev->{kind}, $ev->{plugin} ] }
+            grep { '' ne $_ } split /\n/, ( defined $posted ? $seen[$posted]->body : '' )
+        ],
+        [ [ 'construct', 'beta' ] ],
+        'what was queued for its instance'
+    );
+};
+
 # perl's close runs in the caller's thread, so no event can be queued during
 # it; a registration that settles then is what could start a timer.
 attach_case 'a session that registers while the link closes starts no heartbeat' => sub {

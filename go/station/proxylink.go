@@ -594,9 +594,12 @@ func (link *proxyLink) register(ref string) *proxySession {
 	status, _, text, err := link.call("POST", "/v1/register",
 		map[string]string{"content-type": "application/json"}, []byte(body), CallTimeout)
 
-	orphan := ""
+	orphan, own := "", []string(nil)
 	defer func() {
 		if "" != orphan {
+			if 0 < len(own) {
+				link.post(orphan, own)
+			}
 			link.end(orphan)
 		}
 	}()
@@ -619,6 +622,9 @@ func (link *proxyLink) register(ref string) *proxySession {
 	}
 	if "attached" != link.state || link.closing {
 		orphan = id
+		if "attached" == link.state {
+			own = link.takeOwnLocked(ref)
+		}
 		return nil
 	}
 	link.seq++
@@ -630,6 +636,22 @@ func (link *proxyLink) register(ref string) *proxySession {
 	link.startBeatLocked()
 	link.scheduleFlushLocked()
 	return s
+}
+
+// The events that waited for this instance's session, which a close ends at once.
+func (link *proxyLink) takeOwnLocked(ref string) []string {
+	own := []string{}
+	keep, keepRef := []string{}, []string{}
+	for i, line := range link.queue {
+		if ref == link.queueRef[i] {
+			own = append(own, line)
+		} else {
+			keep = append(keep, line)
+			keepRef = append(keepRef, link.queueRef[i])
+		}
+	}
+	link.queue, link.queueRef = keep, keepRef
+	return own
 }
 
 func (link *proxyLink) end(id string) {

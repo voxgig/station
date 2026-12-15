@@ -652,6 +652,7 @@ export class ProxyLink {
       id: parsed.session, ref, instance: known.instance, binding: parsed.binding || {}, at: Date.now(),
     }
     if ('attached' !== this.state || this.closing) {
+      if ('attached' === this.state) { await this.postOwn(ref, s.id) }
       await this.end(s.id)
       return null
     }
@@ -667,6 +668,25 @@ export class ProxyLink {
       res.resume()
     }
     catch (_e) { }
+  }
+
+  // The events that waited for this instance's session, which a close ends at once.
+  private async postOwn(ref: string, id: string): Promise<void> {
+    const lines: string[] = []
+    const keep: string[] = []
+    const keepRef: (string | undefined)[] = []
+    for (let i = 0; i < this.queue.length; i++) {
+      if (ref === this.queueRef[i]) {
+        lines.push(this.queue[i])
+      }
+      else {
+        keep.push(this.queue[i])
+        keepRef.push(this.queueRef[i])
+      }
+    }
+    this.queue = keep
+    this.queueRef = keepRef
+    if (0 < lines.length) { await this.post(id, lines) }
   }
 
   private scheduleFlush(): void {

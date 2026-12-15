@@ -9,6 +9,8 @@ shape its SDK's fetcher gives. W5.8 then ports it to elixir, rust and
 lua, with both from the start. W2.20 has the daemon cut short an
 answer whose body it fails to read, and W2.21 bounds a lookup of the
 proxy's name by the call's deadline in python, java, swift and perl.
+W2.23 has a registration that settles while the link closes post what
+waited for its instance before it ends that session, in all thirteen.
 The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
@@ -156,7 +158,9 @@ Re-registering ends the old session with `DELETE /v1/session`.
 
 `close()` flushes the events still queued, those queued behind a
 batch in flight included, and ends every session, one that registers
-while it closes included, at most 1 second in all. No timer starts
+while it closes included, at most 1 second in all. A registration that
+settles while it closes posts the events that waited for its instance
+under the session it made, then ends that session. No timer starts
 once it has begun, so an event queued after its last flush is not
 sent. It returns a promise for that work. The solo part of close still
 happens at once, so a caller that does not await it sees what it saw

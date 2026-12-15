@@ -821,6 +821,28 @@ class AttachTest < AttachCase
                  fake.calls('/v1/session').map { |c| [c.method, c.get('Station-Session')] }.sort
   end
 
+  def test_a_registration_that_settles_while_the_link_closes_posts_its_events_then_ends
+    with_token(ATTACH_TOKEN)
+    fake = start_fake(delay: ->(path, _body, n) { '/v1/register' == path && 2 == n ? 300 : 0 })
+    st = attach_station(proxy: fake.url)
+    attached(st)
+    bound_acme(st)
+    a_session(st)
+    bound_named(st, 'beta')
+    wait_until('the second registration', 3000) { 2 == fake.calls('/v1/register').length }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    st.close
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1.0
+    seen = fake.all
+    under = seen.each_index.select { |i| 's2' == seen[i].get('Station-Session') }
+    posted = under.find { |i| '/v1/events' == seen[i].path }
+    ended = under.find { |i| '/v1/session' == seen[i].path }
+    assert(!posted.nil? && !ended.nil? && posted < ended,
+           seen.map { |c| [c.method, c.path, c.get('Station-Session')] }.inspect)
+    assert_equal [%w[construct beta]],
+                 seen[posted].body.split("\n").reject(&:empty?).map { |l| JSON.parse(l).values_at('kind', 'plugin') }
+  end
+
   def test_an_event_queued_while_the_link_closes_starts_no_flush
     with_token(ATTACH_TOKEN)
     fake = start_fake(delay: ->(path, _body, _n) { '/v1/session' == path ? 600 : 0 })
