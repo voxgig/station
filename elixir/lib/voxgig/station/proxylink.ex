@@ -245,6 +245,34 @@ defmodule Voxgig.Station.ProxyLink do
     end
   end
 
+  def handle_call({:registered, tag, result}, _from, st) do
+    {reg, regs} = Map.pop(st.regs, tag)
+    st = %{st | regs: regs}
+    ref = reg && reg.ref
+    current = ref != nil and st.registering[ref] == tag
+    st = if current, do: %{st | registering: Map.delete(st.registering, ref)}, else: st
+
+    {session, st} =
+      case result do
+        {:ok, s} when current and :attached == st.state and not st.closing ->
+          st = %{st | sessions: Map.put(st.sessions, ref, s)}
+          {s, schedule_flush(start_beat(st))}
+
+        {:ok, s} ->
+          {nil, end_session(st, s.id, :closing)}
+
+        {:lost, cause} ->
+          {nil, if(current, do: lose_link(st, cause), else: st)}
+      end
+
+    Enum.each((reg && reg.waiters) || [], fn {from, timer} ->
+      Process.cancel_timer(timer)
+      GenServer.reply(from, {session, [], st.warn})
+    end)
+
+    reply(:ok, check_close(st))
+  end
+
   @impl true
   def handle_cast({:bind, ref, descriptor, instance}, st) do
     st = %{st | known: Map.put(st.known, ref, %{descriptor: descriptor, instance: instance})}
@@ -295,34 +323,6 @@ defmodule Voxgig.Station.ProxyLink do
       _ ->
         noreply(st)
     end
-  end
-
-  def handle_info({:registered, tag, result}, st) do
-    {reg, regs} = Map.pop(st.regs, tag)
-    st = %{st | regs: regs}
-    ref = reg && reg.ref
-    current = ref != nil and st.registering[ref] == tag
-    st = if current, do: %{st | registering: Map.delete(st.registering, ref)}, else: st
-
-    {session, st} =
-      case result do
-        {:ok, s} when current and :attached == st.state and not st.closing ->
-          st = %{st | sessions: Map.put(st.sessions, ref, s)}
-          {s, schedule_flush(start_beat(st))}
-
-        {:ok, s} ->
-          {nil, end_session(st, s.id, :closing)}
-
-        {:lost, cause} ->
-          {nil, if(current, do: lose_link(st, cause), else: st)}
-      end
-
-    Enum.each((reg && reg.waiters) || [], fn {from, timer} ->
-      Process.cancel_timer(timer)
-      GenServer.reply(from, {session, [], st.warn})
-    end)
-
-    noreply(check_close(st))
   end
 
   def handle_info(:flush, st), do: noreply(flush(%{st | flush_timer: nil}))
@@ -435,7 +435,13 @@ defmodule Voxgig.Station.ProxyLink do
       })
 
     spawn(fn ->
-      send(link, {:registered, tag, registration(base, token, ref, known.instance, body)})
+      result = registration(base, token, ref, known.instance, body)
+
+      case hand_over(link, {:registered, tag, result}) do
+        {_ok, warnings, warn} -> Enum.each(warnings, warn)
+        # A link closed before the answer cannot end the session it names.
+        :gone -> with({:ok, s} <- result, do: delete_session(base, token, s.id))
+      end
     end)
 
     reg = Map.get(st.regs, tag, %{ref: ref, waiters: []})
@@ -473,14 +479,25 @@ defmodule Voxgig.Station.ProxyLink do
   defp end_session(st, id, why) do
     link = self()
     base = st.base
-    headers = Attach.wire_headers(st.token, "/v1/session", %{"station-session" => id})
+    token = st.token
 
     spawn(fn ->
-      exchange(base, "DELETE", "/v1/session", headers, nil, deadline: Attach.close_wait())
+      delete_session(base, token, id)
       send(link, {:ended, why})
     end)
 
     if :closing == why, do: update_in_close(st, &%{&1 | pending: &1.pending + 1}), else: st
+  end
+
+  defp hand_over(link, msg) do
+    GenServer.call(link, msg, :infinity)
+  catch
+    :exit, _ -> :gone
+  end
+
+  defp delete_session(base, token, id) do
+    headers = Attach.wire_headers(token, "/v1/session", %{"station-session" => id})
+    exchange(base, "DELETE", "/v1/session", headers, nil, deadline: Attach.close_wait())
   end
 
   # --- the probe and the link's state ---
@@ -826,7 +843,7 @@ defmodule Voxgig.Station.ProxyLink do
                 {:error, reason} -> {:error, reason, true}
               end
             after
-              :gen_tcp.close(sock)
+              let_go(sock)
             end
 
           {:error, reason} ->
@@ -853,6 +870,17 @@ defmodule Voxgig.Station.ProxyLink do
       other ->
         other
     end
+  end
+
+  # The send returns once the request is queued, and a plain close waits
+  # for the far end to take the queue, so one it has not taken is dropped.
+  defp let_go(sock) do
+    case :inet.getstat(sock, [:send_pend]) do
+      {:ok, [send_pend: pending]} when 0 < pending -> :inet.setopts(sock, linger: {true, 0})
+      _ -> :ok
+    end
+
+    :gen_tcp.close(sock)
   end
 
   defp request_bytes(base, method, path, headers, body) do

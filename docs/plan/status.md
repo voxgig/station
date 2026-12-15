@@ -1,7 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W5.8's elixir
-part: elixir attaches to the proxy, as typescript, javascript, go,
+Snapshot, **2026-12-15**. `main`'s last code change is the two
+repairs the review of W5.8's elixir part asked of elixir's link: a
+request the far end stops taking no longer holds its caller past the
+call's deadline or its signal, and a registration that answers after
+`close/1`'s bound ends its own session, as the canonical's does.
+Before them came W5.8's elixir part: elixir attaches to the proxy, as typescript, javascript, go,
 python, ruby, java, perl, swift, dart and csharp do, runs the wire's
 three corpus sections and so all fourteen, and holds attach against a
 fake proxy and against the real daemon, where it renews a grant the
@@ -455,6 +459,12 @@ wrong status file is worse than none.**
   the whole suite: 146 fail it, and the four left are as W5.8's row
   says. `make elixir-install-check`, `version-check`, `omni-isolation`
   and `comments comments-test` pass.
+- **The repairs the review of W5.8's elixir part asked for, run here
+  on their branch**, on Elixir 1.18.4 and OTP 25. With the daemon
+  built, elixir's suite passes 173 tests and skips the IPv6 case. Each
+  of the two new tests fails without its repair. `make
+  elixir-install-check`, `version-check`, `omni-isolation` and
+  `comments comments-test` pass.
 - **`make release-plan`** reports every port released at 0.5.0: each
   tag is on `b26a62a`, and npm built both packages from it. It then
   fails, naming typescript as changed since its tag; javascript and go
@@ -480,7 +490,7 @@ wrong status file is worse than none.**
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
-| elixir | env only | 14 | yes | yes | 172 tests: 169 pass, 3 skipped | — |
+| elixir | env only | 14 | yes | yes | 174 tests: 171 pass, 3 skipped | — |
 | lua | env only | **8** | **no** | **no** | 50 and 8 pass | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
@@ -544,11 +554,12 @@ the daemon, which CI skips until it builds one. W4.2 gives elixir the
 `config`, `feature` and `instanceref` sections, a guard and the shape
 copy's test, and 30 tests hold the front door and the feature order,
 so it passes 87, where `main` had 52 before it (run). W5.8 gives
-elixir the wire's three sections and 82 tests: 73 against a fake
+elixir the wire's three sections and 84 tests: 74 against a fake
 proxy or with no proxy at all, one of them a program run on its own
 that must end when its work does, and one against IPv6's loopback,
-which skips where `::1` cannot be bound; six of the link's own parts;
-and three against the daemon, which CI skips until it builds one.
+which skips where `::1` cannot be bound; seven of the link's own
+parts; and three against the daemon, which CI skips until it builds
+one. Two of them came with the repairs its review asked for.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -713,6 +724,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.8, elixir: the review's two repairs to the link**
+  (2026-12-15). The review of voxgig/station#170 found that a request
+  the far end stops taking held its caller past the call's deadline
+  and its signal, as the close after the call waited for the far end
+  to take what was queued, five seconds at a time; the link now drops
+  a connection whose request is not taken whole. It also found that a
+  registration answering after `close/1`'s bound of a second reported
+  to a link that had ended, leaving its session open until its TTL;
+  the registration now hands its answer to the link, and ends the
+  session itself once the link has ended, as the canonical's does. A
+  test pins each, and each fails without its repair.
 - **W5.8, elixir: elixir attaches to the proxy** (2026-12-15).
   `elixir/lib/voxgig/station/attach.ex` holds the decisions the corpus
   runs, `proxylink.ex` the link, and `adapter.ex` the routing and the
