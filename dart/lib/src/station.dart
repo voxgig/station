@@ -1080,7 +1080,7 @@ class Station {
     }
 
     final feature = composefeatures(
-        resolveorder(merged).where((o) => 'station' != o.name).toList());
+        _orderPinned(merged).where((o) => 'station' != o.name).toList());
     if (own is Map) {
       feature.add(<String, dynamic>{..._copy(own), 'name': 'station'});
     }
@@ -1213,13 +1213,7 @@ class Station {
       merged = <String, dynamic>{...merged, 'ratelimit': entry};
     }
 
-    // station is never in the merge, as feature.station is reserved, but
-    // it joins the order so its pinned place is checked and reported.
-    final ordered = resolveorder(<String, dynamic>{
-      ...merged,
-      'station': <String, dynamic>{'active': true},
-    });
-    checkpin(ordered);
+    final ordered = _orderPinned(merged);
     return <String, dynamic>{
       'ordered': ordered.map((o) => o.name).toList(),
       'merged': merged,
@@ -1508,6 +1502,17 @@ class Station {
     }
     return null;
   }
+}
+
+// station is never in the merge, as feature.station is reserved, but it
+// joins the order so a constraint against it meets its pin.
+List<Ordered> _orderPinned(Map<String, dynamic> merged) {
+  final ordered = resolveorder(<String, dynamic>{
+    ...merged,
+    'station': <String, dynamic>{'active': true},
+  });
+  checkpin(ordered);
+  return ordered;
 }
 
 String? _headerOf(dynamic headers, String name) {

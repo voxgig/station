@@ -137,7 +137,7 @@ namespace Voxgig.Station
             }
 
             var kept = new List<Feature.Ordered>();
-            foreach (Feature.Ordered o in Feature.ResolveOrder(merged))
+            foreach (Feature.Ordered o in OrderPinned(merged))
             {
                 if ("station" != o.Name)
                 {
@@ -307,14 +307,7 @@ namespace Voxgig.Station
                 merged = new Dictionary<string, object>(merged) { ["ratelimit"] = entry };
             }
 
-            // feature.station is reserved, so station is never in the merge,
-            // but it joins the order so its pinned place is checked.
-            var withStation = new Dictionary<string, object>(merged)
-            {
-                ["station"] = new Dictionary<string, object> { ["active"] = true },
-            };
-            List<Feature.Ordered> ordered = Feature.ResolveOrder(withStation);
-            Feature.CheckPin(ordered);
+            List<Feature.Ordered> ordered = OrderPinned(merged);
 
             var names = new List<object>();
             foreach (Feature.Ordered o in ordered)
@@ -327,6 +320,19 @@ namespace Voxgig.Station
                 ["merged"] = merged,
                 ["from"] = from,
             };
+        }
+
+        // feature.station is reserved, so station is never in the merge,
+        // but it joins the order so a constraint against it meets its pin.
+        private static List<Feature.Ordered> OrderPinned(Dictionary<string, object> merged)
+        {
+            var withStation = new Dictionary<string, object>(merged)
+            {
+                ["station"] = new Dictionary<string, object> { ["active"] = true },
+            };
+            List<Feature.Ordered> ordered = Feature.ResolveOrder(withStation);
+            Feature.CheckPin(ordered);
+            return ordered;
         }
 
         private static Dictionary<string, object> FromOf(Dictionary<string, object> from, string fname)

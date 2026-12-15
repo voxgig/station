@@ -562,7 +562,7 @@ defmodule Voxgig.Station do
 
     feature =
       merged
-      |> Feature.resolve_order()
+      |> order_pinned()
       |> Enum.reject(&("station" == &1.name))
       |> Feature.compose()
 
@@ -642,11 +642,16 @@ defmodule Voxgig.Station do
         mapof(mapof(block_for(station, name))["policy"])["budget"]
       )
 
-    # station is never in the merge, as feature.station is reserved, but it
-    # joins the order so its pinned place is checked and reported.
+    ordered = order_pinned(merged)
+    %{"ordered" => Enum.map(ordered, & &1.name), "merged" => merged, "from" => from}
+  end
+
+  # station is never in the merge, as feature.station is reserved, but it
+  # joins the order so a constraint against it meets its pin.
+  defp order_pinned(merged) do
     ordered = Feature.resolve_order(Map.put(merged, "station", %{"active" => true}))
     Feature.check_pin(ordered)
-    %{"ordered" => Enum.map(ordered, & &1.name), "merged" => merged, "from" => from}
+    ordered
   end
 
   # A block's budget is the SDK's ratelimit feature, configured by station:

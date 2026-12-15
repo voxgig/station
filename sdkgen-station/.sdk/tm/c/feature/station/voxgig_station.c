@@ -3894,6 +3894,38 @@ vxstn_val* vxstn_instances(vxstn_station* st) {
   return out;
 }
 
+/* THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is
+   never in `merged` - feature.station is reserved and rejected at
+   validation (8.4) - so without it vxstn_check_pin finds no station row
+   and is a PERMANENT NO-OP: a constraint like
+   `retry.order.after: "station"` would be treated as vacuous rather than
+   rejected. `merged` itself stays the user's own merge result. */
+static vxstn_val* order_pinned(const vxstn_val* merged, vxstn_error** err) {
+  vxstn_val* fororder = vxstn_clone(merged);
+  vxstn_val* stationentry = vxstn_map();
+  vxstn_val* ordered;
+  vxstn_error* perr;
+
+  vxstn_map_set(stationentry, "active", vxstn_bool(true));
+  vxstn_map_set(fororder, "station", stationentry);
+  ordered = vxstn_resolve_order(fororder, err);
+  vxstn_val_free(fororder);
+  if (NULL == ordered) {
+    return NULL;
+  }
+  perr = vxstn_check_pin(ordered);
+  if (NULL != perr) {
+    if (NULL != err) {
+      *err = perr;
+    } else {
+      vxstn_error_free(perr);
+    }
+    vxstn_val_free(ordered);
+    return NULL;
+  }
+  return ordered;
+}
+
 /* The merged, ordered feature set for one instance, WITH PROVENANCE
    (design 8.7): which config level set each value. Provenance is the
    half that makes a fleet view usable rather than merely correct - at
@@ -3913,11 +3945,9 @@ vxstn_val* vxstn_features_of(vxstn_station* st, const char* name, vxstn_error** 
   vxstn_val* from = vxstn_map();
   vxstn_val* merged;
   const vxstn_val* budget;
-  vxstn_val* fororder;
   vxstn_val* ordered;
   vxstn_val* names;
   vxstn_val* out;
-  vxstn_error* perr;
   char* levels[6];
   size_t i, j, k;
 
@@ -4017,36 +4047,9 @@ vxstn_val* vxstn_features_of(vxstn_station* st, const char* name, vxstn_error** 
     vxstn_map_set(merged, "ratelimit", entry);
   }
 
-  /* THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is
-     never in `merged` - feature.station is reserved and rejected at
-     validation (8.4) - so without it vxstn_check_pin finds no station
-     row and is a PERMANENT NO-OP: a constraint like
-     `retry.order.after: "station"` would be treated as vacuous rather
-     than rejected, and the reported order would omit the one feature
-     whose position is supposedly pinned. `merged` itself stays the
-     user's own merge result. */
-  fororder = vxstn_clone(merged);
-  {
-    vxstn_val* stationentry = vxstn_map();
-    vxstn_map_set(stationentry, "active", vxstn_bool(true));
-    vxstn_map_set(fororder, "station", stationentry);
-  }
-  ordered = vxstn_resolve_order(fororder, err);
-  vxstn_val_free(fororder);
+  ordered = order_pinned(merged, err);
   free(api);
   if (NULL == ordered) {
-    vxstn_val_free(merged);
-    vxstn_val_free(from);
-    return NULL;
-  }
-  perr = vxstn_check_pin(ordered);
-  if (NULL != perr) {
-    if (NULL != err) {
-      *err = perr;
-    } else {
-      vxstn_error_free(perr);
-    }
-    vxstn_val_free(ordered);
     vxstn_val_free(merged);
     vxstn_val_free(from);
     return NULL;
@@ -4353,7 +4356,7 @@ static void* build(vxstn_station* st, const char* name, const char* as,
      vxstn_options: a config file that can switch off the component
      reading it is not a surface, it is a trap. A caller's own per-call
      entry rides through. */
-  ordered = vxstn_resolve_order(merged, err);
+  ordered = order_pinned(merged, err);
   vxstn_val_free(merged);
   if (NULL == ordered) {
     vxstn_val_free(resolved);

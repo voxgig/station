@@ -1468,7 +1468,7 @@ sub build {
     # of one rule rather than a second rule. A caller's own per-call
     # entry rides through to options(), as on connect().
     my $feature = composefeatures(
-        [ grep { 'station' ne $_->{name} } @{ resolveorder($merged) } ] );
+        [ grep { 'station' ne $_->{name} } @{ _order_pinned($merged) } ] );
     if ( ref( $given->{station} ) eq 'HASH' ) {
         my $own = ordered_map();
         $own->{$_} = $given->{station}{$_} for mapkeys( $given->{station} );
@@ -1686,18 +1686,25 @@ sub features_of {
     #
     # Added here rather than into `merged`, which stays the user's own
     # merge result.
-    my $fororder = ordered_map();
-    $fororder->{$_} = $merged->{$_} for mapkeys($merged);
-    $fororder->{station} = { active => JSON::PP::true };
-
-    my $ordered = resolveorder($fororder);
-    checkpin($ordered);
+    my $ordered = _order_pinned($merged);
 
     return {
         ordered => [ map { $_->{name} } @$ordered ],
         merged  => $merged,
         from    => \%from,
     };
+}
+
+# Station's own row is ordered with the rest, so a constraint against
+# station meets its pin rather than a missing name.
+sub _order_pinned {
+    my ($merged) = @_;
+    my $fororder = ordered_map();
+    $fororder->{$_} = $merged->{$_} for mapkeys($merged);
+    $fororder->{station} = { active => JSON::PP::true };
+    my $ordered = resolveorder($fororder);
+    checkpin($ordered);
+    return $ordered;
 }
 
 # The fleet feature view: instance x feature, effective options, and

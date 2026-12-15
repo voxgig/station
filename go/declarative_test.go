@@ -1019,6 +1019,39 @@ func TestTheDeclaredOrderReachesTheConstructorAsInitOrder(t *testing.T) {
 	}
 }
 
+func TestCreateHoldsTheCallsOwnOrderAgainstStationsPin(t *testing.T) {
+	provideFake(t, "fakepad", map[string]any{"retry": map[string]any{}, "cache": map[string]any{}})
+	st := declarative(t, map[string]any{
+		"default": map[string]any{
+			"sdk": map[string]any{"fakepad$t": map[string]any{}},
+		},
+	})
+
+	_, err := st.Create("fakepad$t", map[string]any{
+		"feature": map[string]any{
+			"retry": map[string]any{"order": map[string]any{"after": "station"}},
+		},
+	})
+	expectCode(t, "station_feature_order", err)
+	_, err = st.Create("fakepad$t", map[string]any{
+		"feature": []any{map[string]any{"name": "cache", "order": map[string]any{"band": 150}}},
+	})
+	expectCode(t, "station_feature_order", err)
+
+	kept, err := st.Create("fakepad$t", map[string]any{
+		"feature": []any{
+			map[string]any{"name": "retry", "active": true},
+			map[string]any{"name": "cache", "order": map[string]any{"before": "station"}},
+		},
+	})
+	if nil != err {
+		t.Fatal(err)
+	}
+	if got := featureNames(kept.(*fakeClient).options["feature"]); "station,cache,retry" != got {
+		t.Fatalf("a constraint that keeps the pin is honoured: %v", got)
+	}
+}
+
 func TestCreateChecksTheCallsOwnFeaturesBeforeConstructing(t *testing.T) {
 	config := fakeSDKConfig("fakepad", map[string]any{
 		"retry": map[string]any{"options": map[string]any{"retries": 1}, "strict": true},

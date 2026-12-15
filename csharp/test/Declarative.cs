@@ -499,6 +499,38 @@ internal static partial class Program
             Check(0 == st.Plugins().Count, "nothing was constructed");
         });
 
+        Front("create holds the call's own order against station's pin", () =>
+        {
+            Dictionary<string, object> config = SdkConfig("Taskpad", "taskpad");
+            config["feature"] = Profile.ParseConfig("{ \"ratelimit\": {}, \"retry\": {} }");
+            Factory fake = FakeFactory(config);
+            int built = 0;
+            Station.Provide("taskpad", new Factory(config, options =>
+            {
+                built++;
+                return fake.Construct(options);
+            }));
+            Station st = ProfileStation(", \"sdk\": { \"taskpad\": {} }");
+
+            foreach (string feature in new[]
+            {
+                "{ \"retry\": { \"order\": { \"after\": \"station\" } } }",
+                "[{ \"name\": \"ratelimit\", \"order\": { \"band\": 150 } }]",
+            })
+            {
+                string[] refused = Failure(() => st.Create("taskpad",
+                    Profile.ParseConfig("{ \"feature\": " + feature + " }")));
+                Check("station_feature_order" == refused[0], feature + ": " + refused[0]);
+            }
+            Check(0 == built, "nothing was constructed: " + built);
+
+            var kept = (FrontClient)st.Create("taskpad", Profile.ParseConfig(
+                "{ \"feature\": [{ \"name\": \"retry\", \"active\": true },"
+                + " { \"name\": \"ratelimit\", \"order\": { \"before\": \"station\" } }] }"));
+            Check("station,ratelimit,retry" == string.Join(",", kept.FeatureNames),
+                "a constraint that keeps the pin: " + string.Join(",", kept.FeatureNames));
+        });
+
         Front("create checks the call's own features before constructing", () =>
         {
             Dictionary<string, object> config = SdkConfig("Taskpad", "taskpad");

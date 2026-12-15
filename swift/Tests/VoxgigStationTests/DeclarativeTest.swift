@@ -330,6 +330,38 @@ final class DeclarativeTest: XCTestCase {
     XCTAssertTrue(st.plugins().isEmpty, "nothing was constructed")
   }
 
+  func testCreateHoldsTheCallsOwnOrderAgainstStationsPin() throws {
+    var config = sdkConfig("Taskpad", "taskpad").asMap ?? [:]
+    config["feature"] = .map(["ratelimit": .map([:]), "retry": .map([:])])
+    let fake = fakeFactory(.map(config))
+    var built = 0
+    try Station.provide(
+      "taskpad",
+      Factory(.map(config)) { options in
+        built += 1
+        return try fake.construct(options)
+      })
+    let st = try profileStation(#", "sdk": { "taskpad": {} }"#)
+
+    for feature in [
+      #"{ "retry": { "order": { "after": "station" } } }"#,
+      #"[{ "name": "ratelimit", "order": { "band": 150 } }]"#,
+    ] {
+      let refused = code { try st.create("taskpad", SJson.parse(#"{ "feature": "# + feature + " }")) }
+      XCTAssertEqual("station_feature_order", refused.0, feature)
+    }
+    XCTAssertEqual(0, built, "nothing was constructed")
+
+    let kept = try XCTUnwrap(
+      try st.create(
+        "taskpad",
+        SJson.parse(
+          #"{ "feature": [{ "name": "retry", "active": true },"#
+            + #" { "name": "ratelimit", "order": { "before": "station" } }] }"#))
+        as? FakeClient)
+    XCTAssertEqual(["station", "ratelimit", "retry"], kept.featureNames)
+  }
+
   func testCreateChecksTheCallsOwnFeaturesBeforeConstructing() throws {
     var config = sdkConfig("Taskpad", "taskpad").asMap ?? [:]
     config["feature"] = try SJson.parse(

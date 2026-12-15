@@ -2634,6 +2634,21 @@ inline void check_pin(const std::vector<Ordered>& ordered) {
   }
 }
 
+// THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is never
+// in `merged` - feature.station is reserved and rejected at validation
+// (design 8.4) - so without it check_pin finds no station row and is a
+// PERMANENT NO-OP: a constraint like `retry.order.after: "station"` would
+// be treated as vacuous rather than rejected.
+inline std::vector<Ordered> order_pinned(const Jval& merged) {
+  Jval withstation = merged;
+  Jval srow = Jval::map();
+  srow.set("active", Jval::boolean(true));
+  withstation.set("station", srow);
+  std::vector<Ordered> ordered = resolve_order(withstation);
+  check_pin(ordered);
+  return ordered;
+}
+
 // Compose the resolved order into the ARRAY FORM the generated
 // constructor takes. Reserved keys are not options and are never passed
 // through to the SDK's own option map. The resolver runs outermost
@@ -4697,20 +4712,7 @@ class Station {
       from.set("ratelimit", slot);
     }
 
-    // THE IMPLICIT STATION ENTRY, added for ORDERING ONLY. `station` is
-    // never in `merged` - feature.station is reserved and rejected at
-    // validation (design 8.4) - so without it check_pin finds no station
-    // row and is a PERMANENT NO-OP: a constraint like
-    // `retry.order.after: "station"` would be treated as vacuous rather
-    // than rejected, and the reported order would omit the one feature
-    // whose position is supposedly pinned.
-    Jval withstation = merged;
-    Jval srow = Jval::map();
-    srow.set("active", Jval::boolean(true));
-    withstation.set("station", srow);
-
-    std::vector<Ordered> ordered = resolve_order(withstation);
-    check_pin(ordered);
+    std::vector<Ordered> ordered = order_pinned(merged);
 
     FeatureSet out;
     for (const auto& row : ordered) {
@@ -4885,7 +4887,7 @@ class Station {
     // config file that can switch off the component reading it is not a
     // surface, it is a trap. A caller's own per-call entry rides through.
     std::vector<Ordered> rows;
-    for (const auto& row : resolve_order(merged)) {
+    for (const auto& row : order_pinned(merged)) {
       if ("station" != row.name) {
         rows.push_back(row);
       }

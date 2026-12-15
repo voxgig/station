@@ -2112,6 +2112,64 @@ static void test_create_feature_overrides(void) {
   vxstn_reset();
 }
 
+/* A per-call constraint against station meets station's pin, as one in
+   station.json does, before anything is constructed. */
+static void test_create_holds_call_order_pin(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(SOLAR_CONFIG, NULL);
+  vxstn_val* after =
+      vxstn_parse_json("{\"feature\":{\"retry\":{\"order\":{\"after\":\"station\"}}}}", NULL);
+  vxstn_val* band =
+      vxstn_parse_json("{\"feature\":[{\"name\":\"ratelimit\",\"order\":{\"band\":150}}]}", NULL);
+  vxstn_val* kept = vxstn_parse_json(
+      "{\"feature\":[{\"name\":\"retry\",\"active\":true},"
+      "{\"name\":\"ratelimit\",\"order\":{\"before\":\"station\"}}]}",
+      NULL);
+  fake_client* made = NULL;
+  char names[128];
+
+  vxstn_reset_factories();
+  vxstn_reset();
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json = "{\"station\":1,\"profiles\":{\"default\":{\"sdk\":{\"solar\":{}}}}}";
+  st = vxstn_open(&opts, &err);
+  CHECK(NULL != st && NULL == err);
+  CHECK(NULL != vxstn_provide("solar", fake_construct, NULL, config, &err));
+  CONSTRUCTED = 0;
+
+  if (NULL != st) {
+    CHECK(NULL == vxstn_create(st, "solar", after, &err));
+    CHECK(NULL != err && 0 == strcmp(err->code, "station_feature_order"));
+    vxstn_error_free(err);
+    err = NULL;
+
+    CHECK(NULL == vxstn_create(st, "solar", band, &err));
+    CHECK(NULL != err && 0 == strcmp(err->code, "station_feature_order"));
+    vxstn_error_free(err);
+    err = NULL;
+    CHECK(0 == CONSTRUCTED);
+
+    made = (fake_client*)vxstn_create(st, "solar", kept, &err);
+  }
+  CHECK(NULL != made && NULL == err);
+  if (NULL != made) {
+    feature_order(made->options, names, sizeof(names));
+    CHECK_STR(names, "station,ratelimit,retry");
+  }
+
+  fake_free(made);
+  vxstn_val_free(kept);
+  vxstn_val_free(band);
+  vxstn_val_free(after);
+  vxstn_val_free(config);
+  vxstn_reset_factories();
+  vxstn_station_free(st);
+  vxstn_reset();
+}
+
 /* The call's own features are checked before anything is constructed.
    SOLAR_CONFIG declares no station feature, so station's own entry stays
    out of the check and still reaches the constructor. */
@@ -2335,6 +2393,7 @@ int main(void) {
   test_declarative();
   test_warm_hoisted();
   test_create_feature_overrides();
+  test_create_holds_call_order_pin();
   test_create_checks_call_features();
   test_features_of_auto_tagged();
   test_declarative_feature_faults();

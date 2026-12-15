@@ -465,6 +465,46 @@ defmodule Voxgig.Station.DeclarativeTest do
     assert [] == Station.plugins(st), "nothing was constructed"
   end
 
+  test "create holds the call's own order against station's pin" do
+    config =
+      Map.put(sdk_config("Taskpad", "taskpad"), "feature", %{"ratelimit" => %{}, "retry" => %{}})
+
+    fake = fake_construct(config)
+    me = self()
+
+    Station.provide("taskpad", config, fn options ->
+      send(me, :built)
+      fake.(options)
+    end)
+
+    st = profile_station(~S(, "sdk": { "taskpad": {} }))
+
+    for feature <- [
+          ~S({ "retry": { "order": { "after": "station" } } }),
+          ~S([{ "name": "ratelimit", "order": { "band": 150 } }])
+        ] do
+      {code, _} =
+        failure(fn ->
+          Station.create(st, "taskpad", Json.parse(~S({ "feature": ) <> feature <> " }"))
+        end)
+
+      assert "station_feature_order" == code, feature
+    end
+
+    refute_received :built
+
+    kept =
+      Station.create(
+        st,
+        "taskpad",
+        Json.parse(
+          ~S({ "feature": [{ "name": "retry", "active": true }, { "name": "ratelimit", "order": { "before": "station" } }] })
+        )
+      )
+
+    assert ["station", "retry", "ratelimit"] == kept.names
+  end
+
   test "create checks the call's own features before constructing" do
     config =
       Map.put(

@@ -132,7 +132,7 @@ extension Station {
     for fname in extraOrder where "station" != fname && !order.contains(fname) {
       order.append(fname)
     }
-    let kept = try Feature.resolveOrder(merged, order).filter { "station" != $0.name }
+    let kept = try Station.orderPinned(merged.asMap ?? [:], order).filter { "station" != $0.name }
     var features = Feature.composeFeatures(kept)
     if var fields = own?.asMap {
       fields["name"] = .str("station")
@@ -260,16 +260,23 @@ extension Station {
       merged["ratelimit"] = .map(entry)
     }
 
-    // station is never in the merge, as feature.station is reserved, but
-    // it joins the order so its pinned place is checked and reported.
-    var withStation = merged
-    withStation["station"] = .map(["active": .bool(true)])
-    let ordered = try Feature.resolveOrder(.map(withStation), declared + ["station"])
-    try Feature.checkPin(ordered)
+    let ordered = try Station.orderPinned(merged, declared)
 
     return Resolved(
       ordered: Feature.featureNames(ordered), merged: .map(merged), from: from,
       declared: declared)
+  }
+
+  // station is never in the merge, as feature.station is reserved, but
+  // it joins the order so a constraint against it meets its pin.
+  static func orderPinned(_ merged: [String: Json], _ declared: [String]) throws
+    -> [Feature.Ordered]
+  {
+    var withStation = merged
+    withStation["station"] = .map(["active": .bool(true)])
+    let ordered = try Feature.resolveOrder(.map(withStation), declared + ["station"])
+    try Feature.checkPin(ordered)
+    return ordered
   }
 
   static func fromJson(_ from: [String: [String: String]]) -> Json {

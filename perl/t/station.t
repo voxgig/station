@@ -2017,6 +2017,31 @@ subtest 'check() catches a feature typo without constructing' => sub {
     is( $err->code, 'station_feature_option', 'sdk() fails the same way' );
 };
 
+subtest "create() holds the call's own order against station's pin" => sub {
+    reset_env();
+    provide( 'gnarly-pets', {
+        construct => sub { StubSDK->new( $_[0] ) },
+        config    => { %{$StubSDK::CONFIG},
+            feature => { %{ $StubSDK::CONFIG->{feature} }, cache => {} } },
+    } );
+    my $st = Voxgig::Station->new( { config => { station => 1,
+        profiles => { default => { sdk => { 'gnarly-pets$t' => {} } } } } } );
+
+    for my $feature ( { retry => { order => { after => 'station' } } },
+        [ { name => 'cache', order => { band => 150 } } ] )
+    {
+        local $@;
+        eval { $st->create( 'gnarly-pets$t', { feature => $feature } ) };
+        is( ref($@) ? $@->code : "$@", 'station_feature_order', "refused as station.json's is" );
+    }
+
+    my $kept = $st->create( 'gnarly-pets$t', { feature => [
+        { name => 'retry', active => JSON::PP::true },
+        { name => 'cache', order => { before => 'station' } } ] } );
+    is_deeply( [ map { $_->{name} } @{ $kept->{options}{feature} } ],
+        [ 'station', 'cache', 'retry' ], 'a constraint that keeps the pin is honoured' );
+};
+
 subtest "create() checks the call's own features before constructing" => sub {
     reset_env();
     my @built;

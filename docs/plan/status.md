@@ -1,6 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W2.21: a name
+Snapshot, **2026-12-15**. `main`'s last code change is W2.22:
+`create()` orders a call's own features with a `station` row, as
+`featuresOf()` orders the declared ones, so a per-call constraint
+against `station` raises `station_feature_order` before anything is
+constructed, in all sixteen ports, where it was dropped without a
+word. Before it came W2.21: a name
 in the proxy's URL is looked up within the call's deadline in
 python's, java's, swift's and perl's links, as it already was in
 rust's. The first three look it up on a thread of their own; perl's
@@ -41,9 +46,9 @@ and carries the declarative front door. Alone of the five it honours
 `package`: Lua loads a module by name, so the loader `require`s it and
 reads the factory off the module, as a generated lua SDK registers
 none. All sixteen ports now carry the front door. The review of its
-pull request found that `create()` drops a per-call constraint against
-`station` without a word, in every port with the front door, which the
-plan carries as W2.22. Before it came the repair the
+pull request found that `create()` dropped a per-call constraint
+against `station` without a word, in every port with the front door,
+which W2.22 has since closed. Before it came the repair the
 review of W5.8's rust part asked of rust's link: a name in the proxy's
 URL is looked up on a thread of its own, waited for no longer than the
 call's deadline, so a lookup that stalls no longer holds a forward,
@@ -285,6 +290,11 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.22, run here on its branch.** The whole suites of all sixteen
+  ports pass, and in each the new test fails with `create()`'s old
+  ordering put back. `make vendor-refresh` refreshed the c, cpp, lua
+  and perl payloads, and `make comments comments-test version-check
+  omni-isolation vendor-check` pass.
 - **W2.21, run here on its branch.** The attach suites of python,
   java, swift and perl pass, with the daemon built from `proxy/`, and
   so do java's, swift's and perl's whole suites. Each new test fails
@@ -762,14 +772,14 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W2.22, W2.23,
-   W2.24, W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W2.23, W2.24,
+   W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
    W2.24's repair in java's link is in the lookup W2.21 bounded.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W8.7 and W4.2.
+   W2.20, W2.21, W2.22, W8.7 and W4.2.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -853,6 +863,18 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.22: a per-call constraint against `station` meets its pin**
+  (2026-12-15). `create()` resolved the order of a call's merged
+  features without a `station` row, so a per-call constraint that
+  named `station` named nothing and was dropped without a word, where
+  the same constraint in `station.json` raises `station_feature_order`.
+  All sixteen ports now order a call's features as `featuresOf()`
+  orders the declared ones, with a `station` row that is checked
+  against the pin and dropped before the features are composed. A
+  per-call `after: 'station'`, or a band that would place a feature
+  inside station, is refused before anything is constructed, and
+  `before: 'station'` is honoured. Each port pins both, and its test
+  fails with the old ordering put back.
 - **W2.21: a lookup of the proxy's name ends at the call's deadline**
   (2026-12-15). python's, java's, swift's and perl's links looked a
   name in the proxy's URL up with the system resolver, which takes no
@@ -925,9 +947,9 @@ git push origin --delete chore/comment-policy \
   pass, and 49 of 50 mutations fail them; the one left changes
   nothing. Found and left: a lua SDK's README, and an elixir one's,
   still says its station library has no front door (`sdkgen-32`). The
-  review of voxgig/station#174 found that `create()` drops a per-call
+  review of voxgig/station#174 found that `create()` dropped a per-call
   constraint against `station` without a word, in every port with the
-  front door, which the plan carries as W2.22.
+  front door, which W2.22 has since closed.
 - **W5.8, rust: the review's repair to the link** (2026-12-15). The
   review of voxgig/station#172 found that a name in the proxy's URL
   was looked up by the system resolver, which takes no deadline,
