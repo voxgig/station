@@ -1,6 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W5.8's lua
+Snapshot, **2026-12-15**. `main`'s last code change is W2.20: the
+daemon no longer relays a body it fails to read from the API as
+though it were whole. The status has gone by then, so it cuts the
+answer short, which each of the thirteen ports with a wire client
+reads as a read that failed, staying attached, and its capture of the
+exchange says why. The review of W5.8's lua part found two gaps more,
+which the plan carries as W2.23 and W2.24: the events of an instance
+still registering when `close()` runs are dropped, in every port with
+a wire client, and lua's and java's links try only the first address
+of the proxy's name. Before it came W5.8's lua
 part, the last of tier B: lua attaches to the proxy, as typescript,
 javascript, go, python, ruby, java, perl, swift, dart, csharp, elixir
 and rust do, runs the wire's three corpus sections and so all
@@ -268,6 +277,13 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.20, run here on its branch.** `make -C proxy test` passes, and
+  `TestForwardBodyFailure` passed 30 runs in a row. Six mutations, one
+  for each part of the repair, each fail the daemon's suite. Against
+  the daemon built from `proxy/`, the attach suites of all thirteen
+  ports with a wire client pass, and each port's new case fails
+  against the daemon built from `main` at `bf8fbe8`. `make comments
+  comments-test version-check omni-isolation vendor-check` pass.
 - **W5.8's lua part, run here on its branch.** `make -C lua test`
   passes 176 tests under Lua 5.4.6 with luasocket 3.0.0: 52 in the
   unit suite, 36 of the front door and the loader, 16 in the
@@ -729,13 +745,14 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W2.20, W2.21, W2.22,
-   W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W2.21, W2.22,
+   W2.23, W2.24, W3.12, W4.6, W5.9, W6.1 to W6.4, W7.2, W7.4, W8.4 and
+   W8.5. W2.24's repair meets W2.21's in the same code.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W8.7 and W4.2.
+   W2.20, W8.7 and W4.2.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -819,6 +836,21 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.20: the daemon cuts short a body it fails to read**
+  (2026-12-15). `proxy/internal/daemon/forward.go` relayed an upstream
+  answer with `io.Copy` and dropped its error, so a gzip body that did
+  not decode reached a link as an empty 200, and a body that ended
+  before its declared length as a whole one. The relay now keeps the
+  read's error, flushes what it holds and aborts the answer, so a link
+  reads an answer cut short and fails the operation as a direct read
+  fails, staying attached. Without the flush, a short answer would end
+  unsent and read as a lost proxy. The capture keeps what arrived,
+  with the reason `upstream body failed: <error>`, but not when the
+  client went away, and `station_call` fails `station_upstream` on the
+  same failure. The daemon's suite pins each case, and six mutations,
+  one for each part of the repair, each fail it. Each of the thirteen
+  ports with a wire client gains a case against the real daemon, which
+  passes against this one and fails against the one before.
 - **W5.8, lua: lua attaches to the proxy** (2026-12-15).
   `lua/src/voxgig_station.lua` gains the decisions the corpus runs, as
   `station.attach`, the link, `ProxyLink`, and the routing in the
@@ -838,7 +870,11 @@ git push origin --delete chore/comment-policy \
   reaches, which the canonical keeps too. CI's lua lane runs the attach
   suites once `lua-attach-lane.patch` is applied. Found and left: the
   link looks a name up before its deadline applies, as python's,
-  java's, swift's and perl's do (W2.21).
+  java's, swift's and perl's do (W2.21). The review of
+  voxgig/station#175 found two more: the events of an instance still
+  registering when `close()` runs are dropped, as the canonical drops
+  them (W2.23), and the link, like java's, connects to the first
+  address a name resolves to alone (W2.24).
 - **W4.2, lua: the last of the five** (2026-12-15). lua validates
   `station.json` against the config shape at `open()`, with struct's
   lua port taken from the generated SDK it rides in, as

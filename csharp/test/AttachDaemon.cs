@@ -106,6 +106,40 @@ internal static partial class Program
             HoldsNone("the capture", capture);
         });
 
+        TestCase("attach daemon: fails the read of a body the API cuts short, and stays attached", () =>
+        {
+            var d = new Daemon();
+            DaemonUp up = d.WithDaemon(Map("acme", Map()), req => "/short" == req.Path
+                ? new UpAnswer("{\"partial\":\"seven").Declaring(100)
+                : "/gzip" == req.Path
+                    ? new UpAnswer("this is not gzip", "Content-Encoding", "gzip")
+                    : new UpAnswer("whole"));
+            Station st = DaemonStation(up.Base, LibraryConfig(null));
+            Harness h = BoundToDaemon(st);
+
+            foreach (string path in new[] { "/short", "/gzip" })
+            {
+                object res = null;
+                Exception failed = null;
+                try
+                {
+                    res = h.Send(up.Api + path, null, null);
+                }
+                catch (Exception err)
+                {
+                    failed = err;
+                }
+                Check(null != failed, "the read of " + path + " through the proxy fails too, not "
+                    + Attach.JsonText(res));
+            }
+            Check(AttachedOf(st)(), "a body that failed is not a lost proxy");
+            Eq(BodyText(h.Must(up.Api + "/whole")), "whole", "the next call reads whole");
+            int failures = ((List<object>)up.Wire.Call("GET", "/v1/traffic?plugin=acme", null)["captures"])
+                .Count(one => (((Dictionary<string, object>)one).GetValueOrDefault("reason") as string ?? "")
+                    .Contains("upstream body failed"));
+            Eq(failures, 2, "the daemon recorded both failures");
+        });
+
         TestCase("attach daemon: renews a grant the testkit clock expires and sends once more", () =>
         {
             var d = new Daemon();
@@ -198,11 +232,15 @@ internal static partial class Program
         }
     }
 
-    /// <summary>What the API answers: text, then header names and values in turn.</summary>
+    /// <summary>
+    /// What the API answers: text, then header names and values in turn, and a length to declare
+    /// in place of the text's, which sends the text and closes short of it.
+    /// </summary>
     private sealed class UpAnswer
     {
         public readonly List<string[]> Pairs = new List<string[]>();
         public readonly string Text;
+        public long? Declared;
 
         public UpAnswer(string text, params string[] namevalue)
         {
@@ -211,6 +249,12 @@ internal static partial class Program
             {
                 Pairs.Add(new[] { namevalue[at], namevalue[at + 1] });
             }
+        }
+
+        public UpAnswer Declaring(long length)
+        {
+            Declared = length;
+            return this;
         }
     }
 
@@ -280,7 +324,8 @@ internal static partial class Program
                     {
                         head.Append(pair[0]).Append(": ").Append(pair[1]).Append("\r\n");
                     }
-                    head.Append("Content-Length: ").Append(data.Length).Append("\r\nConnection: close\r\n\r\n");
+                    head.Append("Content-Length: ").Append(said.Declared ?? data.Length)
+                        .Append("\r\nConnection: close\r\n\r\n");
                     stream.Write(Encoding.Latin1.GetBytes(head.ToString()));
                     stream.Write(data);
                     stream.Flush();

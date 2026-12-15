@@ -93,10 +93,14 @@ public final class AttachDaemonTest {
     }
   }
 
-  /** What the API answers: header pairs, then text. */
+  /**
+   * What the API answers: header pairs, then text, and a length to declare in place of the
+   * text's, which sends the text and closes short of it.
+   */
   static final class Answer {
     final List<String[]> pairs;
     final String text;
+    Long declared;
 
     Answer(String text, String... namevalue) {
       this.pairs = new ArrayList<>();
@@ -104,6 +108,11 @@ public final class AttachDaemonTest {
         pairs.add(new String[] {namevalue[i], namevalue[i + 1]});
       }
       this.text = text;
+    }
+
+    Answer declaring(long length) {
+      this.declared = length;
+      return this;
     }
   }
 
@@ -176,9 +185,10 @@ public final class AttachDaemonTest {
           for (String[] pair : said.pairs) {
             exchange.getResponseHeaders().add(pair[0], pair[1]);
           }
-          exchange.sendResponseHeaders(200, data.length);
+          exchange.sendResponseHeaders(200, null == said.declared ? data.length : said.declared);
           try (OutputStream out = exchange.getResponseBody()) {
             out.write(data);
+            out.flush();
           }
         } finally {
           exchange.close();
@@ -366,6 +376,43 @@ public final class AttachDaemonTest {
       check(!capture.containsKey("reqBody"), "bytes are recorded by their size alone");
       checkeq(capture.get("resBody"), "you sent /up?key=[redacted]", "resBody");
       holdsNone("the capture", capture);
+    });
+
+    t.test("fails the read of a body the API cuts short, and stays attached", () -> {
+      Daemon d = new Daemon(t);
+      Object[] up = d.withDaemon(map("acme", map()), (req, raw) -> {
+        String path = req.getRequestURI().getPath();
+        if ("/short".equals(path)) {
+          return new Answer("{\"partial\":\"seven").declaring(100);
+        }
+        return "/gzip".equals(path)
+            ? new Answer("this is not gzip", "Content-Encoding", "gzip") : new Answer("whole");
+      });
+      Wire wire = (Wire) up[2];
+      Station st = daemonStation(t, (String) up[0], libraryConfig(null));
+      Harness h = boundToDaemon(st);
+
+      for (String path : List.of("/short", "/gzip")) {
+        Object res = null;
+        RuntimeException failed = null;
+        try {
+          res = h.send(up[1] + path, null, null);
+        } catch (RuntimeException err) {
+          failed = err;
+        }
+        check(null != failed, "the read of " + path + " through the proxy fails too, not " + res);
+      }
+      check(attachedOf(st).getAsBoolean(), "a body that failed is not a lost proxy");
+      checkeq(bodyText(h.must(up[1] + "/whole")), "whole", "the next call reads whole");
+      int failures = 0;
+      for (Object one : (List<Object>) wire.call("GET", "/v1/traffic?plugin=acme", null)
+          .get("captures")) {
+        if (String.valueOf(((Map<String, Object>) one).get("reason"))
+            .contains("upstream body failed")) {
+          failures++;
+        }
+      }
+      checkeq(failures, 2, "the daemon recorded both failures");
     });
 
     t.test("renews a grant the testkit clock expires and sends once more", () -> {

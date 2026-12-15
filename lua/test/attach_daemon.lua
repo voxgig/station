@@ -241,6 +241,34 @@ case('places a credential in the query and carries bytes, capturing neither', fu
   holds_none('the capture', capture)
 end)
 
+case('fails the read of a body the API cuts short, and stays attached', function()
+  local url, api, daemon = with_daemon({ acme = {} }, [[
+    function(req)
+      if req.target == '/short' then
+        return {}, '{"partial":"seven', 100
+      elseif req.target == '/gzip' then
+        return { { 'Content-Encoding', 'gzip' } }, 'this is not gzip'
+      end
+      return {}, 'whole'
+    end
+  ]])
+  local station = daemon_station(url)
+  local h = bound_to_daemon(station)
+  for _, path in ipairs({ '/short', '/gzip' }) do
+    local res, err = h:request(api.url .. path)
+    check(err ~= nil, 'the read of ' .. path .. ' through the proxy fails too, not ' .. K.dump(res))
+  end
+  eq(station:status().mode, 'attached', 'a body that failed is not a lost proxy')
+  eq(must(h, api.url .. '/whole').body, 'whole', 'the next call reads whole')
+  local failed = 0
+  for _, capture in ipairs(daemon:call('GET', '/v1/traffic?plugin=acme').captures) do
+    if string.find(capture.reason or '', 'upstream body failed', 1, true) then
+      failed = failed + 1
+    end
+  end
+  eq(failed, 2, 'the daemon recorded both failures')
+end)
+
 case('renews a grant the testkit clock expires, and sends once more', function()
   local exchanges = st.list({})
   for _, name in ipairs({ 'first', 'second' }) do

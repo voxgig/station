@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // upstream is a recording httptest upstream.
@@ -322,6 +324,138 @@ func TestForwardHostOverride(t *testing.T) {
 			envelope(t, up.ts.URL+"/bare", "GET", map[string]any{"Host": "127.0.0.1"}, ""))
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+	})
+}
+
+// --- an upstream body that fails ---------------------------------------
+
+// cutAfter answers with the head it is given, sends only part of the body,
+// and closes the connection.
+func cutAfter(head string, sent []byte) func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(err)
+		}
+		buf.WriteString(head)
+		buf.Write(sent)
+		buf.Flush()
+		conn.Close()
+	}
+}
+
+func TestForwardBodyFailure(t *testing.T) {
+	up := newUpstream(t)
+	ts, srv := newTestProxyServer(t, nil)
+	session, _ := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
+
+	readFails := func(t *testing.T, resp *http.Response) []byte {
+		t.Helper()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("outer status = %d, want 200", resp.StatusCode)
+		}
+		if got := resp.Header.Get("Station-Status"); got != "200" {
+			t.Errorf("Station-Status = %q, want 200", got)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err == nil {
+			t.Fatalf("read %d bytes as a whole answer, want the answer cut short", len(body))
+		}
+		return body
+	}
+
+	t.Run("a body that ends early is cut short", func(t *testing.T) {
+		up.respond = cutAfter("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n",
+			[]byte(`{"partial":"seven`))
+		resp := forward(t, ts, session, nil, envelope(t, up.ts.URL+"/short", "GET", nil, ""))
+		if got := resp.Header.Get("Station-Up-Content-Length"); got != "100" {
+			t.Errorf("Station-Up-Content-Length = %q, want 100", got)
+		}
+		readFails(t, resp)
+
+		entries := srv.captures.Snapshot()
+		last := entries[len(entries)-1]
+		if last.Status != http.StatusOK || last.ResBodyBytes != 17 {
+			t.Errorf("capture status %d with %d bytes, want 200 with 17", last.Status, last.ResBodyBytes)
+		}
+		if !strings.Contains(last.Reason, "upstream body failed") {
+			t.Errorf("capture reason = %q, want the body's failure", last.Reason)
+		}
+		if !last.Replayable {
+			t.Errorf("replayable = false (%s), want true: replay re-issues the request, not the response", last.Reason)
+		}
+	})
+
+	t.Run("a gzip body that does not decode is cut short", func(t *testing.T) {
+		up.respond = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, "this is not gzip")
+		}
+		readFails(t, forward(t, ts, session, nil, envelope(t, up.ts.URL+"/gzip", "GET", nil, "")))
+	})
+
+	t.Run("a body that fails after the answer has begun is cut short", func(t *testing.T) {
+		sent := bytes.Repeat([]byte("x"), 70000)
+		up.respond = cutAfter("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", sent)
+		got := readFails(t, forward(t, ts, session, nil, envelope(t, up.ts.URL+"/long", "GET", nil, "")))
+		if len(got) > len(sent) {
+			t.Errorf("read %d bytes, more than the %d sent", len(got), len(sent))
+		}
+	})
+
+	t.Run("a client that goes away leaves the body's failure unsaid", func(t *testing.T) {
+		started := make(chan struct{})
+		up.respond = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, `{"partial":`)
+			_ = http.NewResponseController(w).Flush()
+			close(started)
+			<-r.Context().Done()
+		}
+		before := len(srv.captures.Snapshot())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/v1/forward",
+			strings.NewReader(envelope(t, up.ts.URL+"/gone", "GET", nil, "")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Station-Protocol", "1")
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Station-Session", session)
+		go func() {
+			<-started
+			cancel()
+		}()
+		if resp, err := ts.Client().Do(req); err == nil {
+			resp.Body.Close()
+		}
+
+		deadline := time.Now().Add(5 * time.Second)
+		for len(srv.captures.Snapshot()) == before {
+			if time.Now().After(deadline) {
+				t.Fatal("no capture of the forward its client left")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		entries := srv.captures.Snapshot()
+		last := entries[len(entries)-1]
+		if !strings.HasSuffix(last.ReqURL, "/gone") {
+			t.Fatalf("last capture is of %s, want /gone", last.ReqURL)
+		}
+		if strings.Contains(last.Reason, "upstream body failed") {
+			t.Errorf("capture reason = %q: the client went away, the upstream did not fail", last.Reason)
+		}
+	})
+
+	t.Run("the proxy answers the next forward", func(t *testing.T) {
+		up.respond = nil
+		resp := forward(t, ts, session, nil, envelope(t, up.ts.URL+"/after", "GET", nil, ""))
+		if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "ok" {
+			t.Errorf("next forward read %q, %v; want ok", body, err)
 		}
 	})
 }

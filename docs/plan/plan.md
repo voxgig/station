@@ -234,10 +234,13 @@ every language, and can ship in 0.3.x:
   behind it, in each but perl's; five links also handed the SDK an
   empty answer in a shape its own fetcher does not give (W2.19). No
   corpus section runs the link, so each port's suite pins the repair.
-- Found during W5.8's rust part, with no issue: the daemon relays an
-  upstream body it fails to read as though it were whole, so a gzip
-  body it cannot decode arrives empty, and a body cut short arrives
-  complete, where a direct read fails, in every port (W2.20).
+- Found during W5.8's rust part, with no issue: the daemon relayed an
+  upstream body it failed to read as though it were whole, so a gzip
+  body it could not decode arrived empty, and a body cut short arrived
+  complete, where a direct read fails, in every port (W2.20). The
+  daemon now cuts such an answer short, which every link reads as a
+  read that failed. Its suite pins the repair, and so does each port
+  with a wire client, against the daemon.
 - Found by the review of W5.8's rust part, with no issue: a lookup of
   the proxy's name that stalls holds a call past its deadline, as the
   system resolver takes none, in python's, java's, swift's, perl's and
@@ -247,6 +250,15 @@ every language, and can ship in 0.3.x:
   { order = { after = 'station' } }`, without a word, where the same
   constraint in `station.json` raises `station_feature_order`, in
   every port with the front door (W2.22).
+- Found by the review of W5.8's lua part, with no issue: the events
+  of an instance still registering when `close()` runs are dropped,
+  as the close flushes before the registration settles, and the
+  registration then ends its session without posting them, in the
+  canonical and so in every port with a wire client (W2.23).
+- Found by the review of W5.8's lua part, with no issue: lua's and
+  java's links connect to the first address the proxy's name resolves
+  to alone, so `localhost` resolved to `::1` first never reaches a
+  daemon listening on `127.0.0.1` (W2.24).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

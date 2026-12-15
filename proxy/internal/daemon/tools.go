@@ -681,14 +681,21 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	defer ures.Body.Close()
 
 	capBody := &cappedBuffer{max: s.cfg.CaptureBodyLimit}
-	_, _ = io.Copy(capBody, ures.Body)
+	src := &readFailure{r: ures.Body}
+	_, _ = io.Copy(capBody, src)
+	bodyErr := src.failure()
 	duration := s.cfg.Now().Sub(start)
 
 	s.recordCapture(&exchange{
 		sess: sess, corr: "agent", eff: eff, injected: injected,
 		env: env, envHeaders: shown, status: ures.StatusCode,
 		resHeaders: ures.Header, resBody: capBody, duration: duration,
+		bodyErr: bodyErr,
 	})
+	if bodyErr != "" {
+		return nil, &toolError{Code: CodeUpstream, Message: s.broker.scrub(fmt.Sprintf(
+			"upstream answered %d, and its body failed: %s", ures.StatusCode, bodyErr))}
+	}
 
 	// §7 output rule: the live result is not the capture store, so it
 	// passes the same credential-aware scrub before entering the

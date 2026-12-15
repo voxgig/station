@@ -2227,6 +2227,45 @@ Future<void> main(List<String> args) async {
     });
   });
 
+  attach('the real daemon cuts short a body the API cuts short, and the station stays attached',
+      (s) async {
+    needDaemon();
+    await withDaemon(s, {'acme': {}}, (HttpRequest req) async {
+      if ('/short' == req.uri.path) {
+        final sock = await req.response.detachSocket(writeHeaders: false);
+        sock.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"partial":"seven');
+        await sock.flush();
+        sock.destroy();
+        return;
+      }
+      if ('/gzip' == req.uri.path) {
+        req.response.headers.set('Content-Encoding', 'gzip');
+        req.response.write('this is not gzip');
+      } else {
+        req.response.write('whole');
+      }
+      await req.response.close();
+    }, (d) async {
+      final st = s.station({'config': null, 'proxy': d.url});
+      await until(() => attached(st), 5000);
+      final b = bound(st, key: DAEMON_VALUE, corr: 'k9', inner: nothingDirect);
+      for (final path in ['/short', '/gzip']) {
+        final thrown = await thrownBy(() => b.send(d.api + path));
+        check(thrown is HttpException,
+            'the read of $path through the proxy fails too: $thrown');
+      }
+      eq(st.status()['mode'], 'attached', 'a body that failed is not a lost proxy');
+      eq((await b.send(d.api + '/whole'))['body'], 'whole', 'the next call reads whole');
+      final caps = (await d.wire('/v1/traffic?plugin=acme'))['captures'] as List;
+      eq(
+          caps
+              .where((c) => '${c['reason'] ?? ''}'.contains('upstream body failed'))
+              .length,
+          2,
+          'the daemon recorded both failures: ' + show(caps));
+    });
+  });
+
   attach('the real daemon places a credential in the query and carries bytes, capturing neither',
       (s) async {
     needDaemon();

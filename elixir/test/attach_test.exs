@@ -2171,8 +2171,9 @@ defmodule Voxgig.Station.AttachTest do
     end
   end
 
-  # A daemon whose config declares `sdk`, in front of an API `api` answers.
-  defp with_daemon(sdk, api, run) do
+  # A daemon whose config declares `sdk`, in front of an API `api` answers,
+  # with the fake's `quirks`.
+  defp with_daemon(sdk, api, run, quirks \\ []) do
     home = with_token(nil)
     config = Path.join(home, "station.json")
 
@@ -2181,7 +2182,7 @@ defmodule Voxgig.Station.AttachTest do
       Descriptor.canonical_serialize(%{"station" => 1, "profiles" => %{"default" => %{"sdk" => sdk}}})
     )
 
-    {:ok, upstream} = Fake.start(api)
+    {:ok, upstream} = Fake.start(api, quirks)
     keep(:fakes, upstream)
     port = free_port()
     url = "http://127.0.0.1:#{port}"
@@ -2310,6 +2311,42 @@ defmodule Voxgig.Station.AttachTest do
         assert "you sent /up?key=[redacted]" == cap["resBody"], "the echo, redacted"
         refute Descriptor.canonical_serialize(cap) =~ @daemon_value
       end
+    )
+  end
+
+  @tag skip: @no_daemon
+  test "the real daemon cuts short a body the API cuts short, and the station stays attached" do
+    with_daemon(
+      %{"acme" => %{"capture" => "full"}},
+      fn req, _n ->
+        case req.path do
+          "/short" -> {200, [{"Content-Type", "application/json"}], ~s({"partial":"seven)}
+          "/gzip" -> {200, [{"Content-Type", "text/plain"}, {"Content-Encoding", "gzip"}], "this is not gzip"}
+          _ -> {200, [{"Content-Type", "text/plain"}], "whole"}
+        end
+      end,
+      fn d ->
+        st = station(%{"config" => nil, "proxy" => d.url})
+        until(fn -> attached?(st) end, 5000)
+        b = bound(st, key: @daemon_value, inner: &nothing_direct/3)
+
+        for path <- ["/short", "/gzip"] do
+          assert {nil, "answer cut short"} == send_op(b, d.api <> path), path
+        end
+
+        assert attached?(st), "the daemon answered"
+        {res, nil} = send_op(b, d.api <> "/whole")
+        assert "whole" == S.getprop(res, "body")
+
+        failed =
+          Enum.count(
+            d.wire.("/v1/traffic?plugin=acme")["captures"],
+            &((&1["reason"] || "") =~ "upstream body failed")
+          )
+
+        assert 2 == failed, "the daemon says why in its capture"
+      end,
+      cut_short: ["/short"]
     )
   end
 

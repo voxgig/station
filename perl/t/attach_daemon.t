@@ -242,6 +242,30 @@ attach_case 'forwards, captures without the credential, and ends the session' =>
     unlike( dumped( $wire->call( 'GET', '/v1/status' )->{sessions} ), qr/acme/, 'close ended the session' );
 };
 
+attach_case 'fails the read of a body the API cuts short, and stays attached' => sub {
+    my ( $url, $api, $wire ) = with_daemon(
+        { acme => {} },
+        sub {
+            my ($req) = @_;
+            return ( [], '{"partial":"seven', 100 ) if '/short' eq $req->{target};
+            return ( [ [ 'Content-Encoding', 'gzip' ] ], 'this is not gzip' ) if '/gzip' eq $req->{target};
+            return ( [], 'whole' );
+        }
+    );
+    my $st = daemon_station( $url, undef );
+    my $h  = bound_to_daemon($st);
+    for my $path ( '/short', '/gzip' ) {
+        my ( $res, $err ) = $h->request( $api->url . $path );
+        ok( defined $err, 'the read of ' . $path . ' through the proxy fails too' )
+          or diag( 'got ' . $res->{status} . ' with ' . ( $res->{body} // '' ) );
+    }
+    is( $st->status->{mode}, 'attached', 'a body that failed is not a lost proxy' );
+    is( body_text( must( $h, $api->url . '/whole' ) ), 'whole', 'the next call reads whole' );
+    my @reasons = map { $_->{reason} // '' } @{ $wire->call( 'GET', '/v1/traffic?plugin=acme' )->{captures} };
+    is( scalar( grep { /upstream body failed/ } @reasons ), 2, 'the daemon recorded both failures' )
+      or diag( dumped( \@reasons ) );
+};
+
 attach_case 'places a credential in the query and carries bytes, capturing neither' => sub {
     my ( $url, $api, $wire ) = with_daemon(
         { acme => { capture => 'full' } },

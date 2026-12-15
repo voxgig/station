@@ -41,7 +41,8 @@ class Wire
 end
 
 # An API on loopback that answers 200 with what `answer` gives for each
-# request: [header pairs, text].
+# request: [header pairs, text], and a length to declare in place of the
+# text's, which sends the text and closes short of it.
 class ApiServer
   attr_reader :url
 
@@ -70,10 +71,10 @@ class ApiServer
     req = read_http_request(conn, ''.b)
     return if req.nil?
 
-    pairs, text = @answer.call(req, req.body)
+    pairs, text, declared = @answer.call(req, req.body)
     data = text.b
     head = ['HTTP/1.1 200 OK'] + pairs.map { |name, value| name + ': ' + value } +
-           ['Content-Length: ' + data.bytesize.to_s, 'Connection: close']
+           ['Content-Length: ' + (declared || data.bytesize).to_s, 'Connection: close']
     conn.write((head.join("\r\n") + "\r\n\r\n").b + data)
   rescue IOError, SystemCallError
     nil
@@ -245,6 +246,27 @@ class AttachDaemonTest < AttachCase
     refute capture.key?('reqBody'), 'bytes are recorded by their size alone'
     assert_equal 'you sent /up?key=[redacted]', capture['resBody']
     holds_none('the capture', capture)
+  end
+
+  def test_fails_the_read_of_a_body_the_api_cuts_short_and_stays_attached
+    answer = lambda do |req, _raw|
+      case req.target
+      when '/short' then [[], '{"partial":"seven', 100]
+      when '/gzip' then [[%w[Content-Encoding gzip]], 'this is not gzip']
+      else [[], 'whole']
+      end
+    end
+    url, api, wire = with_daemon({ 'acme' => {} }, answer)
+    st = daemon_station(url)
+    h = bound_to_daemon(st)
+    %w[/short /gzip].each do |path|
+      res, err = h.request(api + path)
+      refute_nil err, 'the read of ' + path + ' through the proxy fails too, not ' + res.inspect
+    end
+    assert_equal 'attached', st.status['mode'], 'a body that failed is not a lost proxy'
+    assert_equal 'whole', body_text(must(h, api + '/whole'))
+    reasons = wire.call('GET', '/v1/traffic?plugin=acme')['captures'].map { |c| c['reason'].to_s }
+    assert_equal 2, reasons.count { |r| r.include?('upstream body failed') }, 'the daemon recorded both failures: ' + reasons.inspect
   end
 
   def test_renews_a_grant_the_testkit_clock_expires_and_sends_once_more

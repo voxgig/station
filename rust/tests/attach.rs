@@ -3470,6 +3470,54 @@ fn the_real_daemon_places_a_credential_in_the_query_and_carries_bytes_capturing_
 }
 
 #[test]
+fn the_real_daemon_cuts_short_a_body_the_api_cuts_short_and_the_station_stays_attached() {
+    let bin = match daemon_bin() {
+        Some(bin) => bin,
+        None => return,
+    };
+    let mut s = scope();
+    let api = Fake::start(
+        Arc::new(|req: &Seen, _: usize| match req.target.as_str() {
+            "/short" => json_reply(200, r#"{"partial":"seven"#),
+            "/gzip" => reply(200, &[("Content-Encoding", "gzip")], "this is not gzip"),
+            _ => reply(200, &[], "whole"),
+        }),
+        Quirks {
+            cut_short: vec!["/short"],
+            ..Default::default()
+        },
+    )
+    .expect("the API listens");
+    let d = with_daemon(&mut s, &bin, r#"{"acme":{}}"#);
+    let st = open(&d.url, None);
+    until_ms("attached", 5000, || attached(&st));
+    let c = bound(DAEMON_VALUE);
+    for path in ["/short", "/gzip"] {
+        match c.send(&format!("{}{}", api.url(), path)) {
+            Way::Failed(Failure::Body(_)) => {}
+            other => panic!(
+                "the read of {} through the proxy fails too, not {}",
+                path,
+                named(&other)
+            ),
+        }
+    }
+    assert!(attached(&st), "a body that failed is not a lost proxy");
+    assert_eq!(
+        b"whole".to_vec(),
+        relayed(c.send(&format!("{}/whole", api.url()))).body
+    );
+    let failed = match jget(&d.wire("/v1/traffic?plugin=acme"), "captures") {
+        Some(Json::List(items)) => items
+            .iter()
+            .filter(|cap| jstr(cap, "reason").contains("upstream body failed"))
+            .count(),
+        other => panic!("no captures: {:?}", other),
+    };
+    assert_eq!(2, failed, "the daemon recorded both failures");
+}
+
+#[test]
 fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_goes_once_more() {
     let bin = match daemon_bin() {
         Some(bin) => bin,

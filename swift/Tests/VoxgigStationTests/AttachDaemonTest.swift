@@ -122,7 +122,7 @@ final class Upstream {
         for (name, value) in said.pairs {
           head += name + ": " + value + "\r\n"
         }
-        head += "Content-Length: \(said.body.count)\r\nConnection: close\r\n\r\n"
+        head += "Content-Length: \(said.declared ?? said.body.count)\r\nConnection: close\r\n\r\n"
         _ = Net.write(conn, Array(head.utf8) + said.body)
       }
     }
@@ -360,6 +360,41 @@ final class AttachDaemonTest: XCTestCase {
     XCTAssertNil(capture["reqBody"], "bytes are recorded by their size alone")
     XCTAssertEqual("you sent /up?key=[redacted]", capture["resBody"] as? String, "resBody")
     XCTAssertFalse(jsonText(capture).contains(daemonValue), "the capture holds the value")
+  }
+
+  func testCutsShortABodyTheAPICutsShortAndStaysAttached() throws {
+    try requireDaemon()
+    let up = try withDaemon(#"{"acme":{"capture":"full"}}"#) { req in
+      switch req.path {
+      case "/short":
+        var cut = reply(200, #"{"partial":"seven"#, ("Content-Type", "application/json"))
+        cut.declared = 100
+        return cut
+      case "/gzip":
+        return reply(
+          200, "this is not gzip", ("Content-Type", "text/plain"), ("Content-Encoding", "gzip"))
+      default:
+        return reply(200, "whole", ("Content-Type", "text/plain"))
+      }
+    }
+    let st = try attachStation(up.base, value: daemonValue)
+    try until("attached", 5000) { isAttached(st) }
+    let acme = try Acme(st)
+
+    for path in ["/short", "/gzip"] {
+      XCTAssertThrowsError(try acme.send(up.api + path), path) { err in
+        XCTAssertEqual("fetch: answer cut short", "\(err)", path)
+      }
+    }
+    XCTAssertTrue(isAttached(st), "the daemon answered")
+    XCTAssertEqual("whole", try acme.send(up.api + "/whole").text)
+    XCTAssertEqual(0, acme.direct.count, "nothing goes direct")
+
+    let captures =
+      try up.wire.call("GET", "/v1/traffic?plugin=acme")["captures"] as? [[String: Any]] ?? []
+    XCTAssertEqual(
+      2, captures.filter { ($0["reason"] as? String ?? "").contains("upstream body failed") }.count,
+      "the daemon says why in its capture")
   }
 
   func testRenewsAGrantTheTestkitClockExpiresAndSendsOnceMore() throws {

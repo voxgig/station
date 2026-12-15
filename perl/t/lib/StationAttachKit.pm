@@ -522,7 +522,8 @@ sub _serve {
         Time::HiRes::sleep( $ms / 1000 ) if $ms;
     }
 
-    # Not a proxy but the API behind one: `api` gives [pairs] and text.
+    # Not a proxy but the API behind one: `api` gives [pairs] and text, and
+    # a length to declare in place of the text's, which closes short of it.
     return $self->_respond( $conn, $path, 200, $self->{api}->($req) ) if $self->{api};
 
     # Or a server written by hand: `raw` is the bytes, and how long to hold on after.
@@ -608,12 +609,12 @@ sub _answer {
 }
 
 sub _respond {
-    my ( $self, $conn, $path, $status, $pairs, $body ) = @_;
+    my ( $self, $conn, $path, $status, $pairs, $body, $declared ) = @_;
     my $data = defined $body ? "$body" : '';
     utf8::encode($data) if utf8::is_utf8($data);
     my @head = ( 'HTTP/1.1 ' . $status . ' ' . ( $PHRASE{$status} || 'Status' ) );
     push @head, $_->[0] . ': ' . $_->[1] for @$pairs;
-    push @head, 'Content-Length: ' . length($data), 'Connection: close';
+    push @head, 'Content-Length: ' . ( $declared // length($data) ), 'Connection: close';
     my $out = join( "\r\n", @head ) . "\r\n\r\n";
 
     if ( grep { $path eq $_ } @{ $self->{stall} } ) {

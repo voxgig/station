@@ -457,15 +457,50 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	capBody := &cappedBuffer{max: s.cfg.CaptureBodyLimit}
-	_, _ = io.Copy(w, io.TeeReader(ures.Body, capBody))
+	src := &readFailure{r: ures.Body}
+	_, _ = io.Copy(w, io.TeeReader(src, capBody))
+	bodyErr := ""
+	if r.Context().Err() == nil {
+		bodyErr = src.failure()
+	}
 
 	s.recordCapture(&exchange{
 		sess: sess, corr: corr, eff: eff, redactNames: redactNames,
 		transient: transient, injected: injected, env: &env,
 		envHeaders: env.Headers, status: ures.StatusCode,
 		resHeaders: ures.Header, resBody: capBody,
-		duration: s.cfg.Now().Sub(start),
+		duration: s.cfg.Now().Sub(start), bodyErr: bodyErr,
 	})
+
+	if bodyErr != "" {
+		// The status is already sent, so only an answer cut short can say
+		// the body failed. Flushing first puts the status on the wire, so
+		// the link reads a cut answer rather than a lost proxy.
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// readFailure keeps the error its reader failed with, as io.Copy's does not
+// say which side failed.
+type readFailure struct {
+	r   io.Reader
+	err error
+}
+
+func (f *readFailure) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if err != nil && err != io.EOF {
+		f.err = err
+	}
+	return n, err
+}
+
+func (f *readFailure) failure() string {
+	if f.err == nil {
+		return ""
+	}
+	return f.err.Error()
 }
 
 func descriptorBase(descriptor json.RawMessage) string {
@@ -498,6 +533,7 @@ type exchange struct {
 	resBody     *cappedBuffer
 	duration    time.Duration
 	upstreamErr string
+	bodyErr     string
 }
 
 func hasUnscrubbableCredential(headers http.Header, redactNames map[string]bool, injected bool) bool {
@@ -657,6 +693,13 @@ func (s *Server) recordCapture(x *exchange) {
 	entry.Replayable = replayable
 	if !replayable && entry.Reason == "" {
 		entry.Reason = reason
+	}
+	if x.bodyErr != "" {
+		msg, _ := scrubText("upstream body failed: "+x.bodyErr, values)
+		if entry.Reason != "" {
+			msg = entry.Reason + "; " + msg
+		}
+		entry.Reason = msg
 	}
 
 	s.captures.Add(entry)
