@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -94,6 +95,30 @@ func (s *Server) Close() error {
 	return s.captures.Close()
 }
 
+// HTTPServer serves the daemon on any number of listeners, and marks a
+// request that came over a unix socket, where no browser reaches.
+func (s *Server) HTTPServer() *http.Server {
+	return &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 10 * time.Second,
+		ConnContext:       markSocket,
+	}
+}
+
+type onSocketKey struct{}
+
+func markSocket(ctx context.Context, c net.Conn) context.Context {
+	if c.LocalAddr().Network() == "unix" {
+		return context.WithValue(ctx, onSocketKey{}, true)
+	}
+	return ctx
+}
+
+func onSocket(r *http.Request) bool {
+	on, _ := r.Context().Value(onSocketKey{}).(bool)
+	return on
+}
+
 func allowedHostSet(listen string) map[string]bool {
 	allowed := map[string]bool{}
 	host, port, err := net.SplitHostPort(listen)
@@ -127,8 +152,11 @@ func isLoopbackHost(host string) bool {
 	return false
 }
 
-func (s *Server) hostAllowed(hostHeader string) bool {
-	return s.allowedHosts[strings.ToLower(hostHeader)]
+func (s *Server) hostAllowed(r *http.Request) bool {
+	if onSocket(r) && strings.EqualFold(r.Host, "localhost") {
+		return true
+	}
+	return s.allowedHosts[strings.ToLower(r.Host)]
 }
 
 func (s *Server) originAllowed(origin string) bool {
@@ -148,7 +176,7 @@ func (s *Server) originAllowed(origin string) bool {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// §8.1 hardening first, on every request including /v1/health: a
 	// rebound DNS name or a hostile page's fetch never reaches a handler.
-	if !s.hostAllowed(r.Host) {
+	if !s.hostAllowed(r) {
 		writeError(w, http.StatusForbidden, CodeOriginAllow,
 			fmt.Sprintf("unexpected Host %q", r.Host))
 		return
@@ -678,6 +706,7 @@ func (s *Server) statusPayload() map[string]any {
 		"version":          Version,
 		"protocol":         Protocol,
 		"listen":           s.cfg.Listen,
+		"socket":           s.cfg.Socket,
 		"uptimeSeconds":    int64(now.Sub(s.start) / time.Second),
 		"sessions":         sessViews,
 		"plugins":          pluginViews,

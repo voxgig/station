@@ -43,6 +43,8 @@ const (
 
 type Config struct {
 	Listen string
+	// Socket is the unix socket the daemon also listens on, if any.
+	Socket string
 
 	TokenPath string
 

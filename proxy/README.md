@@ -25,7 +25,9 @@ traffic. The authoritative design is
   one, a SQLite file that keeps the scrubbed captures as well (below).
   Secret values live in memory only (§8.5); sekreto providers are readers and the proxy writes no copy
   of a credential anywhere on disk.
-- **Local loopback TCP only**: default `127.0.0.1:8299`.
+- **Local only**: loopback TCP, default `127.0.0.1:8299`, and a unix
+  socket beside the token file, default
+  `~/.voxgig/station/station.sock` (below).
 
 ## The security model, one screen
 
@@ -39,6 +41,18 @@ traffic. The authoritative design is
   `Station-Proof: hex(HMAC-SHA256(token, nonce))`. A process that
   cannot produce the proof does not hold the token file; the failure
   reads as absence (§14). Every CLI verb does this handshake too.
+- **The unix socket** (`station.sock` beside the token file) is 0600
+  in the token's 0700 directory, so only its owner reaches it, and no
+  other user can take its place as one can squat a loopback port.
+  Every request on it still needs the bearer token. It answers to
+  `Host: localhost` as well as to the names TCP answers to, since no
+  browser reaches a unix socket. `--socket <path>` moves it and
+  `--socket off` drops it. On Windows, where a file's mode does not
+  limit who connects, it is off unless `--socket` names a path. A
+  socket left by a daemon that died is replaced. A live one, or a file
+  of another kind, is not: at the default path the daemon warns and
+  listens on TCP alone, and at a path `--socket` names it refuses to
+  start.
 - **DNS-rebinding hardening**: `Host` is validated against the bound
   address's local names and any unexpected `Origin` is rejected, on
   every request including health.
@@ -79,7 +93,7 @@ traffic. The authoritative design is
 ## Run, approve, tap
 
 ```
-$ voxgig-station run                  # daemon on 127.0.0.1:8299 (alias: serve)
+$ voxgig-station run                  # daemon on 127.0.0.1:8299 and station.sock (alias: serve)
 $ voxgig-station status               # plugins with mode and rung, secrets, sessions, bounds
 $ voxgig-station approve solardemo    # bless a pending instance's triple
 $ voxgig-station revoke solardemo     # end an instance's grants; it registers again
@@ -96,7 +110,8 @@ $ voxgig-station testkit --transcript t.json  # the daemon in deterministic mode
 ```
 
 Every verb but `run` and `testkit` discovers the daemon per §8.1 — `--url` flag,
-else `VOXGIG_STATION_URL`, else `http://127.0.0.1:8299` — and reads the
+else `VOXGIG_STATION_URL`, else the unix socket beside the token file
+while a daemon answers on it, else `http://127.0.0.1:8299` — and reads the
 bearer token from `--token`, else the token file. A flag may follow the
 instance it names. `approve` talks only
 to the running daemon: the daemon owns approval state, and when it is
@@ -123,7 +138,7 @@ candidates included.
 `params.<name>=value` or `body.<path>=value`; a value that parses as
 JSON is that JSON, and any other is a string.
 
-Daemon flags (`run`): `--listen`, `--token-file`, `--config` (own
+Daemon flags (`run`): `--listen`, `--socket` (above), `--token-file`, `--config` (own
 station.json; default cwd-up lookup then `~/.voxgig/station.json`),
 `--profile`, `--state-file`, `--capture-file` (below), and one flag
 per bound — `--session-ttl` `--grant-ttl` `--ring` `--capture-entries`
@@ -158,9 +173,10 @@ file compiles SQLite, about a second at the daemon's start.
 ([`station-testkit.md`](../docs/design/station-testkit.md)): a clock
 that moves only when a test advances it, and every upstream request
 answered from a transcript rather than the network. It takes every
-`run` flag, plus `--transcript` and `--clock` (the start, RFC 3339,
-default `2026-01-01T00:00:00Z`). It listens on `127.0.0.1:0` unless
-`--listen` or `VOXGIG_STATION_URL` names an address, keeps approvals in
+`run` flag but `--socket`, plus `--transcript` and `--clock` (the
+start, RFC 3339, default `2026-01-01T00:00:00Z`). It listens on
+`127.0.0.1:0` unless `--listen` or `VOXGIG_STATION_URL` names an
+address, and on no unix socket, keeps approvals in
 memory unless `--state-file` names a file, and prints one JSON line on
 stdout, `{"url", "tokenFile"}`, once it listens.
 
@@ -181,7 +197,7 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants (`voxgig-station revoke`), answering `{revoked}`, their count; a revoked grant is `station_grant_expired` |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll (change or 25s) |
-| `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime; under `testkit`, the testkit's state |
+| `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime, the TCP address and the unix socket it listens on; under `testkit`, the testkit's state |
 | `GET /v1/testkit` | testkit mode only: `{clock, exchanges: [{name, used}], unmatched}` |
 | `POST /v1/testkit/clock` | testkit mode only: `{"advance": "<duration>"}` moves the clock forward |
 | `PUT /v1/testkit/transcript` | testkit mode only: replace the transcript; every exchange unused again, the clock unmoved |
@@ -326,8 +342,7 @@ read to a library exactly like proxy absence.
 - a configured list of one-time headers beside `Idempotency-Key`
 - streaming uploads through the envelope (§18; v1 buffers at 32MB)
 - OTLP export
-- unix-socket listener and remote/TLS mode (§8.4, gated on the
-  multi-tenancy answer)
+- remote/TLS mode (§8.4, gated on the multi-tenancy answer)
 - config reload (config loads at startup; the long-poll versioning is
   ready to broadcast a reload when it lands, and what a reload covers
   and what starts it wait on the owner)

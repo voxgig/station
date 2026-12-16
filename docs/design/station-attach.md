@@ -442,7 +442,8 @@ Each is recorded, and each fails safe rather than leaking.
    `station_no_proxy` under `require` or R2.
 3. **The unix socket.** §8.1 makes it optional. typescript,
    javascript, go, python, ruby, java, perl, swift, dart, csharp,
-   elixir, rust and lua probe TCP only.
+   elixir, rust and lua probe TCP only. The daemon listens on it, and
+   its CLI tries it first.
 4. **An adapter that cannot hand its request over.** A swift library
    builds no SDK response of its own: the generated adapter hands it a
    function that does, beside the body it sends. An adapter generated

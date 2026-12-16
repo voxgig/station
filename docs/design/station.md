@@ -1190,6 +1190,10 @@ declared dependency; tier C not at all in v1 (§2.2).
    UDS), else loopback TCP (default `127.0.0.1:8299`, configurable
    via `--listen`/`VOXGIG_STATION_URL`).
 
+The daemon listens on both: the socket beside its token file, 0600 in
+that file's 0700 directory, and loopback TCP. Its own CLI tries the
+socket first.
+
 Local auth is a token file (`~/.voxgig/station/token`, 0600, in a
 0700 directory, created by the proxy on first run). But a fixed
 loopback port is not the Docker-socket model — any local user can

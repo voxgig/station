@@ -56,11 +56,11 @@ func testkitCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	return serve(addr, tokenPath, func(listen string) daemon.Config {
+	return serve(addr, tokenPath, socketSpec{}, func(listen string) daemon.Config {
 		cfg := f.config(listen, tokenPath, *f.stateFile)
 		cfg.Testkit = kit
 		return cfg
-	}, func(ln net.Listener) {
+	}, func(ln net.Listener, _ string) {
 		line, _ := json.Marshal(testkitAnnouncement{
 			URL: "http://" + ln.Addr().String(), TokenFile: tokenPath,
 		})

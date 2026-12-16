@@ -37,29 +37,44 @@ func (e *daemonDown) Error() string {
 
 type client struct {
 	base  string
+	where string // the daemon's address in messages: base, or the socket
 	token string
 	http  *http.Client
 }
 
 // clientFlags registers the shared verb flags on fs.
 func clientFlags(fs *flag.FlagSet) (urlFlag, tokenFlag, tokenFileFlag *string) {
-	urlFlag = fs.String("url", "", "daemon URL (default: VOXGIG_STATION_URL, else "+defaultDaemonURL+")")
+	urlFlag = fs.String("url", "", "daemon URL (default: VOXGIG_STATION_URL, else the unix socket beside the token file, else "+defaultDaemonURL+")")
 	tokenFlag = fs.String("token", "", "bearer token (default: read the token file)")
 	tokenFileFlag = fs.String("token-file", "", "token file path (default ~/.voxgig/station/token)")
 	return urlFlag, tokenFlag, tokenFileFlag
 }
 
 // resolveClient builds the daemon client per §8.1's discovery order:
-// the explicit --url flag, else VOXGIG_STATION_URL, else the default
+// the explicit --url flag, else VOXGIG_STATION_URL, else the unix socket
+// beside the token file while a daemon answers on it, else the default
 // loopback address. The token comes from --token, else the token file
 // (which only the daemon creates - the client never writes it).
 func resolveClient(urlFlag string, tokenFlag string, tokenFileFlag string) (*client, error) {
+	tokenPath := tokenFileFlag
+	if tokenPath == "" {
+		var err error
+		if tokenPath, err = daemon.DefaultTokenPath(); err != nil {
+			return nil, err
+		}
+	}
+
 	base := urlFlag
 	if base == "" {
 		base = os.Getenv("VOXGIG_STATION_URL")
 	}
+	var socket string
 	if base == "" {
-		base = defaultDaemonURL
+		if path := defaultSocketPath(tokenPath); socketAnswers(path) {
+			socket, base = path, "http://localhost"
+		} else {
+			base = defaultDaemonURL
+		}
 	}
 	base = strings.TrimRight(base, "/")
 	u, err := url.Parse(base)
@@ -69,13 +84,7 @@ func resolveClient(urlFlag string, tokenFlag string, tokenFileFlag string) (*cli
 
 	token := tokenFlag
 	if token == "" {
-		path := tokenFileFlag
-		if path == "" {
-			path, err = daemon.DefaultTokenPath()
-			if err != nil {
-				return nil, err
-			}
-		}
+		path := tokenPath
 		text, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf(
@@ -87,7 +96,10 @@ func resolveClient(urlFlag string, tokenFlag string, tokenFileFlag string) (*cli
 		}
 	}
 
-	return &client{base: base, token: token, http: newDaemonHTTPClient()}, nil
+	if socket != "" {
+		return &client{base: base, where: "unix:" + socket, token: token, http: socketHTTPClient(socket)}, nil
+	}
+	return &client{base: base, where: base, token: token, http: newDaemonHTTPClient()}, nil
 }
 
 func newDaemonHTTPClient() *http.Client {
@@ -107,7 +119,7 @@ func (c *client) verifyProof() error {
 
 	resp, err := c.http.Get(c.base + "/v1/health?nonce=" + nonce)
 	if err != nil {
-		return &daemonDown{base: c.base, err: err}
+		return &daemonDown{base: c.where, err: err}
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
@@ -116,17 +128,17 @@ func (c *client) verifyProof() error {
 			"health probe on %s answered %d redirecting to %q: this client does not follow "+
 				"redirects - a relayed proof would be produced by an endpoint other than the one "+
 				"that receives the bearer token (§8.1); nothing sensitive was sent",
-			c.base, resp.StatusCode, resp.Header.Get("Location"))
+			c.where, resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("health probe on %s returned %d", c.base, resp.StatusCode)
+		return fmt.Errorf("health probe on %s returned %d", c.where, resp.StatusCode)
 	}
 	proof := resp.Header.Get("Station-Proof")
 	want := daemon.Proof(c.token, nonce)
 	if subtle.ConstantTimeCompare([]byte(proof), []byte(want)) != 1 {
 		return fmt.Errorf(
 			"proof-of-token FAILED for %s: the listening process does not hold the token file - "+
-				"treating it as an imposter (§8.1); nothing sensitive was sent", c.base)
+				"treating it as an imposter (§8.1); nothing sensitive was sent", c.where)
 	}
 	return nil
 }
@@ -145,7 +157,7 @@ func (c *client) do(method string, path string, body io.Reader) (*http.Response,
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, &daemonDown{base: c.base, err: err}
+		return nil, &daemonDown{base: c.where, err: err}
 	}
 	return resp, nil
 }
