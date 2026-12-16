@@ -285,15 +285,19 @@ func (link *proxyLink) sessionStartLocked(ref string) *pending[*proxySession] {
 	registering := newPending[*proxySession]()
 	link.registering[ref] = registering
 	go func() {
-		s := link.register(ref)
+		s := link.register(ref, registering)
 		link.mu.Lock()
-		if link.registering[ref] == registering {
-			delete(link.registering, ref)
-		}
+		link.settledLocked(ref, registering)
 		link.unlock()
 		registering.settle(s)
 	}()
 	return registering
+}
+
+func (link *proxyLink) settledLocked(ref string, registering *pending[*proxySession]) {
+	if link.registering[ref] == registering {
+		delete(link.registering, ref)
+	}
 }
 
 // A fresh session and grant (§3.4: a grant renews only by re-registering).
@@ -593,7 +597,7 @@ func (link *proxyLink) failedLocked(cause string) bool {
 	return false
 }
 
-func (link *proxyLink) register(ref string) *proxySession {
+func (link *proxyLink) register(ref string, registering *pending[*proxySession]) *proxySession {
 	link.mu.Lock()
 	if "attached" != link.state {
 		probing := link.probing
@@ -658,6 +662,8 @@ func (link *proxyLink) register(ref string) *proxySession {
 		binding: bindingOf(asMap(parsed)["binding"]), at: time.Now(), seq: link.seq,
 	}
 	link.sessions[ref] = s
+	// Settled with the session it publishes, so a renewal from here on registers afresh.
+	link.settledLocked(ref, registering)
 	link.startBeatLocked()
 	link.scheduleFlushLocked()
 	link.followLocked(s)

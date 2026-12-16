@@ -280,8 +280,8 @@ describe('attach-daemon', () => {
 
       await wire('/v1/approve/acme', 'POST')
       await until(() => 'approved' === state(), 5000)
+      await until(async () => 1 === (await live()).length, 5000)
       const approved = await live()
-      equal(approved.length, 1, 'the session the pending policy bound is ended')
       ok(!pending.includes(approved[0]), 'the approval registered the instance again, before any call')
 
       equal(await (await send('https://api.acme.test/item')).text(), 'item')

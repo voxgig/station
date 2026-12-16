@@ -328,15 +328,18 @@ class ProxyLink:
         def run():
             s = None
             try:
-                s = self._register(ref)
+                s = self._register(ref, registering)
             finally:
                 with self._locked():
-                    if self._registering.get(ref) is registering:
-                        del self._registering[ref]
+                    self._settled_locked(ref, registering)
                 registering.settle(s)
 
         _spawn(run)
         return registering
+
+    def _settled_locked(self, ref, registering):
+        if self._registering.get(ref) is registering:
+            del self._registering[ref]
 
     def _solo_locked(self, cause):
         self.state = 'solo'
@@ -418,7 +421,7 @@ class ProxyLink:
             self._solo_locked(cause)
         return False
 
-    def _register(self, ref):
+    def _register(self, ref, registering):
         with self._locked():
             attached = 'attached' == self.state
             probing = self._probing
@@ -461,6 +464,9 @@ class ProxyLink:
                 s = ProxySession(sid, ref, known['instance'],
                                  _binding_of(parsed.get('binding')))
                 self._sessions[ref] = s
+                # Settled with the session it publishes, so a renewal from
+                # here on registers afresh.
+                self._settled_locked(ref, registering)
                 self._start_beat_locked()
                 self._schedule_flush_locked()
                 self._follow_locked(s)

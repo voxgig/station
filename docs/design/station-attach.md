@@ -171,6 +171,9 @@ or after holding the poll 25 seconds with the version unchanged.
   gives, with a grant where one is due. The new session polls from
   its own version. So an approval reaches a running application before
   its next operation, and `status()` shows the state the proxy holds.
+  A registration is settled once it publishes its session, so an
+  answer that comes before it has returned registers afresh rather
+  than joining it.
 - **An answer at the same version** polls again.
 - **A poll that fails**, refused, cut short or unanswered after 35
   seconds, is started again by the next heartbeat. A proxy that has
@@ -502,7 +505,10 @@ Each is recorded, and each fails safe rather than leaking.
     java: its version, an answer that moves it, one that does not, one
     refused or cut short, the heartbeat that starts it again, and that
     it ends with `close()`, a renewal and a lost proxy, and holds no
-    program open, which go's goroutines and ruby's threads cannot. go's
+    program open, which go's goroutines and ruby's threads cannot; in
+    python and ruby, whose suites can hold a registering worker, an
+    answer at another version that comes before the registration has
+    returned. go's
     fake cuts a poll short after its headers, as Go's transport sends
     a request again when a reused connection closes before any answer;
   - a stalled answer, a caller's cancellation (not in dart, whose SDKs
