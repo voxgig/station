@@ -12,6 +12,8 @@ proxy's name by the call's deadline in python, java, swift and perl.
 W2.23 has a registration that settles while the link closes post what
 waited for its instance before it ends that session, in all thirteen.
 W2.24 has each link try the addresses of the proxy's name in turn.
+W7.2 has a session follow its instance's policy through the proxy's
+long-poll, in typescript and javascript first (§2).
 The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
@@ -118,8 +120,8 @@ POST /v1/register
   "process": { "pid": <pid>, "lang": "<port>", "app": "<name>" },
   "instance": "<ref>" }
 → { "session": "<id>", "binding": { "state", "capture", "resolve",
-    "ttlSeconds", "carries"?, "hosts"?, "secret"?, "grant"?,
-    "grantTtlSeconds"? } }
+    "ttlSeconds", "version"?, "carries"?, "hosts"?, "secret"?,
+    "grant"?, "grantTtlSeconds"? } }
 ```
 
 `carries` lists what a forward may hold beyond a text body and header
@@ -156,6 +158,30 @@ A grant renews only by re-registering (§3.4). The library re-registers
 before an R2 operation once two thirds of `grantTtlSeconds` have
 passed, and once more when the proxy answers `station_grant_expired`.
 Re-registering ends the old session with `DELETE /v1/session`.
+
+**Following the policy.** `version` is the instance's policy version
+when the binding was made. An approval moves it, and so does a
+revocation (`proxy/README.md`). While a session lives, the library
+holds `GET /v1/policy/<instance>?version=<version>` open for it, the
+instance percent-encoded. The proxy answers once the version moves,
+or after holding the poll 25 seconds with the version unchanged.
+- **An answer at another version** registers the instance again,
+  which ends the old session and brings the binding the policy now
+  gives, with a grant where one is due. The new session polls from
+  its own version. So an approval reaches a running application before
+  its next operation, and `status()` shows the state the proxy holds.
+- **An answer at the same version** polls again.
+- **A poll that fails**, refused, cut short or unanswered after 35
+  seconds, is started again by the next heartbeat. A proxy that has
+  gone is not polled in a loop, and a proxy that holds a poll longer
+  than 35 seconds is followed at the heartbeat's pace.
+
+A binding without `version`, from a proxy before W7.2, starts no poll,
+and R2's renewal at an operation that finds no grant still brings an
+approval then. A poll holds no program open, as the heartbeat does
+not. `close()` and losing the proxy end every poll, and none starts
+once `close()` has begun. typescript and javascript hold the poll; the
+other eleven ports with a wire client do not yet.
 
 `close()` flushes the events still queued, those queued behind a
 batch in flight included, and ends every session, one that registers
@@ -470,6 +496,10 @@ Each is recorded, and each fails safe rather than leaking.
   - the response mapping;
   - the error mapping;
   - losing and reattaching the proxy;
+  - the policy poll, in typescript and javascript: its version, an
+    answer that moves it, one that does not, one refused or cut short,
+    the heartbeat that starts it again, and that it holds no program
+    open and ends with `close()`, a renewal and a lost proxy;
   - a stalled answer, a caller's cancellation (not in dart, whose SDKs
     cannot cancel a request, nor in rust, whose SDKs cancel around the
     transport), an IPv6 address, the
@@ -488,6 +518,11 @@ Each is recorded, and each fails safe rather than leaking.
   lifetime; the next send meets `station_grant_expired`, the library
   registers again, and the operation goes once more. Both exchanges
   are used, nothing goes unmatched, and no capture holds the secret.
+  In typescript and javascript, an R2 instance registers while
+  pending, and the approval reaches the running station through its
+  poll: it registers again before any operation, and the operation
+  goes with the grant that registration brought. A revocation then
+  registers it again under the approval that stays.
 - **The corpus.** The `degrade`, `envelope` and `redact` sections pin
   the decisions above as data, so every port that attaches runs the
   same cases (`spec/README.md`). A port that does not attach yet pins

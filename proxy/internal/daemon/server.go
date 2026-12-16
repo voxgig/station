@@ -383,6 +383,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"protocol":   Protocol,
 		"carries":    carries,
 		"ttlSeconds": int(s.sessions.TTL().Seconds()),
+		"version":    eff.Version,
 	}
 	if eff.State == StateApproved {
 		binding["hosts"] = narrowHosts(eff.Hosts, descriptorBase(req.Descriptor))

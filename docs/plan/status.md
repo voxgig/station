@@ -1,13 +1,19 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change repairs the one
-finding of the review of W6.4's unix socket: a CLI verb given the
-daemon's address and its token needs no home directory again. Before
-it came the socket itself (voxgig/station#193): `voxgig-station run`
+Snapshot, **2026-12-16**. `main`'s last code change is W7.2's first
+part: the proxy's registration carries the instance's policy version,
+and the typescript and javascript links hold the policy long-poll from
+it, so an approval or a revocation reaches a running application at
+once. The other eleven ports with a wire client follow, and
+`station_call`'s write scopes wait on the owner (below). Before it
+came the repair of the one finding of the review of W6.4's unix
+socket (voxgig/station#194): a CLI verb given the daemon's address
+and its token needs no home directory again. Before that came the
+socket itself (voxgig/station#193): `voxgig-station run`
 listens on `station.sock` beside the token file,
 `~/.voxgig/station/station.sock` by default, as well as on loopback
-TCP, and every CLI verb tries the socket first. Before that came
-W6.4's first part (voxgig/station#192): an R2 grant lives no
+TCP, and every CLI verb tries the socket first. Before the socket
+came W6.4's first part (voxgig/station#192): an R2 grant lives no
 longer than the session it was issued to, nor than the policy it was
 issued under, so a library registers again under the policy in force,
 and `voxgig-station revoke` ends an instance's grants, saying that its
@@ -374,6 +380,25 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.2's first part, run here on its branch.** The daemon's module
+  passes `go vet` and its whole suite, and a registration's binding
+  carries the version the policy view gives, before an approval, after
+  it and after a revocation. typescript's and javascript's whole
+  suites pass, with six new cases and two extended ones each against
+  the fake proxy, and one against the daemon in testkit mode, which fails once
+  the link holds no poll. Each of thirteen mutations fails a test in
+  both ports: a poll whose socket or timer holds the program open, an
+  unmoved answer not polled again, a refusal or a failure polled again
+  at once, a heartbeat that starts no poll, `close()`, a renewal or a
+  lost proxy that leaves its poll, a moved answer that registers
+  nothing, a poll from the wrong version, a registration that starts
+  no poll, and a poll without a version. A failure polled again at
+  once is the one that hangs rather than fails: a proxy that is gone
+  is then polled in a loop. The other eleven ports with a wire client
+  pass their whole suites against the daemon built from the branch,
+  `make e2e-test` passes seven of seven, `make comments comments-test
+  version-check omni-isolation` pass, and every pending patch still
+  applies.
 - **The repair of W6.4's unix socket's review, run here on its
   branch.** The daemon's module passes `go vet` and its whole suite,
   with the workspace and without it. A test runs the CLI's client with
@@ -943,6 +968,11 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W7.2 is under way**: typescript and javascript follow the policy
+long-poll, and the other eleven ports with a wire client follow in
+parts of their own, go, python, ruby and java next. Its write scopes
+wait on the owner (below).
+
 **W6.1 is half done**: replay of one capture landed, and the record,
 replay and mock modes wait on the owner (below).
 
@@ -981,13 +1011,14 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W7.2, W7.4, W8.4
-   and W8.5.
+1. W7.2's other eleven ports with a wire client, then the rows still
+   `NOT STARTED` in `progress.md`: W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
-   **W6.3** and **W6.4**'s config reload, once the owner chooses where
+   **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
    the record, replay and mock modes do, what OTLP export sends and
-   how, and what a reload covers and what starts it (below). csharp's, elixir's and dart's parts of
+   how, what a reload covers and what starts it, and what a write
+   scope is (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
    W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12, W4.6, W6.2
    and all of W6.4 but its config reload.
@@ -1041,6 +1072,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
 | Choose what OTLP export sends, and how | `station.md` says only that the proxy exports OTLP from one place (§6, §10). The choices: which signal an event becomes, a log record each, or a span for each `op` and `http` event, joined by `corr`; whether the daemon scrubs an event before it leaves, as it scrubs a capture, since it holds events as the libraries sent them and today sends them nowhere, so export is the first path that carries their text off the machine; the encoding, OTLP over HTTP as JSON or protobuf written by hand, or the OpenTelemetry SDK, which §15's minimal dependencies weigh against; and where the endpoint is configured, the standard `OTEL_EXPORTER_OTLP_*` variables or a key in `station.json`. The one that needs least: each event a log record, scrubbed of the broker's held values, over OTLP/HTTP as JSON written by hand, to the endpoint the standard variables name. | W6.3 |
 | Choose what a config reload covers, and what starts it | The daemon reads its `station.json` once, at start. A reload could re-read the policy alone, each instance's base, hosts, resolve, capture, mode and `agent.write`, bumping the version of each instance it changes, which since W6.4 refuses that instance's grants until it registers again; or the provider chain too, which rebuilds the broker and drops the secret values it caches for the daemon's life, while its scrub must still find them. What starts it: `SIGHUP`, which Windows lacks; a `voxgig-station reload` verb through the running daemon, as `approve` is; or a watch on the file. The one that needs least: the policy alone, on the verb and on `SIGHUP`, refusing a file that does not parse and keeping the one in force. | W6.4 |
+| Choose what `station_call`'s write scopes are | The plan pairs the policy long-poll with `station_call` write scopes, and `station.md` §17 puts "write-scopes in anger" in phase 3, but the design defines one gate: an instance's `agent.write`, on or off (§7, §16). The daemon already enforces it, beside its `--agent-write` flag, for a mutating `station_call` and for replay of a mutating capture. A finer scope needs a shape the design does not give. The choices: `agent.write` as the list of operations it allows, such as `["planet.create"]`, beside `true`; a scope by entity, or by kind of operation; or nothing beyond the boolean, which leaves this half of W7.2 done as it stands, "in anger" meaning use rather than a new shape. The one that needs least: nothing beyond the boolean. A finer shape also reaches `station.json`'s struct shape (`spec/config-shape.json`), which every port checks at `open()`, and station-mcp, which gates its own writes on `agent.write` (D-2026-11-27-1). | W7.2 |
 | Sign off the capture file's driver, or reverse it (D-2026-12-16-1) | W6.2 gave the daemon its first requirement beyond sekreto, `github.com/ncruces/go-sqlite3`, SQLite built to WebAssembly, and raised its floor from go 1.21 to 1.22. §15 asks the daemon for minimal dependencies, and the MCP SDK was declined for v1 on the same two counts, so the choice is recorded as proposed. The alternatives the record weighs: the driver transpiled to Go, which keeps go 1.21 but brings ten modules and drops six platforms; a cgo driver; a file format of the daemon's own. | W6.2 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
@@ -1078,6 +1110,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W7.2's first part: a session follows its instance's policy**
+  (2026-12-16). A registration's binding carries the instance's policy
+  version, and the typescript and javascript links hold
+  `GET /v1/policy/<instance>?version=<n>` for each session. An answer
+  at another version registers the instance again, which ends the old
+  session and brings the binding the policy now gives. So an approval
+  reaches a running application before its next operation, and a
+  revocation registers it again under the approval that stays. A poll
+  that fails waits for the next heartbeat; a poll holds no program
+  open; and `close()`, a renewal and a lost proxy end it.
 - **W6.4's unix socket** (2026-12-16, voxgig/station#193, and the
   repair of its review's one finding after it). `voxgig-station run` listens
   on `station.sock` beside the token file as well as on TCP, 0600 in
