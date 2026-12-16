@@ -164,7 +164,8 @@ answer to the client was cut short; replay re-issues the request, so
 `replayable` stays as it was. A capture records `injected` when the
 proxy placed the instance's credential, which the captured request
 holds only as a placeholder or redacted, so that a replay places it
-again.
+again. A capture at depth `meta`, which keeps no request headers,
+names in `credentialHeaders` the ones that carried a credential.
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
 filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`
@@ -241,7 +242,11 @@ other redacted header (`Cookie` among them, as it holds more than a
 credential), or a credential the proxy cannot place, an R1 instance's,
 an unapproved one's, or one with no live registration to say where it
 goes. A capture at depth `meta` keeps no request headers, so its replay
-sends none but the credential, and its `notes` say so. `set` changes
+sends none but the credential, and its `notes` say so; a header its
+`credentialHeaders` names is the credential's own place, placed again
+as a redacted one is, or the replay is refused as one would be. A
+body that fails is reported with what the proxy holds and what the
+replay minted scrubbed from its error. `set` changes
 `query.<name>`, `params.<name>`, the path segment that the descriptor's
 point templates place it in, or `body.<path>`, a dotted path into a
 JSON body whose keys keep their order. It never changes the method,

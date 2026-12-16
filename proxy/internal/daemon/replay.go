@@ -18,6 +18,15 @@ import (
 // sees a new request rather than a retry of the captured one.
 var oneTimeHeaders = []string{"Idempotency-Key"}
 
+func isOneTimeHeader(name string) bool {
+	for _, one := range oneTimeHeaders {
+		if strings.EqualFold(name, one) {
+			return true
+		}
+	}
+	return false
+}
+
 // replayRequest is a capture rebuilt for sending. Its credential is a
 // placeholder, or a header to restore, until the proxy places it.
 type replayRequest struct {
@@ -182,8 +191,9 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 	x.duration, x.bodyErr = s.cfg.Now().Sub(start), src.failure()
 	newID := s.recordCapture(x)
 	if x.bodyErr != "" {
-		return nil, &toolError{Code: CodeUpstream, Message: s.broker.scrub(fmt.Sprintf(
-			"upstream answered %d, and its body failed: %s", ures.StatusCode, x.bodyErr))}
+		msg, _ := scrubText(fmt.Sprintf("upstream answered %d, and its body failed: %s",
+			ures.StatusCode, x.bodyErr), scrubSet)
+		return nil, &toolError{Code: CodeUpstream, Message: s.broker.scrub(msg)}
 	}
 
 	shownURL, _ := scrubText(capURL, scrubSet)
@@ -234,8 +244,15 @@ func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
 		body:    []byte(c.ReqBody),
 		minted:  map[string]string{},
 	}
+	where, place := credentialPlace(auth)
 	if c.Depth == "meta" {
 		r.notes = append(r.notes, "capture depth meta keeps no request headers, so the replay sends none but a credential the proxy places")
+		for _, k := range c.CredentialHeaders {
+			if where != "header" || !strings.EqualFold(k, place) {
+				return nil, lossy(fmt.Sprintf("its %s header carried a credential, which a capture at depth meta does not keep, and replay restores only the credential's own place", k))
+			}
+			r.restore = append(r.restore, http.CanonicalHeaderKey(k))
+		}
 	}
 	for k, vs := range c.ReqHeaders {
 		r.headers[http.CanonicalHeaderKey(k)] = append(r.headers[http.CanonicalHeaderKey(k)], vs...)
@@ -247,7 +264,6 @@ func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
 			r.minted[name] = key
 		}
 	}
-	where, place := credentialPlace(auth)
 	for _, k := range sortedKeysOf(r.headers) {
 		for _, v := range r.headers[k] {
 			if !strings.Contains(v, redactedMarker) {
