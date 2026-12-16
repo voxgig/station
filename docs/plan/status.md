@@ -1,19 +1,20 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is the repair of
-the two findings of the review of W7.2's second part
-(voxgig/station#196): in go, python, ruby and java a registration is
-settled once it publishes its session, so a poll answered at another
-version before the registration has returned registers the instance
-afresh rather than joining it, and five daemon cases wait for an old
-session to end before they count. Before it came that second part:
-the go, python, ruby and java links hold the policy long-poll,
-as typescript's and javascript's have since its first part
-(voxgig/station#195), in which the proxy's registration began to carry
-the instance's policy version. So an approval or a revocation reaches
-a running application at once. The other seven ports with a wire
-client follow, and `station_call`'s write scopes wait on the owner
-(below). Before W7.2 came the repair of the one finding of the review of W6.4's unix
+Snapshot, **2026-12-16**. `main`'s last code change is W7.2's third
+part: the swift, dart, csharp, elixir and rust links hold the policy
+long-poll, as the typescript, javascript, go, python, ruby and java
+links do. So an approval or a revocation reaches a running
+application in any of them at once. perl and lua follow, and
+`station_call`'s write scopes wait on the owner (below). Before it
+came the repair of the two findings of the review of W7.2's second
+part (voxgig/station#197): in go, python, ruby and java a
+registration is settled once it publishes its session, so a poll
+answered at another version before the registration has returned
+registers the instance afresh rather than joining it, and five daemon
+cases wait for an old session to end before they count. Before that
+came the second part itself (voxgig/station#196), and before it the
+first (voxgig/station#195), in which the proxy's registration began to
+carry the instance's policy version. Before W7.2 came the repair of the one finding of the review of W6.4's unix
 socket (voxgig/station#194): a CLI verb given the daemon's address
 and its token needs no home directory again. Before that came the
 socket itself (voxgig/station#193): `voxgig-station run`
@@ -387,6 +388,36 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.2's third part, run here on its branch.** swift's, dart's,
+  csharp's, elixir's and rust's whole suites pass. Each port extends
+  two cases against the fake proxy, a binding without a version and
+  an expired grant, and adds one against the daemon in testkit mode,
+  which fails once the link holds no poll. Against the fake, swift
+  adds four cases, csharp five, dart and elixir six and rust seven:
+  csharp and dart a child process that ends with its poll held,
+  elixir a link that ends with its owner, and rust a link closed and
+  a link let go, as a station's `close()` there lets its link go,
+  which ends its polls too. Each of nine mutations fails a test in all
+  five ports: an unmoved answer not polled again, a failure polled
+  again at once, a heartbeat that starts no poll, a renewal or a lost
+  proxy that leaves its poll, a moved answer that registers nothing,
+  a poll from the wrong version, a registration that starts no poll,
+  and a poll without a version. So does a poll that ignores its stop,
+  and a `close()` that leaves its poll in all but elixir, whose link
+  ends every poll as it stops at the close's end. A thread or an
+  isolate that holds the program open fails one in csharp and dart,
+  and a link let go that leaves its poll one in rust. Some mutations
+  no test notices: in swift and csharp a registration settled after
+  its poll starts, as neither suite can hold a registering worker; in
+  dart a stop that comes before the poll's isolate is ready; in elixir
+  and rust a guard against a stale poll's answer, and in rust three
+  more, none of which a test can reach; and, as in the other ports, a
+  poll left held on a session the proxy has forgotten, or an instance
+  sent unescaped. The daemon cases
+  showed that the daemon waits out its 5-second grace period when it
+  stops while a poll is held (W2.25). The daemon is unchanged.
+  `make comments comments-test version-check omni-isolation` pass,
+  and every pending patch still applies.
 - **The repair of W7.2's second part, run here on its branch.** go's,
   python's, ruby's and java's whole suites pass, and so do
   typescript's and javascript's daemon cases. python and ruby each
@@ -1003,11 +1034,9 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W7.2 is under way**: typescript, javascript, go, python, ruby and
-java follow the policy long-poll, and the other seven ports with a
-wire client follow in parts of their own, swift, dart, csharp, elixir
-and rust next, then perl and lua. Its write scopes wait on the owner
-(below).
+**W7.2 is under way**: every port with a wire client follows the
+policy long-poll but perl and lua, which follow in a part of their
+own. Its write scopes wait on the owner (below).
 
 **W6.1 is half done**: replay of one capture landed, and the record,
 replay and mock modes wait on the owner (below).
@@ -1047,8 +1076,9 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W7.2's other seven ports with a wire client, then the rows still
-   `NOT STARTED` in `progress.md`: W7.4, W8.4 and W8.5.
+1. W2.25, the daemon's stop that waits for a held poll; W7.2's perl
+   and lua; then the rows still `NOT STARTED` in `progress.md`:
+   W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
@@ -1146,6 +1176,13 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W7.2's third part: swift, dart, csharp, elixir and rust follow the
+  policy too** (2026-12-16). Their links hold the long-poll for each
+  session as the other six do, so an approval or a revocation reaches
+  a running application in any of them before its next operation.
+  dart holds each poll in an isolate of its own, which a stop asks to
+  close its socket, and elixir in a process of its own, which a stop
+  kills.
 - **The repair of W7.2's second part** (2026-12-16). In go, python,
   ruby and java a poll answered at another version before its
   session's registration had returned renewed into that same

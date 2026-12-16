@@ -93,6 +93,8 @@ final class AttachTest: XCTestCase {
     XCTAssertEqual("DELETE", ended.first?.method)
     XCTAssertEqual("s1", ended.first?.get("station-session"))
     XCTAssertFalse(batchesWith(fake, "acme").isEmpty, "the events reached the proxy")
+    XCTAssertFalse(
+      fake.all().contains { $0.path.hasPrefix("/v1/policy/") }, "a binding without a version starts no poll")
     for call in fake.all() where "/v1/forward" != call.path {
       XCTAssertFalse(call.body.contains(attachValue), "only the envelope carries it: " + call.path)
     }
@@ -260,7 +262,7 @@ final class AttachTest: XCTestCase {
     withToken(attachToken)
     let fake = try self.fake {
       $0.binding = { _ in
-        #"{"state":"approved","resolve":"proxy","ttlSeconds":300,"grant":"g","grantTtlSeconds":900}"#
+        #"{"state":"approved","resolve":"proxy","ttlSeconds":300,"grant":"g","grantTtlSeconds":900,"version":1}"#
       }
       $0.forward = { _, _, n in
         1 == n
@@ -270,11 +272,14 @@ final class AttachTest: XCTestCase {
     }
     let st = try attachStation(fake.url, sdk: viaProxy)
     let acme = try Acme(st)
+    try until("a poll", 3000) { 1 == fake.calls("/v1/policy/acme").count }
     XCTAssertEqual("ok", try acme.send("http://api.test/x").text)
     XCTAssertEqual(["s1", "s2"], sessionsSeen(fake.calls("/v1/forward")))
-    try until("the old session is ended", 3000) {
-      fake.calls("/v1/session").contains { "DELETE" == $0.method && "s1" == $0.get("station-session") }
+    try until("the old session is ended", 3000) { ended(fake, "s1") }
+    try until("and its poll, while the new one holds", 3000) {
+      2 == fake.calls("/v1/policy/acme").count && 1 == fake.cutPaths().count
     }
+    XCTAssertEqual(["/v1/policy/acme"], fake.cutPaths(), "the old session's poll is cut")
   }
 
   func testAGrantTwoThirdsThroughItsLifeIsRenewedBeforeTheNextForward() throws {
@@ -834,6 +839,88 @@ final class AttachTest: XCTestCase {
     try until("a session", 3000) { hasSessions(st) }
     XCTAssertEqual(201, try acme.send("http://api.test/x").status)
     XCTAssertEqual("g2", try one(fake.calls("/v1/forward")).get("station-grant"), "the new grant")
+  }
+
+  func testASessionPollsItsPolicyFromTheBindingsVersionAndRegistersAgainOnceItMoves() throws {
+    withToken(attachToken)
+    let polled = Recorded<String>()
+    let approved = DispatchSemaphore(value: 0)
+    let fake = try self.fake {
+      $0.binding = { n in
+        #"{"state":""# + (1 == n ? "pending" : "approved")
+          + #"","resolve":"library","ttlSeconds":300,"version":\#(n)}"#
+      }
+      $0.policy = { instance, version, n in
+        polled.add(instance + " " + Descriptor.canonicalSerialize(.num(version)))
+        return 1 == n && .success == approved.wait(timeout: .now() + 5) ? ["version": 2] : nil
+      }
+    }
+    let st = try attachStation(fake.url)
+    _ = try Acme(st)
+    try until("a poll", 3000) { 1 == polled.all.count }
+    XCTAssertEqual(["pending"], states(st))
+    approved.signal()
+    try until("a poll from the version that moved", 3000) { 2 == polled.all.count }
+    XCTAssertEqual(["acme 1", "acme 2"], polled.all)
+    XCTAssertEqual(["approved"], states(st))
+    try until("the session the old policy bound is ended", 3000) { ended(fake, "s1") }
+    XCTAssertEqual([], fake.cutPaths(), "nothing cut")
+    let started = Date()
+    st.close()
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1, "close waits on no poll")
+    try until("close ended the held poll", 1000) { 1 == fake.cutPaths().count }
+    XCTAssertEqual(["/v1/policy/acme"], fake.cutPaths(), "the held poll is cut")
+  }
+
+  func testAPollAnsweredAtTheSameVersionIsHeldAgainAndOneThatFailsWaitsForTheHeartbeat() throws {
+    for (how, failed) in [("refused", ["status": 500] as [String: Any]), ("cut short", ["cut": true])] {
+      withToken(attachToken)
+      let polled = Recorded<Double>()
+      let fake = try self.fake {
+        $0.binding = { _ in #"{"state":"approved","resolve":"library","ttlSeconds":300,"version":4}"# }
+        $0.policy = { _, version, n in
+          polled.add(version)
+          if 3 > n {
+            return ["version": version]
+          }
+          return 3 == n ? failed : nil
+        }
+      }
+      let st = try attachStation(fake.url)
+      _ = try Acme(st)
+      try until("three polls, " + how, 3000) { 3 <= polled.all.count }
+      pause(400)
+      XCTAssertEqual([4, 4, 4], polled.all, "nothing polls again before the heartbeat, " + how)
+      XCTAssertEqual(1, fake.calls("/v1/register").count, "an unmoved version registers nothing, " + how)
+      XCTAssertTrue(isAttached(st), "a failed poll is not a lost proxy, " + how)
+      st.close()
+    }
+  }
+
+  func testTheHeartbeatStartsARefusedPollAgain() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.binding = { _ in #"{"state":"approved","resolve":"library","ttlSeconds":0.6,"version":1}"# }
+      $0.policy = { _, _, _ in ["status": 500] }
+    }
+    let st = try attachStation(fake.url)
+    _ = try Acme(st)
+    try until("three polls", 2000) { 3 <= fake.calls("/v1/policy/acme").count }
+  }
+
+  func testLosingTheProxyEndsTheHeldPoll() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.binding = { _ in #"{"state":"approved","resolve":"library","ttlSeconds":300,"version":1}"# }
+      $0.forward = { _, _, _ in reply(401, wireFailure("station_token_allow", "no")) }
+    }
+    let st = try attachStation(fake.url)
+    let acme = try Acme(st)
+    try until("a poll", 3000) { 1 == fake.calls("/v1/policy/acme").count }
+    _ = try? acme.send("http://api.test/x")
+    XCTAssertTrue(isSolo(st), "lost")
+    try until("the poll is cut", 1000) { 1 == fake.cutPaths().count }
+    XCTAssertEqual(["/v1/policy/acme"], fake.cutPaths(), "the poll is cut")
   }
 
   func testStatusNamesTheProxyAndItsSessionsAndCloseEndsThem() throws {

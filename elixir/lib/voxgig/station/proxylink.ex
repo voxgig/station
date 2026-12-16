@@ -160,6 +160,7 @@ defmodule Voxgig.Station.ProxyLink do
       sessions: %{},
       registering: %{},
       regs: %{},
+      polls: %{},
       queue: :queue.new(),
       queued: 0,
       drops: 0,
@@ -217,9 +218,7 @@ defmodule Voxgig.Station.ProxyLink do
   def handle_call({:session, ref, wait}, from, st), do: await_session(st, ref, wait, from)
 
   def handle_call({:renew, ref}, from, st) do
-    {old, sessions} = Map.pop(st.sessions, ref)
-    st = if nil != old, do: end_session(st, old.id, nil), else: st
-    await_session(%{st | sessions: sessions}, ref, Attach.attach_wait(), from)
+    await_session(drop_session(st, ref), ref, Attach.attach_wait(), from)
   end
 
   def handle_call({:lose, cause}, _from, st), do: reply(:ok, lose_link(st, cause))
@@ -232,7 +231,7 @@ defmodule Voxgig.Station.ProxyLink do
 
   def handle_call(:close, from, st) do
     was = st.state
-    st = stop_timers(%{st | closing: true})
+    st = unfollow_all(stop_timers(%{st | closing: true}))
 
     if :attached == was do
       timer = Process.send_after(self(), :close_over, Attach.close_wait())
@@ -256,7 +255,7 @@ defmodule Voxgig.Station.ProxyLink do
       case result do
         {:ok, s} when current and :attached == st.state and not st.closing ->
           st = %{st | sessions: Map.put(st.sessions, ref, s)}
-          {s, schedule_flush(start_beat(st))}
+          {s, follow(schedule_flush(start_beat(st)), s)}
 
         {:ok, s} when :attached == st.state and st.closing and nil != ref ->
           {own, st} = take_own(st, ref)
@@ -349,11 +348,29 @@ defmodule Voxgig.Station.ProxyLink do
 
   def handle_info(:beat, st) do
     if :attached == st.state and not st.closing do
+      st = Enum.reduce(Map.values(st.sessions), st, &follow(&2, &1))
       st = flush(%{st | beat_timer: Process.send_after(self(), :beat, st.beat_every)})
       Enum.each(st.sessions, fn {_ref, s} -> post(st, s.id, [], :beat_posted) end)
       noreply(st)
     else
       noreply(%{st | beat_timer: nil})
+    end
+  end
+
+  def handle_info({:polled, id, tag, answered}, st) do
+    case st.polls[id] do
+      {^tag, _pid} ->
+        st = %{st | polls: Map.delete(st.polls, id)}
+        s = Enum.find(Map.values(st.sessions), &(id == &1.id))
+
+        cond do
+          nil == answered or st.closing or nil == s -> noreply(st)
+          answered != s.binding["version"] -> noreply(ensure_registering(drop_session(st, s.ref), s.ref))
+          true -> noreply(follow(st, s))
+        end
+
+      _ ->
+        noreply(st)
     end
   end
 
@@ -368,6 +385,9 @@ defmodule Voxgig.Station.ProxyLink do
   def handle_info({:DOWN, _ref, :process, _pid, _reason}, st), do: {:stop, :normal, st}
 
   def handle_info(_msg, st), do: noreply(st)
+
+  @impl true
+  def terminate(_reason, st), do: unfollow_all(st)
 
   # A warning a call brings about goes back to the caller to emit; any other
   # is emitted from a process of its own, as the station's taps may call the
@@ -482,6 +502,71 @@ defmodule Voxgig.Station.ProxyLink do
     end
   end
 
+  # A grant renews only by registering again (station.md 3.4).
+  defp drop_session(st, ref) do
+    {old, sessions} = Map.pop(st.sessions, ref)
+    st = %{st | sessions: sessions}
+    if nil != old, do: end_session(unfollow(st, old.id), old.id, nil), else: st
+  end
+
+  # Held open while the session lives: a version that moves registers the
+  # instance again, and a poll that fails waits for the next heartbeat. A
+  # poll ends with its process, which closes its socket.
+  defp follow(st, s) do
+    version = s.binding["version"]
+
+    if st.closing or :attached != st.state or Map.has_key?(st.polls, s.id) or
+         not is_number(version) or s.id != st.sessions[s.ref][:id] do
+      st
+    else
+      tag = make_ref()
+      link = self()
+      base = st.base
+      token = st.token
+      id = s.id
+
+      path =
+        "/v1/policy/" <>
+          URI.encode(s.instance, &URI.char_unreserved?/1) <> "?version=" <> Attach.js_string(version)
+
+      pid =
+        spawn(fn ->
+          headers = Attach.wire_headers(token, path, %{})
+          sent = exchange(base, "GET", path, headers, nil, deadline: Attach.poll_timeout())
+          send(link, {:polled, id, tag, polled(sent)})
+        end)
+
+      %{st | polls: Map.put(st.polls, id, {tag, pid})}
+    end
+  end
+
+  defp polled({:ok, 200, _raw, text}) do
+    case Json.parse(text) do
+      %{"version" => version} when is_number(version) -> version
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp polled(_failed), do: nil
+
+  defp unfollow(st, id) do
+    case Map.pop(st.polls, id) do
+      {{_tag, pid}, polls} ->
+        Process.exit(pid, :kill)
+        %{st | polls: polls}
+
+      {nil, _} ->
+        st
+    end
+  end
+
+  defp unfollow_all(st) do
+    Enum.each(Map.values(st.polls), fn {_tag, pid} -> Process.exit(pid, :kill) end)
+    %{st | polls: %{}}
+  end
+
   # What waited for the session goes under it before it ends.
   defp end_session(st, id, why, own \\ []) do
     link = self()
@@ -592,7 +677,7 @@ defmodule Voxgig.Station.ProxyLink do
 
   defp lose_link(st, cause) do
     if :attached == st.state,
-      do: solo(%{st | sessions: %{}, registering: %{}}, cause),
+      do: solo(%{unfollow_all(st) | sessions: %{}, registering: %{}}, cause),
       else: st
   end
 
@@ -741,7 +826,7 @@ defmodule Voxgig.Station.ProxyLink do
 
     if 404 == status do
       gone = for {ref, s} <- st.sessions, s.id == id, do: ref
-      st = %{st | sessions: Map.drop(st.sessions, gone)}
+      st = %{unfollow(st, id) | sessions: Map.drop(st.sessions, gone)}
       Enum.reduce(gone, st, fn ref, st -> ensure_registering(st, ref) end)
     else
       st

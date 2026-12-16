@@ -19,6 +19,8 @@ const int ATTACH_WAIT = 3000;
 const int CALL_TIMEOUT = 5000;
 // The proxy's own upstream timeout is 30s; a relayed body may run past this.
 const int FORWARD_TIMEOUT = 35000;
+// The proxy holds a long-poll for 25s by default.
+const int POLL_TIMEOUT = 35000;
 const int FLUSH_DELAY = 250;
 const int QUEUE_MAX = 1000;
 const int CLOSE_WAIT = 1000;

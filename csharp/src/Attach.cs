@@ -32,6 +32,8 @@ namespace Voxgig.Station
         public const int CloseWait = 1000;
         public const int BackoffMin = 1000;
         public const int BackoffMax = 30000;
+        // The proxy holds a long-poll for 25s by default.
+        public const int PollTimeout = 35000;
 
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 

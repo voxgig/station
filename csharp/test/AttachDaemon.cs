@@ -182,6 +182,43 @@ internal static partial class Program
             Eq(((List<object>)traffic["captures"]).Count, 2, "captures");
             HoldsNone("the traffic", traffic);
         });
+
+        TestCase("attach daemon: an approval and a revocation reach a running station through its policy poll", () =>
+        {
+            var d = new Daemon();
+            Wire wire = d.WithTestkit(Map("station", 1, "profiles", Map("default", Map(
+                    "secrets", Map("providers", Vals(
+                        Map("kind", "memory", "values", Map("ACME_APIKEY", DaemonValue)))),
+                    "sdk", Map("acme", Map("resolve", "proxy", "capture", "full",
+                        "policy", Map("hosts", Vals("api.acme.test"))))))),
+                Map("transcript", 1, "exchanges", Vals(Map("name", "item",
+                    "request", Map("method", "GET", "url", "https://api.acme.test/item",
+                        "headers", Map("authorization", "Bearer " + DaemonValue)),
+                    "response", Map("headers", Map("content-type", "text/plain"), "body", "item")))));
+            Station st = DaemonStation(wire.Url, Map("station", 1, "profiles", Map("default",
+                Map("sdk", Map("acme", Map("resolve", "proxy"))))));
+            Harness h = BoundToDaemon(st);
+            Func<string> state = () => string.Join(",", States(st));
+            Until("pending", 5000, () => "pending" == state());
+            List<object> pending = SessionIds(wire);
+
+            wire.Call("POST", "/v1/approve/acme", null);
+            Until("approved", 5000, () => "approved" == state());
+            Until("the session the pending policy bound is ended", 5000, () => 1 == SessionIds(wire).Count);
+            List<object> approved = SessionIds(wire);
+            Check(!pending.Contains(approved[0]), "the approval registered the instance again, before any call");
+
+            Eq(BodyText(h.Must("https://api.acme.test/item")), "item", "item");
+            Eq(SessionIds(wire), approved, "the call went with the grant that registration brought");
+
+            wire.Call("DELETE", "/v1/grants/acme", null);
+            Until("registered again", 5000, () =>
+            {
+                List<object> now = SessionIds(wire);
+                return 1 == now.Count && !approved.Contains(now[0]);
+            });
+            Eq(state(), "approved", "a revocation ends the grant, and the instance registers again under its approval");
+        });
     }
 
     private static string DaemonBin()

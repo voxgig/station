@@ -1,7 +1,8 @@
 // The link to the local proxy, a port of the canonical's ProxyLink in
 // typescript/src/attach.ts. Dart's event loop is Node's, so the methods
-// follow it one for one. The heartbeat ticks in an isolate of its own: a
-// timer here would hold the program open where Node unrefs it.
+// follow it one for one. The heartbeat ticks, and the long-poll waits, in
+// isolates of their own: a timer or a socket here would hold the program
+// open where Node unrefs it.
 
 import 'dart:async';
 import 'dart:convert';
@@ -31,6 +32,12 @@ class ProxySession {
   final String instance;
   final Map<String, dynamic> binding;
   final int at;
+  _Poll? _poll;
+
+  void _unfollow() {
+    _poll?.stop();
+    _poll = null;
+  }
 }
 
 class _Known {
@@ -134,6 +141,7 @@ class ProxyLink {
   Future<ProxySession?> renew(String ref) {
     final old = _sessions.remove(ref);
     if (null != old) {
+      old._unfollow();
       unawaited(_end(old.id));
     }
     return session(ref);
@@ -222,6 +230,9 @@ class ProxyLink {
     if ('attached' != state) {
       return;
     }
+    for (final s in _sessions.values) {
+      s._unfollow();
+    }
     _sessions.clear();
     _registering.clear();
     _solo(cause);
@@ -275,6 +286,9 @@ class ProxyLink {
     final was = state;
     _closing = true;
     _stopTimers();
+    for (final s in _sessions.values) {
+      s._unfollow();
+    }
     if ('attached' == was) {
       Future<bool> work() async {
         await _flush();
@@ -430,7 +444,42 @@ class ProxyLink {
     _sessions[ref] = s;
     _startBeat();
     _scheduleFlush();
+    _follow(s);
     return s;
+  }
+
+  // Held open while the session lives: a version that moves registers the
+  // instance again, and a poll that fails waits for the next heartbeat.
+  void _follow(ProxySession s) {
+    final version = s.binding['version'];
+    if (_closing ||
+        'attached' != state ||
+        null != s._poll ||
+        version is! num ||
+        !identical(s, _sessions[s.ref])) {
+      return;
+    }
+    late final _Poll poll;
+    poll = _Poll(
+        _base!,
+        _token ?? '',
+        '/v1/policy/' +
+            Uri.encodeComponent(s.instance) +
+            '?version=' +
+            jsString(version), (num? answered) {
+      if (identical(poll, s._poll)) {
+        s._poll = null;
+      }
+      if (null == answered || _closing || !identical(s, _sessions[s.ref])) {
+        return;
+      }
+      if (answered != version) {
+        unawaited(renew(s.ref));
+      } else {
+        _follow(s);
+      }
+    });
+    s._poll = poll;
   }
 
   // The events that waited for this instance's session, which a close ends at once.
@@ -523,6 +572,7 @@ class ProxyLink {
         for (final held in _sessions.entries.toList()) {
           if (held.value.id == id) {
             _sessions.remove(held.key);
+            held.value._unfollow();
             unawaited(session(held.key));
           }
         }
@@ -559,6 +609,9 @@ class ProxyLink {
   }
 
   Future<void> _beatOnce() async {
+    for (final s in _sessions.values) {
+      _follow(s);
+    }
     await _flush();
     await Future.wait(
         [for (final s in _sessions.values.toList()) _post(s.id, const [])]);
@@ -572,52 +625,18 @@ class ProxyLink {
   }
 
   Future<_Exchange> _open(String method, String path,
-      Map<String, String> headers, List<int>? body, int timeout) async {
-    final base = _base!;
-    final client = HttpClient()
-      ..autoUncompress = false
-      ..userAgent = null
-      ..connectionTimeout = Duration(milliseconds: timeout);
-    final ex = _Exchange(client, timeout);
-    try {
-      final prefix = base.path.replaceFirst(RegExp(r'/+$'), '');
-      final req =
-          await client.openUrl(method, Uri.parse(base.origin + prefix + path));
-      ex.check();
-      req.persistentConnection = false;
-      req.followRedirects = false;
-      wireHeaders(_token ?? '', path, headers).forEach((name, value) =>
-          req.headers.set(name, value, preserveHeaderCase: true));
-      req.headers.removeAll(HttpHeaders.acceptEncodingHeader);
-      if (null != body) {
-        req.contentLength = body.length;
-        req.add(body);
-      }
-      final res = await req.close();
-      ex.check();
-      final raw = <String>[];
-      res.headers.forEach((name, values) {
-        for (final value in values) {
-          raw
-            ..add(name)
-            ..add(value);
-        }
-      });
-      ex
-        ..res = res
-        ..status = res.statusCode
-        ..raw = raw;
-      return ex;
-    } catch (e) {
-      ex.end();
-      throw ex.expired ? TimeoutException('timed out') : e;
-    }
-  }
+          Map<String, String> headers, List<int>? body, int timeout) =>
+      _Exchange(timeout)
+          .open(_base!, _token ?? '', method, path, headers, body);
 }
 
 // One request on a client of its own, so the deadline covers the connect.
 class _Exchange {
-  _Exchange(this._client, int timeout) {
+  _Exchange(int timeout)
+      : _client = HttpClient()
+          ..autoUncompress = false
+          ..userAgent = null
+          ..connectionTimeout = Duration(milliseconds: timeout) {
     _deadline = Timer(Duration(milliseconds: timeout), () {
       expired = true;
       _client.close(force: true);
@@ -634,6 +653,43 @@ class _Exchange {
   void check() {
     if (expired) {
       throw TimeoutException('timed out');
+    }
+  }
+
+  Future<_Exchange> open(Uri base, String token, String method, String path,
+      Map<String, String> headers, List<int>? body) async {
+    try {
+      final prefix = base.path.replaceFirst(RegExp(r'/+$'), '');
+      final req =
+          await _client.openUrl(method, Uri.parse(base.origin + prefix + path));
+      check();
+      req.persistentConnection = false;
+      req.followRedirects = false;
+      wireHeaders(token, path, headers).forEach((name, value) =>
+          req.headers.set(name, value, preserveHeaderCase: true));
+      req.headers.removeAll(HttpHeaders.acceptEncodingHeader);
+      if (null != body) {
+        req.contentLength = body.length;
+        req.add(body);
+      }
+      final res = await req.close();
+      check();
+      final raw = <String>[];
+      res.headers.forEach((name, values) {
+        for (final value in values) {
+          raw
+            ..add(name)
+            ..add(value);
+        }
+      });
+      this
+        ..res = res
+        ..status = res.statusCode
+        ..raw = raw;
+      return this;
+    } catch (e) {
+      end();
+      throw expired ? TimeoutException('timed out') : e;
     }
   }
 
@@ -662,6 +718,72 @@ class _Exchange {
     _deadline.cancel();
     _client.close(force: true);
   }
+}
+
+// The long-poll, in an isolate whose port leaves this one free to end. A
+// killed isolate keeps its socket open, so a stop asks the poll to close it.
+class _Poll {
+  _Poll(Uri base, String token, String path, void Function(num?) answered) {
+    _port = RawReceivePort((Object? message) {
+      if (message is SendPort) {
+        _halt = message;
+        if (_stopped) {
+          stop();
+        }
+        return;
+      }
+      _port.close();
+      if (!_stopped) {
+        answered(message is num ? message : null);
+      }
+    })
+      ..keepIsolateAlive = false;
+    Isolate.spawn(_poller, <Object>[_port.sendPort, base, token, path]).then(
+        (_) {}, onError: (Object _) {
+      _port.close();
+      if (!_stopped) {
+        answered(null);
+      }
+    });
+  }
+
+  late final RawReceivePort _port;
+  SendPort? _halt;
+  bool _stopped = false;
+
+  void stop() {
+    _stopped = true;
+    final halt = _halt;
+    if (null != halt) {
+      halt.send(null);
+      _port.close();
+    }
+  }
+}
+
+// What a poll answers goes back as its version, or null for none, after the
+// port that ends it at once.
+Future<void> _poller(List<Object> args) async {
+  final out = args[0] as SendPort;
+  final ex = _Exchange(POLL_TIMEOUT);
+  final halt = RawReceivePort((Object? _) => ex.end());
+  out.send(halt.sendPort);
+  Object? version;
+  try {
+    await ex.open(args[1] as Uri, args[2] as String, 'GET', args[3] as String,
+        const <String, String>{}, null);
+    final text = textOf(await ex.read());
+    if (200 == ex.status) {
+      final answer = jsonDecode(text);
+      version = answer is Map ? answer['version'] : null;
+    }
+  } catch (_) {
+    // Followed again at the next heartbeat.
+  } finally {
+    ex.end();
+    halt.close();
+  }
+  out.send(version is num ? version : null);
 }
 
 // The heartbeat's clock, in an isolate whose port leaves this one free to

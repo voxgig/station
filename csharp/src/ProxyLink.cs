@@ -29,6 +29,8 @@ namespace Voxgig.Station
         internal readonly double GrantTtlSeconds;
         internal readonly string Grant;
         internal readonly object Carries;
+        // What the long-poll holds from; an approval or a revocation moves it.
+        internal readonly double? Version;
 
         internal ProxyBinding(object raw)
         {
@@ -38,6 +40,12 @@ namespace Voxgig.Station
             GrantTtlSeconds = Seconds(Descriptor.GetProp(raw, "grantTtlSeconds"));
             Grant = Descriptor.GetProp(raw, "grant") as string;
             Carries = Descriptor.GetProp(raw, "carries");
+            Version = Number(Descriptor.GetProp(raw, "version"));
+        }
+
+        internal static double? Number(object raw)
+        {
+            return raw is long whole ? whole : raw is double real ? real : (double?)null;
         }
 
         private static double Seconds(object raw)
@@ -56,6 +64,7 @@ namespace Voxgig.Station
         internal readonly ProxyBinding Binding;
         internal readonly long At;
         internal readonly long Seq;
+        internal CancellationTokenSource Poll;
 
         internal ProxySession(string id, string @ref, string instance, ProxyBinding binding,
             long at, long seq)
@@ -66,6 +75,15 @@ namespace Voxgig.Station
             Binding = binding;
             At = at;
             Seq = seq;
+        }
+
+        internal void Unfollow()
+        {
+            if (null != Poll)
+            {
+                Poll.Cancel();
+                Poll = null;
+            }
         }
     }
 
@@ -322,7 +340,15 @@ namespace Voxgig.Station
         /// <summary>A fresh session and grant (station-attach.md §3: a grant renews only by re-registering).</summary>
         internal ProxySession Renew(string @ref)
         {
-            ProxySession old = Locked(() => sessions.Remove(@ref, out ProxySession was) ? was : null);
+            ProxySession old = Locked(() =>
+            {
+                if (!sessions.Remove(@ref, out ProxySession was))
+                {
+                    return null;
+                }
+                was.Unfollow();
+                return was;
+            });
             if (null != old)
             {
                 Spawn(() => End(old.Id));
@@ -401,6 +427,10 @@ namespace Voxgig.Station
                 }
                 closing = true;
                 StopTimersLocked();
+                foreach (ProxySession s in sessions.Values)
+                {
+                    s.Unfollow();
+                }
                 return state;
             });
             if (null == was)
@@ -534,6 +564,10 @@ namespace Voxgig.Station
             {
                 return;
             }
+            foreach (ProxySession s in sessions.Values)
+            {
+                s.Unfollow();
+            }
             sessions = new Dictionary<string, ProxySession>();
             registering = new Dictionary<string, TaskCompletionSource<ProxySession>>();
             SoloLocked(why);
@@ -552,21 +586,23 @@ namespace Voxgig.Station
                 ProxySession s = null;
                 try
                 {
-                    s = Register(@ref);
+                    s = Register(@ref, pending);
                 }
                 finally
                 {
-                    Locked(() =>
-                    {
-                        if (registering.TryGetValue(@ref, out TaskCompletionSource<ProxySession> now) && now == pending)
-                        {
-                            registering.Remove(@ref);
-                        }
-                    });
+                    Locked(() => SettledLocked(@ref, pending));
                     pending.TrySetResult(s);
                 }
             });
             return pending;
+        }
+
+        private void SettledLocked(string @ref, TaskCompletionSource<ProxySession> pending)
+        {
+            if (registering.TryGetValue(@ref, out TaskCompletionSource<ProxySession> now) && now == pending)
+            {
+                registering.Remove(@ref);
+            }
         }
 
         private void SoloLocked(string why)
@@ -679,7 +715,7 @@ namespace Voxgig.Station
             return false;
         }
 
-        private ProxySession Register(string @ref)
+        private ProxySession Register(string @ref, TaskCompletionSource<ProxySession> registration)
         {
             TaskCompletionSource<bool> pending = null;
             bool now = Locked(() =>
@@ -743,8 +779,11 @@ namespace Voxgig.Station
                 var s = new ProxySession(sid, @ref, one.Instance,
                     new ProxyBinding(Descriptor.GetProp(parsed, "binding")), Stopwatch.GetTimestamp(), ++seq);
                 sessions[@ref] = s;
+                // Settled with the session it publishes, so a renewal from here on registers afresh.
+                SettledLocked(@ref, registration);
                 StartBeatLocked();
                 ScheduleFlushLocked();
+                FollowLocked(s);
                 return s;
             });
             if (null != orphan)
@@ -962,6 +1001,7 @@ namespace Voxgig.Station
                         if (one.Value.Id == id)
                         {
                             sessions.Remove(one.Key);
+                            one.Value.Unfollow();
                             SessionStartLocked(one.Key);
                         }
                     }
@@ -969,6 +1009,63 @@ namespace Voxgig.Station
                 if (200 != reply.Status)
                 {
                     drops += lines.Count;
+                }
+            });
+        }
+
+        // Held open while the session lives: a version that moves registers the
+        // instance again, and a poll that fails waits for the next heartbeat.
+        private void FollowLocked(ProxySession s)
+        {
+            if (closing || "attached" != state || null != s.Poll || null == s.Binding.Version
+                || !sessions.TryGetValue(s.Ref, out ProxySession live) || live != s)
+            {
+                return;
+            }
+            double version = s.Binding.Version.Value;
+            var poll = new CancellationTokenSource();
+            s.Poll = poll;
+            string path = "/v1/policy/" + Uri.EscapeDataString(s.Instance) + "?version="
+                + Attach.NumberText(version);
+            Spawn(() =>
+            {
+                double? answered = null;
+                try
+                {
+                    Exchange ex = StartExchange("GET", path, new Dictionary<string, string>(), null,
+                        Attach.PollTimeout, poll.Token);
+                    byte[] text = ex.ReadWhole();
+                    if (200 == ex.Status)
+                    {
+                        answered = ProxyBinding.Number(Descriptor.GetProp(
+                            Attach.ParseJson(Encoding.UTF8.GetString(text)), "version"));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Followed again at the next heartbeat.
+                }
+                bool moved = Locked(() =>
+                {
+                    if (s.Poll == poll)
+                    {
+                        s.Poll = null;
+                    }
+                    if (null == answered || closing
+                        || !sessions.TryGetValue(s.Ref, out ProxySession now) || now != s)
+                    {
+                        return false;
+                    }
+                    if (answered.Value != version)
+                    {
+                        return true;
+                    }
+                    FollowLocked(s);
+                    return false;
+                });
+                if (moved)
+                {
+                    Renew(s.Ref);
                 }
             });
         }
@@ -1051,6 +1148,13 @@ namespace Voxgig.Station
                 {
                     return;
                 }
+                link.Locked(() =>
+                {
+                    foreach (ProxySession s in link.sessions.Values)
+                    {
+                        link.FollowLocked(s);
+                    }
+                });
                 link.Flush();
                 link.EachSession(id => link.Post(id, new List<string>()));
                 Next();

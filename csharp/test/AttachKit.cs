@@ -238,7 +238,9 @@ internal static partial class Program
     // never answered. Closes ends each connection after its answer, else the client ends
     // it. Register and Events answer the nth call: a null Reply or 200 is the usual.
     // Delay gives the milliseconds to wait before answering a request, from its path, its
-    // body and its count on that path from 1; a stop cuts the wait short.
+    // body and its count on that path from 1; a stop cuts the wait short. Policy answers a
+    // long-poll, from its instance, the version it holds from and its count from 1: a
+    // version, a status, a cut, or null, which holds it until it is cut.
     private sealed class FakeProxy
     {
         public string Proof = "good";
@@ -247,6 +249,7 @@ internal static partial class Program
         public Func<int, Reply> Register;
         public Func<int, int> Events;
         public Func<string, string, int, int> Delay;
+        public Func<string, double, int, Dictionary<string, object>> Policy;
         public readonly HashSet<string> Stall = new HashSet<string>();
         public readonly HashSet<string> Trickle = new HashSet<string>();
         public readonly HashSet<string> CutShort = new HashSet<string>();
@@ -267,6 +270,7 @@ internal static partial class Program
         private int sessions;
         private int forwards;
         private int batches;
+        private int polls;
         private int accepted;
         private bool stopped;
         private Socket server;
@@ -352,6 +356,14 @@ internal static partial class Program
             lock (mu)
             {
                 return cut.Contains(path);
+            }
+        }
+
+        public List<string> Cuts()
+        {
+            lock (mu)
+            {
+                return new List<string>(cut);
             }
         }
 
@@ -502,6 +514,10 @@ internal static partial class Program
                 return Send(conn, stream, req.Path, 401, JsonPairs(),
                     Encoding.UTF8.GetBytes(WireFailure("station_token_allow", "no")));
             }
+            if (req.Path.StartsWith("/v1/policy/", StringComparison.Ordinal))
+            {
+                return Polled(conn, stream, req);
+            }
 
             switch (req.Path)
             {
@@ -548,6 +564,41 @@ internal static partial class Program
                     return Send(conn, stream, req.Path, 404, JsonPairs(),
                         Encoding.UTF8.GetBytes(WireFailure("station_no_route", req.Path)));
             }
+        }
+
+        private bool Polled(Socket conn, NetworkStream stream, Request req)
+        {
+            string instance = Uri.UnescapeDataString(req.Path.Substring("/v1/policy/".Length));
+            double version = double.TryParse(QueryValue(req.Query, "version"),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                out double given) ? given : double.NaN;
+            int n;
+            lock (mu)
+            {
+                n = ++polls;
+            }
+            Dictionary<string, object> got = Policy?.Invoke(instance, version, n);
+            if (null == got)
+            {
+                Gone(stream);
+                lock (mu)
+                {
+                    cut.Add(req.Path);
+                }
+                return false;
+            }
+            if (true.Equals(got.GetValueOrDefault("cut")))
+            {
+                Reset(conn);
+                return false;
+            }
+            if (got.ContainsKey("status"))
+            {
+                return Send(conn, stream, req.Path, Convert.ToInt32(got["status"]), JsonPairs(),
+                    Encoding.UTF8.GetBytes(WireFailure("station_no_route", "no")));
+            }
+            return Answer(conn, stream, req.Path, 200,
+                Map("ref", instance, "version", got["version"], "state", "approved"), new List<string[]>());
         }
 
         private bool Forwarded(Socket conn, NetworkStream stream, Request req, Seen call)
@@ -672,6 +723,20 @@ internal static partial class Program
                 default:
                     return "Status";
             }
+        }
+    }
+
+    // HttpClient sends a request without a body again when its connection
+    // closes cleanly before any answer, but not when it is reset.
+    private static void Reset(Socket sock)
+    {
+        try
+        {
+            sock.LingerState = new LingerOption(true, 0);
+            sock.Close();
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -1023,6 +1088,17 @@ internal static partial class Program
     private static Func<bool> SessionsOf(Station st)
     {
         return () => 0 < ((List<object>)ProxyOf(st)["sessions"]).Count;
+    }
+
+    private static List<object> States(Station st)
+    {
+        return ((List<object>)ProxyOf(st)["sessions"]).Select(row => Descriptor.GetProp(row, "state")).ToList();
+    }
+
+    private static Func<bool> Ended(FakeProxy fake, string sid)
+    {
+        return () => fake.Calls("/v1/session").Any(call =>
+            "DELETE" == call.Method && sid == call.Get("station-session"));
     }
 
     private static List<string> SessionsSeen(List<Seen> calls)
