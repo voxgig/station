@@ -52,6 +52,7 @@ local OMNI = omnihome()
 package.path = OMNI .. '/lua/src/?.lua;' .. package.path
 
 dofile((arg[0]:match('^(.*)/') or '.') .. '/structhome.lua')
+dofile((arg[0]:match('^(.*)/') or '.') .. '/sekretohome.lua')
 
 local runner = require('runner')
 local u = require('util')

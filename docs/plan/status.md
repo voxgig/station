@@ -1,16 +1,23 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.4's first
-part: the elixir port resolves secrets through sekreto. It declares
-no sekreto: its broker resolves through the `Sekreto` a generated SDK
-carries for its own `secrets` feature, as c's payload does since
-W3.12, and is env-only without it, and says so. The application hands
-`open` the plugin definitions its SDK's model turned on, as sekreto's
-own rule asks. An elixir SDK's README still says its station reads
+Snapshot, **2026-12-16**. `main`'s last code change is W7.4's second
+part: the lua port resolves secrets through sekreto. It declares no
+sekreto: its broker resolves through the copy a generated SDK carries
+as `feature.secrets.sekreto` for its own `secrets` feature, and is
+env-only without it, and says so. Env-only, a lookup that reaches a
+store of another kind now fails, where it read the environment in that
+store's place. The application hands `open` the plugin definitions its
+SDK's `config_plugins` lists. A lua SDK's README still says its station
+reads the environment alone (`sdkgen-34`). CI's lua lane skips the
+mini vault's three cases until `lua-attach-lane.patch`, which now
+installs the Lua headers and libcrypto beside luasocket, is applied.
+cpp, dart and swift follow. Before it came W7.4's first part
+(voxgig/station#202): the elixir port resolves secrets through
+sekreto, through the `Sekreto` a generated SDK carries, as c's payload
+does since W3.12. An elixir SDK's README still says its station reads
 the environment alone (`sdkgen-34`), and an elixir or python SDK's
 error carries a station failure's code in its message but not in
-`err.code` (`sdkgen-35`), which this part found. lua, cpp, dart and
-swift follow. Before it came W7.2's fourth part
+`err.code` (`sdkgen-35`), which that part found. Before it came W7.2's fourth part
 (voxgig/station#201): the perl and lua links hold the policy
 long-poll, as the other eleven do, so an approval or a revocation
 reaches a running application in every port with a wire client. perl
@@ -410,6 +417,20 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.4's lua part, run here on its branch.** lua's whole suite
+  passes, the unit and declarative suites once with sekreto and once
+  with `STATION_SEKRETO=off`, the mini vault's three cases built
+  against the Lua headers and libcrypto, and the daemon's with the
+  daemon built. It passes too as CI's lane runs it, with neither
+  luasocket nor the Lua headers, against a fresh sekreto checkout at
+  CI's pin: the mini vault's three skip, saying so, and the attach
+  suites skip. Twenty-six mutations, each breaking one rule of the
+  broker, all fail one of those runs. A taskpad SDK create-sdkgen
+  0.35.0 generated in lua with `secrets` and its mini vault answered
+  the mock taskpad server through its own sekreto, and one generated
+  without `secrets` said env-only. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W7.2's fourth part, run here on its branch.** perl's and lua's
   whole suites pass. Against the fake proxy each adds five cases: a
   poll held from its binding's version and answered once the version
@@ -963,8 +984,8 @@ wrong status file is worse than none.**
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
-| elixir | env only | 14 | yes | yes | 174 tests: 171 pass, 3 skipped | — |
-| lua | env only | 14 | yes | yes | 52, 36 and 16 pass, and the attach suites skip | vendored into SDKs |
+| elixir | the SDK's sekreto with `secrets`, env only without | 14 | yes | yes | 174 tests: 171 pass, 3 skipped | — |
+| lua | the SDK's sekreto with `secrets`, env only without | 14 | yes | yes | 52, 36 and 16 pass, and the attach suites skip | vendored into SDKs |
 
 The "released as" column is 0.5.0, from `b26a62a`. The counts are
 from the run on `cc0c2da`, before W5.7, which adds four tests each to
@@ -1049,6 +1070,14 @@ registration's `app`; one for a station without luasocket; and three
 against the daemon. CI's lua lane has no luasocket, so the attach
 suites skip there, saying so, until `lua-attach-lane.patch` installs
 it, and the daemon's three skip even then, as CI builds no daemon.
+W7.4 gives lua 14 tests: eleven that need sekreto, three of them
+against the mini vault; one that needs it absent; and two that run
+either way. lua's env-only test now runs only without sekreto. CI's
+lua lane runs the unit and declarative suites twice, once with
+sekreto and once with `STATION_SEKRETO=off`, and passes 53 and 51,
+and 43 and 39, where `main` had 50 and 37 before it (run). The mini
+vault's three skip there, saying so, until `lua-attach-lane.patch`
+installs the Lua headers and libcrypto.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -1088,8 +1117,8 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W7.4 is under way**: elixir resolves through the sekreto a
-generated SDK carries. lua, cpp, dart and swift follow, swift once
+**W7.4 is under way**: elixir and lua resolve through the sekreto a
+generated SDK carries. cpp, dart and swift follow, swift once
 `sekreto-4` is done.
 
 **W7.2 is under way**: every port with a wire client follows the
@@ -1133,7 +1162,7 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W7.4**'s lua, cpp and dart parts, in that order, and then the
+1. **W7.4**'s cpp and dart parts, in that order, and then the
    rows still `NOT STARTED` in `progress.md`: W8.4 and W8.5. swift's
    part of W7.4 waits on `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
@@ -1233,7 +1262,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W7.4's first part: elixir resolves through sekreto** (2026-12-16).
+- **W7.4's second part: lua resolves through sekreto** (2026-12-16).
+  The broker resolves through the copy a generated SDK carries as
+  `feature.secrets.sekreto`, and is env-only without it, saying so in
+  `status()` and at `open()`. A store that cannot answer fails the
+  lookup and never falls through, and env-only, neither does a store
+  of another kind. A taskpad SDK generated with `secrets` and its mini
+  vault answered through a dotenv chain and a vault, and one without
+  `secrets` said env-only.
+- **W7.4's first part: elixir resolves through sekreto** (2026-12-16,
+  voxgig/station#202).
   The broker resolves through the `Sekreto` a generated SDK carries
   for its `secrets` feature, and is env-only without it, saying so in
   `status()` and at `open()`. A store that cannot answer fails the

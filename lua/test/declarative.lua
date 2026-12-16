@@ -7,6 +7,7 @@
 
 package.path = 'src/?.lua;' .. package.path
 dofile((arg[0]:match('^(.*)/') or '.') .. '/structhome.lua')
+local SEKRETO = dofile((arg[0]:match('^(.*)/') or '.') .. '/sekretohome.lua')
 
 local st = require('voxgig_station')
 
@@ -46,6 +47,15 @@ local function testcase(name, body)
     FAILCOUNT = FAILCOUNT + 1
     print('FAIL - ' .. name)
     print('       ' .. tostring(err))
+  end
+end
+
+-- A case for one broker: the suite runs once with sekreto, once without.
+local function modecase(mode, name, body)
+  if ('sekreto' == mode) == (SEKRETO ~= nil) then
+    testcase(name, body)
+  elseif ONLY == nil or ONLY == name then
+    print('skip - ' .. name .. ': runs ' .. ('sekreto' == mode and 'with' or 'without') .. ' sekreto')
   end
 end
 
@@ -860,6 +870,296 @@ end)
 
 
 -- ---------------------------------------------------------------------
+-- sekreto resolves the profile's chain (design station.md 5)
+-- ---------------------------------------------------------------------
+
+-- `providers` is JSON text; `extra` more sdk blocks beside the one
+-- instance every case sends through.
+local function chain_station(providers, plugins, extra)
+  return config_station('{ "station": 1, "profiles": { "default": { "secrets": ' ..
+    '{ "providers": ' .. providers .. ' }' .. SHARED .. ', "sdk": { "taskpad": {}' ..
+    (extra or '') .. ' } } } }', { plugins = plugins })
+end
+
+local function send_one(station)
+  station:sdk('taskpad')
+  return through(station, 'taskpad', 'http://localhost:8000/api/todo',
+    { authorization = st.placeholder_for('taskpad') })
+end
+
+local SCRATCH = {}
+
+local function scratch()
+  local dir = tempdir()
+  SCRATCH[#SCRATCH + 1] = dir
+  return dir
+end
+
+local function command_output(command)
+  local pipe = io.popen(command)
+  local out = pipe:read('a')
+  pipe:close()
+  return out
+end
+
+-- The mini vault's crypto is a native module: sekreto's own build of it,
+-- else one built here, else nil and the vault cases skip.
+local VAULTLIB = false
+
+local function vaultlib()
+  if VAULTLIB ~= false then
+    return VAULTLIB
+  end
+  VAULTLIB = nil
+  local built = SEKRETO .. '/lua/build/sekretovault.so'
+  local found = io.open(built, 'r')
+  if found ~= nil then
+    found:close()
+    VAULTLIB = built
+  else
+    local out = scratch() .. '/sekretovault.so'
+    local cflags = command_output('pkg-config --cflags lua5.4 2>/dev/null')
+    if '' == cflags then
+      cflags = '-I/usr/include/lua5.4'
+    end
+    if os.execute('cc -std=c11 -O2 -fPIC -shared ' .. cflags:gsub('%s+$', '') ..
+        ' -o "' .. out .. '" "' .. SEKRETO .. '/lua/native/sekretovault.c" -lcrypto 2>/dev/null') then
+      VAULTLIB = out
+    end
+  end
+  if VAULTLIB ~= nil then
+    require('sekreto.plugins.minivault').VAULTLIB = VAULTLIB
+  end
+  return VAULTLIB
+end
+
+local function vaultcase(name, body)
+  if SEKRETO ~= nil and (ONLY == nil or ONLY == name) and vaultlib() == nil then
+    print('skip - ' .. name .. ': no sekretovault.so, and none builds here ' ..
+      '(the lua5.4 headers and libcrypto)')
+    return
+  end
+  modecase('sekreto', name, function()
+    body(require('sekreto.plugins.minivault'))
+  end)
+end
+
+local ROUNDS = 1000
+
+local function vault(mv, dir)
+  local file = dir .. '/app.skmv'
+  local handle = mv.createvault({ file = file, passphrase = 'master-pass', iterations = ROUNDS })
+  handle:set('stationtest_one.apikey', 'v-vault')
+  handle:set('stationtest_two.apikey', 'v-two')
+  return file, handle
+end
+
+modecase('sekreto', 'sekreto answers a dotenv, a file and a memory store, and says nothing of env-only',
+  function()
+    provide()
+    local dir = scratch()
+    writefile(dir .. '/.env', SECRET .. '=v-dotenv\n')
+    os.execute('mkdir -p "' .. dir .. '/files"')
+    writefile(dir .. '/files/' .. SECRET, 'v-file\n')
+
+    local stores = {
+      { '{ "kind": "dotenv", "file": "' .. dir .. '/.env" }', 'v-dotenv' },
+      { '{ "kind": "file", "dir": "' .. dir .. '/files" }', 'v-file' },
+      { '{ "kind": "memory", "values": { "' .. SECRET .. '": "v-memory" } }', 'v-memory' },
+    }
+    for _, store in ipairs(stores) do
+      local station = chain_station('[ ' .. store[1] .. ' ]')
+      local _, err, sent = send_one(station)
+      checkeq(err, nil, store[1])
+      checkeq(sent.headers.authorization, store[2], store[1])
+      checkeq(station:status().secrets, nil)
+      checkeq(joined(warnings(station:events())), '')
+    end
+  end)
+
+vaultcase('a mini vault answers once its definition is handed in, and a key reads only its grant',
+  function(mv)
+    provide()
+    local file, handle = vault(mv, scratch())
+    handle:grant({ key = 'ci', passphrase = 'ci-pass', names = { 'stationtest_one.apikey' },
+      iterations = ROUNDS })
+
+    local station = chain_station('[ { "kind": "minivault", "file": "' .. file .. '", ' ..
+      '"vaultkey": "ci", "passphrase": "ci-pass" } ]', { mv.minivault },
+      ', "taskpad$two": { "secret": "stationtest_two.apikey" }')
+    local _, err, sent = send_one(station)
+    checkeq(err, nil)
+    checkeq(sent.headers.authorization, 'v-vault')
+    local report = station:warm()
+    checkeq(joined(report.warmed), 'taskpad')
+    checkeq(joined(report.missed), 'taskpad$two')
+  end)
+
+modecase('sekreto', 'a chain naming a kind not handed in is refused at open, in sekreto\'s words',
+  function()
+    local code, message = failure(function()
+      chain_station('[ { "kind": "minivault", "file": "x.skmv" } ]')
+    end)
+    checkeq(code, 'station_secret_error')
+    check(has(message, 'unknown provider kind: minivault'), message)
+    check(has(message, 'plugins option'), message)
+  end)
+
+-- A kind of the test's own reports the spec sekreto built from the profile.
+modecase('sekreto', 'a provider\'s keys reach sekreto as its spec, nested auth and memory values among them',
+  function()
+    local seen
+    local probe = require('sekreto').providerplugin('probe', function(spec)
+      seen = spec
+      return { lookup = function() return nil end, describe = function() return 'probe' end }
+    end)
+
+    chain_station('[ { "kind": "probe", "name": "vault1", "addr": "http://vault.test", ' ..
+      '"kv": 1, "token": "t-probe", "gone": null, ' ..
+      '"auth": { "method": "approle", "roleid": "r1", "secretid": "s-probe" }, ' ..
+      '"values": { "B_KEY": "b", "A_KEY": 7 } } ]', { probe })
+
+    checkeq(seen.kind, 'probe')
+    checkeq(seen.name, 'vault1')
+    checkeq(seen.addr, 'http://vault.test')
+    checkeq(seen.kv, 1)
+    check(rawget(seen, 'gone') == nil, 'a JSON null is no option')
+    checkeq(seen.auth.method, 'approle')
+    checkeq(seen.auth.roleid, 'r1')
+    checkeq(seen.values.A_KEY, '7')
+    checkeq(seen.values.B_KEY, 'b')
+    check(getmetatable(seen.values) == nil, 'values are a plain table')
+
+    local printed = tostring(seen)
+    check(has(printed, 'token=[set]') and not has(printed, 't-probe'), printed)
+    printed = tostring(seen.auth)
+    check(has(printed, 'secretid=[set]') and not has(printed, 's-probe'), printed)
+  end)
+
+-- The env store behind holds the same name, so a fall-through would send
+-- its value.
+modecase('sekreto', 'a store that cannot answer fails the lookup and never falls through', function()
+  provide()
+  ENV[SECRET] = 'v-env'
+  local broken = require('sekreto').providerplugin('broken', function()
+    return {
+      lookup = function() error(require('sekreto').SekretoError('sekreto: broken: unreachable'), 0) end,
+      describe = function() return 'broken' end,
+    }
+  end)
+  local station = chain_station('[ { "kind": "broken" }, { "kind": "env" } ]', { broken })
+  local res, err, sent = send_one(station)
+  checkeq(res, nil)
+  checkeq(err.code, 'station_secret_error')
+  check(has(err.message, 'sekreto: broken: unreachable'), err.message)
+  checkeq(sent, nil, 'nothing reached the wire')
+end)
+
+vaultcase('a vault that cannot answer fails the lookup and never falls through', function(mv)
+  provide()
+  ENV[SECRET] = 'v-env'
+  local dir = scratch()
+  local file = vault(mv, dir)
+  for _, spec in ipairs({
+    '{ "kind": "minivault", "file": "' .. file .. '", "passphrase": "wrong-pass" }',
+    '{ "kind": "minivault", "file": "' .. dir .. '/none.skmv", "passphrase": "x" }',
+  }) do
+    local station = chain_station('[ ' .. spec .. ', { "kind": "env" } ]', { mv.minivault })
+    local res, err, sent = send_one(station)
+    checkeq(res, nil, spec)
+    checkeq(err.code, 'station_secret_error', spec)
+    check(has(err.message, 'minivault'), err.message)
+    checkeq(sent, nil, spec)
+  end
+end)
+
+modecase('sekreto', 'a value rotated in a file store is read after refresh_secrets', function()
+  provide()
+  local dir = scratch()
+  writefile(dir .. '/' .. SECRET, 'v-first')
+  local station = chain_station('[ { "kind": "file", "dir": "' .. dir .. '" } ]')
+
+  local _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-first')
+
+  writefile(dir .. '/' .. SECRET, 'v-rotated')
+  _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-first', 'cached')
+
+  station:refresh_secrets()
+  _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-rotated')
+  checkeq(station:redact('v-first v-rotated'), '[redacted] [redacted]')
+end)
+
+vaultcase('a value rotated in the vault is read after refresh_secrets', function(mv)
+  provide()
+  local file, handle = vault(mv, scratch())
+  local station = chain_station('[ { "kind": "minivault", "file": "' .. file .. '", ' ..
+    '"passphrase": "master-pass" } ]', { mv.minivault })
+
+  local _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-vault')
+
+  handle:set('stationtest_one.apikey', 'v-rotated')
+  _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-vault', 'cached')
+
+  station:refresh_secrets()
+  _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-rotated')
+  checkeq(station:redact('v-vault v-rotated'), '[redacted] [redacted]')
+end)
+
+-- Both brokers read an env store under its prefix, and walk the chain in order.
+testcase('env stores answer under their prefix, in chain order', function()
+  provide()
+  local station = chain_station('[ { "kind": "env", "prefix": "APP_" }, { "kind": "env" } ]')
+  ENV[SECRET] = 'v-plain'
+  local _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-plain')
+
+  ENV['APP_' .. SECRET] = 'v-prefixed'
+  station:refresh_secrets()
+  _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, 'v-prefixed')
+
+  ENV['APP_' .. SECRET] = ''
+  station:refresh_secrets()
+  _, _, sent = send_one(station)
+  checkeq(sent.headers.authorization, '', 'an empty value is a hit')
+end)
+
+-- Without sekreto, as in an SDK whose `secrets` feature is off.
+modecase('env-only', 'env-only: the chain\'s other kinds are said at open and refused at lookup',
+  function()
+    provide()
+    ENV[SECRET] = 'v-env'
+    local station = chain_station('[ { "kind": "env" }, { "kind": "minivault", "file": "x.skmv" } ]')
+
+    checkeq(station:status().secrets, 'env-only')
+    local warned = warnings(station:events())
+    checkeq(#warned, 1)
+    check(has(warned[1], 'sekreto is not loaded'), warned[1])
+    check(has(warned[1], '[minivault]'), warned[1])
+
+    local _, err, sent = send_one(station)
+    checkeq(err, nil)
+    checkeq(sent.headers.authorization, 'v-env')
+
+    ENV[SECRET] = false
+    station:refresh_secrets()
+    local res
+    res, err, sent = send_one(station)
+    checkeq(res, nil)
+    checkeq(err.code, 'station_secret_error')
+    check(has(err.message, 'env-only'), err.message)
+    check(has(err.message, '"minivault"'), err.message)
+    checkeq(sent, nil)
+  end)
+
+
+-- ---------------------------------------------------------------------
 -- The registry, keyed by instance (7.1-7.5)
 -- ---------------------------------------------------------------------
 
@@ -1013,6 +1313,10 @@ testcase('a config needs struct, and says so when none is loaded', function()
   checkeq(st.new({ config = st.NULL, proxy = 'off' }).profile.name, 'default',
     'no config needs no struct')
 end)
+
+for _, dir in ipairs(SCRATCH) do
+  os.execute('rm -rf "' .. dir .. '"')
+end
 
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')
 

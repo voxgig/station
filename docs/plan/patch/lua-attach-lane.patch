@@ -1,8 +1,8 @@
-From e1fee7c1160986edcfbed450efd827f0e0478d70 Mon Sep 17 00:00:00 2001
+From 80e3eb72715e4747751272bcf9e898c8480705bd Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Tue, 15 Dec 2026 16:41:40 +0000
-Subject: [PATCH] ci: the lua lane installs luasocket, so lua's attach suites
- run (W5.8)
+Date: Wed, 16 Dec 2026 07:57:17 +0000
+Subject: [PATCH] ci: the lua lane installs luasocket and the lua headers, so
+ lua's attach and mini vault suites run (W5.8, W7.4)
 
 W5.8 gives lua two suites: attaching against a fake proxy
 (test/attach.lua), and attaching against the real daemon
@@ -12,6 +12,12 @@ lane runs that target, but each skips, saying so, without luasocket,
 which lua's link speaks through, and the lane installs lua5.4 alone.
 Ubuntu's lua-socket carries luasocket for Lua 5.4.
 
+W7.4's lua part resolves secrets through sekreto, and the declarative
+suite's three mini vault cases build sekreto's native/sekretovault.c,
+the vault's crypto, as a generated SDK's Makefile does. They skip,
+saying so, without the Lua headers and libcrypto to build it against:
+Ubuntu's liblua5.4-dev and libssl-dev.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
 ---
@@ -19,14 +25,18 @@ Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..ef82d64 100644
+index b240a16..5365a88 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -153,3 +153,3 @@ jobs:
+@@ -151,7 +151,7 @@ jobs:
+           otp-version: '27'
+           elixir-version: '1.18'
        - name: setup lua
 -        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4
-+        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4 lua-socket
++        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4 lua-socket liblua5.4-dev libssl-dev
  
+       # The four vendored payloads (c, cpp, lua, perl) ship the station
+       # library inside a generated SDK, because those ports have nothing
 -- 
 2.43.0
 

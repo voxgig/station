@@ -7,6 +7,7 @@
 local here = arg[0]:match('^(.*)/') or '.'
 package.path = here .. '/../src/?.lua;' .. package.path
 dofile(here .. '/structhome.lua')
+dofile(here .. '/sekretohome.lua')
 
 local socket = require('socket')
 local st = require('voxgig_station')

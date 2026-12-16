@@ -236,9 +236,9 @@ What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
 port that takes sekreto already builds with plugin: typescript,
 javascript, python, go, rust, csharp, ruby, java, php, perl and c.
-Taking it directly adds nothing to those builds. cpp, swift, dart and
-lua take no sekreto, and elixir only the copy a generated SDK carries
-with its `secrets` feature, so for them plugin is a new dependency,
+Taking it directly adds nothing to those builds. cpp, swift and dart
+take no sekreto, and elixir and lua only the copy a generated SDK
+carries with its `secrets` feature, so for them plugin is a new dependency,
 found the way their language finds a sibling checkout.
 
 ### 4.3 Two copies of plugin

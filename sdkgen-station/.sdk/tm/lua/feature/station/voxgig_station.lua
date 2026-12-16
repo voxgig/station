@@ -16,15 +16,10 @@
 -- literal method-name lookup, so the adapter is just a table carrying
 -- those method names.
 --
--- SECRETS ARE ENV-ONLY, and this library says so (design station.md
--- 2.2): there is no sekreto Lua port, so the broker reads the process
--- environment directly under the envkey of the secret name
--- (voxgig_solardemo.apikey -> VOXGIG_SOLARDEMO_APIKEY, the same mapping
--- sekreto's envkey() defines and the one the generated SDKs already
--- document). It grows no second provider: a profile whose chain names
--- any other store gets a warning event at open, not a silent partial
--- implementation. The permanent fix is a sekreto Lua port, contributed
--- to sekreto (design station.md 18).
+-- Secrets resolve through sekreto where one is loaded: a generated SDK
+-- carries sekreto's lua port as feature.secrets.sekreto for its own
+-- `secrets` feature. Without it the broker reads the chain's env stores
+-- alone, under envkey(name), and says so (design station.md 2.2).
 --
 -- Canonical serialization does not - cannot - rely on pairs() order
 -- (design station.md 4 calls Lua out by name): keys are collected and
@@ -290,9 +285,8 @@ local function legacy_slug(name)
   return string.lower(tostring(name == nil and '' or name))
 end
 
--- Is this a well-formed secret name? sekreto's grammar: dot-separated
--- segments of [a-z0-9_]+ (restated here because there is no sekreto Lua
--- port to import it from; the grammar is sekreto's, pinned by its spec).
+-- Is this a well-formed secret name? sekreto's grammar, restated for a
+-- station with no sekreto loaded: dot-separated segments of [a-z0-9_]+.
 function M.validname(name)
   if type(name) ~= 'string' or #name == 0 then
     return false
@@ -2660,13 +2654,9 @@ M.EventBuffer = EventBuffer
 
 
 -- ---------------------------------------------------------------------
--- Secrets (design station.md 5): the broker holds resolved values
--- privately - they never enter options, events, or captures; the SDK
--- sees only the placeholder. ENV-ONLY: no sekreto Lua port exists, so
--- the one provider is the process environment, read directly under
--- envkey(name) (design station.md 2.2). No second provider is grown
--- here; other configured provider kinds are reported at open, not
--- silently half-implemented.
+-- Secrets (design station.md 5): sekreto resolves, station places. The
+-- broker holds resolved values privately - they never enter options,
+-- events, or captures; the SDK sees only the placeholder.
 -- ---------------------------------------------------------------------
 
 function M.placeholder_for(slug)
@@ -2736,10 +2726,64 @@ function M.substitute(url, headers, placeholder, value)
   return string.sub(url, 1, q) .. table.concat(parts) .. string.sub(url, stop), out
 end
 
+-- A generated SDK carries sekreto as feature.secrets.sekreto; a checkout
+-- on package.path offers it as sekreto.
+local function load_sekreto()
+  for _, name in ipairs({ 'feature.secrets.sekreto', 'sekreto' }) do
+    local mod = require_if_present(name)
+    if type(mod) == 'table' and type(mod.sekreto) == 'function' then
+      return mod
+    end
+  end
+  return nil
+end
+
+-- sekreto's plugin host adopts a spec as an instance's options, so the
+-- JSON null mark and the map/list tags stay behind.
+local function plainspec(value)
+  if type(value) ~= 'table' then
+    return value
+  end
+  local out = {}
+  for k, v in pairs(value) do
+    if v ~= M.NULL then
+      out[k] = plainspec(v)
+    end
+  end
+  return out
+end
+
+local function sekretospec(sk, provider)
+  local spec = plainspec(provider)
+  if type(spec) ~= 'table' then
+    return spec
+  end
+  if type(spec.values) == 'table' then
+    local values = {}
+    for k, v in pairs(spec.values) do
+      values[tostring(k)] = tostring(v)
+    end
+    spec.values = values
+  end
+  if type(spec.auth) == 'table' then
+    spec.auth = sk.authspec(spec.auth)
+  end
+  return sk.spec(spec)
+end
+
+local function raised_message(raised)
+  if type(raised) == 'table' and raised.message ~= nil then
+    return tostring(raised.message)
+  end
+  return tostring(raised)
+end
+
 local SecretBroker = {}
 SecretBroker.__index = SecretBroker
 
-function SecretBroker.new(providers)
+-- `plugins` are the sekreto plugin definitions a chain may name beyond
+-- the four built-in kinds. A chain sekreto cannot build fails here.
+function SecretBroker.new(providers, plugins)
   local self = setmetatable({}, SecretBroker)
   self.providers = type(providers) == 'table' and providers or {}
   -- Values hoisted by adopt() from a resident options.apikey (design
@@ -2748,13 +2792,35 @@ function SecretBroker.new(providers)
   self.cache = {}
   -- Every value this broker ever held, for the exact-value scrub.
   self.held = {}
+
+  local sk = load_sekreto()
+  if sk ~= nil then
+    local specs = {}
+    for i, provider in ipairs(self.providers) do
+      specs[i] = sekretospec(sk, provider)
+    end
+    local ok, built = pcall(sk.sekreto, {
+      plugins = type(plugins) == 'table' and plugins or {}, providers = specs,
+    })
+    if not ok then
+      fail('station_secret_error', raised_message(built))
+    end
+    self.sekreto = built
+  end
   return self
 end
 
--- The provider kinds this env-only broker cannot serve (everything but
--- 'env'), for the one honest warning at open.
+function SecretBroker:env_only()
+  return self.sekreto == nil
+end
+
+-- The provider kinds an env-only broker cannot serve, for the warning at
+-- open (design station.md 2.2); none when sekreto resolves.
 function SecretBroker:unsupported_kinds()
   local out = {}
+  if self.sekreto ~= nil then
+    return out
+  end
   local seen = {}
   for _, p in ipairs(self.providers) do
     local kind = type(p) == 'table' and getk(p, 'kind') or nil
@@ -2777,12 +2843,30 @@ function SecretBroker:hoisted(instance)
   return self.overrides[instance] ~= nil
 end
 
--- Resolve the value for an instance's secret name. Env-only, and the miss
--- keeps sekreto's meaning (design station.md 5.2): an unset variable is
--- station_secret_no_value; a set-but-empty variable is a present (empty)
--- value, exactly as sekreto's env provider reads it. There is no store
--- that can "fail to answer" here, so station_secret_error is reserved
--- for malformed names.
+-- Without sekreto: the chain's env stores, in order. A store of another
+-- kind ends the walk as an error, so no weaker store answers in its place.
+function SecretBroker:fromenv(name)
+  for _, p in ipairs(self.providers) do
+    local kind = type(p) == 'table' and getk(p, 'kind') or nil
+    if kind ~= 'env' then
+      fail('station_secret_error', 'provider kind ' ..
+        (type(kind) == 'string' and ('"' .. kind .. '"') or '?') ..
+        ' is unavailable: sekreto is not loaded, so solo mode is env-only (§2.2); ' ..
+        'the chain stops here rather than falling through to a weaker store (§5.2)')
+    end
+    local prefix = getk(p, 'prefix')
+    local value = os.getenv((type(prefix) == 'string' and prefix or '') .. M.envkey(name))
+    if value ~= nil then
+      return value
+    end
+  end
+  return nil
+end
+
+-- Resolve the value for an instance's secret name. A miss and a store
+-- that could not answer keep sekreto's distinction (design station.md
+-- 5.2): station_secret_no_value, and station_secret_error with no retry
+-- against a weaker store. An empty value is a hit.
 --
 -- A hoisted credential belongs to its one instance, a resolved value to
 -- the name it was resolved for: instances sharing a secret read it once.
@@ -2797,7 +2881,20 @@ function SecretBroker:value(instance, name)
     return cached
   end
 
-  local value = os.getenv(M.envkey(name))
+  if not M.validname(name) then
+    fail('station_secret_error', 'invalid secret name: ' .. tostring(name))
+  end
+
+  local value
+  if self.sekreto ~= nil then
+    local ok, found = pcall(self.sekreto.tryget, self.sekreto, name)
+    if not ok then
+      fail('station_secret_error', raised_message(found))
+    end
+    value = found
+  else
+    value = self:fromenv(name)
+  end
   if value == nil then
     fail('station_secret_no_value',
       'no store had "' .. name .. '" for plugin "' .. instance .. '"')
@@ -2852,10 +2949,13 @@ function SecretBroker:scrub(text)
   return table.concat(parts)
 end
 
--- Drop caches so the next resolve asks the environment again (rotation
--- support, design station.md 5.3).
+-- Drop caches so the next resolve asks the stores again (rotation
+-- support, design station.md 5.3). Hoisted overrides survive.
 function SecretBroker:refresh()
   self.cache = {}
+  if self.sekreto ~= nil then
+    self.sekreto:refresh()
+  end
 end
 
 M.SecretBroker = SecretBroker
@@ -5278,8 +5378,18 @@ M.Station = Station
 local AMBIENT = nil
 local AMBIENT_OPTS = nil
 
+-- Plugin definitions carry functions, so they are compared by name.
 local function opts_key(opts)
-  local ok, key = pcall(M.canonical_serialize, opts == nil and {} or opts)
+  local keyed = opts == nil and {} or opts
+  if type(keyed) == 'table' and type(keyed.plugins) == 'table' then
+    keyed = shallowcopy(keyed)
+    local names = {}
+    for i, def in ipairs(opts.plugins) do
+      names[i] = type(def) == 'table' and tostring(def.name) or tostring(def)
+    end
+    keyed.plugins = names
+  end
+  local ok, key = pcall(M.canonical_serialize, keyed)
   return ok and key or ''
 end
 
@@ -5364,7 +5474,7 @@ function M.new(opts)
   self.opts = opts
   self.raw = config
   self.profile = M.resolve_profile(config, M.select_profile(opts.profile))
-  self.broker = SecretBroker.new(self.profile.providers)
+  self.broker = SecretBroker.new(self.profile.providers, opts.plugins)
   self.buffer = EventBuffer.new()
   self.registry = {}
   self.order = {}
@@ -5396,16 +5506,18 @@ function M.new(opts)
   end
 
   -- Env-only honesty (design station.md 2.2): a chain naming stores
-  -- this port cannot reach gets said out loud, once, rather than
-  -- silently resolving from a weaker store than the profile asked for.
+  -- this station has no sekreto for is said at open, not discovered at
+  -- the first request.
   local missing = self.broker:unsupported_kinds()
   if #missing > 0 then
     self:_emit({
       t = now_ms(), kind = 'station',
       meta = {
-        warn = 'lua station is env-only (no sekreto lua port): provider kind(s) [' ..
-          table.concat(missing, ', ') .. '] are not available; secrets are read ' ..
-          'from the process environment only (§2.2)',
+        warn = 'sekreto is not loaded: provider kind(s) [' ..
+          table.concat(missing, ', ') .. '] are unavailable in solo mode - secrets ' ..
+          'are env-only (§2.2), and resolution reaching such a provider fails ' ..
+          'rather than falling through. A generated SDK carries sekreto with its ' ..
+          '`secrets` feature',
       },
     })
   end
@@ -6774,9 +6886,11 @@ function Station:status()
     profile = self.profile.name,
     plugins = plugins,
     events = self.buffer:status(),
-    -- Env-only, stated where an operator will read it (design 2.2).
-    secrets = 'env-only',
   }
+  -- Env-only, stated where an operator will read it (design 2.2).
+  if self.broker:env_only() then
+    out.secrets = 'env-only'
+  end
   if link ~= nil then
     out.proxy = link:status()
   end
