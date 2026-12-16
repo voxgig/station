@@ -57,7 +57,11 @@ traffic. The authoritative design is
   registration for approved `resolve: proxy` instances, session-bound,
   15m TTL, renewed only by re-registration, revoked per instance. The
   proxy resolves through its own sekreto and injects on the outbound
-  hop; the application process never holds the value.
+  hop; the application process never holds the value. A grant goes
+  once the session it was issued to ends or expires, and is refused,
+  `station_grant_expired`, once its instance's policy has changed
+  since it was issued, by an approval or a revocation: the library
+  registers again, as when a grant expires, under the policy in force.
 - **The upstream client never follows redirects** (§8.2): a 3xx rides
   back as metadata, so a `Location` off the allowlist cannot pull an
   automatic credentialed follow-up. No MITM, ever — the envelope keeps
@@ -78,6 +82,7 @@ traffic. The authoritative design is
 $ voxgig-station run                  # daemon on 127.0.0.1:8299 (alias: serve)
 $ voxgig-station status               # plugins with mode and rung, secrets, sessions, bounds
 $ voxgig-station approve solardemo    # bless a pending instance's triple
+$ voxgig-station revoke solardemo     # end an instance's grants; it registers again
 $ voxgig-station tap [plugin]         # live NDJSON event stream (ctrl-c stops)
 $ voxgig-station traffic solardemo --grep 401   # recent redacted captures
 $ voxgig-station integrations         # instances, entities and ops
@@ -96,6 +101,11 @@ bearer token from `--token`, else the token file. A flag may follow the
 instance it names. `approve` talks only
 to the running daemon: the daemon owns approval state, and when it is
 down the verb says how to start it rather than forking the state.
+`revoke` ends every grant an instance holds, through the same daemon.
+Its approval stays, so each library that held one registers again and
+is granted again: revoking rotates the grants, and ends any that has
+leaked. Policy mode `block` in the daemon's `station.json` is what
+stops an instance's egress (§16).
 
 Each tool below has a verb of the same name, less the `station_`
 prefix (§6): `status` reads `GET /v1/status`, and the others send one
@@ -169,7 +179,7 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `GET /v1/tap[?plugin=ref]` | live NDJSON stream, quiet when idle; slow consumers drop, never stall ingest |
 | `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe; cut short if it fails upstream) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each placeholder in the URL query, and in headers |
 | `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
-| `DELETE /v1/grants/{ref}` | revoke one instance's grants |
+| `DELETE /v1/grants/{ref}` | revoke one instance's grants (`voxgig-station revoke`), answering `{revoked}`, their count; a revoked grant is `station_grant_expired` |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll (change or 25s) |
 | `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime; under `testkit`, the testkit's state |
 | `GET /v1/testkit` | testkit mode only: `{clock, exchanges: [{name, used}], unmatched}` |
@@ -319,7 +329,8 @@ read to a library exactly like proxy absence.
 - unix-socket listener and remote/TLS mode (§8.4, gated on the
   multi-tenancy answer)
 - config reload (config loads at startup; the long-poll versioning is
-  ready to broadcast a reload when it lands)
+  ready to broadcast a reload when it lands, and what a reload covers
+  and what starts it wait on the owner)
 - server-variable expansion in the §16 hosts default (base host only
   for now)
 

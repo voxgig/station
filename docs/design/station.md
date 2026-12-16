@@ -884,7 +884,9 @@ Two sekreto semantics station must not paper over, both load-bearing:
   Registration yields a **grant**: a token bound to the registration
   session, plugin-scoped, TTL'd (default 15m, renewed by
   re-registration, §3.4), revocable (`voxgig-station revoke <plugin>`
-  / `DELETE /v1/grants/{plugin}`; `mode: block` is the hammer). The
+  / `DELETE /v1/grants/{plugin}`; `mode: block` is the hammer), and
+  void once the instance's policy changes, so the library registers
+  again under the policy in force. The
   middleware sends the envelope with the grant; the proxy swaps in the
   real credential on the outbound hop. On a single-user local machine
   the register token file is the true boundary — a process that can

@@ -56,6 +56,7 @@ func main() {
 var verbs = map[string]func([]string) error{
 	"status":       statusCmd,
 	"approve":      approveCmd,
+	"revoke":       revokeCmd,
 	"tap":          tapCmd,
 	"mcp":          mcpCmd,
 	"traffic":      trafficCmd,
@@ -82,6 +83,7 @@ Usage:
   voxgig-station testkit [flags]        the daemon in deterministic mode, for tests
   voxgig-station status [flags]         show plugins, sessions, stores, bounds
   voxgig-station approve <ref> [flags]  bless an instance's base/hosts/name triple
+  voxgig-station revoke <ref> [flags]   end an instance's grants; it registers again
   voxgig-station tap [plugin] [flags]   stream live events as NDJSON
   voxgig-station traffic [plugin] [flags]
                                         list recent redacted captures
