@@ -40,6 +40,9 @@ type CaptureEntry struct {
 	// Injected: the proxy placed the credential, which the request as
 	// captured holds only as a placeholder or redacted.
 	Injected bool `json:"injected,omitempty"`
+	// CredentialHeaders: at depth meta, which keeps no header, the
+	// request's headers that carried a credential.
+	CredentialHeaders []string `json:"credentialHeaders,omitempty"`
 
 	Status       int                 `json:"status"`
 	ResHeaders   map[string][]string `json:"resHeaders,omitempty"`
@@ -58,6 +61,9 @@ func (e *CaptureEntry) accounting() int64 {
 	n := int64(len(e.ReqURL) + len(e.ReqBody) + len(e.ResBody) + len(e.Reason) + 128)
 	n += int64(len(e.T) + len(e.Session) + len(e.Plugin) + len(e.Corr) +
 		len(e.Depth) + len(e.ReqMethod))
+	for _, name := range e.CredentialHeaders {
+		n += int64(len(name))
+	}
 	for k, vs := range e.ReqHeaders {
 		n += int64(len(k))
 		for _, v := range vs {

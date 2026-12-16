@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -331,6 +332,41 @@ func TestReplayAtDepthMeta(t *testing.T) {
 	if notes, _ := json.Marshal(payload["notes"]); !strings.Contains(string(notes), "depth meta keeps no request headers") {
 		t.Errorf("notes = %s", notes)
 	}
+	if !reflect.DeepEqual(original.CredentialHeaders, []string{"Authorization"}) || original.ReqHeaders != nil {
+		t.Errorf("capture kept headers %v, credential headers %v; want none, and Authorization named",
+			original.ReqHeaders, original.CredentialHeaders)
+	}
+
+	t.Run("a credential the application resolved is refused, as at depth full", func(t *testing.T) {
+		rig := newReplayRig(t, "library", "meta", "", fullDescriptor)
+		original := rig.forward(t, map[string]string{"Station-Redact": "Authorization"},
+			envelope(t, rig.up.ts.URL+"/planet", "GET", map[string]any{"Authorization": "Bearer lib-secret"}, ""))
+		if !original.Replayable || original.Injected {
+			t.Fatalf("capture replayable=%v injected=%v", original.Replayable, original.Injected)
+		}
+		rig.refused(t, map[string]any{"id": original.ID}, CodeReplayLossy, "the application resolves it (R1)")
+	})
+
+	t.Run("a credential header that is not the credential's place is refused", func(t *testing.T) {
+		original := rig.forward(t, map[string]string{"Station-Grant": rig.grant, "Station-Redact": "X-Session"},
+			envelope(t, rig.up.ts.URL+"/planet", "GET", map[string]any{
+				"Authorization": "Bearer [station:voxgig-solardemo]", "Cookie": "sid=1", "X-Session": "s-2",
+				"X-Key": "[station:voxgig-solardemo]",
+			}, ""))
+		if !reflect.DeepEqual(original.CredentialHeaders, []string{"Authorization", "Cookie", "X-Key", "X-Session"}) {
+			t.Fatalf("credential headers = %v", original.CredentialHeaders)
+		}
+		rig.refused(t, map[string]any{"id": original.ID}, CodeReplayLossy,
+			"its Cookie header carried a credential, which a capture at depth meta does not keep")
+	})
+
+	t.Run("a one-time header names no credential", func(t *testing.T) {
+		original := rig.forward(t, nil, envelope(t, rig.up.ts.URL+"/planet", "GET",
+			map[string]any{"Idempotency-Key": "k-1", "Accept": "application/json"}, ""))
+		if len(original.CredentialHeaders) != 0 {
+			t.Errorf("credential headers = %v, want none", original.CredentialHeaders)
+		}
+	})
 }
 
 func TestReplayRefusesWhatItCannotRebuild(t *testing.T) {
@@ -399,6 +435,36 @@ func TestReplayRefusesWhatItCannotRebuild(t *testing.T) {
 			t.Errorf("failed replay captured as corr=%q status=%d replayable=%v", last.Corr, last.Status, last.Replayable)
 		}
 	})
+}
+
+// A body that fails can quote what the upstream echoed; the replay's error
+// holds no minted key, as its capture holds none.
+func TestReplayScrubsABodyFailure(t *testing.T) {
+	rig := newReplayRig(t, "proxy", "full", "", fullDescriptor)
+	original := rig.forward(t, map[string]string{"Station-Grant": rig.grant, "Station-Redact": "Idempotency-Key"},
+		envelope(t, rig.up.ts.URL+"/planet", "POST", map[string]any{
+			"Authorization": "Bearer [station:voxgig-solardemo]", "Idempotency-Key": "first-key",
+		}, `{"name":"pluto"}`))
+	var minted string
+	rig.up.respond = func(w http.ResponseWriter, r *http.Request) {
+		minted = r.Header.Get("Idempotency-Key")
+		cutAfter("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+			[]byte("0\r\n"+minted+"\r\n\r\n"))(w, r)
+	}
+	payload, isErr := rig.replay(t, map[string]any{"id": original.ID, "mutate": true})
+	if !isErr {
+		t.Fatalf("replay = %v, want the body's failure", payload)
+	}
+	msg, _ := payload["error"].(map[string]any)["message"].(string)
+	if minted == "" || !strings.Contains(msg, "its body failed") || !strings.Contains(msg, redactedMarker) {
+		t.Fatalf("message = %q, want the body's failure with the echo redacted", msg)
+	}
+	if strings.Contains(msg, minted) {
+		t.Errorf("the minted key reached the replay's error: %q", msg)
+	}
+	if last := rig.last(); strings.Contains(last.Reason, minted) {
+		t.Errorf("the minted key reached the capture: %q", last.Reason)
+	}
 }
 
 func TestReplayInModeBlock(t *testing.T) {

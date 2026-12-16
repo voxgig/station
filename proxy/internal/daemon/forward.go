@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -536,6 +537,27 @@ type exchange struct {
 	bodyErr     string
 }
 
+// credentialHeaderNames names the headers a capture at depth headers would
+// show redacted or holding a placeholder, but for the one-time headers a
+// replay mints afresh.
+func credentialHeaderNames(headers http.Header, redactNames map[string]bool) []string {
+	var names []string
+	for k, vs := range headers {
+		lk := strings.ToLower(k)
+		if isOneTimeHeader(k) {
+			continue
+		}
+		for _, v := range vs {
+			if v != "" && (redactHeaderList[lk] || redactNames[lk] || placeholderRe.MatchString(v)) {
+				names = append(names, http.CanonicalHeaderKey(k))
+				break
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 func hasUnscrubbableCredential(headers http.Header, redactNames map[string]bool, injected bool) bool {
 	for k, vs := range headers {
 		lk := strings.ToLower(k)
@@ -650,6 +672,9 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 
 	replayable := true
 	reason := ""
+	if depth == "meta" {
+		entry.CredentialHeaders = credentialHeaderNames(envHdr, x.redactNames)
+	}
 	if depth == "headers" || depth == "full" {
 		entry.ReqHeaders = scrubHeaders(envHdr, x.redactNames, values)
 		if x.resHeaders != nil {
