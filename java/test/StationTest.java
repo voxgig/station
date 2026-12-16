@@ -2232,8 +2232,154 @@ public final class StationTest {
       st.load();
     });
 
+    // --- the three pieces station takes from voxgig/plugin ---
+
+    testcase("plugin: a name outside the ref grammar orders like any other", () -> {
+      checkeq(Feature.featureNames(Feature.resolveorder(map(
+          "two words", map("order", map("after", "Cache!")),
+          "Cache!", map(),
+          "retry", map("order", map("before", "two words"))))),
+          List.of("Cache!", "retry", "two words"), "names that are no ref");
+
+      // A constraint names a feature, and plugin would match a ref's name
+      // part too.
+      checkeq(Feature.featureNames(Feature.resolveorder(map(
+          "cache$eu", map(),
+          "log", map("order", map("before", "cache")),
+          "cache", map()))),
+          List.of("cache$eu", "log", "cache"), "a constraint keeps to the feature it names");
+
+      try {
+        Feature.resolveorder(map(
+            "x y", map("order", map("after", "z!")),
+            "z!", map("order", map("after", "x y"))));
+        check(false, "a cycle must be refused");
+      } catch (StationError err) {
+        checkeq(err.getMessage(), "station_feature_order: feature ordering "
+            + "constraints form a cycle among [x y, z!]", "in station's terms");
+      }
+    });
+
+    testcase("plugin: a band orders by its value and keeps it", () -> {
+      List<String> rows = new ArrayList<>();
+      for (Feature.Ordered row : Feature.resolveorder(map(
+          "far", map("order", map("band", 1e12)),
+          "test", map(),
+          "station", map(),
+          "retry", map("order", map("band", 0.5)),
+          "cache", map("order", map("band", -3L)),
+          "log", map(),
+          "flat", map("order", map("band", 0.0)),
+          "minus", map("order", map("band", -0.0)),
+          "trace", map()))) {
+        rows.add(row.name + " " + row.band);
+      }
+      checkeq(rows, List.of("cache -3.0", "log 0.0", "flat 0.0", "minus -0.0",
+          "trace 0.0", "retry 0.5", "station 100.0", "test 200.0", "far 1.0E12"),
+          "bands that are no integer, and two zeros that are one band");
+    });
+
+    testcase("plugin: a code-supplied block hands the SDK its values as given", () -> {
+      Factory.resetFactories();
+      try {
+        Station.provide("pad", padfactory());
+        Greeter agent = new Greeter("live");
+        List<Object> calls = new ArrayList<>();
+        Runnable count = () -> calls.add(1);
+        Station st = new Station(map("profile", "live", "config", map(
+            "station", 1, "profiles", map(
+                "default", map(
+                    "secrets", map("providers", List.of(
+                        map("kind", "memory", "values", map("PAD_APIKEY", "k")))),
+                    "api", map("pad", map("options", map("agent", new Greeter("base"))))),
+                "live", map("sdk", map("pad", map("options", map(
+                    "agent", agent,
+                    "count", count,
+                    "nested", map("agent", agent)))))))));
+        Map<String, Object> options = ((PadSDK) st.sdk("pad")).options;
+        check(agent == options.get("agent"), "the object itself");
+        check(agent == Descriptor.getprop(options.get("nested"), "agent"),
+            "the nested object itself");
+        ((Runnable) options.get("count")).run();
+        checkeq(calls, List.of(1), "the function itself");
+        checkeq(((Greeter) options.get("agent")).hello(), "hi live", "with its methods");
+        st.close();
+      } finally {
+        Factory.resetFactories();
+      }
+    });
+
+    testcase("plugin: a profile resolved without validation refuses a key no ref can be", () -> {
+      for (String[] one : new String[][] { { "sdk", "bad key" }, { "api", "a b" } }) {
+        try {
+          Profile.resolveProfile(map("station", 1, "profiles", map(
+              "default", map(one[0], map(one[1], map())))), "default");
+          check(false, "a key that is no ref must be refused: " + one[1]);
+        } catch (StationError err) {
+          check(err.getMessage().startsWith("station_instance_api: profile \"default\" "
+              + one[0] + " \"" + one[1] + "\""), err.getMessage());
+        }
+      }
+    });
+
+    testcase("plugin: every map-valued block key replaces, and only those", () -> {
+      Object profile = Descriptor.getprop(
+          Descriptor.getprop(Shape.configShape(), "profiles"), "`$CHILD`");
+      Map<String, Object> block = Descriptor.asmap(Descriptor.getprop(
+          Descriptor.getprop(profile, "sdk"), "`$CHILD`"));
+      TreeSet<String> maps = new TreeSet<>();
+      for (Map.Entry<String, Object> e : block.entrySet()) {
+        if (mapish(e.getValue())) {
+          maps.add(e.getKey());
+        }
+      }
+      // Plugin merges a map deeply unless the shape says otherwise, so a
+      // map-valued key missing here would widen an overlay silently.
+      checkeq(new TreeSet<>(Profile.BLOCK_SHAPE.keySet()), maps, "the block shape's keys");
+      for (String key : maps) {
+        checkeq(Profile.BLOCK_SHAPE.get(key), Map.of("$MERGE", "replace"), key);
+      }
+    });
+
     System.out.println("\n" + passcount + " passed, " + failcount + " failed");
     System.exit(0 == failcount ? 0 : 1);
+  }
+
+  /** A value no JSON document holds, with a method a copy would lose. */
+  public static final class Greeter {
+    private final String name;
+
+    Greeter(String name) {
+      this.name = name;
+    }
+
+    String hello() {
+      return "hi " + name;
+    }
+  }
+
+  // Whether a shape node admits a map: `$MAP`, a nested spec, or a `$NOF`
+  // with such an alternative.
+  static boolean mapish(Object node) {
+    if (node instanceof String) {
+      return "`$MAP`".equals(node);
+    }
+    if (node instanceof Map) {
+      return true;
+    }
+    if (!(node instanceof List)) {
+      return false;
+    }
+    List<Object> alts = (List<Object>) node;
+    if (3 > alts.size() || !"`$NOF`".equals(alts.get(0))) {
+      return false;
+    }
+    for (Object alt : alts.subList(2, alts.size())) {
+      if (mapish(alt)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static void openpaths(Object node, String path, List<String> out) {

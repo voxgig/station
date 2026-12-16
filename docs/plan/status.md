@@ -1,14 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's third
-part: php takes voxgig/plugin directly, for its ref grammar, its
-feature order and its option ladder, as python and ruby do.
-`php/composer.json` declares it, and station takes the copy sekreto
-loaded, so that beside a generated SDK it shares the SDK's. Before it
-came W8.4's second part (voxgig/station#209), which did the same in
-ruby: `ruby/voxgig_station.gemspec` declares it, and an application's
-Gemfile takes it from the checkout by path it already named for
-sekreto. Before that came W8.4's first part (voxgig/station#208), which did the same in
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's fourth
+part: java takes voxgig/plugin directly, for its ref grammar, its
+feature order and its option ladder, as python, ruby and php do.
+`java/pom.xml` names it at the version sekreto's pom names, so Maven
+resolves one jar for both. The part also found java reading a band as
+an `int`, and made it a number ordered by value, as the canonical's is.
+Before it came W8.4's third part (voxgig/station#210), which did the
+same in php: `php/composer.json` declares it, and station takes the
+copy sekreto loaded, so that beside a generated SDK it shares the
+SDK's. Before that came W8.4's second part (voxgig/station#209), which
+did the same in ruby: `ruby/voxgig_station.gemspec` declares it, and an
+application's Gemfile takes it from the checkout by path it already
+named for sekreto. Before that came W8.4's first part (voxgig/station#208), which did the same in
 python: `python/pyproject.toml` names plugin as sekreto names it,
 unpinned, since pip refuses two different URLs for one package
 (`sekreto-2`). Before that came W2.26's second part (voxgig/station#207), which
@@ -469,6 +473,23 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's java part, run here on its branch.** java's whole suite
+  passes with the daemon built, 178 tests where `main` passes 173, the
+  corpus's `config`, `instance`, `feature`, `instanceref` and `order`
+  sections among them, on plugin's java port at its 0.3.0 release,
+  whose `java/src` is the tree `java/v0.2.0` holds. Thirteen deliberate
+  breaks each fail it. On `main`, the band test's input ordered `retry`
+  at 0.5 ahead of the band 0 features declared after it, and gave `far`
+  at 1e12 the band 2147483647. `make java-install-check` installs the
+  commit into a fresh Maven repository, finds the three dependencies in
+  station's installed pom and the four jars on the application's
+  classpath, and takes a feature order from them; against `main`'s
+  tree it refuses the pom. It ran with the three archives read out of
+  clones at the commits `java/README.md` names, since this session's
+  proxy refuses GitHub's archive of a repository it has not attached,
+  so GitHub served none of them here. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W8.4's php part, run here on its branch.** php's whole suite
   passes, 114 tests where `main` passes 108, the corpus's `config`,
   `feature`, `instanceref` and `order` sections among them, on plugin's
@@ -1257,9 +1278,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby and php take voxgig/plugin for
-their ref grammar, feature order and option ladder. java, perl, rust
-and c follow, then csharp, cpp, and swift, dart, elixir and lua.
+**W8.4 is under way**: python, ruby, php and java take voxgig/plugin
+for their ref grammar, feature order and option ladder. perl, rust and
+c follow, then csharp, cpp, and swift, dart, elixir and lua. "What
+each part of W8.4 does", below, holds what the first four settled.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1312,10 +1334,11 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: java, perl, rust and
-   c, then csharp, cpp, and swift, dart, elixir and lua; then
-   W8.5, the documents, once the ports have moved. swift's part of
-   W7.4 waits on `sekreto-4`.
+1. **W8.4**'s other ports, in its row's order: perl, rust and c,
+   then csharp, cpp, and swift, dart, elixir and lua; then W8.5, the
+   documents, once the ports have moved. One port to a pull request,
+   as "What each part of W8.4 does" says. swift's part of W7.4 waits on
+   `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -1328,6 +1351,108 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
+
+
+## What each part of W8.4 does
+
+Four parts have landed: python, ruby, php and java. These hold for
+every port still to go, in the adoption note's §5 order
+(`docs/design/station-plugin-adoption.md`).
+
+- **Features go to plugin as positions, not names.** Each is `f<i>`,
+  and a constraint maps to the position of the feature it names, if
+  present. plugin's ruby, php and java ports read a name outside the
+  ref grammar as itself, and match a constraint by a ref's name part,
+  so a constraint naming `cache` would also catch `cache$eu`. Positions
+  stop that. The test case is `cache$eu`, then `log` with
+  `before: cache`, then `cache`, which must order
+  `[cache$eu, log, cache]`.
+- **Bands go as ranks.** Each of plugin's ports reads a band only in
+  its own integer type, and any other number as 0: an `int` in python,
+  an `Integer` in ruby, an int in php, and in java a `Double` with no
+  fraction, so that a Java `Integer` is 0 too (`plugin-15`). Count the
+  rank by value. A rank keyed by the band breaks: a Ruby hash tells `0`
+  from `0.0`, a PHP array key truncates a float, and a Java map tells
+  `0.0` from `-0.0`. Each feature keeps its own band in the result.
+- **Read the band as the canonical does: any number.** java read it as
+  an `int` until its part, and the corpus, which pins integer bands
+  alone, never showed it. The band test orders `cache` (-3), `log` (0),
+  `flat` (0.0), `trace` (0), `retry` (0.5), `station` (100), `test`
+  (200) and `far` (1e12), in that order. Run it against `main` first:
+  it says whether the port already orders by value.
+- **A cycle stays station's**: `station_feature_order`, "feature
+  ordering constraints form a cycle among [...]", with the names
+  sorted. Any other plugin error is raised again as it came.
+  `check_pin` stays station's.
+- **The ladder** is plugin's `resolve_options` with `ref`, the block
+  shape and `profile` (`''` for `default`). Its `doc` holds `default`
+  (the base `api` blocks), `instance` (the base `sdk` blocks, for an
+  instance only) and `profile.<name>`, which holds the same two from
+  the overlay. A block value goes as `{options: v}`, and a value that
+  is not a map is dropped. The shape marks `options`, `policy`,
+  `agent` and `feature` `{$MERGE: replace}`. The key check runs
+  first, and fails `station_instance_api` with its faults joined by
+  `; `. plugin's errors become `station_instance_api` with plugin's
+  message. The api report is the ladder for the api's slug, and each
+  sdk ref's is the ladder for that ref, then the block defaults.
+- **Read what plugin's port returns, and what it copies.** A
+  code-supplied block must hand the SDK its objects and functions as
+  given, so plugin's copy has to pass them through. plugin's java
+  returns each map as a `TreeMap`, its keys sorted, so the port must
+  not read a resolved block's key order; java's did not.
+- **Five tests, as go's**:
+  - a name outside the ref grammar orders, and a cycle is reported in
+    station's terms;
+  - a band orders by its value and keeps it;
+  - a code-supplied block reaches the SDK as given;
+  - a profile resolved without validation refuses a key no ref can be;
+  - every map-valued block key in the config shape replaces, and only
+    those.
+
+  Then the deliberate breaks that apply to the port, each applied, run
+  and restored by a script. Each must fail the suite:
+  - raw names handed to plugin;
+  - a band sent as its integer part;
+  - a band kept as its rank;
+  - an option deep-copied;
+  - the key check dropped;
+  - a key dropped from the shape;
+  - a key added to the shape;
+  - a cycle left as plugin raised it;
+  - bands ranked by a keyed map;
+  - and the port's own. php's was station loading a copy of its own;
+    java's were a band boxed as an `Integer`, a band read as its
+    integer part, the api report given the instance blocks, and the
+    overlay laid under the base.
+
+  A break nothing notices means a missing test: ruby's first run
+  missed raw names until the first test gained `cache$eu`.
+- **The dependency is declared as sekreto declares plugin, so one copy
+  serves both.** python names it by git URL, unpinned, since pip
+  refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
+  it, and the application's Gemfile already takes it by path. php's
+  `composer.json` names it, and station loads it through sekreto
+  (`php/src/Plugin.php`). java's pom names `plugin-java` at the
+  version sekreto's pom names, and Maven resolves one jar.
+- **Each part's documents**:
+  - the W8.4 row in `progress.md`, which gains a paragraph for the
+    port and marks the part before it merged: its "is done, in the
+    pull request that carries this row" becomes "merged on <date> as
+    voxgig/station#<n> (`<sha>`)";
+  - this file: the snapshot, the checks, "In flight", the first item
+    to pick up, this section and "Recently settled";
+  - `upstream.md`: plugin's row and the port's own row;
+  - plugin's paragraph in `AGENTS.md`;
+  - the adoption note's status line;
+  - the port's `README.md`.
+- **Each part's checks**:
+  - the port's whole suite, and the same on `main` for the count;
+  - the breaks;
+  - the port's install check, where it has one;
+  - `make comments comments-test version-check omni-isolation
+    vendor-check`;
+  - `for p in docs/plan/patch/*.patch; do git apply --check "$p";
+    done`.
 
 
 ## How a session lands an item
@@ -1356,9 +1481,28 @@ habits beside them:
   other port, follow `COMMENT-POLICY.md` by hand.
 - **A fresh container needs its sibling checkouts** before the suites
   run: omni, sekreto, plugin and struct, beside this one or named by
-  `OMNI_HOME`, `SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`. Check
-  each toolchain with `command -v`, rather than trusting what an
-  earlier container had.
+  `OMNI_HOME`, `SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`. CI
+  takes omni at `dcbab7a` and sekreto at `32b83ac`, and plugin and
+  struct at their `main`; W8.4's parts ran plugin at `2202a61`, its
+  0.3.0 release. A plain `git clone` of each works. Check each
+  toolchain with `command -v`, rather than trusting what an earlier
+  container had: the image has had no dart, .NET, swift, elixir, lua
+  or kotlin, and one session unpacked the first four itself.
+- **Keep the checkouts out of `/home/user/plugin`, `/home/user/sekreto`
+  and `/home/user/struct`.** php's and sekreto's loaders and java's
+  Makefile search those paths, so a checkout there can change which
+  copy a test loads. `/home/user/voxgig` has served.
+- **GitHub's archives need the repository attached.** The php, java
+  and csharp install checks download archives of sekreto, plugin and
+  struct, and a session's proxy answers 403 for a repository it has not
+  attached, though it serves a clone. W8.4's php part attached the
+  three, with push access. Its java part put a `curl` ahead on `PATH`
+  that answers each of those URLs with `git archive` from a clone at
+  the same commit, which asks for no access. Say which was used: with
+  the stand-in, GitHub serves nothing.
+- **The breaks and the version and omni gates edit the tree while
+  they run**, so edit nothing until they finish. The omni gate's
+  self-test briefly adds `"voxgig/omni"` to `php/composer.json`.
 - **Commit and push before a long run.** A container can be replaced
   without warning, and work that exists only on its disk goes with it,
   as W2.19's first attempt did.
@@ -1392,8 +1536,10 @@ W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
 is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
-yet, among them `struct-16`, `struct-17`, `sdkgen-32` and `sdkgen-33`.
-Filing one is outward-facing, so ask the owner first.
+yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-36`,
+`sekreto-13` to `sekreto-15`, `plugin-14` and `plugin-15`. Filing one
+is outward-facing, so ask the owner first. voxgig/station#67 is still
+open, and tracks work W4.2 finished.
 
 **The eleven branches to delete.** Each is merged, so nothing is lost:
 every commit is on `main`, or is the head of a merged pull request.
@@ -1414,7 +1560,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's third part: php takes voxgig/plugin** (2026-12-16), as
+- **W8.4's fourth part: java takes voxgig/plugin** (2026-12-16), as
+  python, ruby and php do. `java/pom.xml` names `plugin-java` at the
+  version sekreto's pom names, so Maven resolves one jar. Each band
+  goes to plugin as its rank, a `Double`, since plugin's java reads no
+  other number (`plugin-15`). java read a band as an `int` until this
+  part, which the corpus's integer bands never showed: a band is now a
+  number ordered by value, and `Feature.Ordered.band` a `double`.
+- **W8.4's third part: php takes voxgig/plugin** (2026-12-16,
+  voxgig/station#210), as
   python and ruby do. station takes the copy sekreto loaded, so beside a
   generated SDK's sekreto it shares that SDK's plugin, and PHP never
   meets a second definition of one of plugin's functions.
@@ -2551,6 +2705,11 @@ git push origin --delete chore/comment-policy \
 
 ## Known to be stale, and left
 
+- 43 rows of `progress.md` say "the pull request that carries this
+  row" of a part that has since merged. W8.4's, of its java part, is
+  the 44th, and is true until that part merges.
+- voxgig/station#202's description names sdkgen 4.73.0, where the run
+  used 4.60.0.
 - `rust/README.md`'s factory example, under "The declarative front
   door", calls `taskpad_sdk::config_json()` and a `to_sdk_value` it
   never defines, and a generated rust SDK has neither. W3.7 corrected

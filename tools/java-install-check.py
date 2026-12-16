@@ -7,7 +7,8 @@ for the tree the commit HEAD names, or REV, so commit first. The block
 fetches sekreto, plugin and struct from GitHub at the commits it names, and
 `make install` puts the four in the local Maven repository, a fresh one
 here. The application is a pom with the README's dependency on station,
-built by Maven and run with the classpath Maven resolved.
+built by Maven and run with the classpath Maven resolved. Station's
+installed pom must name sekreto, plugin and struct, and nothing else.
 """
 import io
 import os
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -31,6 +33,8 @@ JARS = (
     ('com/voxgig', 'plugin-java', '0.2.0', 'voxgig.plugin.Plugin'),
     ('com/voxgig', 'struct-java', '0.1.1', 'voxgig.struct.Struct'),
 )
+
+POM = '{http://maven.apache.org/POM/4.0.0}'
 
 APP = '''<project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
@@ -62,6 +66,7 @@ APP = '''<project xmlns="http://maven.apache.org/POM/4.0.0">
 '''
 
 CHECK = r'''
+import com.voxgig.station.Feature;
 import com.voxgig.station.Station;
 import com.voxgig.station.StationError;
 
@@ -124,6 +129,13 @@ public class Check {
     }
     station.close();
 
+    List<String> order = Feature.featureNames(Feature.resolveorder(map(
+        "cache", map(),
+        "log", map("order", map("before", List.of("cache"))))));
+    if (!List.of("log", "cache").equals(order)) {
+      fail("a constraint did not order the features: " + order);
+    }
+
     for (int i = 1; i < args.length; i += 2) {
       Path from = Path.of(Class.forName(args[i]).getProtectionDomain()
           .getCodeSource().getLocation().toURI()).toRealPath();
@@ -159,6 +171,15 @@ def readme_install(repo):
     if not block or not dep:
         fail('java/README.md has no sh and xml blocks under "## Install"')
     return block.group(1), dep.group(1)
+
+
+def declared(pom):
+    out = []
+    for dep in ET.parse(pom).getroot().iterfind(POM + 'dependencies/' + POM + 'dependency'):
+        parts = (dep.findtext(POM + part) for part in
+                 ('groupId', 'artifactId', 'version', 'scope'))
+        out.append(':'.join(part for part in parts if part))
+    return sorted(out)
 
 
 def main():
@@ -210,6 +231,12 @@ def main():
             if not os.path.isfile(jar):
                 fail('nothing installed at ' + jar)
             expect += [cls, jar]
+
+        pom = os.path.join(m2, 'com/voxgig/station', version, 'station-' + version + '.pom')
+        names = sorted(group.replace('/', '.') + ':' + artifact + ':' + pinned
+                       for group, artifact, pinned, _ in JARS if pinned)
+        if names != declared(pom):
+            fail('station\'s installed pom declares ' + ' '.join(declared(pom)))
 
         app = os.path.join(work, 'app')
         src = os.path.join(app, 'src', 'main', 'java')
