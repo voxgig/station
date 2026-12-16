@@ -1,7 +1,16 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.4's fourth
-part: the dart port resolves secrets through sekreto. sdkgen has no
+Snapshot, **2026-12-16**. `main`'s last code change is W2.26's first
+part: in typescript and javascript, a refresh reaches a lookup already
+under way, which answers its caller but caches nothing, so the next
+lookup reads the stores again. Each broker counts refreshes, and runs
+sekreto with its read cache off, as sekreto caches an awaited answer
+whether or not a refresh came meanwhile (`sekreto-14`). python, ruby,
+dart and cpp follow. The review of W7.4's fourth part found that
+dart's vault requests outlive their timeout, in sekreto's own code,
+which dart carries verbatim (`sekreto-15`). Before it came W7.4's
+fourth part (voxgig/station#205): the dart port resolves secrets
+through sekreto. sdkgen has no
 dart target, so no generated SDK carries sekreto into a dart
 application, and pub can fetch neither sekreto's Dart port, which has
 no `lib/` (`sekreto-13`), nor the plugin library it imports, which
@@ -443,6 +452,15 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.26's first part, run here on its branch.** typescript's and
+  javascript's whole suites pass, each with two more inject cases: a
+  refresh drops what the broker cached, and a lookup held open across
+  a refresh answers, is scrubbed, and caches nothing. Five mutations
+  in each port, each breaking one rule of the broker, all fail its
+  inject suite but one: skipping sekreto's refresh, which has nothing
+  to drop with sekreto's cache off. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W7.4's dart part, run here on its branch.** dart's whole suite
   passes, 185 cases where `main` passes 176, with the IPv6 case
   skipped where `::1` cannot bind, over the copies of sekreto at CI's
@@ -1179,6 +1197,11 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W2.26 is under way**: in typescript and javascript, a refresh
+reaches a lookup already under way. python, ruby, dart and cpp
+follow, and elixir, c, perl, php and lua are to be read for the same
+overlap.
+
 **W7.4 is under way**: elixir, lua and cpp resolve through the
 sekreto a generated SDK carries, and dart through the copy of
 sekreto's Dart port its package carries. swift follows once
@@ -1225,9 +1248,10 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W2.26**, canonical first, and then the rows still `NOT STARTED`
-   in `progress.md`: W8.4 and W8.5. swift's part of W7.4 waits on
-   `sekreto-4`.
+1. **W2.26**'s other ports, python, ruby, dart and cpp, and a reading
+   of elixir, c, perl, php and lua, and then the rows still `NOT
+   STARTED` in `progress.md`: W8.4 and W8.5. swift's part of W7.4
+   waits on `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
@@ -1325,7 +1349,13 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W7.4's fourth part: dart resolves through sekreto** (2026-12-16).
+- **W2.26's first part: a refresh reaches a lookup in flight, in
+  typescript and javascript** (2026-12-16). A lookup that a refresh
+  overtakes answers its caller and is scrubbed, but caches nothing,
+  in the broker or in sekreto, whose read cache each broker now keeps
+  off, so the next lookup reads the stores again.
+- **W7.4's fourth part: dart resolves through sekreto** (2026-12-16,
+  voxgig/station#205).
   The package carries sekreto's Dart port, which pub cannot fetch, and
   the plugin library it imports, vendored as c's sekreto is, and the
   broker is the canonical's over that copy. A store that cannot answer

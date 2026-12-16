@@ -121,6 +121,7 @@ class SecretBroker {
   // Values hoisted by adopt() from resident options.apikey (design §3.1).
   #overrides = new Map()
   #cache = new Map()
+  #refreshes = 0
   // Every value this broker ever held, for the exact-value scrub.
   #held = []
 
@@ -132,8 +133,9 @@ class SecretBroker {
     // built in, so without this a profile naming `hashicorp` - or
     // `minivault` - fails at open() with "unknown provider kind". This is
     // the case sekreto's own plugins entry documents as its reason to
-    // exist.
-    this.#sekreto = new Sekreto({ plugins: allplugins, providers })
+    // exist. The broker's cache is the only one, so refresh() reaches a
+    // lookup in flight.
+    this.#sekreto = new Sekreto({ plugins: allplugins, providers, cache: false })
   }
 
   hoist(slug, value) {
@@ -167,6 +169,7 @@ class SecretBroker {
     const cached = this.#cache.get(name)
     if (null != cached) { return cached }
 
+    const refreshes = this.#refreshes
     let value
     try {
       value = await this.#sekreto.get(name)
@@ -179,7 +182,7 @@ class SecretBroker {
       throw new StationError('station_secret_error', String(e?.message || e))
     }
 
-    this.#cache.set(name, value)
+    if (refreshes === this.#refreshes) { this.#cache.set(name, value) }
     this.#held.push(value)
     return value
   }
@@ -198,10 +201,11 @@ class SecretBroker {
   // Drop caches so the next resolve asks the stores again (rotation
   // support rides on sekreto's refresh, design §5.3).
   refresh() {
-    this.#cache.clear()
     if ('function' === typeof this.#sekreto.refresh) {
       this.#sekreto.refresh()
     }
+    this.#refreshes++
+    this.#cache.clear()
   }
 }
 

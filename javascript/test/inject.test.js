@@ -203,3 +203,47 @@ describe('scrub', () => {
     finally { delete process.env.SCRUB_APIKEY }
   })
 })
+
+describe('refresh', () => {
+  // A store whose first answer waits for release(); later ones come at once.
+  function heldstore(answers) {
+    let calls = 0
+    let release = () => {}
+    const provider = {
+      describe: () => 'held',
+      lookup: (_name) => {
+        const answer = answers[Math.min(calls++, answers.length - 1)]
+        if (1 < calls) { return answer }
+        return new Promise((resolve) => { release = () => resolve(answer) })
+      },
+    }
+    return { provider, release: () => release(), calls: () => calls }
+  }
+
+  test('a refresh drops what the broker cached', async () => {
+    const store = heldstore(['one', 'two'])
+    const broker = new SecretBroker([store.provider])
+    const first = broker.value('p', 'held.apikey')
+    store.release()
+    equal(await first, 'one')
+    equal(await broker.value('p', 'held.apikey'), 'one')
+    equal(store.calls(), 1)
+    broker.refresh()
+    equal(await broker.value('p', 'held.apikey'), 'two')
+    equal(store.calls(), 2)
+  })
+
+  test('a lookup a refresh overtook answers, and caches nothing', async () => {
+    const store = heldstore(['old', 'new'])
+    const broker = new SecretBroker([store.provider])
+    const pending = broker.value('p', 'held.apikey')
+    equal(store.calls(), 1)
+    broker.refresh()
+    store.release()
+    equal(await pending, 'old')
+    equal(await broker.value('p', 'held.apikey'), 'new')
+    equal(await broker.value('p', 'held.apikey'), 'new')
+    equal(store.calls(), 2, 'the broker caches what it read after the refresh')
+    equal(broker.scrub('old new'), '[redacted] [redacted]')
+  })
+})

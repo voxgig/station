@@ -116,12 +116,14 @@ export class SecretBroker {
   // Values hoisted by adopt() from resident options.apikey (design §3.1).
   #overrides = new Map<string, string>()
   #cache = new Map<string, string>()
+  #refreshes = 0
   // Every value this broker ever held, for the exact-value scrub.
   #held: string[] = []
   #envprefixes: string[]
 
   constructor(providers: any[]) {
-    this.#sekreto = new Sekreto({ plugins: allplugins, providers })
+    // The broker's cache is the only one, so refresh() reaches a lookup in flight.
+    this.#sekreto = new Sekreto({ plugins: allplugins, providers, cache: false })
     this.#envprefixes = (providers || []).filter((p) => 'env' === p?.kind).map((p) => p.prefix ?? '')
   }
 
@@ -141,6 +143,7 @@ export class SecretBroker {
     const cached = this.#cache.get(name)
     if (null != cached) { return cached }
 
+    const refreshes = this.#refreshes
     let value: string
     try {
       value = await this.#sekreto.get(name)
@@ -153,7 +156,7 @@ export class SecretBroker {
       throw new StationError('station_secret_error', String(e?.message || e))
     }
 
-    this.#cache.set(name, value)
+    if (refreshes === this.#refreshes) { this.#cache.set(name, value) }
     this.#held.push(value)
     return value
   }
@@ -192,9 +195,10 @@ export class SecretBroker {
   // Drop caches so the next resolve asks the stores again (rotation
   // support rides on sekreto's refresh, design §5.3).
   refresh(): void {
-    this.#cache.clear()
     if ('function' === typeof (this.#sekreto as any).refresh) {
       ;(this.#sekreto as any).refresh()
     }
+    this.#refreshes++
+    this.#cache.clear()
   }
 }

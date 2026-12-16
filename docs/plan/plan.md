@@ -283,9 +283,10 @@ every language, and can ship in 0.3.x:
   refresh, on another thread or across an await (W2.26). A broker
   that drops its own cache and then sekreto's lets a lookup between
   the two cache sekreto's old value again, and a lookup that read
-  before a refresh can cache its value after it. sekreto's cache is
-  to be dropped before the broker's, and a lookup that began before a
-  refresh is to return its value without caching it.
+  before a refresh can cache its value after it. A lookup that began
+  before a refresh is to return its value without caching it, in the
+  broker or in sekreto: a broker whose lookup can overlap a refresh
+  runs sekreto with its read cache off, and counts refreshes.
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
