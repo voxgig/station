@@ -192,11 +192,11 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `POST /v1/register` | `{descriptor, process, instance?, identity?}` → `{session, binding}`; binding carries state/capture/resolve/ttl, `carries: ["body", "url"]`, the instance's policy `version`, and, when approved, hosts (narrowed), the secret *name*, and for `resolve: proxy` the grant |
 | `DELETE /v1/session` | clean shutdown, idempotent (§3.4); `Station-Session` header |
 | `POST /v1/events` | NDJSON batch into the bounded ring; carries session liveness; never fails an operation (§6) |
-| `GET /v1/tap[?plugin=ref]` | live NDJSON stream, quiet when idle; slow consumers drop, never stall ingest |
+| `GET /v1/tap[?plugin=ref]` | live NDJSON stream, quiet when idle; slow consumers drop, never stall ingest; the daemon's stop ends it |
 | `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe; cut short if it fails upstream) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each placeholder in the URL query, and in headers |
 | `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants (`voxgig-station revoke`), answering `{revoked}`, their count; a revoked grant is `station_grant_expired` |
-| `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll (change or 25s). An approval or a revocation moves the instance's version, and an attached library holds the poll from its binding's `version` |
+| `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll, answered on a change, after 25s, or at once as the daemon stops. An approval or a revocation moves the instance's version, and an attached library holds the poll from its binding's `version` |
 | `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime, the TCP address and the unix socket it listens on; under `testkit`, the testkit's state |
 | `GET /v1/testkit` | testkit mode only: `{clock, exchanges: [{name, used}], unmatched}` |
 | `POST /v1/testkit/clock` | testkit mode only: `{"advance": "<duration>"}` moves the clock forward |

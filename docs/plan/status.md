@@ -1,13 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.2's third
-part: the swift, dart, csharp, elixir and rust links hold the policy
-long-poll, as the typescript, javascript, go, python, ruby and java
-links do. So an approval or a revocation reaches a running
-application in any of them at once. perl and lua follow, and
-`station_call`'s write scopes wait on the owner (below). Before it
-came the repair of the two findings of the review of W7.2's second
-part (voxgig/station#197): in go, python, ruby and java a
+Snapshot, **2026-12-16**. `main`'s last code change is W2.25: the
+proxy daemon answers each held policy poll with the policy as it
+stands, and ends each tap stream, as its stop begins, where the stop
+waited out its 5-second grace period for them. Before it came W7.2's
+third part (voxgig/station#198): the swift, dart, csharp, elixir and
+rust links hold the policy long-poll, as the typescript, javascript,
+go, python, ruby and java links do. So an approval or a revocation
+reaches a running application in any of them at once. Its review
+found that a swift link let go without `close()` stays alive while
+the proxy answers its poll, which is repaired next. perl and lua
+follow, and `station_call`'s write scopes wait on the owner (below).
+Before it came the repair of the two findings of the review of
+W7.2's second part (voxgig/station#197): in go, python, ruby and java a
 registration is settled once it publishes its session, so a poll
 answered at another version before the registration has returned
 registers the instance afresh rather than joining it, and five daemon
@@ -388,6 +393,16 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.25, run here on its branch.** The proxy's whole suite passes,
+  and so do `make build-clean` and `make build`. Two daemon cases stop
+  its server within a grace period of 2 seconds, one with a policy
+  poll held for a minute and one with a tap open, and a `run` case
+  stops with a tap open within 2 seconds, its stream ended rather than
+  cut off. Taking out the hook fails all three; taking out its poll
+  half fails the first, and its tap half the other two. elixir's four
+  daemon cases take 2.0 seconds against the daemon built here, and
+  17.3 against `main`'s. `make comments comments-test version-check
+  omni-isolation` pass, and every pending patch still applies.
 - **W7.2's third part, run here on its branch.** swift's, dart's,
   csharp's, elixir's and rust's whole suites pass. Each port extends
   two cases against the fake proxy, a binding without a version and
@@ -1036,7 +1051,9 @@ one, and on a struct from before the change each refuses it.
 
 **W7.2 is under way**: every port with a wire client follows the
 policy long-poll but perl and lua, which follow in a part of their
-own. Its write scopes wait on the owner (below).
+own. The review of its third part found that a swift link let go
+without `close()` stays alive while the proxy answers its poll; the
+repair is next. Its write scopes wait on the owner (below).
 
 **W6.1 is half done**: replay of one capture landed, and the record,
 replay and mock modes wait on the owner (below).
@@ -1076,9 +1093,9 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W2.25, the daemon's stop that waits for a held poll; W7.2's perl
-   and lua; then the rows still `NOT STARTED` in `progress.md`:
-   W7.4, W8.4 and W8.5.
+1. The repair of the swift link that its poll keeps alive, from the
+   review of W7.2's third part; W7.2's perl and lua; then the rows
+   still `NOT STARTED` in `progress.md`: W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
@@ -1086,8 +1103,8 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    how, what a reload covers and what starts it, and what a write
    scope is (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12, W4.6, W6.2
-   and all of W6.4 but its config reload.
+   W2.20, W2.21, W2.22, W2.23, W2.24, W2.25, W8.7, W4.2, W3.12, W4.6,
+   W6.2 and all of W6.4 but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -1176,8 +1193,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.25: the daemon's stop ends what it holds open** (2026-12-16).
+  A stop answers each held policy poll with the policy as it stands,
+  and ends each tap stream, as it begins. It waited out its 5-second
+  grace period for them, and since W7.2 every attached session holds
+  a poll. A forward still waiting on its upstream holds a stop, as it
+  did, until the grace period cuts it off.
 - **W7.2's third part: swift, dart, csharp, elixir and rust follow the
-  policy too** (2026-12-16). Their links hold the long-poll for each
+  policy too** (2026-12-16, voxgig/station#198). Their links hold the long-poll for each
   session as the other six do, so an approval or a revocation reaches
   a running application in any of them before its next operation.
   dart holds each poll in an isolate of its own, which a stop asks to

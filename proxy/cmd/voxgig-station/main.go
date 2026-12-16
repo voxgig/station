@@ -381,8 +381,8 @@ func serve(addr string, tokenPath string, sock socketSpec, config func(listen st
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-			// Open tap streams keep Shutdown waiting; after the grace
-			// period, close them out.
+			// A forward still waiting on its upstream keeps Shutdown
+			// waiting; after the grace period, cut it off.
 			_ = httpSrv.Close()
 		}
 		return nil

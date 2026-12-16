@@ -275,6 +275,8 @@ every language, and can ship in 0.3.x:
   its whole 5-second grace period when it stops while a library holds
   a policy long-poll, as its graceful shutdown waits for every request
   in flight, and since W7.2 every attached session holds one (W2.25).
+  A stop now answers each held poll with the policy as it stands, and
+  ends each tap stream, as it begins.
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
