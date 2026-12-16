@@ -31,16 +31,18 @@ gem 'voxgig_sekreto', '0.0.0', path: '/path/to/sekreto/ruby'
 gem 'voxgig_plugin', '0.2.0', path: '/path/to/plugin/ruby'
 ```
 
-The gemspec declares its two dependencies,
-[voxgig/sekreto](https://github.com/voxgig/sekreto) and
-[voxgig/struct](https://github.com/voxgig/struct); the Gemfile says
-where each comes from. struct comes by git, at the checkpoint the
-generated SDKs vendor: RubyGems' `voxgig_struct` predates the `$NOF` the
-config shape is written in, so it cannot stand in. sekreto, and
-voxgig/plugin, which sekreto takes, have no gemspec yet, so each comes
-from a checkout by path, sekreto at the commit station's CI checks out.
-Any exact version serves there: Bundler needs one to write a gemspec
-for a path that has none. Ruby 3.1 or later.
+The gemspec declares its three dependencies,
+[voxgig/sekreto](https://github.com/voxgig/sekreto),
+[voxgig/struct](https://github.com/voxgig/struct) and
+[voxgig/plugin](https://github.com/voxgig/plugin), whose ref grammar,
+feature order and option ladder station uses; the Gemfile says where
+each comes from. struct comes by git, at the checkpoint the generated
+SDKs vendor: RubyGems' `voxgig_struct` predates the `$NOF` the config
+shape is written in, so it cannot stand in. sekreto and plugin have no
+gemspec yet, so each comes from a checkout by path, sekreto at the
+commit station's CI checks out. sekreto takes plugin too, and both use
+the one copy. Any exact version serves there: Bundler needs one to
+write a gemspec for a path that has none. Ruby 3.1 or later.
 
 `make install-check` installs `ruby/` as the commit `HEAD` names it (or
 `REV`) twice: as the gem `gem build` makes, which holds only the files

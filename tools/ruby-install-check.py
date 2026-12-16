@@ -49,7 +49,7 @@ end
 
 station_spec = Bundler.load.specs.find { |s| 'voxgig_station' == s.name }
 deps = station_spec.dependencies.select(&:runtime?).map(&:name).sort
-abort 'station declares ' + deps.inspect if %w[voxgig_sekreto voxgig_struct] != deps
+abort 'station declares ' + deps.inspect if %w[voxgig_plugin voxgig_sekreto voxgig_struct] != deps
 
 begin
   VoxgigStation::Station.new('config' => { 'station' => 1, 'profiles' => {

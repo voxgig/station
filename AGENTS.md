@@ -52,7 +52,9 @@ the first two once CI's javascript lane links it
 (`docs/plan/patch/javascript-plugin-link.patch`). Since W8.4, python
 takes `voxgig-plugin` in `python/pyproject.toml` for all three, from
 git as sekreto names it, unpinned, since pip refuses two different URLs
-for one package (`sekreto-2`). The other ports
+for one package (`sekreto-2`), and ruby takes `voxgig_plugin` in
+`ruby/voxgig_station.gemspec` for all three, from the checkout by path
+an application's Gemfile already named for sekreto. The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears

@@ -1953,3 +1953,116 @@ class TestStation < Minitest::Test
   end
 
 end
+
+# The three pieces station takes from voxgig/plugin: the ref grammar, the
+# feature order and the option ladder.
+class TestPlugin < Minitest::Test
+  Greeter = Struct.new(:name) do
+    def hello
+      'hi ' + name
+    end
+  end
+
+  def setup
+    VoxgigStation::Station.reset
+    VoxgigStation.reset_factories
+  end
+
+  def teardown
+    VoxgigStation::Station.reset
+    VoxgigStation.reset_factories
+  end
+
+  def test_a_name_outside_the_ref_grammar_orders_like_any_other
+    rows = VoxgigStation.resolve_order(
+      'two words' => { 'order' => { 'after' => 'Cache!' } },
+      'Cache!' => {},
+      'retry' => { 'order' => { 'before' => 'two words' } }
+    )
+    assert_equal ['Cache!', 'retry', 'two words'], rows.map { |r| r['name'] }
+
+    # A constraint names a feature, and plugin would match a ref's name
+    # part too.
+    rows = VoxgigStation.resolve_order(
+      'cache$eu' => {},
+      'log' => { 'order' => { 'before' => 'cache' } },
+      'cache' => {}
+    )
+    assert_equal ['cache$eu', 'log', 'cache'], rows.map { |r| r['name'] }
+
+    err = assert_raises(VoxgigStation::StationError) do
+      VoxgigStation.resolve_order(
+        'x y' => { 'order' => { 'after' => 'z!' } },
+        'z!' => { 'order' => { 'after' => 'x y' } }
+      )
+    end
+    assert_equal 'station_feature_order: feature ordering constraints ' \
+      'form a cycle among [x y, z!]', err.message
+  end
+
+  # A float band equal to an integer one ties with it, as their values do,
+  # though a hash tells 0 from 0.0.
+  def test_a_band_orders_by_its_value_and_keeps_it
+    rows = VoxgigStation.resolve_order(
+      'far' => { 'order' => { 'band' => 1e12 } },
+      'test' => {},
+      'station' => {},
+      'retry' => { 'order' => { 'band' => 0.5 } },
+      'cache' => { 'order' => { 'band' => -3 } },
+      'log' => {},
+      'flat' => { 'order' => { 'band' => 0.0 } },
+      'trace' => {}
+    )
+    assert_equal [['cache', -3], ['log', 0], ['flat', 0.0], ['trace', 0], ['retry', 0.5],
+                  ['station', 100], ['test', 200], ['far', 1e12]],
+      rows.map { |r| [r['name'], r['band']] }
+    assert_kind_of Float, rows[2]['band']
+  end
+
+  def test_a_code_supplied_block_hands_the_sdk_its_values_as_given
+    VoxgigStation::Station.provide('solar', SOLAR_FACTORY)
+    agent = Greeter.new('live')
+    calls = []
+    st = VoxgigStation::Station.new('profile' => 'live', 'config' => {
+      'station' => 1, 'profiles' => {
+        'default' => { 'api' => { 'solar' => { 'options' => { 'agent' => Greeter.new('base') } } } },
+        'live' => { 'sdk' => { 'solar' => { 'options' => {
+          'agent' => agent, 'count' => -> { calls << 1 }, 'nested' => { 'agent' => agent },
+        } } } },
+      }
+    })
+    options = st.sdk('solar').options
+    assert_same agent, options['agent']
+    assert_same agent, options['nested']['agent']
+    options['count'].call
+    assert_equal [1], calls
+    assert_equal 'hi live', options['agent'].hello
+    st.close
+  end
+
+  def test_a_profile_resolved_without_validation_refuses_a_key_no_ref_can_be
+    [['sdk', 'bad key'], ['api', 'a b']].each do |kind, key|
+      err = assert_raises(VoxgigStation::StationError) do
+        VoxgigStation.resolve_profile(
+          { 'station' => 1, 'profiles' => { 'default' => { kind => { key => {} } } } }, 'default')
+      end
+      assert err.message.start_with?(
+        'station_instance_api: profile "default" ' + kind + ' "' + key + '"'), err.message
+    end
+  end
+
+  def test_every_map_valued_block_key_replaces_and_only_those
+    block = VoxgigStation.config_shape['profiles']['`$CHILD`']['sdk']['`$CHILD`']
+    mapish = lambda do |v|
+      return '`$MAP`' == v if v.is_a?(String)
+      return true if v.is_a?(Hash)
+
+      v.is_a?(Array) && 2 < v.length && '`$NOF`' == v[0] && v[2..].any? { |alt| mapish.call(alt) }
+    end
+    maps = block.keys.select { |k| mapish.call(block[k]) }.sort
+    # Plugin merges a map deeply unless the shape says otherwise, so a
+    # map-valued key missing here would widen an overlay silently.
+    assert_equal maps, VoxgigStation::BLOCK_SHAPE.keys.sort
+    maps.each { |k| assert_equal({ '$MERGE' => 'replace' }, VoxgigStation::BLOCK_SHAPE[k], k) }
+  end
+end
