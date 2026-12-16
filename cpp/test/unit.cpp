@@ -1265,6 +1265,39 @@ int main(int argc, char** argv) {
     unsetenv("SHARED_KEY");
   });
 
+  testcase("resolve-proxy-runs-no-chain-in-process", [] {
+    setenv("GNARLY_PETS_APIKEY", "sk-env", 1);
+    setenv("GNARLY_PETS_SPARE_APIKEY", "sk-env", 1);
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "sdk": { "gnarly-pets": { "resolve": "proxy" },
+               "gnarly-pets$spare": { "resolve": "proxy" } } } } })");
+    vs::Station st(opts);
+    int client = 0;
+    auto reg = st._register(&client, petconfig(), vs::Jval::absent());
+    checkeq(reg.rung, "R2", "rung");
+
+    auto out = st.warm({"gnarly-pets", "gnarly-pets$spare"});
+    check(out.warmed.empty() && 2 == out.missed.size(), "warm reads no secret at R2");
+
+    checkeq(st._plant("gnarly-pets", "sk-resident"), "[station:gnarly-pets]",
+            "the placeholder is planted at R2");
+    check(!st._inject("gnarly-pets", true, "https://api.example.com/x", vs::Jval::map(),
+                      vs::Jval::absent()),
+          "nothing is injected at R2");
+    bool hosts = false;
+    auto refusal = st._solo_refusal("gnarly-pets", true, "https://api.example.com/x", hosts);
+    check(refusal && "station_no_proxy" == refusal->code() &&
+              std::string::npos != std::string(refusal->what()).find("(resolve: proxy)"),
+          "a live request is refused");
+    check(!st._solo_refusal("gnarly-pets", false, "https://api.example.com/x", hosts),
+          "a test-mode request goes");
+    unsetenv("GNARLY_PETS_APIKEY");
+    unsetenv("GNARLY_PETS_SPARE_APIKEY");
+  });
+
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";
   return 0 == FAILCOUNT ? 0 : 1;
 }

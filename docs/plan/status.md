@@ -1,6 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-15**. `main`'s last code change is W4.6's fourth
+Snapshot, **2026-12-16**. `main`'s last code change is W4.6's fifth
+and last section, which completes it: the corpus's `solo` holds all
+sixteen ports to what a library decides with no proxy attached.
+`proxy: require` refuses first, in any mode; then, live only, the
+instance's policy mode, its hosts allowlist and `resolve: proxy`. A
+refusal sends nothing, and its error event carries the SDK's error,
+code first. c and cpp made those refusals in generated code, out of
+the corpus's reach; each library now carries them. c, cpp and php had
+no R2 rung, so each resolved a `resolve: proxy` instance's secret in
+process; all three now refuse it. Before it came W4.6's fourth
 section: the corpus's `scrub` holds all sixteen ports to the redaction
 a library does on its own. Every form of every held value is found in
 the original text and the union redacted, with no length floor, and a
@@ -333,6 +342,19 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W4.6's `solo` section, run here on its branch.** The whole suites
+  of all sixteen ports pass. Three mutations of the section, the kill
+  switch read before `require`, a `resolve: proxy` instance refused in
+  test mode, and an error event's message without its code, each fail
+  it in all sixteen ports at the entry changed, and a mutation of each
+  port's code fails that port at the first entry it breaks. c's first,
+  which left a parameter unused, failed its build instead, and was run
+  again with the parameter kept in use. Taskpad C and C++ SDKs
+  generated with the new payloads pass their own suites, and each
+  refuses `require`, `resolve: proxy`, a host off the allowlist and
+  `block`, sending nothing, its error carrying the message its event
+  does. `make comments comments-test version-check omni-isolation
+  vendor-check` pass.
 - **W3.12, run here on its branch.** The c port's whole suite passes,
   with the new `make payload-check`, and each of five broken payloads
   fails it. The taskpad SDK in c, generated with `secrets` and its
@@ -812,9 +834,9 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W4.6 is in progress**: `event`, `inject`, `order` and `scrub`, the
-solo half of `redact`, are done, and the solo half of `degrade`
-follows, in its own pull request.
+**W4.6 is done**: the corpus carries `event`, `inject` and `order`,
+and `scrub` and `solo`, the solo halves of `redact` and `degrade`, and
+all sixteen ports run each.
 
 **W4.2 is done**: swift, dart, csharp, elixir and lua have taken their
 parts, and every port carries the declarative front door.
@@ -843,14 +865,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W4.6's last section, the solo half of `degrade`, then the rows
-   still `NOT STARTED` in `progress.md`: W5.9, W6.1 to W6.4, W7.2,
-   W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W5.9, W6.1 to
+   W6.4, W7.2, W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
    chooses where the Swift manifest lives and how php attaches
    between requests (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2 and W3.12.
+   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12 and W4.6.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -934,6 +955,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.6: the corpus holds what each port pinned alone** (2026-12-16).
+  Five sections joined the corpus, each in its own pull request:
+  `event`, an instance's traffic and operations as events; `inject`,
+  where a value goes on one request; `order`, station's place among
+  the features; and `scrub` and `solo`, the solo halves of `redact`
+  and `degrade`. All sixteen ports run each. On the way swift's and
+  csharp's events gained `api`, rust's error events and its adapter's
+  errors read as the canonical port's do, and c's and cpp's libraries
+  took over what their generated code decided out of the corpus's
+  reach: the operation rule, the injection, the wrap-order guard and
+  the solo refusals.
 - **W3.12: a generated C SDK resolves through the sekreto it
   compiles** (2026-12-15). The station payload was built env-only in
   every generated C SDK, as an SDK compiles sekreto and the

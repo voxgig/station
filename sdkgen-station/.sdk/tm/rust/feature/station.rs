@@ -182,7 +182,7 @@ fn station_transport(
         station::Way::Direct(plan) => plan,
         station::Way::Relayed(answer) => return relayed(binding, ctx, corr, &method, fullurl, answer),
         station::Way::Failed(station::Failure::Station(err)) => {
-            return Err(ProjectNameError::new(&err.code, &err.msg))
+            return Err(ProjectNameError::new(&err.code, &err.message()))
         }
         station::Way::Failed(station::Failure::Transport(msg)) => {
             return Err(ProjectNameError::new("fetch_transport", &msg))

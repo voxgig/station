@@ -231,7 +231,7 @@ reason written down. The per-section tests are registered by iterating
 `sections-covered` test reads `spec/station.json` directly and asserts
 that the two tables' keys exactly cover the corpus's own. A section
 added upstream and not picked up here fails loudly; so does a stale
-driver or a stale pin. Fifteen of the corpus's eighteen sections run.
+driver or a stale pin. Sixteen of the corpus's nineteen sections run.
 `$PENDING` holds the wire's three, `degrade`, `envelope` and `redact`,
 which pin what a library decides when it attaches to the proxy, until
 W5.8 gives this port its wire client.

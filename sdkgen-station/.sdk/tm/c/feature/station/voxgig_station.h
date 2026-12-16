@@ -525,7 +525,7 @@ typedef struct vxstn_binding {
   char* placeholder; /* NULL when auth is inactive; keyed on the INSTANCE
                       * so two live instances of one api never share one */
   char* secretname;  /* effective secret name; NULL when auth inactive */
-  char* rung;        /* "R1" | "none" */
+  char* rung;        /* "R1" | "R2" | "none" */
   /* design 16's solo half: the profile policy's allowlists, joined with
    * "," for the SDK's own `options.allow`, or NULL when the block sets
    * none. An allowlist is ENFORCEMENT, not a default: the adapter
@@ -586,9 +586,18 @@ bool vxstn_host_allowed(vxstn_station* st, const char* name,
  * the message. */
 const char* vxstn_mode_refusal(vxstn_station* st, const char* name, char** msg);
 
-/* The instance's isolation rung: "R1" | "none" (borrowed; NULL when the
- * INSTANCE NAME is unknown). Injection happens only on R1 - and,
- * adapter-side, only in live mode: never into mock transports
+/* Every refusal a solo station makes before a request goes out, in the
+ * canonical order: `require` in any mode, then, for a live request, the
+ * policy mode, the hosts allowlist, and an R2 instance (design 14),
+ * which never falls back to this process's own chain. NULL when the
+ * request may go; else an owned error, its message as the event and the
+ * SDK carry it. *has_policy as vxstn_host_allowed sets it. */
+vxstn_error* vxstn_solo_refusal(vxstn_station* st, const char* name, bool live,
+                                const char* fullurl, bool* has_policy);
+
+/* The instance's isolation rung: "R1" | "R2" | "none" (borrowed; NULL
+ * when the INSTANCE NAME is unknown). Injection happens only on R1 -
+ * and, adapter-side, only in live mode: never into mock transports
  * (design 3.3). */
 const char* vxstn_rung(vxstn_station* st, const char* name);
 
@@ -609,9 +618,9 @@ const char* vxstn_secret_value(vxstn_station* st, const char* name,
  * was resident in. */
 void vxstn_hoist(vxstn_station* st, const char* name, const char* value);
 
-/* At R1, hoists a real resident credential and returns the placeholder
- * the SDK's options.apikey then holds (owned); NULL below R1, where the
- * options keep what they hold. */
+/* At R1 or R2, hoists a real resident credential and returns the
+ * placeholder the SDK's options.apikey then holds (owned); NULL at
+ * "none", where the options keep what they hold. */
 char* vxstn_plant(vxstn_station* st, const char* name, const char* resident);
 
 /* Copy-on-inject (design 5.3): live and at R1, an owned map { url,

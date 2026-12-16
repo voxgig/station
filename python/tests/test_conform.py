@@ -431,6 +431,51 @@ def _scrub(vin):
     return out
 
 
+# One request through a fake SDK's transport with no proxy anywhere, the
+# instance's block in the station's profile: how many requests reached the
+# wire, the error the SDK gets back, and the http and error events.
+def _solo(vin):
+    d = denull(vin)
+    station = Station({'proxy': d['proxy'], 'config': {
+        'station': 1,
+        'profiles': {'default': {'sdk': {d['plugin']: d.get('block', {})}}}}})
+    sent = []
+
+    def inner(fctx, fullurl, fetchdef):
+        sent.append(fullurl)
+        return {'status': 200}, None
+
+    client = _Fake(mode=d['mode'], features=[])
+    utility = _Fake(fetcher=inner)
+    options = {'server': {}, 'auth': {'prefix': 'Bearer'}} if d.get('auth') else {'server': {}}
+    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
+                       'version': '1.0.0', 'target': 'py'},
+              'feature': {}, 'options': options, 'entity': {}}
+    ctx = _Fake(client=client, utility=utility, options={},
+                config=config, op=None, entity=None, result=None)
+    adapter = adapter_feature(station, None)
+    client.features.append(adapter)
+    adapter.init(ctx, {'active': True})
+
+    err = None
+    try:
+        _res, failure = utility.fetcher(ctx, d['url'], {'method': 'GET', 'headers': {}})
+        if failure is not None:
+            err = str(failure)
+    except Exception as e:
+        err = str(e)
+    out = {'sent': len(sent),
+           'events': [{'kind': 'http', 'status': e['http']['status']}
+                      if 'http' == e['kind'] else
+                      {'kind': 'error', 'code': e['err']['code'],
+                       'message': e['err']['message']}
+                      for e in station.events() if e['kind'] in ('http', 'error')]}
+    if err is not None:
+        out['err'] = err
+    station.close()
+    return out
+
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and the completeness guard closes
@@ -475,6 +520,7 @@ DRIVERS = {
     'inject': _inject,
     'order': _order,
     'scrub': _scrub,
+    'solo': _solo,
 
     'degrade': _degrade,
 

@@ -1860,6 +1860,12 @@ placed correctly.
   in its error event and in the error the SDK gets back once a value
   was placed in a query; a credential echoed in a response body
   reaches no event),
+  `solo` (the solo half of `degrade`: what a station with no proxy
+  refuses before a request goes out, and in which order — `proxy:
+  require` in any mode, then, for a live request, a policy mode other
+  than `live`, the hosts allowlist, and an instance that resolves its
+  secret through the proxy; each refusal's error event carries the
+  message of the error the SDK gets back),
   `redact` (the R1-attached `Station-Redact` case, where the
   redacting instance is not the resolving one — §15: where the
   library places the value, which headers it names, and when
@@ -1873,9 +1879,9 @@ placed correctly.
   code strings and trigger conditions),
   `degrade` (the attached transitions: discovery, the handshake,
   routing, what each of the proxy's answers leads to, reprobe and
-  backoff). The solo half of `degrade` (what a library that is not
-  attached does) goes in a section of its own, which every tier runs,
-  as `scrub` does for `redact`. Non-blocking
+  backoff). Its solo half, what a library that is not attached does,
+  is `solo`, which every tier runs, as `scrub` is for `redact`.
+  Non-blocking
   open takes a clock, so it stays in the integration suites.
   The `feature` section pins the pure half of
   `station-declarative-config.md` §8 — the three-level merge with its
@@ -2139,8 +2145,8 @@ disagree:
   landed — go, py, rb, php, perl, java, rust, c, cpp, swift, dart,
   csharp, elixir and lua beside ts/js, all sixteen carrying the
   declarative front door, green in CI: the thirteen that attach to the
-  proxy run all eighteen corpus sections, and php, c and cpp the
-  fifteen that need no wire client, the wire's three pending
+  proxy run all nineteen corpus sections, and php, c and cpp the
+  sixteen that need no wire client, the wire's three pending
   (`spec/README.md`; scala and clojure wait for Phase 3 behind their
   §9.1 adapter prerequisites). Each resolves over its own sekreto port
   where one exists, and is env-only in solo mode where it does not

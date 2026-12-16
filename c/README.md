@@ -183,7 +183,7 @@ one reads.
 
 ## Conformance, and the completeness guard
 
-`test/conform.c` runs fifteen of the corpus's eighteen sections. The
+`test/conform.c` runs sixteen of the corpus's nineteen sections. The
 tests are registered by iterating a `DRIVERS` table rather than written
 out by hand, so a section named there cannot silently fail to run; a
 `sections-covered` test reads `spec/station.json` as raw JSON - not

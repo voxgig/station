@@ -4078,7 +4078,7 @@ class Station {
     std::string api;
     std::string slug;
     Jval descriptor;
-    std::string rung;  // 'R1' | 'none'
+    std::string rung;  // 'R1' | 'R2' | 'none'
     const void* client = nullptr;
     std::string secretname;
     std::vector<std::string> warnings;
@@ -4394,7 +4394,8 @@ class Station {
     reg.name = name;
     reg.api = api;
     reg.slug = api;
-    reg.rung = auth ? "R1" : "none";
+    bool via_proxy = "proxy" == block.get("resolve").str_or("");
+    reg.rung = auth ? (via_proxy ? "R2" : "R1") : "none";
     reg.placeholder = auth ? placeholder_for(name) : "";
     reg.secretname = auth ? secretname : "";
     reg.block = block;
@@ -4461,16 +4462,18 @@ class Station {
     return broker_.value(name, secretname);
   }
 
-  bool _at_r1(const std::string& name) const {
+  bool _at_rung(const std::string& name, const std::string& rung) const {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = registry_.find(name);
-    return it != registry_.end() && "R1" == it->second.rung;
+    return it != registry_.end() && rung == it->second.rung;
   }
 
-  // At R1, hoists a real resident credential and returns the placeholder
-  // the SDK's options.apikey then holds; empty below R1.
+  bool _at_r1(const std::string& name) const { return _at_rung(name, "R1"); }
+
+  // At R1 or R2, hoists a real resident credential and returns the
+  // placeholder the SDK's options.apikey then holds; empty at "none".
   std::string _plant(const std::string& name, const std::string& resident) {
-    if (!_at_r1(name)) {
+    if (!_at_r1(name) && !_at_rung(name, "R2")) {
       return "";
     }
     std::string placeholder = placeholder_for(name);
@@ -4498,6 +4501,54 @@ class Station {
       out.defurl = Jval::str(sentdef);
     }
     return out;
+  }
+
+  // Every refusal a solo station makes before a request goes out, in
+  // the canonical order: `require` in any mode, then, for a live
+  // request, the policy mode, the hosts allowlist, and an R2 instance
+  // (design 14), which never falls back to this process's own chain.
+  // `hosts` says whether a hosts policy governs the request.
+  std::optional<StationError> _solo_refusal(const std::string& name, bool live,
+                                            const std::string& fullurl, bool& hosts) const {
+    hosts = false;
+    if (require_proxy_) {
+      return StationError("station_no_proxy",
+                          "proxy: \"require\" is set and no proxy is attached");
+    }
+    if (!live) {
+      return std::nullopt;
+    }
+    Jval block = block_for(name);
+    std::string msg;
+    std::string code = mode_refusal(block, name, msg);
+    if (!code.empty()) {
+      return StationError(code, msg);
+    }
+    Jval allow = block.get("policy").get("hosts");
+    if (allow.islist()) {
+      hosts = true;
+      std::string host, hostname, path;
+      parse_url(fullurl, host, hostname, path);
+      bool allowed = false;
+      for (const auto& h : allow.lval) {
+        if (h.isstr() && h.sval == hostname) {
+          allowed = true;
+          break;
+        }
+      }
+      if (!allowed) {
+        return StationError("station_host_allow", "egress to \"" + hostname +
+                                                      "\" denied by the hosts policy of plugin \"" +
+                                                      name + "\"");
+      }
+    }
+    if (_at_rung(name, "R2")) {
+      return StationError("station_no_proxy",
+                          "instance \"" + name +
+                              "\" resolves its secret through the proxy (resolve: proxy), "
+                              "and no proxy is attached");
+    }
+    return std::nullopt;
   }
 
   // --- the query/observe surface (design station.md 3.2, 6) ---
@@ -5127,6 +5178,7 @@ class Station {
 
     for (const auto& name : wanted) {
       bool live = false;
+      bool r2 = false;
       std::string secretname;
       {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -5134,10 +5186,16 @@ class Station {
         live = registry_.end() != found;
         if (live) {
           secretname = found->second.secretname;
+          r2 = "R2" == found->second.rung;
         }
       }
       bool declared = profile_.sdk.has(name);
       if (!live && !declared) {
+        out.missed.push_back(name);
+        continue;
+      }
+      // R2 runs no chain here, and solo has no proxy to hold its grant.
+      if (r2 || "proxy" == block_for(name).get("resolve").str_or("")) {
         out.missed.push_back(name);
         continue;
       }
@@ -5674,55 +5732,24 @@ class Station {
                                        const ::sdk::Value&)>& inner,
       ::sdk::CtxPtr fctx, const std::string& fullurl, const ::sdk::Value& fetchdef) {
     std::string corr = _corr_of(fctx);
+    bool live = nullptr != fctx->client && "live" == fctx->client->mode;
+    bool has_hosts = false;
 
-    // Fail-closed means traffic (design 2.1): with no wire client
-    // (tier C), `require` can never attach, so every operation fails
-    // here - the operation path, never the constructor.
-    if (require_proxy_) {
-      const char* MSG = "proxy: \"require\" is set and no proxy is attached";
-      emit_err(name, corr, "station_no_proxy", MSG);
-      throw fctx->makeError("station_no_proxy", std::string("station_no_proxy: ") + MSG);
+    // Every solo refusal is the core's (design 2.1, 14, 16): `require`
+    // fails the operation path, never the constructor, and a live
+    // request meets the policy mode, the hosts allowlist and a
+    // `resolve: proxy` instance, none of which solo can serve.
+    if (std::optional<StationError> refusal = _solo_refusal(name, live, fullurl, has_hosts)) {
+      emit_err(name, corr, refusal->code(), refusal->what());
+      throw fctx->makeError(refusal->code(), refusal->what());
     }
 
-    bool live = nullptr != fctx->client && "live" == fctx->client->mode;
-    Jval block = block_for(name);
-
-    // Egress policy (design station.md 16), solo half: the hosts
-    // allowlist is enforced at the seam every request crosses. When a
-    // policy is present the fetchdef asks for manual redirects - a 3xx
-    // is a response like any other, so a Location off the allowlist
+    // Under a hosts policy the fetchdef asks for manual redirects - a
+    // 3xx is a response like any other, so a Location off the allowlist
     // cannot pull an automatic credentialed follow-up to an unapproved
     // host (design 8.2's rule at the library seam). NOTE the generated
     // C++ SDK has no built-in live transport; an app-supplied
     // options.system.fetch should honour the redirect slot.
-    std::string mode_msg;
-    std::string mode_code = live ? mode_refusal(block, name, mode_msg) : "";
-    if (!mode_code.empty()) {
-      emit_err(name, corr, mode_code, mode_msg);
-      throw fctx->makeError(mode_code, mode_code + ": " + mode_msg);
-    }
-
-    Jval hosts = block.get("policy").get("hosts");
-    bool has_hosts = hosts.islist();
-
-    if (has_hosts && live) {
-      std::string host, hostname, path;
-      parse_url(fullurl, host, hostname, path);
-      bool allowed = false;
-      for (const auto& h : hosts.lval) {
-        if (h.isstr() && h.sval == hostname) {
-          allowed = true;
-          break;
-        }
-      }
-      if (!allowed) {
-        std::string msg = "egress to \"" + hostname +
-                          "\" denied by the hosts policy of instance \"" + name + "\"";
-        emit_err(name, corr, "station_host_allow", msg);
-        throw fctx->makeError("station_host_allow", "station_host_allow: " + msg);
-      }
-    }
-
     ::sdk::Value senddef = fetchdef;
     std::string sendurl = fullurl;
     bool placed = false;
@@ -5770,7 +5797,7 @@ class Station {
       plan = _inject(name, live, fullurl, strings,
                      defurl.is_string() ? Jval::str(defurl.as_string()) : Jval::absent());
     } catch (const StationError& e) {
-      emit_err(name, corr, e.code(), e.message());
+      emit_err(name, corr, e.code(), e.what());
       throw fctx->makeError(e.code(), e.what());
     }
     if (plan) {

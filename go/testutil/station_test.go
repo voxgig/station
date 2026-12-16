@@ -310,6 +310,10 @@ var (
 		return scrubOf(denullmap(args[0]))
 	})
 
+	SOLO = omni.Subject(func(args ...any) (any, error) {
+		return soloOf(denullmap(args[0]))
+	})
+
 	DEGRADE = omni.Subject(func(args ...any) (any, error) {
 		return plain(degrade(denullmap(args[0]))), nil
 	})
@@ -545,6 +549,73 @@ func scrubOf(in map[string]any) (any, error) {
 	}
 	out["events"] = events
 	out["clean"] = string(every) == st.Redact(string(every))
+	return plain(out), nil
+}
+
+// One request through a fake SDK's transport with no proxy anywhere, the
+// instance's block in the station's profile: how many requests reached the
+// wire, the error the SDK gets back, and the http and error events.
+func soloOf(in map[string]any) (any, error) {
+	slug := textat(in, "plugin")
+	block := entrymap(in["block"])
+	if nil == block {
+		block = map[string]any{}
+	}
+	st, err := station.New(&station.Options{Proxy: textat(in, "proxy"), Config: map[string]any{
+		"station":  1,
+		"profiles": map[string]any{"default": map[string]any{"sdk": map[string]any{slug: block}}},
+	}})
+	if nil != err {
+		return nil, err
+	}
+	defer st.Close()
+
+	sent := 0
+	client := &fakeSDK{fetcher: func(any, string, map[string]any) (any, error) {
+		sent++
+		return map[string]any{"status": 200}, nil
+	}}
+	inner := client.fetcher
+	sdkopts := map[string]any{"server": map[string]any{}}
+	if auth, _ := in["auth"].(bool); auth {
+		sdkopts["auth"] = map[string]any{"prefix": "Bearer"}
+	}
+	fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
+	mode := textat(in, "mode")
+	station.Bind(&station.BindSpec{
+		Client: client,
+		Config: map[string]any{
+			"main":    map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"},
+			"options": sdkopts,
+			"entity":  map[string]any{},
+		},
+		SDKOptions:   map[string]any{"feature": map[string]any{"station": fopts}},
+		FeatureOpts:  fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return mode },
+		Fetch: func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+			return inner(opctx, fullurl, fetchdef)
+		},
+		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+	})
+
+	out := map[string]any{}
+	fetchdef := map[string]any{"method": "GET", "headers": map[string]any{}}
+	if _, failure := client.fetcher(nil, textat(in, "url"), fetchdef); nil != failure {
+		out["err"] = failure.Error()
+	}
+	events := []any{}
+	for _, ev := range st.Events() {
+		switch ev.Kind {
+		case "http":
+			events = append(events, map[string]any{"kind": "http", "status": ev.HTTP.Status})
+		case "error":
+			events = append(events, map[string]any{
+				"kind": "error", "code": ev.Err.Code, "message": ev.Err.Message})
+		}
+	}
+	out["sent"] = sent
+	out["events"] = events
 	return plain(out), nil
 }
 
@@ -849,6 +920,7 @@ var DRIVERS = []struct {
 	{"inject", INJECT},
 	{"order", ORDER},
 	{"scrub", SCRUB},
+	{"solo", SOLO},
 	{"degrade", DEGRADE},
 	{"envelope", ENVELOPE},
 	{"redact", REDACT},

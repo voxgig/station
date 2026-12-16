@@ -320,6 +320,58 @@ function scrub_of(array $vin): mixed
 }
 
 /**
+ * One request through a fake SDK's transport with no proxy anywhere, the
+ * instance's block in the station's profile: how many requests reached the
+ * wire, the error the SDK gets back, and the http and error events.
+ *
+ * @param array<string, mixed> $vin
+ * @return array<string, mixed>
+ */
+function solo_of(array $vin): array
+{
+    $station = new Station(['proxy' => $vin['proxy'], 'config' => ['station' => 1,
+        'profiles' => ['default' => ['sdk' => [$vin['plugin'] => $vin['block'] ?? (object) []]]]]]);
+    $options = ['server' => []];
+    if (!empty($vin['auth'])) {
+        $options['auth'] = ['prefix' => 'Bearer'];
+    }
+    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+        'feature' => [], 'options' => $options, 'entity' => []];
+    $sent = 0;
+    $b = bind($station, function ($_c, $_url, $_def) use (&$sent) {
+        $sent++;
+        return [['status' => 200], null];
+    }, ['config' => $config]);
+    $b['client']->mode = $vin['mode'];
+
+    $err = null;
+    try {
+        [$_res, $failure] = ($b['utility']->fetcher)($b['ctx'], $vin['url'],
+            ['method' => 'GET', 'headers' => []]);
+        if (null !== $failure) {
+            $err = $failure instanceof \Throwable ? $failure->getMessage() : (string) $failure;
+        }
+    } catch (\Throwable $e) {
+        $err = $e->getMessage();
+    }
+    $events = [];
+    foreach ($station->events() as $e) {
+        if ('http' === $e['kind']) {
+            $events[] = ['kind' => 'http', 'status' => $e['http']['status']];
+        } elseif ('error' === $e['kind']) {
+            $events[] = ['kind' => 'error', 'code' => $e['err']['code'],
+                'message' => $e['err']['message']];
+        }
+    }
+    $out = ['sent' => $sent, 'events' => $events];
+    if (null !== $err) {
+        $out['err'] = $err;
+    }
+    $station->close();
+    return $out;
+}
+
+/**
  * A fake SDK whose features init in the order given, each wrapping the
  * transport the one before it left, then each request as one operation:
  * what reached the wire, and the http and op events station saw.
@@ -485,6 +537,7 @@ $DRIVERS = [
 
     'order' => fn($vin) => order_of(denull($vin)),
     'scrub' => fn($vin) => scrub_of(denull($vin)),
+    'solo' => fn($vin) => solo_of(denull($vin)),
 ];
 
 $NO_WIRE = 'no wire client yet: W5.8 attaches tier A after go and python';
@@ -1887,6 +1940,24 @@ testcase('warm_answers_a_hoisted_credential_for_its_own_instance_alone', functio
         $warm([], ['solar$b', 'solar$a']));
     eq(['warmed' => ['solar$a', 'solar$b'], 'missed' => []],
         $warm(['SHARED_KEY' => 'sk-shared'], ['solar$a', 'solar$b']));
+});
+
+testcase('warm_runs_no_chain_for_an_instance_the_proxy_resolves', function () {
+    putenv('SOLAR_APIKEY=v-1');
+    putenv('SOLAR_EU_APIKEY=v-2');
+    try {
+        provide('solar', solarfactory());
+        $st = new Station(['config' => solarconfig([
+            'solar' => ['resolve' => 'proxy'], 'solar$eu' => ['resolve' => 'proxy'],
+        ])]);
+        eq('[station:solar]', $st->sdk('solar')->client->options['apikey']);
+        eq('R2', $st->plugins()[0]['rung']);
+        eq(['warmed' => [], 'missed' => ['solar', 'solar$eu']],
+            $st->warm(['solar', 'solar$eu']));
+    } finally {
+        putenv('SOLAR_APIKEY');
+        putenv('SOLAR_EU_APIKEY');
+    }
 });
 
 testcase('two_instances_of_one_api_get_distinct_placeholders', function () {

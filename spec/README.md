@@ -9,15 +9,16 @@ Sections here are the pure-contract half: `secretname`, `placeholder`,
 `feature`, `instance`, `instanceref`, `errors`, `event`, what one
 instance's traffic and operations emit, `inject`, how its credential
 reaches a request, `order`, where its station wrap must sit among the
-SDK's features, and `scrub`, how a held value is kept out of its events
-and out of the errors it passes back. Three more, `degrade`,
+SDK's features, `scrub`, how a held value is kept out of its events
+and out of the errors it passes back, and `solo`, what a station with
+no proxy refuses before a request goes out. Three more, `degrade`,
 `envelope` and `redact`, are the wire's: what a library decides when it
 attaches to the proxy (§8, and `docs/design/station-attach.md`).
 
 **Coverage is not uniform, and this is the honest count.**
 `typescript`, `javascript`, `go`, `python`, `ruby`, `java`, `perl`,
-`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all eighteen
-sections. Three more run the fifteen that need no wire client, and pin
+`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` run all nineteen
+sections. Three more run the sixteen that need no wire client, and pin
 the wire's three as pending, each with its reason: `php` until W5.8
 gives it a wire client; and `c` and `cpp` for all of v1, since tier C
 has no wire client (§8). All sixteen carry a COMPLETENESS GUARD - a test asserting that the sections
@@ -149,6 +150,26 @@ message. A value the API echoes in a body reaches no event, since a
 solo event carries no body. `go`, `java`, `rust`, `csharp` and `swift`
 cannot hoist from a test, so their drivers bind an instance for each
 held value with that value resident, which hoists it.
+
+`solo` is the half of `degrade` a library decides with no proxy
+attached (§2.1, §14 and §16). Each entry binds one instance of a fake
+SDK, `plugin`, under the station option `proxy`, with `block` as its
+profile block and a credential when `auth` is set, and sends one GET
+to `url` in the SDK's `mode`. The answer is `sent`, the requests that
+reached the wire; `err`, the message of the error the SDK gets back,
+only when there is one; and the `http` and `error` events, each by its
+status, or by its code and message. The refusals come in one order:
+`proxy: require` refuses every request, in any mode; then a live
+request meets a policy `mode` other than `live` (`block`, the kill
+switch, is `station_blocked`; `record`, `replay` and `mock`, which
+need a proxy, are `station_no_proxy`), the hosts allowlist
+(`station_host_allow`, naming the URL's hostname), and an instance
+whose block says `resolve: proxy` (`station_no_proxy`), which never
+resolves its secret in process. A request in test mode meets none of
+the three. An error event carries the message as the SDK's error
+does, its code in front. A port with a wire client adds why it is not
+attached to a `require` refusal, and to a `resolve: proxy` one under
+`proxy: auto`, so those entries match their messages as substrings.
 
 `degrade` is the library's half of attaching (`station-attach.md` §1,
 §5 and §6), as pure decisions. One driver reads one entry shape per

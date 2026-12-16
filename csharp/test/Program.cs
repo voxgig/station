@@ -152,6 +152,9 @@ internal static partial class Program
     private static readonly Subject SCRUB = args =>
         ScrubOf((IDictionary<string, object>)Denull(args[0]));
 
+    private static readonly Subject SOLO = args =>
+        SoloOf((IDictionary<string, object>)Denull(args[0]));
+
     // One request through a fake SDK's transport, its credential resident in
     // the options' apikey: what the inner transport is handed, and what the
     // SDK's own fetchdef and options hold after the request. The generated
@@ -249,6 +252,73 @@ internal static partial class Program
             }
         }
         var shown = Map("events", events, "clean", every == st.Redact(every));
+        if (null != err)
+        {
+            shown["err"] = err;
+        }
+        st.Close();
+        return shown;
+    }
+
+    // One request through a fake SDK's transport with no proxy to reach:
+    // refused, with its error event, or sent, with its http event.
+    private static object SoloOf(IDictionary<string, object> vin)
+    {
+        string plugin = TextAt(vin, "plugin");
+        var sdk = Map();
+        if (vin.ContainsKey("block"))
+        {
+            sdk[plugin] = MapAt(vin, "block");
+        }
+        var st = new Station(Map("proxy", TextAt(vin, "proxy"),
+            "config", Map("station", 1, "profiles", Map("default", Map("sdk", sdk)))));
+        var options = st.Options(Map());
+        var config = SdkConfig(plugin, plugin);
+        var sdkOptions = Descriptor.AsMap(config["options"]);
+        if (FlagAt(vin, "auth"))
+        {
+            sdkOptions["auth"] = Map("prefix", "Bearer");
+        }
+        else
+        {
+            sdkOptions.Remove("auth");
+        }
+        st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options,
+            Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
+
+        int sent = 0;
+        string err = null;
+        try
+        {
+            st.Transport(plugin, TextAt(vin, "url"), Map("method", "GET", "headers", Map()),
+                "live" == TextAt(vin, "mode"), null, (url, def) =>
+                {
+                    sent++;
+                    return Map("status", 200, "body", "", "headers", Map("content-length", "0"));
+                });
+        }
+        catch (Exception failure)
+        {
+            err = failure.Message;
+        }
+
+        var events = new List<object>();
+        foreach (var ev in st.Events())
+        {
+            object kind = ev.GetValueOrDefault("kind");
+            if ("http".Equals(kind))
+            {
+                events.Add(Map("kind", "http", "status",
+                    Descriptor.AsMap(ev["http"]).GetValueOrDefault("status")));
+            }
+            else if ("error".Equals(kind))
+            {
+                var e = Descriptor.AsMap(ev["err"]);
+                events.Add(Map("kind", "error", "code", e.GetValueOrDefault("code"),
+                    "message", e.GetValueOrDefault("message")));
+            }
+        }
+        var shown = Map("sent", sent, "events", events);
         if (null != err)
         {
             shown["err"] = err;
@@ -725,6 +795,7 @@ internal static partial class Program
         new Driver("inject", INJECT),
         new Driver("order", ORDER),
         new Driver("scrub", SCRUB),
+        new Driver("solo", SOLO),
         new Driver("degrade", DEGRADE),
         new Driver("envelope", ENVELOPE),
         new Driver("redact", REDACT),
