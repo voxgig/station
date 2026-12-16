@@ -1,10 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W6.4's unix
-socket: `voxgig-station run` listens on `station.sock` beside the
-token file, `~/.voxgig/station/station.sock` by default, as well as on
-loopback TCP, and every CLI verb tries the socket first. Before it
-came W6.4's first part (voxgig/station#192): an R2 grant lives no
+Snapshot, **2026-12-16**. `main`'s last code change repairs the one
+finding of the review of W6.4's unix socket: a CLI verb given the
+daemon's address and its token needs no home directory again. Before
+it came the socket itself (voxgig/station#193): `voxgig-station run`
+listens on `station.sock` beside the token file,
+`~/.voxgig/station/station.sock` by default, as well as on loopback
+TCP, and every CLI verb tries the socket first. Before that came
+W6.4's first part (voxgig/station#192): an R2 grant lives no
 longer than the session it was issued to, nor than the policy it was
 issued under, so a library registers again under the policy in force,
 and `voxgig-station revoke` ends an instance's grants, saying that its
@@ -371,6 +374,14 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **The repair of W6.4's unix socket's review, run here on its
+  branch.** The daemon's module passes `go vet` and its whole suite,
+  with the workspace and without it. A test runs the CLI's client with
+  `HOME` unset, and fails against the client as #193 left it. It also
+  fails when a default path that cannot be resolved stops the client
+  rather than skipping the socket, and when `--token-file` no longer
+  places the socket. `make comments comments-test version-check
+  omni-isolation` pass, and every pending patch still applies.
 - **W6.4's unix socket, run here on its branch.** The daemon's module
   passes `go vet` and its whole suite, with the workspace and without
   it, and builds with `CGO_ENABLED=0` for windows, darwin, netbsd,
@@ -1067,14 +1078,18 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W6.4's unix socket** (2026-12-16). `voxgig-station run` listens
+- **W6.4's unix socket** (2026-12-16, voxgig/station#193, and the
+  repair of its review's one finding after it). `voxgig-station run` listens
   on `station.sock` beside the token file as well as on TCP, 0600 in
   the token's 0700 directory, so only its owner reaches it; it
   replaces a socket left by a daemon that died, and refuses a live one
   or a file of another kind, with a warning at the default path and by
   not starting at a path `--socket` names. Every CLI verb tries the
   socket first unless `--url` or `VOXGIG_STATION_URL` names the
-  daemon. The libraries probe TCP only (`station-attach.md` §7).
+  daemon. The libraries probe TCP only (`station-attach.md` §7). The
+  repair: a verb with the daemon's address and token given, or the
+  token alone, resolves the token file's default path only to look for
+  the socket, so it needs no home directory, as before the socket.
 - **W6.4's first part: a grant outlives neither its session nor its
   policy** (2026-12-16). A grant goes once the session it was issued
   to ends or expires, and is refused, `station_grant_expired`, once its
