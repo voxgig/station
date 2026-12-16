@@ -13,6 +13,7 @@ import socket
 import ssl
 import threading
 import time
+import urllib.parse
 
 from .attach import (
     ATTACH_WAIT,
@@ -21,6 +22,7 @@ from .attach import (
     CLOSE_WAIT,
     FLUSH_DELAY,
     FORWARD_TIMEOUT,
+    POLL_TIMEOUT,
     PROBE_TIMEOUT,
     QUEUE_MAX,
     _header,
@@ -57,6 +59,12 @@ class ProxySession:
         self.instance = instance
         self.binding = binding
         self.at = time.monotonic()
+        self.poll = None
+
+    def unfollow(self):
+        if self.poll is not None:
+            self.poll.cancel()
+            self.poll = None
 
 
 class ProxyLink:
@@ -166,6 +174,8 @@ class ProxyLink:
         only by re-registering)."""
         with self._locked():
             old = self._sessions.pop(ref, None)
+            if old is not None:
+                old.unfollow()
         if old is not None:
             _spawn(self._end, old.id)
         return self.session(ref)
@@ -217,6 +227,8 @@ class ProxyLink:
             was = self.state
             self._closing = True
             self._stop_timers_locked()
+            for s in self._sessions.values():
+                s.unfollow()
         if 'attached' == was:
             done = threading.Event()
 
@@ -300,6 +312,8 @@ class ProxyLink:
     def _lose_locked(self, cause):
         if 'attached' != self.state:
             return
+        for s in self._sessions.values():
+            s.unfollow()
         self._sessions = {}
         self._registering = {}
         self._solo_locked(cause)
@@ -449,12 +463,47 @@ class ProxyLink:
                 self._sessions[ref] = s
                 self._start_beat_locked()
                 self._schedule_flush_locked()
+                self._follow_locked(s)
         if orphan:
             if own:
                 self._post(sid, own)
             self._end(sid)
             return None
         return s
+
+    def _follow_locked(self, s):
+        # Held open while the session lives: a version that moves registers
+        # the instance again, and a poll that fails waits for the next
+        # heartbeat.
+        version = s.binding['version']
+        if self._closing or 'attached' != self.state or s.poll is not None or \
+                version is None or s is not self._sessions.get(s.ref):
+            return
+        poll = s.poll = _Poll()
+        path = '/v1/policy/' + urllib.parse.quote(s.instance, safe='') + \
+            '?version=' + _version_text(version)
+
+        def run():
+            answered = None
+            try:
+                status, _raw, text = self._call('GET', path, {}, None,
+                                                POLL_TIMEOUT, poll.started)
+                if 200 == status:
+                    answered = _number(json.loads(text.decode('utf-8')).get('version'))
+            except Exception:
+                pass
+            with self._locked():
+                if s.poll is poll:
+                    s.poll = None
+                if answered is None or self._closing or \
+                        s is not self._sessions.get(s.ref):
+                    return
+                if answered != version:
+                    _spawn(self.renew, s.ref)
+                else:
+                    self._follow_locked(s)
+
+        _spawn(run)
 
     def _take_own_locked(self, ref):
         # The events that waited for this instance's session, which a close
@@ -540,6 +589,7 @@ class ProxyLink:
             if 404 == status:
                 for ref, s in list(self._sessions.items()):
                     if s.id == sid:
+                        s.unfollow()
                         del self._sessions[ref]
                         self._session_start_locked(ref)
             if 200 != status:
@@ -565,6 +615,9 @@ class ProxyLink:
 
         def run():
             while not stop.wait(every / 1000):
+                with self._locked():
+                    for s in list(self._sessions.values()):
+                        self._follow_locked(s)
                 self._flush()
                 self._each_session(lambda sid: self._post(sid, []))
 
@@ -583,14 +636,14 @@ class ProxyLink:
             ids = [s.id for s in self._sessions.values()]
         _parallel([(fn, sid) for sid in ids])
 
-    def _call(self, method, path, headers, body, timeout):
+    def _call(self, method, path, headers, body, timeout, started=None):
         """One call to the proxy, read whole within the timeout."""
-        exchange = self._open(method, path, headers, body, timeout)
+        exchange = self._open(method, path, headers, body, timeout, started)
         status = exchange.resp.status
         raw = _raw_pairs(exchange.resp)
         return status, raw, exchange.read_whole()
 
-    def _open(self, method, path, headers, body, timeout):
+    def _open(self, method, path, headers, body, timeout, started=None):
         # The proxy is reached directly, whatever the environment's proxy
         # settings, and its redirects are its answers.
         with self._locked():
@@ -618,6 +671,8 @@ class ProxyLink:
                 conn.putheader('content-length', str(len(body)))
             conn.endheaders(body)
             exchange.sock = conn.sock
+            if started is not None:
+                started(exchange)
             exchange.resp = conn.getresponse()
         except Exception as e:
             exchange.close()
@@ -701,6 +756,29 @@ class _Pending:
 
     def within(self, wait, otherwise):
         return self._value if self._done.wait(wait / 1000) else otherwise
+
+
+class _Poll:
+    """A held long-poll, which a cancel cuts once its request is out."""
+
+    def __init__(self):
+        self._mu = threading.Lock()
+        self._exchange = None
+        self._cancelled = False
+
+    def started(self, exchange):
+        with self._mu:
+            self._exchange = exchange
+            cancelled = self._cancelled
+        if cancelled:
+            exchange.cut()
+
+    def cancel(self):
+        with self._mu:
+            self._cancelled = True
+            exchange = self._exchange
+        if exchange is not None:
+            exchange.cut()
 
 
 class _Deadline:
@@ -811,6 +889,7 @@ def _binding_of(raw):
         'grantTtlSeconds': _number(fields.get('grantTtlSeconds')),
         'grant': grant if isinstance(grant, str) else None,
         'carries': fields.get('carries'),
+        'version': _number(fields.get('version')),
     }
 
 
@@ -818,6 +897,11 @@ def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value
+
+
+def _version_text(version):
+    # As the canonical writes a number into the path.
+    return str(int(version)) if float(version).is_integer() else repr(version)
 
 
 def _unread(status, headers, body):

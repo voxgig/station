@@ -54,6 +54,8 @@ public final class Attach {
   public static final int CLOSE_WAIT = 1000;
   public static final int BACKOFF_MIN = 1000;
   public static final int BACKOFF_MAX = 30000;
+  // The proxy holds a long-poll for 25s by default.
+  public static final int POLL_TIMEOUT = 35000;
 
   private static final Pattern PROOF_RE = Pattern.compile("[0-9a-f]{64}");
   private static final Pattern DIGITS_RE = Pattern.compile("[0-9]+");

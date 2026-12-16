@@ -387,6 +387,55 @@ func TestAttachDaemonRenewsAGrantTheTestkitClockExpiresAndSendsOnceMore(t *testi
 	holdsNone(t, "the traffic", traffic)
 }
 
+func TestAttachDaemonAnApprovalAndARevocationReachARunningStationThroughItsPolicyPoll(t *testing.T) {
+	wire := withTestkit(t, map[string]any{"station": 1, "profiles": map[string]any{"default": map[string]any{
+		"secrets": map[string]any{"providers": []any{
+			map[string]any{"kind": "memory", "values": map[string]any{"ACME_APIKEY": daemonValue}},
+		}},
+		"sdk": map[string]any{"acme": map[string]any{
+			"resolve": "proxy", "capture": "full", "policy": map[string]any{"hosts": []any{"api.acme.test"}},
+		}},
+	}}}, map[string]any{"transcript": 1, "exchanges": []any{map[string]any{
+		"name": "item",
+		"request": map[string]any{
+			"method": "GET", "url": "https://api.acme.test/item",
+			"headers": map[string]any{"authorization": "Bearer " + daemonValue},
+		},
+		"response": map[string]any{"headers": map[string]any{"content-type": "text/plain"}, "body": "item"},
+	}}})
+
+	st := daemonStation(t, wire.url, map[string]any{"station": 1, "profiles": map[string]any{
+		"default": map[string]any{"sdk": map[string]any{"acme": map[string]any{"resolve": "proxy"}}}}})
+	h := boundToDaemon(t, st)
+	until(t, "pending", 5000, func() bool { return "pending" == sessionStates(st) })
+	pending := sessionIDs(t, wire)
+
+	wire.call(t, "POST", "/v1/approve/acme", nil)
+	until(t, "approved", 5000, func() bool { return "approved" == sessionStates(st) })
+	approved := sessionIDs(t, wire)
+	if 1 != len(approved) || contains(pending, approved[0]) {
+		t.Fatalf("the approval registered the instance again, before any call, and ended the pending session: %v then %v",
+			pending, approved)
+	}
+
+	if "item" != bodyText(t, mustSend(t, h, "https://api.acme.test/item", nil)) {
+		t.Fatal("expected item")
+	}
+	if now := sessionIDs(t, wire); !reflect.DeepEqual(approved, now) {
+		t.Fatalf("the call went with the grant that registration brought: %v then %v", approved, now)
+	}
+
+	wire.call(t, "DELETE", "/v1/grants/acme", nil)
+	until(t, "registered again", 5000, func() bool {
+		now := sessionIDs(t, wire)
+		return 1 == len(now) && !contains(approved, now[0])
+	})
+	if "approved" != sessionStates(st) {
+		t.Fatalf("a revocation ends the grant, and the instance registers again under its approval: %q",
+			sessionStates(st))
+	}
+}
+
 func contains(list []string, one string) bool {
 	for _, item := range list {
 		if one == item {

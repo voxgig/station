@@ -84,6 +84,8 @@ final class ProxyLink {
     final double grantTtlSeconds;
     final String grant;
     final Object carries;
+    // What the long-poll holds from; an approval or a revocation moves it.
+    final Double version;
 
     Binding(Object raw) {
       Map<String, Object> fields = raw instanceof Map ? (Map<String, Object>) raw : Map.of();
@@ -93,6 +95,8 @@ final class ProxyLink {
       grantTtlSeconds = seconds(fields.get("grantTtlSeconds"));
       grant = fields.get("grant") instanceof String ? (String) fields.get("grant") : null;
       carries = fields.get("carries");
+      version = fields.get("version") instanceof Number
+          ? ((Number) fields.get("version")).doubleValue() : null;
     }
 
     private static double seconds(Object raw) {
@@ -109,6 +113,7 @@ final class ProxyLink {
     final Binding binding;
     final long at;
     final long seq;
+    CompletableFuture<Void> poll;
 
     Session(String id, String ref, String instance, Binding binding, long at, long seq) {
       this.id = id;
@@ -117,6 +122,13 @@ final class ProxyLink {
       this.binding = binding;
       this.at = at;
       this.seq = seq;
+    }
+
+    void unfollow() {
+      if (null != poll) {
+        poll.complete(null);
+        poll = null;
+      }
     }
   }
 
@@ -361,6 +373,9 @@ final class ProxyLink {
     lock.lock();
     try {
       old = sessions.remove(ref);
+      if (null != old) {
+        old.unfollow();
+      }
     } finally {
       unlock();
     }
@@ -442,6 +457,9 @@ final class ProxyLink {
       was = state;
       closing = true;
       stopTimersLocked();
+      for (Session s : sessions.values()) {
+        s.unfollow();
+      }
     } finally {
       unlock();
     }
@@ -543,6 +561,9 @@ final class ProxyLink {
   private void loseLocked(String why) {
     if (!"attached".equals(state)) {
       return;
+    }
+    for (Session s : sessions.values()) {
+      s.unfollow();
     }
     sessions = new HashMap<>();
     registering = new HashMap<>();
@@ -738,6 +759,7 @@ final class ProxyLink {
         sessions.put(ref, s);
         startBeatLocked();
         scheduleFlushLocked();
+        followLocked(s);
       } else if ("attached".equals(state)) {
         own = takeOwnLocked(ref);
       }
@@ -751,6 +773,65 @@ final class ProxyLink {
       end((String) id);
     }
     return s;
+  }
+
+  // Held open while the session lives: a version that moves registers the
+  // instance again, and a poll that fails waits for the next heartbeat.
+  private void followLocked(Session s) {
+    Double version = s.binding.version;
+    if (closing || !"attached".equals(state) || null != s.poll || null == version
+        || sessions.get(s.ref) != s) {
+      return;
+    }
+    CompletableFuture<Void> poll = new CompletableFuture<>();
+    s.poll = poll;
+    String path = "/v1/policy/" + escaped(s.instance) + "?version=" + Attach.numberText(version);
+    spawn(() -> {
+      Object answered = null;
+      try {
+        Exchange ex = startExchange("GET", path, Map.of(), null, Attach.POLL_TIMEOUT, poll);
+        byte[] text = ex.readWhole();
+        if (200 == ex.status) {
+          answered = Descriptor.getprop(
+              Attach.parseJson(new String(text, StandardCharsets.UTF_8)), "version");
+        }
+      } catch (IOException | RuntimeException err) {
+        // Followed again at the next heartbeat.
+      }
+      boolean moved = false;
+      lock.lock();
+      try {
+        if (s.poll == poll) {
+          s.poll = null;
+        }
+        if (answered instanceof Number && !closing && sessions.get(s.ref) == s) {
+          moved = ((Number) answered).doubleValue() != version;
+          if (!moved) {
+            followLocked(s);
+          }
+        }
+      } finally {
+        unlock();
+      }
+      if (moved) {
+        renew(s.ref);
+      }
+    });
+  }
+
+  private static String escaped(String text) {
+    StringBuilder out = new StringBuilder();
+    for (byte one : text.getBytes(StandardCharsets.UTF_8)) {
+      int c = one & 0xff;
+      if (('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9')
+          || 0 <= "-_.~".indexOf(c)) {
+        out.append((char) c);
+      } else {
+        out.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16)))
+            .append(Character.toUpperCase(Character.forDigit(c & 15, 16)));
+      }
+    }
+    return out.toString();
   }
 
   // The events that waited for this instance's session, which a close ends at once.
@@ -902,6 +983,7 @@ final class ProxyLink {
         for (Map.Entry<String, Session> one : new ArrayList<>(sessions.entrySet())) {
           if (one.getValue().id.equals(id)) {
             sessions.remove(one.getKey());
+            one.getValue().unfollow();
             sessionStartLocked(one.getKey());
           }
         }
@@ -965,6 +1047,14 @@ final class ProxyLink {
     private void run() {
       if (!live()) {
         return;
+      }
+      lock.lock();
+      try {
+        for (Session s : sessions.values()) {
+          followLocked(s);
+        }
+      } finally {
+        unlock();
       }
       flush();
       eachSession(id -> post(id, List.of()));

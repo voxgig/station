@@ -75,12 +75,14 @@ end
 # from 1 that are never answered; closes, an answer that closes its
 # connection, as a server does when asked to; delay, the milliseconds to
 # wait before answering a request, given its path, its body and its count
-# on that path from 1, a wait a stop cuts short.
+# on that path from 1, a wait a stop cuts short; policy, a long-poll's
+# answer, given its instance, the version it holds from and its count from
+# 1: a version, a status, a cut, or nil, which holds it until it is cut.
 class FakeProxy
   attr_reader :port, :url
 
   def initialize(proof: 'good', binding: nil, forward: nil, stall: [], trickle: [],
-                 hold: [], closes: false, delay: nil, port: 0)
+                 hold: [], closes: false, delay: nil, policy: nil, port: 0)
     @proof = proof
     @binding = binding
     @forward = forward
@@ -89,6 +91,8 @@ class FakeProxy
     @hold = hold
     @closes = closes
     @delay = delay
+    @policy = policy
+    @polls = 0
     @mu = Mutex.new
     @released = false
     @release_cv = ConditionVariable.new
@@ -152,6 +156,10 @@ class FakeProxy
 
   def was_cut(path)
     @mu.synchronize { @cut.include?(path) }
+  end
+
+  def cuts
+    @mu.synchronize { @cut.dup }
   end
 
   def open_connections
@@ -232,9 +240,30 @@ class FakeProxy
       answer(conn, path, 200, { 'ok' => true, 'removed' => true })
     when '/v1/forward'
       forward(conn, req, path)
+    when %r{\A/v1/policy/}
+      policy_answer(conn, path, uri)
     else
       answer(conn, path, 404, wire_failure('station_no_route', path))
     end
+  end
+
+  def policy_answer(conn, path, uri)
+    instance = path.delete_prefix('/v1/policy/').gsub(/%(\h\h)/) { Regexp.last_match(1).hex.chr }
+    version = JSON.parse(URI.decode_www_form(uri.query.to_s).to_h['version'].to_s)
+    n = @mu.synchronize { @polls += 1 }
+    got = @policy&.call(instance, version, n)
+    if got.nil?
+      gone(conn)
+      @mu.synchronize { @cut << path }
+      return false
+    end
+    if got['cut']
+      shut(conn)
+      return false
+    end
+    return answer(conn, path, got['status'], wire_failure('station_no_route', 'no')) if got.key?('status')
+
+    answer(conn, path, 200, { 'ref' => instance, 'version' => got['version'], 'state' => 'approved' })
   end
 
   # Whether the wait ran its course: a stop cuts it short.

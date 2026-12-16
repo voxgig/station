@@ -62,6 +62,15 @@ type fakeOpts struct {
 	// The milliseconds to wait before answering a request, given its path,
 	// its body and its count on that path from 1. A stop cuts the wait short.
 	delay func(path string, body string, n int) int
+	// A long-poll's answer, given its instance, the version it holds from
+	// and its count from 1: nil holds it until it is cut.
+	policy func(instance string, version float64, n int) *policyAnswer
+}
+
+type policyAnswer struct {
+	version float64
+	status  int
+	cut     bool
 }
 
 type fakeProxy struct {
@@ -74,6 +83,7 @@ type fakeProxy struct {
 	cut      []string
 	sessions int
 	forwards int
+	polls    int
 	counts   map[string]int
 	stopping chan struct{}
 	stopOnce sync.Once
@@ -126,6 +136,12 @@ func (fake *fakeProxy) all() []seenCall {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	return append([]seenCall(nil), fake.seen...)
+}
+
+func (fake *fakeProxy) cuts() []string {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return append([]string{}, fake.cut...)
 }
 
 func (fake *fakeProxy) wasCut(path string) bool {
@@ -230,6 +246,39 @@ func (fake *fakeProxy) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if "Bearer "+attachToken != r.Header.Get("Authorization") || "1" != r.Header.Get("Station-Protocol") {
 		answer(401, wireFailure("station_token_allow", "no"))
+		return
+	}
+
+	if strings.HasPrefix(path, "/v1/policy/") {
+		instance, _ := url.PathUnescape(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/policy/"))
+		version, _ := strconv.ParseFloat(r.URL.Query().Get("version"), 64)
+		fake.mu.Lock()
+		fake.polls++
+		n := fake.polls
+		fake.mu.Unlock()
+		var got *policyAnswer
+		if nil != fake.opts.policy {
+			got = fake.opts.policy(instance, version, n)
+		}
+		switch {
+		case nil == got:
+			<-r.Context().Done()
+			fake.mu.Lock()
+			fake.cut = append(fake.cut, path)
+			fake.mu.Unlock()
+		// Cut after its headers: a transport retries a request cut before them.
+		case got.cut:
+			w.Header().Set("Content-Length", "64")
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, `{"version":`)
+			if conn, _, err := w.(http.Hijacker).Hijack(); nil == err {
+				conn.Close()
+			}
+		case 0 != got.status:
+			answer(got.status, wireFailure("station_no_route", "no"))
+		default:
+			answer(200, map[string]any{"ref": instance, "version": got.version, "state": "approved"})
+		}
 		return
 	}
 
@@ -508,6 +557,25 @@ func sessionsOf(st *station.Station) func() bool {
 	return func() bool { return 0 < len(st.Status().Proxy.Sessions) }
 }
 
+func sessionStates(st *station.Station) string {
+	states := []string{}
+	for _, s := range st.Status().Proxy.Sessions {
+		states = append(states, s.State)
+	}
+	return strings.Join(states, ",")
+}
+
+func endedSession(fake *fakeProxy, id string) func() bool {
+	return func() bool {
+		for _, call := range fake.calls("/v1/session") {
+			if "DELETE" == call.method && id == call.headers.Get("Station-Session") {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func envOf(t *testing.T, call seenCall) map[string]any {
 	t.Helper()
 	var env map[string]any
@@ -618,6 +686,9 @@ func TestAttachCarriesTheOperationAsAnEnvelope(t *testing.T) {
 	for _, call := range fake.all() {
 		if strings.Contains(call.body, attachValue) && "/v1/forward" != call.path {
 			t.Fatalf("only the envelope carries the value, and Station-Redact names it: %s", call.path)
+		}
+		if strings.HasPrefix(call.path, "/v1/policy/") {
+			t.Fatal("a binding without a version starts no poll")
 		}
 	}
 }
@@ -787,6 +858,7 @@ func TestAttachAnExpiredGrantReRegistersOnce(t *testing.T) {
 	fake := startFake(t, fakeOpts{
 		binding: always(map[string]any{
 			"state": "approved", "resolve": "proxy", "ttlSeconds": 300, "grant": "g", "grantTtlSeconds": 900,
+			"version": 1,
 		}),
 		forward: func(_ map[string]any, _ http.Header, n int) proxyAnswer {
 			if 1 == n {
@@ -794,9 +866,11 @@ func TestAttachAnExpiredGrantReRegistersOnce(t *testing.T) {
 			}
 			return proxyAnswer{status: 200, headers: [][2]string{{"Station-Status", "200"}}, body: "ok"}
 		},
+		policy: func(string, float64, int) *policyAnswer { return nil },
 	}, 0)
 	st := attachStation(t, attachSetup{proxy: fake.url, sdk: viaProxy})
 	h, _ := boundAcme(t, st)
+	until(t, "a poll", 3000, func() bool { return 1 == len(fake.calls("/v1/policy/acme")) })
 	if "ok" != bodyText(t, mustSend(t, h, "http://api.test/x", nil)) {
 		t.Fatal("expected ok")
 	}
@@ -807,14 +881,13 @@ func TestAttachAnExpiredGrantReRegistersOnce(t *testing.T) {
 	if !reflect.DeepEqual([]string{"s1", "s2"}, used) {
 		t.Fatalf("sessions %v", used)
 	}
-	until(t, "the old session is ended", 3000, func() bool {
-		for _, call := range fake.calls("/v1/session") {
-			if "DELETE" == call.method && "s1" == call.headers.Get("Station-Session") {
-				return true
-			}
-		}
-		return false
+	until(t, "the old session is ended", 3000, endedSession(fake, "s1"))
+	until(t, "and its poll, while the new one holds", 3000, func() bool {
+		return 2 == len(fake.calls("/v1/policy/acme")) && 1 == len(fake.cuts())
 	})
+	if !reflect.DeepEqual([]string{"/v1/policy/acme"}, fake.cuts()) {
+		t.Fatalf("cut %v", fake.cuts())
+	}
 }
 
 func TestAttachALostProxyDegradesR1ToDirect(t *testing.T) {
@@ -1456,6 +1529,151 @@ func TestAttachAnApprovalGivenAfterRegisteringTakesEffectAtTheNextOperation(t *t
 	}
 	if "g2" != fake.calls("/v1/forward")[0].headers.Get("Station-Grant") {
 		t.Fatalf("forward headers %v", fake.calls("/v1/forward")[0].headers)
+	}
+}
+
+func TestAttachASessionPollsItsPolicyFromTheBindingsVersionAndRegistersAgainOnceItMoves(t *testing.T) {
+	withToken(t, attachToken)
+	var mu sync.Mutex
+	polled := []string{}
+	approved := make(chan struct{})
+	fake := startFake(t, fakeOpts{
+		binding: func(n int) map[string]any {
+			state := "approved"
+			if 1 == n {
+				state = "pending"
+			}
+			return map[string]any{"state": state, "resolve": "library", "ttlSeconds": 300, "version": n}
+		},
+		policy: func(instance string, version float64, n int) *policyAnswer {
+			mu.Lock()
+			polled = append(polled, instance+"@"+strconv.FormatFloat(version, 'f', -1, 64))
+			mu.Unlock()
+			if 1 == n {
+				select {
+				case <-approved:
+					return &policyAnswer{version: 2}
+				case <-time.After(5 * time.Second):
+				}
+			}
+			return nil
+		},
+	}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	boundAcme(t, st)
+	polls := func(want int) func() bool {
+		return func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return want == len(polled)
+		}
+	}
+	until(t, "a poll", 3000, polls(1))
+	if "pending" != sessionStates(st) {
+		t.Fatalf("states %q", sessionStates(st))
+	}
+	close(approved)
+	until(t, "a poll from the version that moved", 3000, polls(2))
+	mu.Lock()
+	if !reflect.DeepEqual([]string{"acme@1", "acme@2"}, polled) {
+		t.Fatalf("polled %v", polled)
+	}
+	mu.Unlock()
+	if "approved" != sessionStates(st) {
+		t.Fatalf("states %q", sessionStates(st))
+	}
+	until(t, "the session the old policy bound is ended", 3000, endedSession(fake, "s1"))
+	if 0 != len(fake.cuts()) {
+		t.Fatalf("cut %v", fake.cuts())
+	}
+	started := time.Now()
+	st.Close()
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("close took %v", took)
+	}
+	until(t, "close ended the held poll", 1000, func() bool { return 1 == len(fake.cuts()) })
+	if !reflect.DeepEqual([]string{"/v1/policy/acme"}, fake.cuts()) {
+		t.Fatalf("cut %v", fake.cuts())
+	}
+}
+
+func TestAttachAPollAnsweredAtTheSameVersionIsHeldAgainAndOneThatFailsWaitsForTheHeartbeat(t *testing.T) {
+	for _, failed := range []struct {
+		how    string
+		answer policyAnswer
+	}{{"refused", policyAnswer{status: 500}}, {"cut short", policyAnswer{cut: true}}} {
+		t.Run(failed.how, func(t *testing.T) {
+			withToken(t, attachToken)
+			var mu sync.Mutex
+			polled := []float64{}
+			fake := startFake(t, fakeOpts{
+				binding: always(map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300, "version": 4}),
+				policy: func(_ string, version float64, n int) *policyAnswer {
+					mu.Lock()
+					polled = append(polled, version)
+					mu.Unlock()
+					if 3 > n {
+						return &policyAnswer{version: version}
+					}
+					if 3 == n {
+						answer := failed.answer
+						return &answer
+					}
+					return nil
+				},
+			}, 0)
+			st := attachStation(t, attachSetup{proxy: fake.url})
+			boundAcme(t, st)
+			until(t, "three polls", 3000, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return 3 == len(polled)
+			})
+			time.Sleep(400 * time.Millisecond)
+			mu.Lock()
+			if !reflect.DeepEqual([]float64{4, 4, 4}, polled) {
+				t.Fatalf("nothing polls again before the heartbeat: %v", polled)
+			}
+			mu.Unlock()
+			if 1 != len(fake.calls("/v1/register")) {
+				t.Fatal("an unmoved version registers nothing")
+			}
+			if "attached" != st.Status().Mode {
+				t.Fatal("a failed poll is not a lost proxy")
+			}
+		})
+	}
+}
+
+func TestAttachTheHeartbeatStartsARefusedPollAgain(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{
+		binding: always(map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 0.6, "version": 1}),
+		policy:  func(string, float64, int) *policyAnswer { return &policyAnswer{status: 500} },
+	}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	boundAcme(t, st)
+	until(t, "three polls", 2000, func() bool { return 3 <= len(fake.calls("/v1/policy/acme")) })
+}
+
+func TestAttachLosingTheProxyEndsTheHeldPoll(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{
+		binding: always(map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300, "version": 1}),
+		forward: func(map[string]any, http.Header, int) proxyAnswer {
+			return proxyAnswer{status: 401, body: `{"error":{"code":"station_token_allow","message":"no"}}`}
+		},
+	}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	h, _ := boundAcme(t, st)
+	until(t, "a poll", 3000, func() bool { return 1 == len(fake.calls("/v1/policy/acme")) })
+	mustSend(t, h, "http://api.test/x", nil)
+	if "solo" != st.Status().Mode {
+		t.Fatalf("mode %q", st.Status().Mode)
+	}
+	until(t, "the poll is cut", 1000, func() bool { return 1 == len(fake.cuts()) })
+	if !reflect.DeepEqual([]string{"/v1/policy/acme"}, fake.cuts()) {
+		t.Fatalf("cut %v", fake.cuts())
 	}
 }
 

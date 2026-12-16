@@ -63,7 +63,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 @SuppressWarnings("unchecked")
@@ -78,6 +80,10 @@ public final class AttachTest {
   public static void main(String[] args) throws Exception {
     if (2 == args.length && "--child".equals(args[0])) {
       System.exit(child(args[1]));
+    }
+    if (2 == args.length && "--held".equals(args[0])) {
+      held(args[1]);
+      return;
     }
     Path home = Files.createTempDirectory("station-attach-home-");
     System.setProperty("user.home", home.toString());
@@ -152,6 +158,7 @@ public final class AttachTest {
           check(!call.body.contains(ATTACH_VALUE), "only the envelope carries the value, "
               + "and Station-Redact names it: " + call.path);
         }
+        check(!call.path.startsWith("/v1/policy/"), "a binding without a version starts no poll");
       }
     });
 
@@ -290,23 +297,20 @@ public final class AttachTest {
       t.withToken(ATTACH_TOKEN);
       FakeProxy fake = t.fake(f -> {
         f.binding = always(map("state", "approved", "resolve", "proxy", "ttlSeconds", 300,
-            "grant", "g", "grantTtlSeconds", 900));
+            "grant", "g", "grantTtlSeconds", 900, "version", 1));
         f.forward = (env, req, n) -> 1 == n
             ? reply(403, AttachKit.wireFailure("station_grant_expired", "expired"))
             : reply(200, "ok", "Station-Status", "200");
       });
       Station st = t.station(fake.url, null, null, viaProxy());
       Harness h = boundAcme(st, new ArrayList<>());
+      until("a poll", 3000, () -> 1 == fake.calls("/v1/policy/acme").size());
       checkeq(bodyText(h.must("http://api.test/x")), "ok", "body");
       checkeq(sessionsSeen(fake.calls("/v1/forward")), List.of("s1", "s2"), "sessions");
-      until("the old session is ended", 3000, () -> {
-        for (Seen call : fake.calls("/v1/session")) {
-          if ("DELETE".equals(call.method) && "s1".equals(call.get("station-session"))) {
-            return true;
-          }
-        }
-        return false;
-      });
+      until("the old session is ended", 3000, ended(fake, "s1"));
+      until("and its poll, while the new one holds", 3000,
+          () -> 2 == fake.calls("/v1/policy/acme").size() && 1 == fake.cuts().size());
+      checkeq(fake.cuts(), List.of("/v1/policy/acme"), "the old session's poll is cut");
     });
 
     t.test("a lost proxy degrades r1 to direct", () -> {
@@ -920,6 +924,118 @@ public final class AttachTest {
       checkeq(fake.calls("/v1/forward").get(0).get("station-grant"), "g2", "the new grant");
     });
 
+    t.test("a session polls its policy from the binding's version and registers again once it "
+        + "moves", () -> {
+      t.withToken(ATTACH_TOKEN);
+      LinkedBlockingQueue<List<Object>> polled = new LinkedBlockingQueue<>();
+      CompletableFuture<Boolean> approved = new CompletableFuture<>();
+      FakeProxy fake = t.fake(f -> {
+        f.binding = n -> map("state", 1 == n ? "pending" : "approved", "resolve", "library",
+            "ttlSeconds", 300, "version", n);
+        f.policy = (instance, version, n) -> {
+          polled.add(List.of(instance, version));
+          return 1 == n && null != ProxyLink.within(approved, 5000, null)
+              ? map("version", 2) : null;
+        };
+      });
+      Station st = t.station(fake.url, null, null, null);
+      boundAcme(st, new ArrayList<>());
+      until("a poll", 3000, () -> 1 == polled.size());
+      checkeq(states(st), List.of("pending"), "pending");
+      approved.complete(true);
+      until("a poll from the version that moved", 3000, () -> 2 == polled.size());
+      checkeq(new ArrayList<>(polled), List.of(List.of("acme", 1.0), List.of("acme", 2.0)),
+          "the polls");
+      checkeq(states(st), List.of("approved"), "approved");
+      until("the session the old policy bound is ended", 3000, ended(fake, "s1"));
+      checkeq(fake.cuts(), List.of(), "nothing cut");
+      long started = System.nanoTime();
+      st.close();
+      check(System.nanoTime() - started < 1_000_000_000L, "close waits on no poll");
+      until("close ended the held poll", 1000, () -> 1 == fake.cuts().size());
+      checkeq(fake.cuts(), List.of("/v1/policy/acme"), "the held poll is cut");
+    });
+
+    t.test("a poll answered at the same version is held again and one that fails waits for "
+        + "the heartbeat", () -> {
+      for (String how : List.of("refused", "cut short")) {
+        t.withToken(ATTACH_TOKEN);
+        Map<String, Object> failed = "refused".equals(how) ? map("status", 500) : map("cut", true);
+        LinkedBlockingQueue<Double> polled = new LinkedBlockingQueue<>();
+        FakeProxy fake = t.fake(f -> {
+          f.binding = always(map("state", "approved", "resolve", "library", "ttlSeconds", 300,
+              "version", 4));
+          f.policy = (instance, version, n) -> {
+            polled.add(version);
+            if (3 > n) {
+              return map("version", version);
+            }
+            return 3 == n ? failed : null;
+          };
+        });
+        Station st = t.station(fake.url, null, null, null);
+        boundAcme(st, new ArrayList<>());
+        until("three polls, " + how, 3000, () -> 3 == polled.size());
+        pause(400);
+        checkeq(new ArrayList<>(polled), List.of(4.0, 4.0, 4.0),
+            "nothing polls again before the heartbeat, " + how);
+        checkeq(fake.calls("/v1/register").size(), 1,
+            "an unmoved version registers nothing, " + how);
+        checkeq(st.status().get("mode"), "attached", "a failed poll is not a lost proxy, " + how);
+        st.close();
+      }
+    });
+
+    t.test("the heartbeat starts a refused poll again", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> {
+        f.binding = always(map("state", "approved", "resolve", "library", "ttlSeconds", 0.6,
+            "version", 1));
+        f.policy = (instance, version, n) -> map("status", 500);
+      });
+      Station st = t.station(fake.url, null, null, null);
+      boundAcme(st, new ArrayList<>());
+      until("three polls", 2000, () -> 3 <= fake.calls("/v1/policy/acme").size());
+    });
+
+    t.test("losing the proxy ends the held poll", () -> {
+      t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> {
+        f.binding = always(map("state", "approved", "resolve", "library", "ttlSeconds", 300,
+            "version", 1));
+        f.forward = (env, req, n) -> reply(401, AttachKit.wireFailure("station_token_allow", "no"));
+      });
+      Station st = t.station(fake.url, null, null, null);
+      Harness h = boundAcme(st, new ArrayList<>());
+      until("a poll", 3000, () -> 1 == fake.calls("/v1/policy/acme").size());
+      h.must("http://api.test/x");
+      checkeq(st.status().get("mode"), "solo", "mode");
+      until("the poll is cut", 1000, () -> 1 == fake.cuts().size());
+      checkeq(fake.cuts(), List.of("/v1/policy/acme"), "the poll is cut");
+    });
+
+    t.test("a held poll keeps no program open", () -> {
+      Path home = t.withToken(ATTACH_TOKEN);
+      FakeProxy fake = t.fake(f -> f.binding = always(map("state", "approved",
+          "resolve", "library", "ttlSeconds", 300, "version", 1)));
+      String java = System.getProperty("java.home") + File.separator + "bin" + File.separator
+          + "java";
+      ProcessBuilder pb = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
+          "-Duser.home=" + home, AttachTest.class.getName(), "--held", fake.url);
+      pb.redirectErrorStream(true);
+      pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+      Process child = pb.start();
+      try {
+        until("a poll", 10000, () -> 1 == fake.calls("/v1/policy/acme").size());
+        child.getOutputStream().close();
+        check(child.waitFor(5, TimeUnit.SECONDS), "the program ended with its poll held");
+        checkeq(child.exitValue(), 0, "its exit");
+      } finally {
+        child.destroyForcibly();
+        child.waitFor();
+      }
+    });
+
     t.test("status names the proxy and its sessions, and close ends them", () -> {
       t.withToken(ATTACH_TOKEN);
       FakeProxy fake = t.fake(null);
@@ -1059,6 +1175,32 @@ public final class AttachTest {
     r.op.raw = true;
     r.h.begin(r.op);
     return r;
+  }
+
+  static List<Object> states(Station st) {
+    List<Object> out = new ArrayList<>();
+    for (Object row : (List<Object>) proxyOf(st).get("sessions")) {
+      out.add(((Map<String, Object>) row).get("state"));
+    }
+    return out;
+  }
+
+  static BooleanSupplier ended(FakeProxy fake, String sid) {
+    return () -> {
+      for (Seen call : fake.calls("/v1/session")) {
+        if ("DELETE".equals(call.method) && sid.equals(call.get("station-session"))) {
+          return true;
+        }
+      }
+      return false;
+    };
+  }
+
+  // Bound, and kept alive by its stdin alone until the test lets it go.
+  static void held(String url) throws IOException {
+    Station st = new Suite(null).station(url, null, null, null);
+    boundAcme(st, new ArrayList<>());
+    System.in.readAllBytes();
   }
 
   // --- the cases that need VOXGIG_STATION_URL, run in a child JVM ---

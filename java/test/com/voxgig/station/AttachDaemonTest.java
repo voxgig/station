@@ -6,6 +6,7 @@ import static com.voxgig.station.AttachKit.check;
 import static com.voxgig.station.AttachKit.checkeq;
 import static com.voxgig.station.AttachKit.httpEvents;
 import static com.voxgig.station.AttachKit.map;
+import static com.voxgig.station.AttachKit.proxyOf;
 import static com.voxgig.station.AttachKit.until;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -303,6 +304,22 @@ public final class AttachDaemonTest {
     return out;
   }
 
+  static List<Object> sessionsNow(Wire wire) {
+    try {
+      return sessionIds(wire);
+    } catch (Exception err) {
+      throw new AssertionError("the daemon's status: " + err);
+    }
+  }
+
+  static String states(Station st) {
+    List<String> out = new ArrayList<>();
+    for (Object row : (List<Object>) proxyOf(st).get("sessions")) {
+      out.add(String.valueOf(((Map<String, Object>) row).get("state")));
+    }
+    return String.join(",", out);
+  }
+
   public static void main(String[] args) {
     Suite t = new Suite(0 < args.length ? args[0] : "");
 
@@ -462,6 +479,43 @@ public final class AttachDaemonTest {
       Map<String, Object> traffic = wire.call("GET", "/v1/traffic?plugin=acme", null);
       checkeq(((List<Object>) traffic.get("captures")).size(), 2, "captures");
       holdsNone("the traffic", traffic);
+    });
+
+    t.test("an approval and a revocation reach a running station through its policy poll", () -> {
+      Daemon d = new Daemon(t);
+      Wire wire = d.withTestkit(map("station", 1, "profiles", map("default", map(
+          "secrets", map("providers", List.of(
+              map("kind", "memory", "values", map("ACME_APIKEY", DAEMON_VALUE)))),
+          "sdk", map("acme", map("resolve", "proxy", "capture", "full",
+              "policy", map("hosts", List.of("api.acme.test"))))))),
+          map("transcript", 1, "exchanges", List.of(map("name", "item",
+              "request", map("method", "GET", "url", "https://api.acme.test/item",
+                  "headers", map("authorization", "Bearer " + DAEMON_VALUE)),
+              "response", map("headers", map("content-type", "text/plain"), "body", "item")))));
+      Station st = daemonStation(t, wire.url, map("station", 1, "profiles", map("default",
+          map("sdk", map("acme", map("resolve", "proxy"))))));
+      Harness h = boundToDaemon(st);
+      until("pending", 5000, () -> "pending".equals(states(st)));
+      List<Object> pending = sessionIds(wire);
+
+      wire.call("POST", "/v1/approve/acme", null);
+      until("approved", 5000, () -> "approved".equals(states(st)));
+      until("the session the pending policy bound is ended", 5000,
+          () -> 1 == sessionsNow(wire).size());
+      List<Object> approved = sessionIds(wire);
+      check(!pending.contains(approved.get(0)),
+          "the approval registered the instance again, before any call");
+
+      checkeq(bodyText(h.must("https://api.acme.test/item")), "item", "item");
+      checkeq(sessionIds(wire), approved, "the call went with the grant that registration brought");
+
+      wire.call("DELETE", "/v1/grants/acme", null);
+      until("registered again", 5000, () -> {
+        List<Object> now = sessionsNow(wire);
+        return 1 == now.size() && !approved.contains(now.get(0));
+      });
+      checkeq(states(st), "approved",
+          "a revocation ends the grant, and the instance registers again under its approval");
     });
 
     System.exit(t.finish("attach daemon"));

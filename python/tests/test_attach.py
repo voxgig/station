@@ -9,6 +9,8 @@ import os
 import tempfile
 import shutil
 import socket
+import subprocess
+import sys
 import threading
 import time
 import types
@@ -112,6 +114,8 @@ class TestAttach(AttachCase):
                 self.assertNotIn(ATTACH_VALUE, call.body,
                                  'only the envelope carries the value, and '
                                  'Station-Redact names it: ' + call.path)
+            self.assertFalse(call.path.startswith('/v1/policy/'),
+                             'a binding without a version starts no poll')
 
     def test_without_a_token_is_solo_at_once(self):
         self.with_token('')
@@ -241,15 +245,18 @@ class TestAttach(AttachCase):
             return 200, [('Station-Status', '200')], 'ok'
         fake = self.start_fake(binding=always({
             'state': 'approved', 'resolve': 'proxy', 'ttlSeconds': 300,
-            'grant': 'g', 'grantTtlSeconds': 900}), forward=forward)
+            'grant': 'g', 'grantTtlSeconds': 900, 'version': 1}),
+            forward=forward, policy=lambda instance, version, n: None)
         st = self.attach_station(proxy=fake.url, sdk=VIA_PROXY)
         h, _ = bound_acme(st)
+        self.until('a poll', 3000, lambda: 1 == len(fake.calls('/v1/policy/acme')))
         self.assertEqual('ok', body_text(self.must(h, 'http://api.test/x')))
         self.assertEqual(['s1', 's2'], [c.get('Station-Session')
                                         for c in fake.calls('/v1/forward')])
-        self.until('the old session is ended', 3000, lambda: any(
-            'DELETE' == c.method and 's1' == c.get('Station-Session')
-            for c in fake.calls('/v1/session')))
+        self.until('the old session is ended', 3000, ended(fake, 's1'))
+        self.until('and its poll, while the new one holds', 3000, lambda:
+                   2 == len(fake.calls('/v1/policy/acme')) and 1 == len(fake.cuts()))
+        self.assertEqual(['/v1/policy/acme'], fake.cuts())
 
     def test_a_lost_proxy_degrades_r1_to_direct(self):
         self.with_token(ATTACH_TOKEN)
@@ -825,6 +832,134 @@ class TestAttach(AttachCase):
         self.until('a session', 3000, sessions_of(st))
         self.assertEqual(201, self.must(h, 'http://api.test/x')['status'])
         self.assertEqual('g2', fake.calls('/v1/forward')[0].get('Station-Grant'))
+
+    def test_a_session_polls_its_policy_from_the_bindings_version_and_registers_again_once_it_moves(self):
+        self.with_token(ATTACH_TOKEN)
+        polled = []
+        approved = threading.Event()
+
+        def policy(instance, version, n):
+            polled.append((instance, version))
+            if 1 == n and approved.wait(5):
+                return {'version': 2}
+            return None
+        fake = self.start_fake(binding=lambda n: {
+            'state': 'pending' if 1 == n else 'approved', 'resolve': 'library',
+            'ttlSeconds': 300, 'version': n}, policy=policy)
+        st = self.attach_station(proxy=fake.url)
+        bound_acme(st)
+        self.until('a poll', 3000, lambda: 1 == len(polled))
+        self.assertEqual(['pending'], states(st))
+        approved.set()
+        self.until('a poll from the version that moved', 3000, lambda: 2 == len(polled))
+        self.assertEqual([('acme', 1), ('acme', 2)], polled)
+        self.assertEqual(['approved'], states(st))
+        self.until('the session the old policy bound is ended', 3000, ended(fake, 's1'))
+        self.assertEqual([], fake.cuts())
+        started = time.monotonic()
+        st.close()
+        self.assertLess(time.monotonic() - started, 1, 'close waits on no poll')
+        self.until('close ended the held poll', 1000, lambda: 1 == len(fake.cuts()))
+        self.assertEqual(['/v1/policy/acme'], fake.cuts())
+
+    def test_a_poll_answered_at_the_same_version_is_held_again_and_one_that_fails_waits_for_the_heartbeat(self):
+        for how, failed in (('refused', {'status': 500}), ('cut short', {'cut': True})):
+            with self.subTest(how):
+                self.with_token(ATTACH_TOKEN)
+                polled = []
+
+                def policy(instance, version, n):
+                    polled.append(version)
+                    return {'version': version} if 3 > n else failed if 3 == n else None
+                fake = self.start_fake(binding=always({
+                    'state': 'approved', 'resolve': 'library', 'ttlSeconds': 300,
+                    'version': 4}), policy=policy)
+                st = self.attach_station(proxy=fake.url)
+                bound_acme(st)
+                self.until('three polls', 3000, lambda: 3 == len(polled))
+                time.sleep(0.4)
+                self.assertEqual([4, 4, 4], polled,
+                                 'nothing polls again before the heartbeat')
+                self.assertEqual(1, len(fake.calls('/v1/register')),
+                                 'an unmoved version registers nothing')
+                self.assertEqual('attached', st.status()['mode'],
+                                 'a failed poll is not a lost proxy')
+                st.close()
+
+    def test_the_heartbeat_starts_a_refused_poll_again(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(binding=always({
+            'state': 'approved', 'resolve': 'library', 'ttlSeconds': 0.6,
+            'version': 1}), policy=lambda instance, version, n: {'status': 500})
+        st = self.attach_station(proxy=fake.url)
+        bound_acme(st)
+        self.until('three polls', 2000,
+                   lambda: 3 <= len(fake.calls('/v1/policy/acme')))
+
+    def test_losing_the_proxy_ends_the_held_poll(self):
+        self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(binding=always({
+            'state': 'approved', 'resolve': 'library', 'ttlSeconds': 300,
+            'version': 1}), forward=lambda env, headers, n: (
+                401, [], '{"error":{"code":"station_token_allow","message":"no"}}'))
+        st = self.attach_station(proxy=fake.url)
+        h, _ = bound_acme(st)
+        self.until('a poll', 3000, lambda: 1 == len(fake.calls('/v1/policy/acme')))
+        self.must(h, 'http://api.test/x')
+        self.assertEqual('solo', st.status()['mode'])
+        self.until('the poll is cut', 1000, lambda: 1 == len(fake.cuts()))
+        self.assertEqual(['/v1/policy/acme'], fake.cuts())
+
+    def test_a_poll_cancelled_before_its_request_is_out_is_cut_once_it_is(self):
+        cut = []
+        exchange = types.SimpleNamespace(cut=lambda: cut.append(True))
+        early = proxylink._Poll()
+        early.cancel()
+        self.assertEqual([], cut)
+        early.started(exchange)
+        self.assertEqual([True], cut)
+        late = proxylink._Poll()
+        late.started(exchange)
+        self.assertEqual([True], cut)
+        late.cancel()
+        self.assertEqual([True, True], cut)
+
+    def test_a_held_poll_keeps_no_program_open(self):
+        home = self.with_token(ATTACH_TOKEN)
+        fake = self.start_fake(binding=always({
+            'state': 'approved', 'resolve': 'library', 'ttlSeconds': 300,
+            'version': 1}))
+        # Bound, and kept alive by its stdin alone until the test lets it go.
+        program = '\n'.join([
+            'import os, sys',
+            'sys.path.insert(0, sys.argv[1])',
+            'import attachkit',
+            'os.environ["HOME"] = sys.argv[3]',
+            'st = attachkit.Station({"proxy": sys.argv[2], "config": {',
+            '    "station": 1, "profiles": {"default": {}}}})',
+            'attachkit.bound_acme(st)',
+            'sys.stdin.read()',
+        ])
+        child = subprocess.Popen(
+            [sys.executable, '-c', program, os.path.dirname(os.path.abspath(__file__)),
+             fake.url, home],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        try:
+            self.until('a poll', 5000, lambda: 1 == len(fake.calls('/v1/policy/acme')))
+            child.stdin.close()
+            self.assertEqual(0, child.wait(3), 'the program ended with its poll held')
+        finally:
+            child.kill()
+            child.wait()
+
+
+def states(st):
+    return [s['state'] for s in st.status()['proxy']['sessions']]
+
+
+def ended(fake, sid):
+    return lambda: any('DELETE' == c.method and sid == c.get('Station-Session')
+                       for c in fake.calls('/v1/session'))
 
 
 class AcmeSDK:

@@ -28,6 +28,8 @@ module VoxgigStation
     CLOSE_WAIT = 1000
     BACKOFF_MIN = 1000
     BACKOFF_MAX = 30_000
+    # The proxy holds a long-poll for 25s by default.
+    POLL_TIMEOUT = 35_000
 
     PROOF_RE = /\A[0-9a-f]{64}\z/.freeze
     DIGITS_RE = /\A[0-9]+\z/.freeze

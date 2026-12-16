@@ -39,6 +39,8 @@ const (
 	CloseWait      = 1000
 	BackoffMin     = 1000
 	BackoffMax     = 30000
+	// The proxy holds a long-poll for 25s by default.
+	PollTimeout = 35000
 )
 
 func millis(n int) time.Duration {
