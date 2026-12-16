@@ -9,6 +9,8 @@
 require 'json'
 require 'uri'
 
+require 'voxgig_plugin'
+
 require_relative 'attach'
 require_relative 'descriptor'
 require_relative 'error'
@@ -24,37 +26,20 @@ require_relative 'shape'
 module VoxgigStation
   VERSION = '0.5.0'
 
-  # The ref grammar is the JOINT identity model's (station-and-plugin.md
-  # 2, plugin design 4): a NAME is a package-ish specifier
-  # (`^[a-zA-Z@][a-zA-Z0-9.~_\-/]*$`), a TAG is not
-  # (`^[a-zA-Z0-9.~_-]+$` or empty - it MAY start with a digit because
-  # auto-tagging assigns integer tags, and admits neither `@` nor `/`);
-  # both cap at 1024; the split is on the FIRST `$`, so `a$b$c` is a good
-  # name with a bad tag.
-  REF_NAME_RE = %r{\A[a-zA-Z@][a-zA-Z0-9.~_\-/]*\z}.freeze
-  REF_TAG_RE = /\A[a-zA-Z0-9.~_-]+\z/.freeze
-  REF_MAX = 1024
   NAME_RULE = 'a name starts with a letter or `@` and uses ' \
     '`[a-zA-Z0-9.~_-/]`, max 1024'
   TAG_RULE = 'a tag uses `[a-zA-Z0-9.~_-]`, max 1024'
 
   module_function
 
+  # The joint ref grammar (§6.1) is plugin's: a name, then optionally `$`
+  # and a tag.
   def check_instance_name(name)
-    return false unless name.is_a?(String)
-    return false if name.empty? || REF_MAX < name.length
-
-    REF_NAME_RE.match?(name)
+    VoxgigPlugin.check_name(name)
   end
 
   def check_instance_tag(tag)
-    return false unless tag.is_a?(String)
-    # The empty tag is an ordinary tag: the single-instance case writes
-    # no tag and never learns tags exist.
-    return true if tag.empty?
-    return false if REF_MAX < tag.length
-
-    REF_TAG_RE.match?(tag)
+    VoxgigPlugin.check_tag(tag)
   end
 
   # Validate a ref against the joint grammar and return its CANONICAL

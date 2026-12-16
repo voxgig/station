@@ -1,15 +1,14 @@
 # frozen_string_literal: true
 
 # Feature management (design station.md 8): the three-level merge, the
-# constraint-and-band resolver, and the descriptor-derived checker.
-#
-# The resolver is written to voxgig/plugin's 7 semantics so plugin can
-# extract it - this is one of the pieces the joint plan means by
-# "station builds natively to plugin's semantics".
+# constraint-and-band resolver, which is plugin's, and the
+# descriptor-derived checker.
 #
 # A port of typescript/src/feature.ts, which is canonical.
 
 require 'json'
+
+require 'voxgig_plugin'
 
 require_relative 'error'
 
@@ -138,12 +137,6 @@ module VoxgigStation
   # feature, which is sdkgen's `__after__` behaviour kept rather than
   # reinvented.
   #
-  # Constraints beat bands; bands break ties no constraint decides;
-  # remaining ties break by DECLARATION POSITION, so the result is a
-  # stable topological sort with no alphabetical accident in it. Ruby
-  # hashes iterate in insertion order, so the corpus's authored key order
-  # is the declaration order.
-  #
   # Returns OUTERMOST FIRST, the direction plugin's chain composes in;
   # compose_features turns it into the constructor's init order.
   def resolve_order(merged)
@@ -159,49 +152,33 @@ module VoxgigStation
       band[n] = o.is_a?(Hash) && o['band'].is_a?(Numeric) ? o['band'] : default_band(n)
     end
 
-    # edges: from OUTER to INNER. `after: X` means "further in than X".
-    inner = {}
-    names.each { |n| inner[n] = [] }
-
-    names.each do |n|
-      o = merged[n].is_a?(Hash) ? merged[n]['order'] : nil
-      next unless o.is_a?(Hash)
-
-      # Vacuous when absent: an unknown name is not an error here.
-      list_of(o['after']).each do |other|
-        inner[other] << n if inner.key?(other) && !inner[other].include?(n)
-      end
-      list_of(o['before']).each do |other|
-        inner[n] << other if inner.key?(other) && !inner[n].include?(other)
-      end
+    # Plugin orders refs and a feature name need not be one: send
+    # positions. Its band is an integer, so each band goes as its rank.
+    levels = band.values.sort.chunk_while { |a, b| a == b }.map(&:first)
+    refs = ->(v) { list_of(v).filter_map { |o| pos.key?(o) ? 'f' + pos[o].to_s : nil } }
+    bindings = names.each_with_index.map do |n, i|
+      o = merged[n].is_a?(Hash) && merged[n]['order'].is_a?(Hash) ? merged[n]['order'] : {}
+      { 'ref' => 'f' + i.to_s, 'pos' => i, 'order' => {
+        'band' => levels.count { |l| l < band[n] },
+        'after' => refs.call(o['after']), 'before' => refs.call(o['before']),
+      } }
     end
 
-    indeg = {}
-    names.each { |n| indeg[n] = 0 }
-    names.each { |n| inner[n].each { |m| indeg[m] += 1 } }
+    begin
+      order = VoxgigPlugin.resolve_order(bindings)
+    rescue VoxgigPlugin::PluginError => e
+      raise unless 'plugin_order_cycle' == e.code
 
-    # Kahn, picking the LOWEST BAND first (outermost), then declaration
-    # position - so ties break the same way in every port.
-    ready = names.select { |n| 0 == indeg[n] }
-    out = []
-    until ready.empty?
-      ready.sort_by! { |n| [band[n], pos[n]] }
-      n = ready.shift
-      out << { 'name' => n, 'band' => band[n], 'entry' => merged[n] }
-      inner[n].each do |m|
-        indeg[m] -= 1
-        ready << m if 0 == indeg[m]
-      end
-    end
-
-    if out.length != names.length
-      stuck = (names - out.map { |o| o['name'] }).sort
+      stuck = (e.details['cycle'] || []).map { |ref| names[ref[1..].to_i] }.sort
       raise StationError.new('station_feature_order',
         'feature ordering constraints form a cycle among [' +
-        stuck.join(', ') + ']')
+        stuck.join(', ') + ']'), cause: nil
     end
 
-    out
+    order.map do |ref|
+      n = names[ref[1..].to_i]
+      { 'name' => n, 'band' => band[n], 'entry' => merged[n] }
+    end
   end
 
   # Station's own position is PINNED and not orderable (8.4): an order

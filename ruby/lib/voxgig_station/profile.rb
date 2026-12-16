@@ -6,6 +6,7 @@
 
 require 'json'
 
+require 'voxgig_plugin'
 require 'voxgig_sekreto'
 
 require_relative 'error'
@@ -156,16 +157,20 @@ module VoxgigStation
     at.nil? ? ref : ref[0...at]
   end
 
-  # Shallow merge, per key, left to right - each source over the one
-  # before it. An overlay's `policy` REPLACES the base's entirely rather
-  # than merging `hosts` into it; an allowlist that widens because two
-  # precedence levels merged is the failure this rule prevents.
-  def shallow(*sources)
-    out = {}
-    sources.each do |src|
-      out.merge!(src) if src.is_a?(Hash)
-    end
-    out
+  # §3.3: a block merges shallow, one key at a time, and plugin merges
+  # maps deeply unless the shape says otherwise. So every map-valued block
+  # key replaces, and a test holds this list to the grammar.
+  BLOCK_SHAPE = {
+    'options' => { '$MERGE' => 'replace' },
+    'policy' => { '$MERGE' => 'replace' },
+    'agent' => { '$MERGE' => 'replace' },
+    'feature' => { '$MERGE' => 'replace' },
+  }.freeze
+
+  def ladder_blocks(src)
+    return nil unless src.is_a?(Hash)
+
+    src.each_with_object({}) { |(k, v), out| out[k] = { 'options' => v } if v.is_a?(Hash) }
   end
 
   def sortedkeys(*maps)
@@ -176,7 +181,9 @@ module VoxgigStation
     keys.uniq.sort
   end
 
-  # Merge the base profile ('default') with the selected overlay.
+  # Merge the base profile ('default') with the selected overlay, on
+  # plugin's option ladder: each `api` block is a definition default and
+  # each `sdk` block an instance, in the base and then in the overlay.
   #
   # Design 3.3's total order for the two block levels, lowest first:
   #
@@ -197,24 +204,42 @@ module VoxgigStation
 
     providers = providers_of(overlay) || providers_of(base) || [{ 'kind' => 'env' }]
 
-    base_api = base['api'].is_a?(Hash) ? base['api'] : {}
-    over_api = overlay['api'].is_a?(Hash) ? overlay['api'] : {}
-    base_sdk = base['sdk'].is_a?(Hash) ? base['sdk'] : {}
-    over_sdk = overlay['sdk'].is_a?(Hash) ? overlay['sdk'] : {}
+    # Plugin raises its own error on a key outside the ref grammar, and a
+    # profile resolved without validation must still refuse it as station.
+    faults = check_keys(config)
+    raise StationError.new('station_instance_api', faults.join('; ')) unless faults.empty?
+
+    pname = 'default' == profile_name ? '' : profile_name
+    ladder = lambda do |ref, instances|
+      VoxgigPlugin.resolve_options(
+        'ref' => ref,
+        'shape' => BLOCK_SHAPE,
+        'profile' => pname,
+        'doc' => {
+          'default' => ladder_blocks(base['api']),
+          'instance' => instances ? ladder_blocks(base['sdk']) : nil,
+          'profile' => { pname => {
+            'default' => ladder_blocks(overlay['api']),
+            'instance' => instances ? ladder_blocks(overlay['sdk']) : nil,
+          } },
+        },
+      )
+    rescue VoxgigPlugin::PluginError => e
+      raise StationError.new('station_instance_api', e.message), cause: nil
+    end
 
     # The api-level defaults in effect for this profile. A REPORT, not an
     # input to the instance merge below.
     api = {}
-    sortedkeys(base_api, over_api).each do |slug|
-      api[slug] = shallow(base_api[slug], over_api[slug])
+    sortedkeys(base['api'], overlay['api']).each do |slug|
+      api[slug] = ladder.call(slug, false)
     end
 
     # An api block declares no instance of its own (3.1), so the ref set
     # comes from the two `sdk` maps alone.
     sdk = {}
-    sortedkeys(base_sdk, over_sdk).each do |ref|
-      a = refapi(ref)
-      merged = shallow(base_api[a], base_sdk[ref], over_api[a], over_sdk[ref])
+    sortedkeys(base['sdk'], overlay['sdk']).each do |ref|
+      merged = ladder.call(ref, true)
 
       # Defaults are applied ONCE, to the fully merged instance. Had the
       # overlay block carried a synthesized `active` into the merge, a
