@@ -292,6 +292,8 @@ func (f *daemonFlags) config(listen string, tokenPath string, statePath string) 
 func runCmd(args []string) error {
 	f := newDaemonFlags("run", daemon.DefaultListen,
 		"approval state file (default: approvals.json beside the token file)")
+	socket := f.fs.String("socket", "",
+		"also listen on this unix socket, or off (default: station.sock beside the token file)")
 	if err := f.fs.Parse(args); err != nil {
 		return err
 	}
@@ -309,18 +311,24 @@ func runCmd(args []string) error {
 	if statePath == "" {
 		statePath = filepath.Join(filepath.Dir(tokenPath), "approvals.json")
 	}
-	return serve(addr, tokenPath, func(listen string) daemon.Config {
+	return serve(addr, tokenPath, socketFor(*socket, tokenPath), func(listen string) daemon.Config {
 		return f.config(listen, tokenPath, statePath)
-	}, func(ln net.Listener) {
-		log.Printf("voxgig-station %s: listening on http://%s (token file %s)",
-			daemon.Version, ln.Addr(), tokenPath)
+	}, func(ln net.Listener, socket string) {
+		where := "http://" + ln.Addr().String()
+		if socket != "" {
+			where += " and unix:" + socket
+		}
+		log.Printf("voxgig-station %s: listening on %s (token file %s)",
+			daemon.Version, where, tokenPath)
 	})
 }
 
 // serve binds addr, builds the daemon from the bound address, so a ":0"
 // bind still yields a correct Host/Origin allowlist, and serves until a
-// signal. The token value itself is never logged.
-func serve(addr string, tokenPath string, config func(listen string) daemon.Config, announce func(net.Listener)) error {
+// signal. A socket at the default path that cannot be bound leaves TCP
+// alone, with a warning; one named by --socket is fatal. The token value
+// itself is never logged.
+func serve(addr string, tokenPath string, sock socketSpec, config func(listen string) daemon.Config, announce func(ln net.Listener, socket string)) error {
 	token, err := daemon.LoadOrCreateToken(tokenPath)
 	if err != nil {
 		return err
@@ -329,25 +337,44 @@ func serve(addr string, tokenPath string, config func(listen string) daemon.Conf
 	if err != nil {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
-	srv, err := daemon.NewServer(config(ln.Addr().String()), token)
+	var sockLn net.Listener
+	if sock.path != "" {
+		sockLn, err = listenSocket(sock.path)
+		if err != nil && sock.explicit {
+			ln.Close()
+			return fmt.Errorf("cannot listen on the unix socket: %w", err)
+		}
+		if err != nil {
+			log.Printf("voxgig-station: no unix socket (%v); listening on TCP alone", err)
+			sockLn = nil
+		}
+	}
+	cfg := config(ln.Addr().String())
+	if sockLn != nil {
+		cfg.Socket = sock.path
+	}
+	srv, err := daemon.NewServer(cfg, token)
 	if err != nil {
 		ln.Close()
+		if sockLn != nil {
+			sockLn.Close()
+		}
 		return err
 	}
 	defer srv.Close()
 
-	httpSrv := &http.Server{
-		Handler:           srv,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	httpSrv := srv.HTTPServer()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() { errCh <- httpSrv.Serve(ln) }()
+	if sockLn != nil {
+		go func() { errCh <- httpSrv.Serve(sockLn) }()
+	}
 
-	announce(ln)
+	announce(ln, cfg.Socket)
 
 	select {
 	case <-ctx.Done():
@@ -363,6 +390,7 @@ func serve(addr string, tokenPath string, config func(listen string) daemon.Conf
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
+		httpSrv.Close()
 		return err
 	}
 }

@@ -70,8 +70,12 @@ func printStatus(st map[string]any) {
 		return l
 	}
 
+	where := str(st["listen"])
+	if socket := str(st["socket"]); socket != "" {
+		where += " and unix:" + socket
+	}
 	fmt.Fprintf(stdout, "voxgig-station %s at %s — protocol %d, up %ds\n",
-		str(st["version"]), str(st["listen"]), num(st["protocol"]), num(st["uptimeSeconds"]))
+		str(st["version"]), where, num(st["protocol"]), num(st["uptimeSeconds"]))
 
 	plugins := list(st["plugins"])
 	fmt.Fprintf(stdout, "\nplugins (%d):\n", len(plugins))
@@ -287,7 +291,7 @@ func tapCmd(args []string) error {
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return &daemonDown{base: c.base, err: err}
+		return &daemonDown{base: c.where, err: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

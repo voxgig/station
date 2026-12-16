@@ -1,13 +1,16 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W6.4's first
-part: an R2 grant lives no longer than the session it was issued to,
-nor than the policy it was issued under, so a library registers again
-under the policy in force, and `voxgig-station revoke` ends an
-instance's grants, saying that its approval stays and that policy mode
-`block` is what stops it. The unix socket is W6.4's next part. W6.3,
+Snapshot, **2026-12-16**. `main`'s last code change is W6.4's unix
+socket: `voxgig-station run` listens on `station.sock` beside the
+token file, `~/.voxgig/station/station.sock` by default, as well as on
+loopback TCP, and every CLI verb tries the socket first. Before it
+came W6.4's first part (voxgig/station#192): an R2 grant lives no
+longer than the session it was issued to, nor than the policy it was
+issued under, so a library registers again under the policy in force,
+and `voxgig-station revoke` ends an instance's grants, saying that its
+approval stays and that policy mode `block` is what stops it. W6.3,
 OTLP export, and W6.4's config reload wait on the owner (below).
-Before it came W6.2, with the three repairs its review asked for
+Before W6.4 came W6.2, with the three repairs its review asked for
 (voxgig/station#191): the daemon's captures can outlive a restart.
 `--capture-file` keeps the capture store in a SQLite file as well as
 in memory, and a restart reads it back under the bounds the daemon
@@ -368,6 +371,23 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W6.4's unix socket, run here on its branch.** The daemon's module
+  passes `go vet` and its whole suite, with the workspace and without
+  it, and builds with `CGO_ENABLED=0` for windows, darwin, netbsd,
+  linux/mips64le, dragonfly, solaris, illumos, aix, freebsd and
+  openbsd. Each of twenty-three mutations fails a test: a socket left
+  at the mode the umask gives, a stale one kept, a live one taken
+  over, a file of another kind removed, the default path or `off`
+  misread, a failure at a named path not fatal or at the default path
+  fatal, no mark on a request from the socket, any Host taken on it,
+  or `localhost` taken over TCP, a client that never tries the socket,
+  tries it before a URL or `VOXGIG_STATION_URL`, or without checking
+  that a daemon answers, an error that names the URL for the socket,
+  status, the announcement or `status`'s output without the socket, a
+  socket in status that failed to bind, a socket not served, and one
+  left behind by a start that failed. `make e2e-test` passes, and
+  `make comments comments-test version-check omni-isolation` pass.
+  Every pending patch still applies.
 - **W6.4's first part, run here on its branch.** The daemon's module
   passes `go vet` and its whole suite, with the workspace and without
   it. Each of thirteen mutations fails a test: a grant kept past its
@@ -950,16 +970,16 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W6.4's unix-socket listener (§8.1); then the rows still
-   `NOT STARTED` in `progress.md`: W7.2, W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W7.2, W7.4, W8.4
+   and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3** and **W6.4**'s config reload, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
    the record, replay and mock modes do, what OTLP export sends and
    how, and what a reload covers and what starts it (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12, W4.6 and
-   W6.2.
+   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12, W4.6, W6.2
+   and all of W6.4 but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -1047,6 +1067,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W6.4's unix socket** (2026-12-16). `voxgig-station run` listens
+  on `station.sock` beside the token file as well as on TCP, 0600 in
+  the token's 0700 directory, so only its owner reaches it; it
+  replaces a socket left by a daemon that died, and refuses a live one
+  or a file of another kind, with a warning at the default path and by
+  not starting at a path `--socket` names. Every CLI verb tries the
+  socket first unless `--url` or `VOXGIG_STATION_URL` names the
+  daemon. The libraries probe TCP only (`station-attach.md` §7).
 - **W6.4's first part: a grant outlives neither its session nor its
   policy** (2026-12-16). A grant goes once the session it was issued
   to ends or expires, and is refused, `station_grant_expired`, once its
