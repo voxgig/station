@@ -48,7 +48,7 @@ requests of W1:
 |---|---|---|
 | **Phase 1**, prove the loop | Done. Stages 1–3b in the canonical. | Written and tested, but stranded: it does not compile against the sekreto CI pins, has no CI lane, and no library speaks its wire protocol. Phase 1's exit is not met. |
 | **Phase 2**, breadth and depth | Sixteen ports in CI, all green. All sixteen carry the declarative front door. Thirteen run all nineteen corpus sections, and three the sixteen that need no wire client. | Started: replay of one capture, the capture file, the grants' hardening and revocation, and the unix socket are done; the record, replay and mock modes, OTLP and config reload wait on the owner. |
-| **Phase 3**, long tail and remote | rust, lua, c and cpp exist. Six targets have no adapter. | Started: typescript, javascript, go, python, ruby and java follow the policy long-poll; `station_call`'s write scopes wait on the owner. |
+| **Phase 3**, long tail and remote | rust, lua, c and cpp exist. Six targets have no adapter. | Started: every port with a wire client but perl and lua follows the policy long-poll; `station_call`'s write scopes wait on the owner. |
 
 Released at 0.2.0: `@voxgig/station` and `@voxgig/station-js` on npm,
 and the Go module by its tag, `go/v0.2.0`. No other port has a package,
@@ -271,6 +271,10 @@ every language, and can ship in 0.3.x:
   tries the name's addresses in turn until one connects; python's now
   passes over an address it cannot make a socket for, and elixir's
   tries a name's IPv6 addresses once its IPv4 ones fail.
+- Found during W7.2's third part, with no issue: the daemon waits out
+  its whole 5-second grace period when it stops while a library holds
+  a policy long-poll, as its graceful shutdown waits for every request
+  in flight, and since W7.2 every attached session holds one (W2.25).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

@@ -22,6 +22,8 @@ final class ProxyLink {
     let grantTtlSeconds: Double
     let grant: String?
     let carries: Json
+    // What the long-poll holds from; an approval or a revocation moves it.
+    let version: Double?
 
     init(_ raw: Json) {
       state = raw.get("state").asStr ?? ""
@@ -30,6 +32,7 @@ final class ProxyLink {
       grantTtlSeconds = raw.get("grantTtlSeconds").asNum ?? 0
       grant = raw.get("grant").asStr
       carries = raw.get("carries")
+      version = raw.get("version").asNum
     }
   }
 
@@ -42,6 +45,7 @@ final class ProxyLink {
     let binding: ProxyBinding
     let at: UInt64
     let seq: Int64
+    var poll: Poll?
 
     init(id: String, ref: String, instance: String, binding: ProxyBinding, at: UInt64, seq: Int64) {
       self.id = id
@@ -50,6 +54,29 @@ final class ProxyLink {
       self.binding = binding
       self.at = at
       self.seq = seq
+    }
+
+    func unfollow() {
+      poll?.stop()
+      poll = nil
+    }
+  }
+
+  // Read by the poll's exchange on its own thread, and set under the link's lock.
+  final class Poll {
+    private let gate = NSLock()
+    private var stopped = false
+
+    var cancelled: Bool {
+      gate.lock()
+      defer { gate.unlock() }
+      return stopped
+    }
+
+    func stop() {
+      gate.lock()
+      stopped = true
+      gate.unlock()
     }
   }
 
@@ -205,7 +232,11 @@ final class ProxyLink {
   /// A fresh session and grant (station-attach.md §3: a grant renews only
   /// by registering again).
   func renew(_ ref: String) -> Session? {
-    let old: Session? = locked { sessions.removeValue(forKey: ref) }
+    let old: Session? = locked {
+      let old = sessions.removeValue(forKey: ref)
+      old?.unfollow()
+      return old
+    }
     if let old = old {
       ProxyLink.spawn { self.end(old.id) }
     }
@@ -264,6 +295,9 @@ final class ProxyLink {
       }
       closing = true
       stopTimersLocked()
+      for s in sessions.values {
+        s.unfollow()
+      }
       return state
     }
     guard let was = was else {
@@ -349,6 +383,9 @@ final class ProxyLink {
     if "attached" != state {
       return
     }
+    for s in sessions.values {
+      s.unfollow()
+    }
     sessions = [:]
     registering = [:]
     soloLocked(why)
@@ -362,15 +399,17 @@ final class ProxyLink {
     let pending = Pending<Session?>()
     registering[ref] = pending
     ProxyLink.spawn {
-      let s = self.register(ref)
-      self.locked { () -> Void in
-        if self.registering[ref] === pending {
-          self.registering[ref] = nil
-        }
-      }
+      let s = self.register(ref, pending)
+      self.locked { self.settledLocked(ref, pending) }
       pending.complete(s)
     }
     return pending
+  }
+
+  private func settledLocked(_ ref: String, _ registration: Pending<Session?>) {
+    if registering[ref] === registration {
+      registering[ref] = nil
+    }
   }
 
   private func soloLocked(_ why: String) {
@@ -455,7 +494,7 @@ final class ProxyLink {
     return false
   }
 
-  private func register(_ ref: String) -> Session? {
+  private func register(_ ref: String, _ registration: Pending<Session?>) -> Session? {
     let (now, pending): (Bool, Pending<Bool>?) = locked { ("attached" == state, probing) }
     if !now {
       guard let pending = pending, pending.wait() else {
@@ -499,8 +538,11 @@ final class ProxyLink {
         id: id, ref: ref, instance: one.instance, binding: ProxyBinding(parsed.get("binding")),
         at: ProxyLink.clock(), seq: seq)
       sessions[ref] = s
+      // Settled with the session it publishes, so a renewal from here on registers afresh.
+      settledLocked(ref, registration)
       startBeatLocked()
       scheduleFlushLocked()
+      followLocked(s)
       return (s, nil, [])
     }
     if let orphan = orphan {
@@ -510,6 +552,57 @@ final class ProxyLink {
       end(orphan)
     }
     return made
+  }
+
+  // Held open while the session lives: a version that moves registers the
+  // instance again, and a poll that fails waits for the next heartbeat.
+  private func followLocked(_ s: Session) {
+    guard !closing, "attached" == state, nil == s.poll, let version = s.binding.version,
+      sessions[s.ref] === s
+    else {
+      return
+    }
+    let poll = Poll()
+    s.poll = poll
+    let path =
+      "/v1/policy/" + ProxyLink.escaped(s.instance) + "?version="
+      + Descriptor.canonicalSerialize(.num(version))
+    ProxyLink.spawn {
+      var answered: Double?
+      do {
+        let ex = try self.startExchange("GET", path, [:], nil, Attach.pollTimeout) { poll.cancelled }
+        let text = try ex.readWhole()
+        if 200 == ex.status {
+          answered = ((try? Json.parse(String(decoding: text, as: UTF8.self))) ?? .null)
+            .get("version").asNum
+        }
+      } catch {
+        // Followed again at the next heartbeat.
+      }
+      let moved: Bool = self.locked {
+        if s.poll === poll {
+          s.poll = nil
+        }
+        guard let answered = answered, !self.closing, self.sessions[s.ref] === s else {
+          return false
+        }
+        if answered != version {
+          return true
+        }
+        self.followLocked(s)
+        return false
+      }
+      if moved {
+        _ = self.renew(s.ref)
+      }
+    }
+  }
+
+  private static let unreserved = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+  static func escaped(_ text: String) -> String {
+    return text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text
   }
 
   // The events that waited for this instance's session, which a close ends at once.
@@ -615,6 +708,7 @@ final class ProxyLink {
       if 404 == reply.status {
         for (ref, s) in sessions where s.id == id {
           sessions[ref] = nil
+          s.unfollow()
           sessionStartLocked(ref)
         }
       }
@@ -679,6 +773,11 @@ final class ProxyLink {
       gate.unlock()
       guard live, let link = link else {
         return
+      }
+      link.locked { () -> Void in
+        for s in link.sessions.values {
+          link.followLocked(s)
+        }
       }
       link.flush()
       link.eachSession { link.post($0, []) }

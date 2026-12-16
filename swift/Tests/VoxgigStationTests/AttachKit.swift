@@ -337,10 +337,14 @@ enum Net {
 /// A proxy that speaks the wire: it proves the token, registers, takes
 /// events, and forwards by echoing the envelope's url. delay gives the
 /// milliseconds to wait before answering a request, from its path, its body
-/// and its count on that path from 1; a stop cuts the wait short.
+/// and its count on that path from 1; a stop cuts the wait short. policy
+/// answers a long-poll, from its instance, the version it holds from and its
+/// count from 1: a version, a status, a cut, or nil, which holds it until it
+/// is cut.
 final class FakeProxy {
   var proof = "good"
   var binding: ((Int) -> String)? = nil
+  var policy: ((String, Double, Int) -> [String: Any]?)? = nil
   var events: ((Int) -> Int)? = nil
   var forward: (([String: Any], Seen, Int) -> Reply)? = nil
   var stall: Set<String> = []
@@ -360,6 +364,7 @@ final class FakeProxy {
   private var sessions = 0
   private var batches = 0
   private var forwards = 0
+  private var polls = 0
   private var empties = 0
   private var stopped = false
   private var released = false
@@ -419,6 +424,10 @@ final class FakeProxy {
 
   func wasCut(_ path: String) -> Bool {
     return locked { cut.contains(path) }
+  }
+
+  func cutPaths() -> [String] {
+    return locked { cut }
   }
 
   func openConnections() -> Int {
@@ -507,6 +516,9 @@ final class FakeProxy {
     if "Bearer " + attachToken != req.get("authorization") || "1" != req.get("station-protocol") {
       return answer(conn, req.path, 401, json, wireFailure("station_token_allow", "no"))
     }
+    if req.path.hasPrefix("/v1/policy/") {
+      return polled(conn, req)
+    }
 
     switch req.path {
     case "/v1/register":
@@ -545,6 +557,32 @@ final class FakeProxy {
       pause(10)
     }
     return true
+  }
+
+  private func polled(_ conn: Int32, _ req: Seen) -> Bool {
+    let instance = String(req.path.dropFirst("/v1/policy/".count)).removingPercentEncoding ?? ""
+    let version = Double(queryValue(req.query, "version")) ?? .nan
+    let n: Int = locked {
+      polls += 1
+      return polls
+    }
+    guard let got = policy?(instance, version, n) else {
+      Net.drain(conn)
+      locked { cut.append(req.path) }
+      return false
+    }
+    let json = [("Content-Type", "application/json")]
+    if true == got["cut"] as? Bool {
+      return false
+    }
+    if let status = got["status"] as? Int {
+      return answer(conn, req.path, status, json, wireFailure("station_no_route", "no"))
+    }
+    let moved = got["version"] as? Double ?? Double(got["version"] as? Int ?? 0)
+    return answer(
+      conn, req.path, 200, json,
+      #"{"ref":"# + quoted(instance) + #","version":"# + Descriptor.canonicalSerialize(.num(moved))
+        + #","state":"approved"}"#)
   }
 
   private func forwarded(_ conn: Int32, _ req: Seen) -> Bool {
@@ -866,6 +904,32 @@ func isSolo(_ st: Station) -> Bool {
 
 func hasSessions(_ st: Station) -> Bool {
   return !(proxyOf(st).get("sessions").asList ?? []).isEmpty
+}
+
+func states(_ st: Station) -> [String] {
+  return (proxyOf(st).get("sessions").asList ?? []).map { $0.get("state").asStr ?? "" }
+}
+
+func ended(_ fake: FakeProxy, _ sid: String) -> Bool {
+  return fake.calls("/v1/session").contains { "DELETE" == $0.method && sid == $0.get("station-session") }
+}
+
+/// What the fake's handlers saw, each on a thread of its own.
+final class Recorded<T> {
+  private let mu = NSLock()
+  private var items: [T] = []
+
+  func add(_ one: T) {
+    mu.lock()
+    items.append(one)
+    mu.unlock()
+  }
+
+  var all: [T] {
+    mu.lock()
+    defer { mu.unlock() }
+    return items
+  }
 }
 
 func envOf(_ call: Seen) throws -> [String: Any] {

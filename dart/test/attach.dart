@@ -79,6 +79,11 @@ typedef Forward = Answer Function(Map env, Map<String, String> headers, int n);
 // body and its count on that path from 1; a stop cuts the wait short.
 typedef Delay = int Function(String path, String body, int n);
 
+// A long-poll's answer, given its instance, the version it holds from and its
+// count from 1: nothing holds it until it is cut.
+typedef Policy = FutureOr<Map<String, dynamic>?> Function(
+    String instance, num version, int n);
+
 const Map<int, String> _reasons = {
   200: 'OK',
   400: 'Bad Request',
@@ -99,6 +104,7 @@ class FakeProxy {
   final int Function(int n)? _events;
   final Answer? Function(int n)? _register;
   final Delay? _delay;
+  final Policy? _policy;
   final List<Seen> seen = [];
   final List<String> cut = [];
   final Set<Socket> _open = {};
@@ -118,7 +124,8 @@ class FakeProxy {
       this._silent,
       this._events,
       this._register,
-      this._delay);
+      this._delay,
+      this._policy);
 
   static Future<FakeProxy> start(
       {String proof = 'good',
@@ -130,12 +137,13 @@ class FakeProxy {
       int Function(int n)? events,
       Answer? Function(int n)? register,
       Delay? delay,
+      Policy? policy,
       int port = 0,
       InternetAddress? host}) async {
     final server =
         await ServerSocket.bind(host ?? InternetAddress.loopbackIPv4, port);
     final fake = FakeProxy._(server, proof, binding, forward, stall, cutShort,
-        silent, events, register, delay);
+        silent, events, register, delay, policy);
     server.listen(fake._accept, onError: (Object _) {});
     return fake;
   }
@@ -204,6 +212,20 @@ class FakeProxy {
       answered = true;
       seen.add(req);
       final n = _counts[req.path] = (_counts[req.path] ?? 0) + 1;
+      if (req.path.startsWith('/v1/policy/') &&
+          'Bearer ' + TOKEN == req.headers['authorization']) {
+        stalled = req.path;
+        Future<Map<String, dynamic>?>.sync(() => _policy?.call(
+                Uri.decodeComponent(req.path.substring('/v1/policy/'.length)),
+                num.tryParse(req.query['version'] ?? '') ?? double.nan,
+                n)).then((answer) {
+          if (null != answer && _open.contains(socket)) {
+            stalled = null;
+            _polled(socket, req, answer);
+          }
+        }, onError: (Object _) {});
+        return;
+      }
       if (_stall.contains(req.path) || _silent.contains(req.path)) {
         stalled = req.path;
       }
@@ -306,6 +328,32 @@ class FakeProxy {
     json(404, {
       'error': {'code': 'station_no_route', 'message': req.path}
     });
+  }
+
+  void _polled(Socket socket, Seen req, Map<String, dynamic> answer) {
+    if (true == answer['cut']) {
+      _open.remove(socket);
+      socket.destroy();
+      return;
+    }
+    final status = answer['status'];
+    _write(
+        socket,
+        req.path,
+        status is int ? status : 200,
+        [
+          ['Content-Type', 'application/json']
+        ],
+        utf8.encode(jsonEncode(status is int
+            ? {
+                'error': {'code': 'station_no_route', 'message': 'no'}
+              }
+            : {
+                'ref': Uri.decodeComponent(
+                    req.path.substring('/v1/policy/'.length)),
+                'version': answer['version'],
+                'state': 'approved'
+              })));
   }
 
   // A stalled answer sends its head and the start of its body, and holds
@@ -458,6 +506,7 @@ class Scope {
       int Function(int n)? events,
       Answer? Function(int n)? register,
       Delay? delay,
+      Policy? policy,
       int port = 0,
       InternetAddress? host}) async {
     final fake = await FakeProxy.start(
@@ -470,6 +519,7 @@ class Scope {
         events: events,
         register: register,
         delay: delay,
+        policy: policy,
         port: port,
         host: host);
     _fakes.add(fake);
@@ -593,6 +643,12 @@ Map<String, dynamic> proxyOf(Station st) =>
 bool attached(Station st) => 'attached' == st.status()['mode'];
 
 bool hasSessions(Station st) => (proxyOf(st)['sessions'] as List).isNotEmpty;
+
+List<dynamic> states(Station st) =>
+    [for (final x in proxyOf(st)['sessions'] as List) x['state']];
+
+bool ended(FakeProxy fake, String id) => fake.seen
+    .any((x) => 'DELETE' == x.method && id == x.headers['station-session']);
 
 Map envOf(Seen s) => jsonDecode(s.body) as Map;
 
@@ -937,6 +993,8 @@ void attachCases(void Function(String, FutureOr<void> Function()) testcase) {
     ];
     check(lines.any((e) => 'http' == e['kind'] && 'acme' == e['plugin']),
         'the events reached the proxy');
+    check(!fake.seen.any((x) => x.path.startsWith('/v1/policy/')),
+        'a binding without a version starts no poll');
     check(
         !fake.seen
             .any((x) => x.body.contains(VALUE) && '/v1/forward' != x.path),
@@ -1097,8 +1155,13 @@ void attachCases(void Function(String, FutureOr<void> Function()) testcase) {
   attach('an expired grant re-registers once, and the operation goes through',
       (s) async {
     s.withToken(TOKEN);
+    final polled = <String>[];
     final fake = await s.fake(
-        binding: {...GRANT, 'grant': 'g'},
+        binding: {...GRANT, 'grant': 'g', 'version': 1},
+        policy: (instance, version, n) {
+          polled.add(instance);
+          return null;
+        },
         forward: (env, h, n) => 1 == n
             ? refusal(403, 'station_grant_expired', 'expired')
             : const Answer(200, [
@@ -1106,12 +1169,14 @@ void attachCases(void Function(String, FutureOr<void> Function()) testcase) {
               ], 'ok'));
     final st = s.station({'config': viaProxy(), 'proxy': fake.url});
     final b = bound(st, key: '');
+    await until(() => 1 == polled.length);
     final res = await b.send('http://api.test/x');
     eq(res['body'], 'ok', 'sent once more');
     eq(res['unreadable'], true, 'not JSON');
     deq(sessionsSeen(fake.calls('/v1/forward')), ['s1', 's2'], 'sessions');
-    await until(() => fake.seen.any(
-        (x) => 'DELETE' == x.method && 's1' == x.headers['station-session']));
+    await until(() => ended(fake, 's1'));
+    await until(() => 2 == polled.length && 1 == fake.cut.length);
+    deq(fake.cut, ['/v1/policy/acme'], 'and its poll, while the new one holds');
   });
 
   attach('a lost proxy degrades R1 to direct when the envelope never arrived',
@@ -1504,6 +1569,183 @@ Future<void> main(List<String> args) async {
     check(
         fake.calls('/v1/events').any((x) => x.body.contains('"kind":"http"')),
         'the events it queued went before it ended');
+  });
+
+  attach(
+      'a session polls its policy from the binding\'s version, and registers again once it moves',
+      (s) async {
+    s.withToken(TOKEN);
+    final polled = <List<Object>>[];
+    final approved = Completer<void>();
+    final fake = await s.fake(
+        binding: (int n) => {
+              'state': 1 == n ? 'pending' : 'approved',
+              'resolve': 'library',
+              'ttlSeconds': 300,
+              'version': n
+            },
+        policy: (instance, version, n) {
+          polled.add([instance, version]);
+          return 1 == n
+              ? approved.future.then((_) => <String, dynamic>{'version': 2})
+              : null;
+        });
+    final st = s.station({'config': null, 'proxy': fake.url});
+    bound(st);
+    await until(() => 1 == polled.length);
+    deq(states(st), ['pending'], 'pending');
+    approved.complete();
+    await until(() => 2 == polled.length);
+    deq(polled, [
+      ['acme', 1],
+      ['acme', 2]
+    ], 'polled');
+    deq(states(st), ['approved'], 'approved');
+    await until(() => ended(fake, 's1'));
+    deq(fake.cut, [], 'nothing cut');
+    final started = DateTime.now();
+    await st.close();
+    final took = DateTime.now().difference(started).inMilliseconds;
+    check(took < 1000, 'close took ${took}ms');
+    await until(() => 1 == fake.cut.length, 1000);
+    deq(fake.cut, ['/v1/policy/acme'], 'close ended the held poll');
+  });
+
+  for (final failure in [
+    ['refused', <String, dynamic>{'status': 500}],
+    ['cut short', <String, dynamic>{'cut': true}]
+  ]) {
+    final how = failure[0] as String;
+    final failed = failure[1] as Map<String, dynamic>;
+    attach(
+        'a poll answered at the same version is held again, and one $how waits for the heartbeat',
+        (s) async {
+      s.withToken(TOKEN);
+      final polled = <num>[];
+      final fake = await s.fake(
+          binding: {
+            'state': 'approved',
+            'resolve': 'library',
+            'ttlSeconds': 300,
+            'version': 4
+          },
+          policy: (instance, version, n) {
+            polled.add(version);
+            return 3 > n
+                ? {'version': version}
+                : 3 == n
+                    ? failed
+                    : null;
+          });
+      final st = s.station({'config': null, 'proxy': fake.url});
+      bound(st);
+      await until(() => 3 == polled.length);
+      await pause(400);
+      deq(polled, [4, 4, 4], 'nothing polls again before the heartbeat');
+      eq(fake.calls('/v1/register').length, 1,
+          'an unmoved version registers nothing');
+      eq(st.status()['mode'], 'attached', 'a failed poll is not a lost proxy');
+    });
+  }
+
+  attach('the heartbeat starts a refused poll again', (s) async {
+    s.withToken(TOKEN);
+    var polls = 0;
+    final fake = await s.fake(
+        binding: {
+          'state': 'approved',
+          'resolve': 'library',
+          'ttlSeconds': 0.6,
+          'version': 1
+        },
+        policy: (instance, version, n) {
+          polls++;
+          return {'status': 500};
+        });
+    final st = s.station({'config': null, 'proxy': fake.url});
+    bound(st);
+    await until(() => 3 <= polls, 2000);
+  });
+
+  attach('losing the proxy ends the held poll', (s) async {
+    s.withToken(TOKEN);
+    final fake = await s.fake(
+        binding: {
+          'state': 'approved',
+          'resolve': 'library',
+          'ttlSeconds': 300,
+          'version': 1
+        },
+        policy: (instance, version, n) => null,
+        forward: (env, h, n) => refusal(401, 'station_token_allow', 'no'));
+    final st = s.station({'config': null, 'proxy': fake.url});
+    final b = bound(st);
+    await until(() => fake.calls('/v1/policy/acme').isNotEmpty);
+    await b.send('http://api.test/x');
+    eq(st.status()['mode'], 'solo', 'lost');
+    await until(() => 1 == fake.cut.length, 1000);
+    deq(fake.cut, ['/v1/policy/acme'], 'the held poll is cut');
+  });
+
+  attach('a held poll keeps no program open', (s) async {
+    final home = s.withToken(TOKEN);
+    final fake = await s.fake(
+        binding: {
+          'state': 'approved',
+          'resolve': 'library',
+          'ttlSeconds': 300,
+          'version': 1
+        },
+        policy: (instance, version, n) => null);
+    final root = Directory.current.path;
+    final child = s.temp('station-held-') + '/child.dart';
+    // Bound, and kept alive by its stdin alone until the case lets it go.
+    File(child).writeAsStringSync('''
+import 'dart:convert';
+import 'dart:io';
+
+import '${Uri.file(root + '/lib/voxgig_station.dart')}';
+import '${Uri.file(root + '/test/station.dart')}'
+    show FakeClient, FakeCtx, FakeFeature, FakeUtility;
+
+Future<void> main(List<String> args) async {
+  final client = FakeClient();
+  client.features.add(FakeFeature('station'));
+  final ctx = FakeCtx(
+      client: client,
+      utility: FakeUtility(),
+      options: <String, dynamic>{'apikey': '$VALUE', 'feature': <String, dynamic>{}},
+      config: jsonDecode(args[0]));
+  featureBinding(ctx, {
+    'station': Station({'config': null, 'proxy': args[1]}),
+    'calleropts': <String, dynamic>{}
+  });
+  await stdin.drain<void>();
+}
+''');
+    final p = await Process.start(
+        Platform.resolvedExecutable,
+        [
+          '--packages=' + root + '/.dart_tool/package_config.json',
+          child,
+          jsonEncode(acmeConfig()),
+          fake.url
+        ],
+        environment: {'HOME': home});
+    p.stdout.drain<void>();
+    final err = p.stderr.transform(utf8.decoder).join();
+    try {
+      await until(() => fake.calls('/v1/policy/acme').isNotEmpty, 30000);
+      await p.stdin.close();
+      final code = await p.exitCode
+          .timeout(const Duration(seconds: 5), onTimeout: () => -1);
+      check(
+          0 == code,
+          'the program ended with its poll held, with $code' +
+              (-1 == code ? '' : ': ' + await err));
+    } finally {
+      p.kill(ProcessSignal.sigkill);
+    }
   });
 
   attach('a create() clone registers as the instance the proxy declares',
@@ -2422,6 +2664,79 @@ Future<void> main(List<String> args) async {
       eq((traffic['captures'] as List).length, 2, 'two captures');
       check(!show(traffic).contains(DAEMON_VALUE),
           'no capture holds the value: ' + show(traffic));
+    });
+  });
+
+  attach('an approval and a revocation reach a running station through its policy poll',
+      (s) async {
+    needDaemon();
+    await withTestkit(s, {
+      'station': 1,
+      'profiles': {
+        'default': {
+          'secrets': {
+            'providers': [
+              {
+                'kind': 'memory',
+                'values': {'ACME_APIKEY': DAEMON_VALUE}
+              }
+            ]
+          },
+          'sdk': {
+            'acme': {
+              'resolve': 'proxy',
+              'capture': 'full',
+              'policy': {
+                'hosts': ['api.acme.test']
+              }
+            }
+          },
+        }
+      },
+    }, {
+      'transcript': 1,
+      'exchanges': [
+        {
+          'name': 'item',
+          'request': {
+            'method': 'GET',
+            'url': 'https://api.acme.test/item',
+            'headers': {'authorization': 'Bearer ' + DAEMON_VALUE},
+          },
+          'response': {
+            'headers': {'content-type': 'text/plain'},
+            'body': 'item'
+          },
+        }
+      ],
+    }, (k) async {
+      Future<List<dynamic>> sessions() async => [
+            for (final x in (await k.wire('/v1/status'))['sessions'] as List)
+              x['session']
+          ];
+      final st = s.station({'config': viaProxy(), 'proxy': k.url});
+      final b = bound(st, key: '', corr: 'k9', inner: nothingDirect);
+      await until(() => same(states(st), ['pending']), 5000);
+      final pending = await sessions();
+
+      await k.wire('/v1/approve/acme', 'POST');
+      await until(() => same(states(st), ['approved']), 5000);
+      await untilAsync(() async => 1 == (await sessions()).length, 5000);
+      final approved = await sessions();
+      check(!pending.contains(approved[0]),
+          'the approval registered the instance again, before any call');
+
+      eq((await b.send('https://api.acme.test/item'))['body'], 'item', 'item');
+      deq(await sessions(), approved,
+          'the call went with the grant that registration brought');
+
+      await k.wire('/v1/grants/acme', 'DELETE');
+      await untilAsync(() async {
+        final now = await sessions();
+        return 1 == now.length && !approved.contains(now[0]);
+      }, 5000);
+      deq(states(st), ['approved'],
+          'a revocation ends the grant, and the instance registers again under its approval');
     });
   });
 }

@@ -88,6 +88,8 @@ internal static partial class Program
                     Check(!call.Body.Contains(AttachValue), "only the envelope carries the value, "
                         + "and Station-Redact names it: " + call.Path);
                 }
+                Check(!call.Path.StartsWith("/v1/policy/", StringComparison.Ordinal),
+                    "a binding without a version starts no poll");
             }
         });
 
@@ -314,19 +316,22 @@ internal static partial class Program
             FakeProxy fake = Fake(f =>
             {
                 f.Binding = Always(Map("state", "approved", "resolve", "proxy", "ttlSeconds", 300,
-                    "grant", "g", "grantTtlSeconds", 900));
+                    "grant", "g", "grantTtlSeconds", 900, "version", 1));
                 f.Forward = (env, call, n) => 1 == n
                     ? ReplyWith(403, WireFailure("station_grant_expired", "expired"))
                     : ReplyWith(200, "ok", "Station-Status", "200");
             });
             Station st = AttachStation(fake.Url, null, null, ViaProxy());
             Harness h = BoundAcme(st, new List<Direct>());
+            Until("a poll", 3000, () => 1 == fake.Calls("/v1/policy/acme").Count);
             Dictionary<string, object> res = h.Must("http://api.test/x");
             Eq(BodyText(res), "ok", "body");
             Eq(res["unreadable"], true, "not JSON");
             Eq(SessionsSeen(fake.Calls("/v1/forward")), Vals("s1", "s2"), "sessions");
-            Until("the old session is ended", 3000, () => fake.Calls("/v1/session").Any(call =>
-                "DELETE" == call.Method && "s1" == call.Get("station-session")));
+            Until("the old session is ended", 3000, Ended(fake, "s1"));
+            Until("and its poll, while the new one holds", 3000,
+                () => 2 == fake.Calls("/v1/policy/acme").Count && 1 == fake.Cuts().Count);
+            Eq(fake.Cuts(), Vals("/v1/policy/acme"), "the old session's poll is cut");
         });
 
         TestCase("attach: a grant two thirds through its life is renewed before the next forward", () =>
@@ -1166,6 +1171,142 @@ internal static partial class Program
             Eq(fake.Calls("/v1/forward")[0].Get("station-grant"), "g2", "the new grant");
         });
 
+        TestCase("attach: a session polls its policy from the binding's version and registers again once it moves", () =>
+        {
+            WithToken(AttachToken);
+            var polled = new System.Collections.Concurrent.ConcurrentQueue<List<object>>();
+            var approved = new ManualResetEventSlim(false);
+            FakeProxy fake = Fake(f =>
+            {
+                f.Binding = n => Map("state", 1 == n ? "pending" : "approved", "resolve", "library",
+                    "ttlSeconds", 300, "version", n);
+                f.Policy = (instance, version, n) =>
+                {
+                    polled.Enqueue(new List<object> { instance, version });
+                    return 1 == n && approved.Wait(5000) ? Map("version", 2) : null;
+                };
+            });
+            Station st = AttachStation(fake.Url, null, null, null);
+            BoundAcme(st, new List<Direct>());
+            Until("a poll", 3000, () => 1 == polled.Count);
+            Eq(States(st), Vals("pending"), "pending");
+            approved.Set();
+            Until("a poll from the version that moved", 3000, () => 2 == polled.Count);
+            Eq(polled.ToList(), Vals(Vals("acme", 1), Vals("acme", 2)), "the polls");
+            Eq(States(st), Vals("approved"), "approved");
+            Until("the session the old policy bound is ended", 3000, Ended(fake, "s1"));
+            Eq(fake.Cuts(), Vals(), "nothing cut");
+            var watch = Stopwatch.StartNew();
+            st.Close();
+            Check(watch.ElapsedMilliseconds < 1000, "close waits on no poll");
+            Until("close ended the held poll", 1000, () => 1 == fake.Cuts().Count);
+            Eq(fake.Cuts(), Vals("/v1/policy/acme"), "the held poll is cut");
+        });
+
+        TestCase("attach: a poll answered at the same version is held again and one that fails waits for the heartbeat", () =>
+        {
+            foreach (string how in new[] { "refused", "cut short" })
+            {
+                WithToken(AttachToken);
+                Dictionary<string, object> failed = "refused" == how ? Map("status", 500) : Map("cut", true);
+                var polled = new System.Collections.Concurrent.ConcurrentQueue<double>();
+                FakeProxy fake = Fake(f =>
+                {
+                    f.Binding = Always(Map("state", "approved", "resolve", "library", "ttlSeconds", 300,
+                        "version", 4));
+                    f.Policy = (instance, version, n) =>
+                    {
+                        polled.Enqueue(version);
+                        if (3 > n)
+                        {
+                            return Map("version", version);
+                        }
+                        return 3 == n ? failed : null;
+                    };
+                });
+                Station st = AttachStation(fake.Url, null, null, null);
+                BoundAcme(st, new List<Direct>());
+                Until("three polls, " + how, 3000, () => 3 == polled.Count);
+                Pause(400);
+                Eq(polled.ToList(), Vals(4, 4, 4), "nothing polls again before the heartbeat, " + how);
+                Eq(fake.Calls("/v1/register").Count, 1, "an unmoved version registers nothing, " + how);
+                Eq(st.Status()["mode"], "attached", "a failed poll is not a lost proxy, " + how);
+                st.Close();
+            }
+        });
+
+        TestCase("attach: the heartbeat starts a refused poll again", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f =>
+            {
+                f.Binding = Always(Map("state", "approved", "resolve", "library", "ttlSeconds", 0.6,
+                    "version", 1));
+                f.Policy = (instance, version, n) => Map("status", 500);
+            });
+            Station st = AttachStation(fake.Url, null, null, null);
+            BoundAcme(st, new List<Direct>());
+            Until("three polls", 2000, () => 3 <= fake.Calls("/v1/policy/acme").Count);
+        });
+
+        TestCase("attach: losing the proxy ends the held poll", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f =>
+            {
+                f.Binding = Always(Map("state", "approved", "resolve", "library", "ttlSeconds", 300,
+                    "version", 1));
+                f.Forward = (env, call, n) => ReplyWith(401, WireFailure("station_token_allow", "no"));
+            });
+            Station st = AttachStation(fake.Url, null, null, null);
+            Harness h = BoundAcme(st, new List<Direct>());
+            Until("a poll", 3000, () => 1 == fake.Calls("/v1/policy/acme").Count);
+            h.Must("http://api.test/x");
+            Eq(st.Status()["mode"], "solo", "mode");
+            Until("the poll is cut", 1000, () => 1 == fake.Cuts().Count);
+            Eq(fake.Cuts(), Vals("/v1/policy/acme"), "the poll is cut");
+        });
+
+        TestCase("attach: a held poll keeps no program open", () =>
+        {
+            WithToken(AttachToken);
+            FakeProxy fake = Fake(f => f.Binding = Always(Map("state", "approved", "resolve", "library",
+                "ttlSeconds", 300, "version", 1)));
+            var run = new ProcessStartInfo(Environment.ProcessPath)
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            if ("dotnet" == Path.GetFileNameWithoutExtension(Environment.ProcessPath))
+            {
+                run.ArgumentList.Add(Assembly.GetEntryAssembly().Location);
+            }
+            run.ArgumentList.Add("--held-child");
+            run.Environment["HOME"] = Environment.GetEnvironmentVariable("HOME");
+            run.Environment["VOXGIG_STATION_URL"] = fake.Url;
+            using (Process child = Process.Start(run))
+            {
+                var out_ = child.StandardOutput.ReadToEndAsync();
+                var err = child.StandardError.ReadToEndAsync();
+                try
+                {
+                    Until("a poll", 10000, () => 1 == fake.Calls("/v1/policy/acme").Count);
+                    child.StandardInput.Close();
+                    Check(child.WaitForExit(5000), "the program ended with its poll held");
+                    Eq(child.ExitCode, 0, "it ended cleanly: " + err.Result);
+                }
+                finally
+                {
+                    if (!child.HasExited)
+                    {
+                        child.Kill();
+                    }
+                }
+            }
+        });
+
         TestCase("attach: an IPv6 literal reaches the proxy", () =>
         {
             WithToken(AttachToken);
@@ -1470,6 +1611,16 @@ internal static partial class Program
 
     // The child the exit case runs: it attaches, sends once, and returns
     // without closing.
+    // Bound, and kept alive by its stdin alone until the test lets it go.
+    private static int HeldChild()
+    {
+        Station st = AttachStation("require", null, null, null);
+        cleanups.Clear();
+        BoundAcme(st, new List<Direct>());
+        Console.In.ReadToEnd();
+        return 0;
+    }
+
     private static int AttachChild()
     {
         Station st = AttachStation("require", null, null, null);

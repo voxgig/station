@@ -929,6 +929,10 @@ internal static partial class Program
         {
             return AttachChild();
         }
+        if (0 < args.Length && "--held-child" == args[0])
+        {
+            return HeldChild();
+        }
         if (0 < args.Length)
         {
             only = args[0];

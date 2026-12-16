@@ -19,6 +19,8 @@ defmodule Voxgig.Station.Attach do
   def call_timeout, do: 5000
   # The proxy's own upstream timeout is 30s; a relayed body may run past this.
   def forward_timeout, do: 35000
+  # The proxy holds a long-poll for 25s by default.
+  def poll_timeout, do: 35000
   def flush_delay, do: 250
   def queue_max, do: 1000
   def close_wait, do: 1000

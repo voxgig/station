@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 use voxgig_sekreto::voxgig_plugin::value::{parse, Value as Json};
 
 use crate::attach::{
-    answer_of, lossy_text, new_nonce, next_backoff, opening, probe_request, raw_header, read_token,
-    reprobes, verdict, wire_error, wire_headers, Base, Health, BACKOFF_MIN, CALL_TIMEOUT,
-    CLOSE_WAIT, FLUSH_DELAY, FORWARD_TIMEOUT, PROBE_TIMEOUT, QUEUE_MAX,
+    answer_of, js_string, lossy_text, new_nonce, next_backoff, opening, probe_request, raw_header,
+    read_token, reprobes, verdict, wire_error, wire_headers, Base, Health, BACKOFF_MIN,
+    CALL_TIMEOUT, CLOSE_WAIT, FLUSH_DELAY, FORWARD_TIMEOUT, POLL_TIMEOUT, PROBE_TIMEOUT, QUEUE_MAX,
 };
 use crate::descriptor::canonical_serialize;
 use crate::jsonx::{jget, jlist, jobj, jstr, jtext};
@@ -32,6 +32,8 @@ pub struct SessionBinding {
     pub carries: Option<Vec<String>>,
     pub grant: Option<String>,
     pub grant_ttl_seconds: Option<f64>,
+    /// What the long-poll holds from; an approval or a revocation moves it.
+    pub version: Option<f64>,
 }
 
 impl SessionBinding {
@@ -59,6 +61,7 @@ impl SessionBinding {
             }),
             grant: text("grant"),
             grant_ttl_seconds: num("grantTtlSeconds"),
+            version: num("version"),
         }
     }
 }
@@ -151,6 +154,27 @@ struct Reg {
     started: bool,
 }
 
+// A stop shuts the poll's socket, which ends the read under way.
+#[derive(Default)]
+struct PolicyPoll {
+    stopped: bool,
+    sock: Option<TcpStream>,
+}
+
+type Poll = Arc<Mutex<PolicyPoll>>;
+
+fn held(poll: &Poll) -> MutexGuard<'_, PolicyPoll> {
+    poll.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn stop(poll: &Poll) {
+    let mut hold = held(poll);
+    hold.stopped = true;
+    if let Some(sock) = hold.sock.take() {
+        let _ = sock.shutdown(Shutdown::Both);
+    }
+}
+
 struct Core {
     mode: String,
     url: String,
@@ -164,6 +188,8 @@ struct Core {
     backoff: u64,
     known: BTreeMap<String, Known>,
     sessions: BTreeMap<String, Session>,
+    /// By session id.
+    polls: BTreeMap<String, Poll>,
     registering: BTreeMap<String, u64>,
     regs: BTreeMap<u64, Reg>,
     queue: VecDeque<(String, Option<String>)>,
@@ -228,6 +254,7 @@ impl ProxyLink {
             backoff: BACKOFF_MIN,
             known: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            polls: BTreeMap::new(),
             registering: BTreeMap::new(),
             regs: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -332,9 +359,7 @@ impl ProxyLink {
     /// by re-registering).
     pub fn renew(&self, reference: &str) -> Option<Session> {
         let mut core = self.shared.lock();
-        if let Some(old) = core.sessions.remove(reference) {
-            end_session(&mut core, &self.shared, &old.id, false, Vec::new());
-        }
+        drop_session(&mut core, &self.shared, reference);
         await_session(core, &self.shared, reference, crate::attach::ATTACH_WAIT)
     }
 
@@ -382,6 +407,7 @@ impl ProxyLink {
         let was = core.state;
         core.closing = true;
         stop_timers(&mut core);
+        unfollow_all(&mut core);
         if State::Attached == was {
             core.close = Some(Closing {
                 phase: Phase::Flush,
@@ -474,6 +500,7 @@ impl Drop for ProxyLink {
         let mut core = self.shared.lock();
         core.dropped = true;
         stop_timers(&mut core);
+        unfollow_all(&mut core);
         self.shared.wake.notify_all();
     }
 }
@@ -722,9 +749,11 @@ fn registered(core: &mut Core, shared: &Arc<Shared>, tag: u64, result: Result<Se
     }
     match result {
         Ok(session) if current && State::Attached == core.state && !core.closing => {
-            core.sessions.insert(session.reference.clone(), session);
+            let reference = session.reference.clone();
+            core.sessions.insert(reference.clone(), session);
             start_beat(core);
             schedule_flush(core);
+            follow(core, shared, &reference);
         }
         Ok(session) if State::Attached == core.state && core.closing => {
             let own = take_own(core, &session.reference);
@@ -738,6 +767,84 @@ fn registered(core: &mut Core, shared: &Arc<Shared>, tag: u64, result: Result<Se
         }
     }
     check_close(core, shared);
+}
+
+fn drop_session(core: &mut Core, shared: &Arc<Shared>, reference: &str) {
+    if let Some(old) = core.sessions.remove(reference) {
+        unfollow(core, &old.id);
+        end_session(core, shared, &old.id, false, Vec::new());
+    }
+}
+
+// Held open while the session lives: a version that moves registers the
+// instance again, and a poll that fails waits for the next heartbeat.
+fn follow(core: &mut Core, shared: &Arc<Shared>, reference: &str) {
+    if core.closing || core.dropped || State::Attached != core.state {
+        return;
+    }
+    let (id, instance, version) = match core.sessions.get(reference) {
+        Some(s) if !core.polls.contains_key(&s.id) => match s.binding.version {
+            Some(version) => (s.id.clone(), s.instance.clone(), version),
+            None => return,
+        },
+        _ => return,
+    };
+    let poll = Poll::default();
+    core.polls.insert(id.clone(), poll.clone());
+    let path = format!(
+        "/v1/policy/{}?version={}",
+        crate::secrets::encode_query_value(&instance),
+        js_string(&Json::Num(version))
+    );
+    let token = core.token.clone().unwrap_or_default();
+    let headers = wire_headers(&token, &path, BTreeMap::new());
+    let base = core.base.clone();
+    let reference = reference.to_string();
+    spawn(shared, move |shared| {
+        let answered = base.and_then(|base| policy_version(polled(&base, &path, &headers, &poll)));
+        let mut core = shared.lock();
+        if matches!(core.polls.get(&id), Some(held) if Arc::ptr_eq(held, &poll)) {
+            core.polls.remove(&id);
+        }
+        let current = core.sessions.get(&reference).is_some_and(|s| s.id == id);
+        match answered {
+            Some(answered) if current && !core.closing => {
+                if answered != version {
+                    drop_session(&mut core, shared, &reference);
+                    ensure_registering(&mut core, shared, &reference);
+                } else {
+                    follow(&mut core, shared, &reference);
+                }
+            }
+            _ => {}
+        }
+        shared.wake.notify_all();
+    });
+}
+
+fn policy_version(sent: Exchanged) -> Option<f64> {
+    let body = match sent {
+        Exchanged::Answer {
+            status: 200, body, ..
+        } => body,
+        _ => return None,
+    };
+    match jget(&parse(&lossy_text(&body)).ok()?, "version") {
+        Some(Json::Num(version)) => Some(*version),
+        _ => None,
+    }
+}
+
+fn unfollow(core: &mut Core, id: &str) {
+    if let Some(poll) = core.polls.remove(id) {
+        stop(&poll);
+    }
+}
+
+fn unfollow_all(core: &mut Core) {
+    for (_, poll) in std::mem::take(&mut core.polls) {
+        stop(&poll);
+    }
 }
 
 // What waited for the session goes under it before it ends.
@@ -897,6 +1004,7 @@ fn failed(core: &mut Core, cause: &str) {
 
 fn lose_link(core: &mut Core, cause: &str) {
     if State::Attached == core.state {
+        unfollow_all(core);
         core.sessions.clear();
         core.registering.clear();
         solo(core, cause);
@@ -1078,7 +1186,9 @@ fn posted(core: &mut Core, shared: &Arc<Shared>, id: &str, count: u64, status: i
             .map(|(reference, _)| reference.clone())
             .collect();
         for reference in gone {
-            core.sessions.remove(&reference);
+            if let Some(old) = core.sessions.remove(&reference) {
+                unfollow(core, &old.id);
+            }
             ensure_registering(core, shared, &reference);
         }
     }
@@ -1090,6 +1200,10 @@ fn beat(core: &mut Core, shared: &Arc<Shared>) {
         return;
     }
     core.beat_at = Some(Instant::now() + Duration::from_millis(core.beat_every));
+    let references: Vec<String> = core.sessions.keys().cloned().collect();
+    for reference in references {
+        follow(core, shared, &reference);
+    }
     flush(core, shared);
     let ids: Vec<String> = core
         .sessions
@@ -1276,21 +1390,55 @@ pub fn exchange(
     relayed: bool,
 ) -> Exchanged {
     let until = Instant::now() + Duration::from_millis(deadline);
-    if "https" == base.scheme {
-        return Exchanged::Error {
-            reason: Reason::Https,
-            delivered: true,
-        };
-    }
-    let mut sock = match connect(base, until) {
+    let sock = match dial(base, until) {
         Ok(sock) => sock,
-        Err(reason) => {
-            let delivered = !undelivered(&reason);
-            return Exchanged::Error { reason, delivered };
-        }
+        Err(failed) => return failed,
     };
     let request = request_bytes(base, method, path, headers, body);
-    if let Err(reason) = send_all(&mut sock, &request, until) {
+    converse(sock, &request, method, until, relayed)
+}
+
+// The long-poll, whose socket a stop may shut while it is held.
+fn polled(base: &Base, path: &str, headers: &BTreeMap<String, String>, poll: &Poll) -> Exchanged {
+    let until = Instant::now() + Duration::from_millis(POLL_TIMEOUT);
+    let sock = match dial(base, until) {
+        Ok(sock) => sock,
+        Err(failed) => return failed,
+    };
+    {
+        let mut hold = held(poll);
+        if hold.stopped {
+            return Exchanged::Failed("stopped".to_string());
+        }
+        hold.sock = sock.try_clone().ok();
+    }
+    let request = request_bytes(base, "GET", path, headers, None);
+    let sent = converse(sock, &request, "GET", until, false);
+    held(poll).sock = None;
+    sent
+}
+
+fn dial(base: &Base, until: Instant) -> Result<TcpStream, Exchanged> {
+    if "https" == base.scheme {
+        return Err(Exchanged::Error {
+            reason: Reason::Https,
+            delivered: true,
+        });
+    }
+    connect(base, until).map_err(|reason| {
+        let delivered = !undelivered(&reason);
+        Exchanged::Error { reason, delivered }
+    })
+}
+
+fn converse(
+    mut sock: TcpStream,
+    request: &[u8],
+    method: &str,
+    until: Instant,
+    relayed: bool,
+) -> Exchanged {
+    if let Err(reason) = send_all(&mut sock, request, until) {
         return Exchanged::Error {
             reason,
             delivered: true,

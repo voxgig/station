@@ -25,6 +25,8 @@ public enum Attach {
   public static let closeWait = 1000
   public static let backoffMin = 1000
   public static let backoffMax = 30000
+  // The proxy holds a long-poll for 25s by default.
+  public static let pollTimeout = 35000
 
   /// Where the link starts: `off`, `probing`, or `solo` with a cause.
   public struct Opening {

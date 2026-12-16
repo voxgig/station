@@ -444,4 +444,50 @@ final class AttachDaemonTest: XCTestCase {
     XCTAssertFalse(jsonText(traffic).contains(daemonValue), "the traffic holds the value")
     XCTAssertEqual(0, acme.direct.count, "nothing goes direct")
   }
+
+  func testAnApprovalAndARevocationReachARunningStationThroughItsPolicyPoll() throws {
+    try requireDaemon()
+    let wire = try withTestkit(
+      #"{"station":1,"profiles":{"default":{"secrets":{"providers":[{"kind":"memory","#
+        + #""values":{"ACME_APIKEY":"\#(daemonValue)"}}]},"sdk":{"acme":{"resolve":"proxy","#
+        + #""capture":"full","policy":{"hosts":["api.acme.test"]}}}}}}"#,
+      #"{"transcript":1,"exchanges":[{"name":"item","request":{"method":"GET","#
+        + #""url":"https://api.acme.test/item","headers":{"authorization":"Bearer \#(daemonValue)"}},"#
+        + #""response":{"headers":{"content-type":"text/plain"},"body":"item"}}]}"#)
+    let st = try Station(
+      .map([
+        "proxy": .str(wire.url),
+        "config": try SJson.parse(
+          #"{"station":1,"profiles":{"default":{"sdk":{"acme":{"resolve":"proxy"}}}}}"#),
+      ]))
+    addTeardownBlock { st.close() }
+    try until("attached", 5000) { isAttached(st) }
+    let acme = try Acme(st)
+    try until("pending", 5000) { ["pending"] == states(st) }
+    let pending = try wire.sessionIds()
+
+    _ = try wire.call("POST", "/v1/approve/acme")
+    try until("approved", 5000) { ["approved"] == states(st) }
+    try until("the session the pending policy bound is ended", 5000) {
+      1 == (try? wire.sessionIds())?.count
+    }
+    let approved = try wire.sessionIds()
+    XCTAssertFalse(
+      pending.contains(approved[0]), "the approval registered the instance again, before any call")
+
+    XCTAssertEqual("item", try acme.send("https://api.acme.test/item").text)
+    XCTAssertEqual(
+      approved, try wire.sessionIds(), "the call went with the grant that registration brought")
+
+    _ = try wire.call("DELETE", "/v1/grants/acme")
+    try until("registered again", 5000) {
+      guard let now = try? wire.sessionIds() else {
+        return false
+      }
+      return 1 == now.count && !approved.contains(now[0])
+    }
+    XCTAssertEqual(
+      ["approved"], states(st),
+      "a revocation ends the grant, and the instance registers again under its approval")
+  }
 }

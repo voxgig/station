@@ -39,6 +39,7 @@ const CARRIES: &str =
 const GRANT: &str =
     r#"{"state":"approved","resolve":"proxy","ttlSeconds":300,"grant":"g1","grantTtlSeconds":900}"#;
 const PENDING: &str = r#"{"state":"pending","resolve":"library","ttlSeconds":300}"#;
+const VERSIONED: &str = r#"{"state":"approved","resolve":"library","ttlSeconds":300,"version":1}"#;
 
 fn parse(text: &str) -> Json {
     voxgig_sekreto::voxgig_plugin::value::parse(text).expect("json")
@@ -90,6 +91,19 @@ fn reply(status: u16, headers: &[(&str, &str)], body: &str) -> Reply {
             .collect(),
         body: body.as_bytes().to_vec(),
     }
+}
+
+// Statuses no answer has: the fake holds the connection unanswered until
+// the client closes it, or closes it unanswered.
+const HELD: u16 = 0;
+const CUT: u16 = 1;
+
+fn held() -> Reply {
+    reply(HELD, &[], "")
+}
+
+fn cut_off() -> Reply {
+    reply(CUT, &[], "")
 }
 
 fn json_reply(status: u16, body: &str) -> Reply {
@@ -268,6 +282,16 @@ fn serve(
         }
     }
     let out = respond(&req, n);
+    if HELD == out.status {
+        if hold(&mut sock, stop) {
+            lock(cut).push(req.path.clone());
+        }
+        return;
+    }
+    if CUT == out.status {
+        let _ = sock.shutdown(Shutdown::Both);
+        return;
+    }
     let stall = has(&quirks.stall);
     let chunked = has(&quirks.chunked);
     let size = if has(&quirks.cut_short) {
@@ -419,6 +443,10 @@ fn read_request(sock: &mut TcpStream) -> Option<Seen> {
 
 type Count<T> = Arc<dyn Fn(usize) -> T + Send + Sync>;
 
+/// A long-poll's answer, given its instance, the version it holds from and
+/// its count from 1; unplayed, it holds until cut.
+type Policy = Arc<dyn Fn(&str, f64, usize) -> Reply + Send + Sync>;
+
 #[derive(Clone)]
 struct Plays {
     proof: &'static str,
@@ -426,6 +454,7 @@ struct Plays {
     register: Option<Count<Option<Reply>>>,
     events: Option<Count<u16>>,
     forward: Option<Arc<dyn Fn(&Seen, usize) -> Reply + Send + Sync>>,
+    policy: Option<Policy>,
     base: Option<&'static str>,
 }
 
@@ -437,6 +466,7 @@ impl Default for Plays {
             register: None,
             events: None,
             forward: None,
+            policy: None,
             base: None,
         }
     }
@@ -480,6 +510,17 @@ fn plays(plays: Plays) -> Respond {
             || Some("1") != req.header("station-protocol")
         {
             return refusal(401, "station_token_allow", "no");
+        }
+        if let Some(instance) = path.strip_prefix("/v1/policy/") {
+            let version = req
+                .query
+                .get("version")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(f64::NAN);
+            return match &plays.policy {
+                Some(policy) => policy(instance, version, n),
+                None => held(),
+            };
         }
         match path.as_str() {
             "/v1/register" => {
@@ -866,6 +907,43 @@ fn pause(ms: u64) {
     thread::sleep(Duration::from_millis(ms));
 }
 
+fn states(st: &Station) -> Vec<String> {
+    match jget(&proxy_of(st), "sessions") {
+        Some(Json::List(items)) => items.iter().map(|x| jstr(x, "state")).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn ended(fake: &Fake, id: &str) -> bool {
+    fake.calls("/v1/session")
+        .iter()
+        .any(|x| "DELETE" == x.method && Some(id) == x.header("station-session"))
+}
+
+fn polls(fake: &Fake) -> Vec<Seen> {
+    fake.seen()
+        .into_iter()
+        .filter(|x| x.path.starts_with("/v1/policy/"))
+        .collect()
+}
+
+fn at_version(version: f64) -> Reply {
+    json_reply(
+        200,
+        &format!(
+            r#"{{"ref":"acme","version":{},"state":"approved"}}"#,
+            version
+        ),
+    )
+}
+
+fn wait_for(gate: &AtomicBool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !gate.load(Ordering::SeqCst) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 // This process's threads of that name, where /proc lists them.
 fn threads_named(name: &str) -> Option<usize> {
     let tasks = std::fs::read_dir("/proc/self/task").ok()?;
@@ -1047,6 +1125,10 @@ fn a_proxy_that_proves_the_token_carries_the_operation_as_an_envelope() {
             .iter()
             .any(|x| x.text().contains(VALUE) && "/v1/forward" != x.path),
         "only the envelope carries the value, and Station-Redact names it"
+    );
+    assert!(
+        polls(&fake).is_empty(),
+        "a binding without a version starts no poll"
     );
 }
 
@@ -1278,7 +1360,9 @@ fn an_expired_grant_re_registers_once_and_the_operation_goes_through() {
     let mut s = scope();
     s.with_token(Some(TOKEN));
     let fake = fake(Plays {
-        binding: binding_of(GRANT),
+        binding: binding_of(
+            r#"{"state":"approved","resolve":"proxy","ttlSeconds":300,"grant":"g1","grantTtlSeconds":900,"version":1}"#,
+        ),
         forward: Some(Arc::new(|_, n| {
             if 1 == n {
                 refusal(403, "station_grant_expired", "expired")
@@ -1301,11 +1385,15 @@ fn an_expired_grant_re_registers_once_and_the_operation_goes_through() {
         .map(|x| x.header("station-session").unwrap_or("").to_string())
         .collect();
     assert_eq!(vec!["s1", "s2"], seen);
-    until("the old session ended", || {
-        fake.seen()
-            .iter()
-            .any(|x| "DELETE" == x.method && Some("s1") == x.header("station-session"))
+    until("the old session ended", || ended(&fake, "s1"));
+    until("the old poll cut, while the new one holds", || {
+        2 == polls(&fake).len() && 1 == fake.cut().len()
     });
+    assert_eq!(
+        vec!["/v1/policy/acme"],
+        fake.cut(),
+        "and its poll, while the new one holds"
+    );
 }
 
 #[test]
@@ -1329,6 +1417,137 @@ fn an_expired_grant_whose_renewal_is_refused_fails_the_operation_with_the_expiry
         station_error(c.send("http://api.test/x")).0
     );
     assert_eq!(1, fake.calls("/v1/forward").len(), "not sent again");
+}
+
+#[test]
+fn a_session_polls_its_policy_from_the_bindings_version_and_registers_again_once_it_moves() {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let polled: Arc<Mutex<Vec<(String, f64)>>> = Arc::default();
+    let gate = Arc::new(AtomicBool::new(false));
+    let (record, opened) = (polled.clone(), gate.clone());
+    let fake = fake(Plays {
+        binding: Arc::new(|n| {
+            format!(
+                r#"{{"state":"{}","resolve":"library","ttlSeconds":300,"version":{}}}"#,
+                if 1 == n { "pending" } else { "approved" },
+                n
+            )
+        }),
+        policy: Some(Arc::new(move |instance, version, n| {
+            lock(&record).push((instance.to_string(), version));
+            if 1 == n {
+                wait_for(&opened);
+                at_version(2.0)
+            } else {
+                held()
+            }
+        })),
+        ..Default::default()
+    });
+    let st = open(&fake.url(), None);
+    let _c = bound(VALUE);
+    until("the first poll", || 1 == lock(&polled).len());
+    assert_eq!(vec!["pending"], states(&st));
+    gate.store(true, Ordering::SeqCst);
+    until("the second poll", || 2 == lock(&polled).len());
+    assert_eq!(
+        vec![("acme".to_string(), 1.0), ("acme".to_string(), 2.0)],
+        *lock(&polled)
+    );
+    assert_eq!(vec!["approved"], states(&st));
+    until("the session the old policy bound is ended", || {
+        ended(&fake, "s1")
+    });
+    assert!(fake.cut().is_empty(), "nothing cut");
+    let started = Instant::now();
+    st.close();
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(1000), "close took {:?}", took);
+    until_ms("close ended the held poll", 1000, || 1 == fake.cut().len());
+    assert_eq!(vec!["/v1/policy/acme"], fake.cut());
+}
+
+fn a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(failed: fn() -> Reply) {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let polled: Arc<Mutex<Vec<f64>>> = Arc::default();
+    let record = polled.clone();
+    let fake = fake(Plays {
+        binding: binding_of(
+            r#"{"state":"approved","resolve":"library","ttlSeconds":300,"version":4}"#,
+        ),
+        policy: Some(Arc::new(move |_, version, n| {
+            lock(&record).push(version);
+            match n {
+                1 | 2 => at_version(version),
+                3 => failed(),
+                _ => held(),
+            }
+        })),
+        ..Default::default()
+    });
+    let st = open(&fake.url(), None);
+    let _c = bound(VALUE);
+    until("three polls", || 3 == lock(&polled).len());
+    pause(400);
+    assert_eq!(
+        vec![4.0, 4.0, 4.0],
+        *lock(&polled),
+        "nothing polls again before the heartbeat"
+    );
+    assert_eq!(
+        1,
+        fake.calls("/v1/register").len(),
+        "an unmoved version registers nothing"
+    );
+    assert!(attached(&st), "a failed poll is not a lost proxy");
+}
+
+#[test]
+fn a_poll_answered_at_the_same_version_is_held_again_and_one_refused_waits_for_the_heartbeat() {
+    a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(|| {
+        refusal(500, "station_no_route", "no")
+    });
+}
+
+#[test]
+fn a_poll_answered_at_the_same_version_is_held_again_and_one_cut_short_waits_for_the_heartbeat() {
+    a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(cut_off);
+}
+
+#[test]
+fn the_heartbeat_starts_a_refused_poll_again() {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let fake = fake(Plays {
+        binding: binding_of(
+            r#"{"state":"approved","resolve":"library","ttlSeconds":0.6,"version":1}"#,
+        ),
+        policy: Some(Arc::new(|_, _, _| refusal(500, "station_no_route", "no"))),
+        ..Default::default()
+    });
+    let _st = open(&fake.url(), None);
+    let _c = bound(VALUE);
+    until_ms("three polls", 2000, || 3 <= polls(&fake).len());
+}
+
+#[test]
+fn losing_the_proxy_ends_the_held_poll() {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let fake = fake(Plays {
+        binding: binding_of(VERSIONED),
+        forward: Some(Arc::new(|_, _| refusal(401, "station_token_allow", "no"))),
+        ..Default::default()
+    });
+    let st = open(&fake.url(), None);
+    let c = bound(VALUE);
+    until("the poll held", || 1 == polls(&fake).len());
+    c.send("http://api.test/x");
+    assert_eq!("solo", jstr(&st.status(), "mode"));
+    until_ms("the held poll ended", 1000, || 1 == fake.cut().len());
+    assert_eq!(vec!["/v1/policy/acme"], fake.cut());
 }
 
 #[test]
@@ -1925,6 +2144,38 @@ fn the_links_threads_end_once_the_station_lets_go_of_it() {
         }),
         None => eprintln!("skipped: no /proc/self/task to count the link's threads"),
     }
+}
+
+#[test]
+fn a_closed_link_ends_its_held_poll() {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let fake = fake(Plays {
+        binding: binding_of(VERSIONED),
+        ..Default::default()
+    });
+    let link = link_to(&fake);
+    acme_session(&link);
+    until("the poll held", || 1 == polls(&fake).len());
+    link.close();
+    until_ms("close ended the held poll", 1000, || 1 == fake.cut().len());
+    assert_eq!(vec!["/v1/policy/acme"], fake.cut());
+}
+
+#[test]
+fn a_link_let_go_ends_its_held_poll() {
+    let mut s = scope();
+    s.with_token(Some(TOKEN));
+    let fake = fake(Plays {
+        binding: binding_of(VERSIONED),
+        ..Default::default()
+    });
+    let link = link_to(&fake);
+    acme_session(&link);
+    until("the poll held", || 1 == polls(&fake).len());
+    drop(link);
+    until_ms("the held poll ended", 1000, || 1 == fake.cut().len());
+    assert_eq!(vec!["/v1/policy/acme"], fake.cut());
 }
 
 #[test]
@@ -3583,13 +3834,28 @@ fn the_real_daemon_cuts_short_a_body_the_api_cuts_short_and_the_station_stays_at
     assert_eq!(2, failed, "the daemon recorded both failures");
 }
 
-#[test]
-fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_goes_once_more() {
-    let bin = match daemon_bin() {
-        Some(bin) => bin,
-        None => return,
-    };
-    let mut s = scope();
+struct Kit {
+    url: String,
+    token: String,
+    _daemon: Daemon,
+}
+
+impl Kit {
+    fn call(&self, path: &str, method: &str, body: Option<&str>) -> Json {
+        wire(&self.url, &self.token, path, method, body)
+    }
+
+    fn session_ids(&self) -> Vec<String> {
+        match jget(&self.call("/v1/status", "GET", None), "sessions") {
+            Some(Json::List(items)) => items.iter().map(|x| jstr(x, "session")).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The daemon's testkit, whose transcript answers each of `names` in turn to
+/// GET https://api.acme.test/item, with the credential its memory provider holds.
+fn with_testkit(s: &mut Scope, bin: &Path, names: &[&str]) -> Kit {
     let home = s.with_token(None);
     let config = home.join("station.json");
     let transcript = home.join("transcript.json");
@@ -3601,7 +3867,7 @@ fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_
         ),
     )
     .unwrap();
-    let exchanges: Vec<String> = ["first", "second"]
+    let exchanges: Vec<String> = names
         .iter()
         .map(|name| {
             format!(
@@ -3620,7 +3886,7 @@ fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_
     )
     .unwrap();
     let daemon = start_daemon(
-        &bin,
+        bin,
         &[
             "testkit",
             "--config",
@@ -3646,16 +3912,24 @@ fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_
         .unwrap()
         .trim()
         .to_string();
-    let kit = |path: &str, method: &str, body: Option<&str>| wire(&url, &token, path, method, body);
-    let session_ids = |status: Json| -> Vec<String> {
-        match jget(&status, "sessions") {
-            Some(Json::List(items)) => items.iter().map(|x| jstr(x, "session")).collect(),
-            _ => Vec::new(),
-        }
-    };
+    Kit {
+        url,
+        token,
+        _daemon: daemon,
+    }
+}
 
-    kit("/v1/approve/acme", "POST", None);
-    let st = open(&url, Some(r2()));
+#[test]
+fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_goes_once_more() {
+    let bin = match daemon_bin() {
+        Some(bin) => bin,
+        None => return,
+    };
+    let mut s = scope();
+    let kit = with_testkit(&mut s, &bin, &["first", "second"]);
+
+    kit.call("/v1/approve/acme", "POST", None);
+    let st = open(&kit.url, Some(r2()));
     until_ms("attached", 5000, || attached(&st));
     let c = bound("");
     assert!(
@@ -3666,11 +3940,11 @@ fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_
         b"first".to_vec(),
         relayed(c.send("https://api.acme.test/item")).body
     );
-    let before = session_ids(kit("/v1/status", "GET", None));
+    let before = kit.session_ids();
     assert_eq!(
         "2026-01-01T00:16:00Z",
         jstr(
-            &kit("/v1/testkit/clock", "POST", Some(r#"{"advance":"16m"}"#)),
+            &kit.call("/v1/testkit/clock", "POST", Some(r#"{"advance":"16m"}"#)),
             "clock"
         )
     );
@@ -3679,12 +3953,12 @@ fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_
         relayed(c.send("https://api.acme.test/item")).body,
         "renewed, and sent once more"
     );
-    let after = session_ids(kit("/v1/status", "GET", None));
+    let after = kit.session_ids();
     assert!(
         after.iter().any(|id| !before.contains(id)),
         "renewal registered a new session"
     );
-    let state = kit("/v1/testkit", "GET", None);
+    let state = kit.call("/v1/testkit", "GET", None);
     let used: Vec<bool> = match jget(&state, "exchanges") {
         Some(Json::List(items)) => items
             .iter()
@@ -3694,9 +3968,59 @@ fn a_grant_the_testkit_clock_expires_renews_by_re_registering_and_the_operation_
     };
     assert_eq!(vec![true, true], used);
     assert!(matches!(jget(&state, "unmatched"), Some(Json::Num(n)) if 0.0 == *n));
-    let traffic = kit("/v1/traffic?plugin=acme", "GET", None);
+    let traffic = kit.call("/v1/traffic?plugin=acme", "GET", None);
     assert!(matches!(jget(&traffic, "captures"), Some(Json::List(items)) if 2 == items.len()));
     assert!(!canonical_serialize(&traffic).contains(DAEMON_VALUE));
     st.close();
-    drop(daemon);
+    drop(kit);
+}
+
+#[test]
+fn an_approval_and_a_revocation_reach_a_running_station_through_its_policy_poll() {
+    let bin = match daemon_bin() {
+        Some(bin) => bin,
+        None => return,
+    };
+    let mut s = scope();
+    let kit = with_testkit(&mut s, &bin, &["item"]);
+    let st = open(&kit.url, Some(r2()));
+    until_ms("attached", 5000, || attached(&st));
+    let c = bound("");
+    until_ms("pending", 5000, || vec!["pending"] == states(&st));
+    let pending = kit.session_ids();
+
+    kit.call("/v1/approve/acme", "POST", None);
+    until_ms("approved", 5000, || vec!["approved"] == states(&st));
+    until_ms(
+        "the session the pending policy bound is ended",
+        5000,
+        || 1 == kit.session_ids().len(),
+    );
+    let approved = kit.session_ids();
+    assert!(
+        !pending.contains(&approved[0]),
+        "the approval registered the instance again, before any call"
+    );
+
+    assert_eq!(
+        b"item".to_vec(),
+        relayed(c.send("https://api.acme.test/item")).body
+    );
+    assert_eq!(
+        approved,
+        kit.session_ids(),
+        "the call went with the grant that registration brought"
+    );
+
+    kit.call("/v1/grants/acme", "DELETE", None);
+    until_ms("registered again", 5000, || {
+        let now = kit.session_ids();
+        1 == now.len() && !approved.contains(&now[0])
+    });
+    assert_eq!(
+        vec!["approved"],
+        states(&st),
+        "a revocation ends the grant, and the instance registers again under its approval"
+    );
+    st.close();
 }

@@ -68,7 +68,8 @@ defmodule Voxgig.Station.AttachTest do
     }
 
     # `respond` answers a request and its count on its path from 1 with
-    # {status, headers, body}. `delay` gives the milliseconds to wait first.
+    # {status, headers, body}, :hold to hold it until the client goes, or
+    # :cut to close it unanswered. `delay` gives the milliseconds to wait first.
     # A request on a path in `hangup` has its connection closed unanswered.
     def start(respond, opts \\ []) do
       family = Keyword.get(opts, :family, :inet)
@@ -152,8 +153,17 @@ defmodule Voxgig.Station.AttachTest do
           if req.path not in fake.silent and req.path not in fake.hangup do
             ms = if fake.delay, do: fake.delay.(req.path, req.body, n), else: 0
             if 0 < ms, do: Process.sleep(ms)
-            {status, headers, body} = fake.respond.(req, n)
-            write(fake, sock, req.path, status, headers, body)
+            case fake.respond.(req, n) do
+              :hold ->
+                hold(sock)
+                note_cut(fake, req.path)
+
+              :cut ->
+                :gen_tcp.close(sock)
+
+              {status, headers, body} ->
+                write(fake, sock, req.path, status, headers, body)
+            end
           end
 
           if req.path in fake.stall or req.path in fake.silent do
@@ -323,6 +333,9 @@ defmodule Voxgig.Station.AttachTest do
     forward = Keyword.get(opts, :forward)
     events = Keyword.get(opts, :events)
     register = Keyword.get(opts, :register)
+    # A long-poll's answer, given its instance, the version it holds from
+    # and its count from 1: nothing holds it until it is cut.
+    policy = Keyword.get(opts, :policy)
 
     fn req, n ->
       cond do
@@ -366,6 +379,16 @@ defmodule Voxgig.Station.AttachTest do
 
         "/v1/session" == req.path ->
           json(200, %{"ok" => true, "removed" => true})
+
+        String.starts_with?(req.path, "/v1/policy/") ->
+          instance = URI.decode(String.replace_prefix(req.path, "/v1/policy/", ""))
+
+          case policy && policy.(instance, Json.parse(req.query["version"] || "null"), n) do
+            nil -> :hold
+            %{"cut" => true} -> :cut
+            %{"status" => status} -> refusal(status, "station_no_route", "no")
+            %{"version" => version} -> json(200, %{"ref" => instance, "version" => version, "state" => "approved"})
+          end
 
         "/v1/forward" == req.path ->
           env = Json.parse(req.body)
@@ -568,6 +591,19 @@ defmodule Voxgig.Station.AttachTest do
 
   defp has_sessions?(st), do: [] != proxy_of(st)["sessions"]
 
+  defp states(st), do: Enum.map(proxy_of(st)["sessions"], & &1["state"])
+
+  defp ended?(fake, id),
+    do: Enum.any?(Fake.seen(fake), &("DELETE" == &1.method and id == &1.headers["station-session"]))
+
+  defp polls(fake), do: Enum.filter(Fake.seen(fake), &String.starts_with?(&1.path, "/v1/policy/"))
+
+  # What a fake's handler records, for the case to read.
+  defp recorder do
+    {:ok, rec} = Agent.start_link(fn -> [] end)
+    {fn item -> Agent.update(rec, &(&1 ++ [item])) end, fn -> Agent.get(rec, & &1) end}
+  end
+
   defp env_of(call), do: Json.parse(call.body)
 
   defp sessions_seen(calls), do: Enum.map(calls, & &1.headers["station-session"])
@@ -663,6 +699,8 @@ defmodule Voxgig.Station.AttachTest do
 
     assert Enum.any?(lines, &("http" == &1["kind"] and "acme" == &1["plugin"])),
            "the events reached the proxy"
+
+    assert [] == polls(fake), "a binding without a version starts no poll"
 
     refute Enum.any?(Fake.seen(fake), &(&1.body =~ @value and "/v1/forward" != &1.path)),
            "only the envelope carries the value, and Station-Redact names it"
@@ -831,10 +869,15 @@ defmodule Voxgig.Station.AttachTest do
 
   test "an expired grant re-registers once, and the operation goes through" do
     with_token(@token)
+    {poll, polled} = recorder()
 
     fake =
       fake(
-        binding: Map.put(@grant, "grant", "g"),
+        binding: @grant |> Map.put("grant", "g") |> Map.put("version", 1),
+        policy: fn instance, _version, _n ->
+          poll.(instance)
+          nil
+        end,
         forward: fn _env, _h, n ->
           if 1 == n,
             do: refusal(403, "station_grant_expired", "expired"),
@@ -844,15 +887,15 @@ defmodule Voxgig.Station.AttachTest do
 
     st = station(%{"config" => via_proxy(), "proxy" => Fake.url(fake)})
     b = bound(st, key: "")
+    until(fn -> 1 == length(polled.()) end)
     {res, nil} = send_op(b, "http://api.test/x")
     assert "ok" == S.getprop(res, "body"), "sent once more"
     assert true == S.getprop(res, "unreadable"), "not JSON"
     assert nil == S.getprop(res, "json").()
     assert ["s1", "s2"] == sessions_seen(Fake.calls(fake, "/v1/forward"))
-
-    until(fn ->
-      Enum.any?(Fake.seen(fake), &("DELETE" == &1.method and "s1" == &1.headers["station-session"]))
-    end)
+    until(fn -> ended?(fake, "s1") end)
+    until(fn -> 2 == length(polled.()) and 1 == length(Fake.cut(fake)) end)
+    assert ["/v1/policy/acme"] == Fake.cut(fake), "and its poll, while the new one holds"
   end
 
   test "an expired grant whose renewal is refused fails the operation with the expiry" do
@@ -1273,6 +1316,23 @@ defmodule Voxgig.Station.AttachTest do
     assert_receive {:DOWN, ^ref, :process, ^link, _}, 1000
   end
 
+  test "a link that ends with its owner ends its held poll" do
+    with_token(@token)
+
+    fake =
+      fake(
+        binding: %{"state" => "approved", "resolve" => "library", "ttlSeconds" => 300, "version" => 1},
+        policy: fn _instance, _version, _n -> nil end
+      )
+
+    owner = spawn(fn -> receive do: (:stop -> :ok) end)
+    link = ProxyLink.start(Fake.url(fake), fn _ -> :ok end, "app", owner)
+    ProxyLink.bind(link, "acme", %{}, "acme")
+    until(fn -> [] != polls(fake) end)
+    send(owner, :stop)
+    until(fn -> ["/v1/policy/acme"] == Fake.cut(fake) end, 1000)
+  end
+
   test "a session awaited while the probe fails is answered with none when it does" do
     with_token(@token)
     fake = fake(proof: "wrong", delay: fn path, _body, _n -> if "/v1/health" == path, do: 500, else: 0 end)
@@ -1282,6 +1342,113 @@ defmodule Voxgig.Station.AttachTest do
     waiting = Task.async(fn -> ProxyLink.session(link, "acme") end)
     assert {:ok, nil} == (Task.yield(waiting, 2000) || Task.shutdown(waiting, :brutal_kill))
     send(owner, :stop)
+  end
+
+  test "a session polls its policy from the binding's version, and registers again once it moves" do
+    with_token(@token)
+    {poll, polled} = recorder()
+    {:ok, gate} = Agent.start_link(fn -> false end)
+
+    fake =
+      fake(
+        binding: fn n ->
+          %{
+            "state" => if(1 == n, do: "pending", else: "approved"),
+            "resolve" => "library",
+            "ttlSeconds" => 300,
+            "version" => n
+          }
+        end,
+        policy: fn instance, version, n ->
+          poll.([instance, version])
+
+          if 1 == n do
+            until(fn -> Agent.get(gate, & &1) end, 5000)
+            %{"version" => 2}
+          end
+        end
+      )
+
+    st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+    bound(st)
+    until(fn -> 1 == length(polled.()) end)
+    assert ["pending"] == states(st)
+    Agent.update(gate, fn _ -> true end)
+    until(fn -> 2 == length(polled.()) end)
+    assert [["acme", 1], ["acme", 2]] == polled.()
+    assert ["approved"] == states(st)
+    until(fn -> ended?(fake, "s1") end)
+    assert [] == Fake.cut(fake), "nothing cut"
+    started = System.monotonic_time(:millisecond)
+    Station.close(st)
+    took = System.monotonic_time(:millisecond) - started
+    assert took < 1000, "close took #{took}ms"
+    until(fn -> 1 == length(Fake.cut(fake)) end, 1000)
+    assert ["/v1/policy/acme"] == Fake.cut(fake), "close ended the held poll"
+  end
+
+  for {how, failed} <- [{"refused", %{"status" => 500}}, {"cut short", %{"cut" => true}}] do
+    @failed failed
+    test "a poll answered at the same version is held again, and one #{how} waits for the heartbeat" do
+      with_token(@token)
+      {poll, polled} = recorder()
+      failed = @failed
+
+      fake =
+        fake(
+          binding: %{"state" => "approved", "resolve" => "library", "ttlSeconds" => 300, "version" => 4},
+          policy: fn _instance, version, n ->
+            poll.(version)
+
+            cond do
+              3 > n -> %{"version" => version}
+              3 == n -> failed
+              true -> nil
+            end
+          end
+        )
+
+      st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+      bound(st)
+      until(fn -> 3 == length(polled.()) end)
+      Process.sleep(400)
+      assert [4, 4, 4] == polled.(), "nothing polls again before the heartbeat"
+      assert 1 == length(Fake.calls(fake, "/v1/register")), "an unmoved version registers nothing"
+      assert attached?(st), "a failed poll is not a lost proxy"
+    end
+  end
+
+  test "the heartbeat starts a refused poll again" do
+    with_token(@token)
+
+    fake =
+      fake(
+        binding: %{"state" => "approved", "resolve" => "library", "ttlSeconds" => 0.6, "version" => 1},
+        policy: fn _instance, _version, _n -> %{"status" => 500} end
+      )
+
+    st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+    bound(st)
+    until(fn -> 3 <= length(polls(fake)) end, 2000)
+  end
+
+  test "losing the proxy ends the held poll" do
+    with_token(@token)
+
+    fake =
+      fake(
+        binding: %{"state" => "approved", "resolve" => "library", "ttlSeconds" => 300, "version" => 1},
+        policy: fn _instance, _version, _n -> nil end,
+        forward: fn _env, _h, _n -> refusal(401, "station_token_allow", "no") end
+      )
+
+    st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+    b = bound(st)
+    until(fn -> [] != polls(fake) end)
+    send_op(b, "http://api.test/x")
+    assert "solo" == Station.status(st)["mode"]
+    until(fn -> 1 == length(Fake.cut(fake)) end, 1000)
+    assert ["/v1/policy/acme"] == Fake.cut(fake)
   end
 
   test "a create() clone registers as the instance the proxy declares" do
@@ -2475,6 +2642,75 @@ defmodule Voxgig.Station.AttachTest do
       traffic = k.wire.("/v1/traffic?plugin=acme", "GET", nil)
       assert 2 == length(traffic["captures"])
       refute Descriptor.canonical_serialize(traffic) =~ @daemon_value
+    end)
+  end
+
+  @tag skip: @no_daemon
+  test "an approval and a revocation reach a running station through its policy poll" do
+    config = %{
+      "station" => 1,
+      "profiles" => %{
+        "default" => %{
+          "secrets" => %{
+            "providers" => [%{"kind" => "memory", "values" => %{"ACME_APIKEY" => @daemon_value}}]
+          },
+          "sdk" => %{
+            "acme" => %{
+              "resolve" => "proxy",
+              "capture" => "full",
+              "policy" => %{"hosts" => ["api.acme.test"]}
+            }
+          }
+        }
+      }
+    }
+
+    transcript = %{
+      "transcript" => 1,
+      "exchanges" => [
+        %{
+          "name" => "item",
+          "request" => %{
+            "method" => "GET",
+            "url" => "https://api.acme.test/item",
+            "headers" => %{"authorization" => "Bearer " <> @daemon_value}
+          },
+          "response" => %{"headers" => %{"content-type" => "text/plain"}, "body" => "item"}
+        }
+      ]
+    }
+
+    with_testkit(config, transcript, fn k ->
+      sessions = fn -> for x <- k.wire.("/v1/status", "GET", nil)["sessions"], do: x["session"] end
+      st = station(%{"config" => via_proxy(), "proxy" => k.url})
+      b = bound(st, key: "", corr: "k9", inner: &nothing_direct/3)
+      until(fn -> ["pending"] == states(st) end, 5000)
+      pending = sessions.()
+
+      k.wire.("/v1/approve/acme", "POST", nil)
+      until(fn -> ["approved"] == states(st) end, 5000)
+      until(fn -> 1 == length(sessions.()) end, 5000)
+      [approved] = sessions.()
+      assert approved not in pending, "the approval registered the instance again, before any call"
+
+      {res, nil} = send_op(b, "https://api.acme.test/item")
+      assert "item" == S.getprop(res, "body")
+      assert [approved] == sessions.(), "the call went with the grant that registration brought"
+
+      k.wire.("/v1/grants/acme", "DELETE", nil)
+
+      until(
+        fn ->
+          case sessions.() do
+            [now] -> now != approved
+            _ -> false
+          end
+        end,
+        5000
+      )
+
+      assert ["approved"] == states(st),
+             "a revocation ends the grant, and the instance registers again under its approval"
     end)
   end
 end
