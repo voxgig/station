@@ -136,6 +136,12 @@ final class ProxyLink {
   private var flushTimer: Token?
   private var beat: Beat?
 
+  deinit {
+    for s in sessions.values {
+      s.unfollow()
+    }
+  }
+
   init(_ proxy: String, _ app: String, _ warn: @escaping (String) -> Void) {
     self.warn = warn
     self.app = app
@@ -558,7 +564,7 @@ final class ProxyLink {
   // instance again, and a poll that fails waits for the next heartbeat.
   private func followLocked(_ s: Session) {
     guard !closing, "attached" == state, nil == s.poll, let version = s.binding.version,
-      sessions[s.ref] === s
+      sessions[s.ref] === s, let at = base
     else {
       return
     }
@@ -567,10 +573,14 @@ final class ProxyLink {
     let path =
       "/v1/policy/" + ProxyLink.escaped(s.instance) + "?version="
       + Descriptor.canonicalSerialize(.num(version))
-    ProxyLink.spawn {
+    let headers = Attach.wireHeaders(token ?? "", path, [:])
+    // The exchange holds no link, so a link let go ends its polls.
+    ProxyLink.spawn { [weak self] in
       var answered: Double?
       do {
-        let ex = try self.startExchange("GET", path, [:], nil, Attach.pollTimeout) { poll.cancelled }
+        let ex = try Exchange.start(at, "GET", path, headers, nil, Attach.pollTimeout) {
+          poll.cancelled
+        }
         let text = try ex.readWhole()
         if 200 == ex.status {
           answered = ((try? Json.parse(String(decoding: text, as: UTF8.self))) ?? .null)
@@ -578,6 +588,9 @@ final class ProxyLink {
         }
       } catch {
         // Followed again at the next heartbeat.
+      }
+      guard let self = self else {
+        return
       }
       let moved: Bool = self.locked {
         if s.poll === poll {

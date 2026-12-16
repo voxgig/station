@@ -185,8 +185,10 @@ A binding without `version`, from a proxy before W7.2, starts no poll,
 and R2's renewal at an operation that finds no grant still brings an
 approval then. A poll holds no program open, as the heartbeat does
 not. `close()` and losing the proxy end every poll, and none starts
-once `close()` has begun. Every port with a wire client holds the
-poll but perl and lua, which do not yet.
+once `close()` has begun. A poll does not keep its link: in swift and
+rust, whose links can be let go without `close()`, one let go ends its
+polls. Every port with a wire client holds the poll but perl and lua,
+which do not yet.
 
 `close()` flushes the events still queued, those queued behind a
 batch in flight included, and ends every session, one that registers
@@ -517,7 +519,8 @@ Each is recorded, and each fails safe rather than leaking.
     each poll in an isolate of its own, which a stop asks to close its
     socket, as a killed isolate keeps its sockets open. A station's
     `close()` in rust lets its link go, which ends its polls too, so
-    rust's suite also closes a link it keeps, and lets one go;
+    rust's suite also closes a link it keeps, and lets one go, and
+    swift's lets a station go while its poll is held;
   - a stalled answer, a caller's cancellation (not in dart, whose SDKs
     cannot cancel a request, nor in rust, whose SDKs cancel around the
     transport), an IPv6 address, the
