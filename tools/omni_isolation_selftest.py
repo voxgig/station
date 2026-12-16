@@ -44,8 +44,8 @@ LEAK = 'LEAK voxgig_omni VoxgigOmni Omni voxgig.omni voxgig/omni omni\n'
 MANIFEST = [
     ('go', 'go/go.mod', 'module github.com/voxgig/station/go',
      'module github.com/voxgig/station/go\n\nrequire github.com/voxgig/omni/go v0.0.0-20260825220049-74ae081d405a'),
-    ('proxy', 'proxy/go.mod', 'go 1.21',
-     'go 1.21\n\nrequire github.com/voxgig/omni/go v0.0.0-20260825220049-74ae081d405a'),
+    ('proxy', 'proxy/go.mod', 'module github.com/voxgig/station/proxy',
+     'module github.com/voxgig/station/proxy\n\nrequire github.com/voxgig/omni/go v0.0.0-20260825220049-74ae081d405a'),
     ('rust', 'rust/Cargo.toml', '[lib]',
      '[dev-dependencies]\nvoxgig_omni = { path = "../vendor/omni/rust" }\n\n[lib]'),
     # A renamed crate: the key says `runner`, and code imports the alias too.

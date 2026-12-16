@@ -67,6 +67,8 @@ type Config struct {
 	CaptureMaxEntries int
 	CaptureMaxBytes   int64
 	CaptureBodyLimit  int
+	CaptureFile       string
+	CaptureMaxAge     time.Duration
 	GrantTTL          time.Duration
 	PolicyPollTimeout time.Duration
 	UpstreamTimeout   time.Duration

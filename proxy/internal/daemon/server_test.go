@@ -64,6 +64,7 @@ func newTestProxyServer(t *testing.T, mut func(*Config)) (*httptest.Server, *Ser
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	t.Cleanup(func() { srv.Close() })
 	ts.Config.Handler = srv
 	ts.Start()
 	t.Cleanup(ts.Close)

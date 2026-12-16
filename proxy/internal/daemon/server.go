@@ -65,6 +65,11 @@ func NewServer(cfg Config, token string) (*Server, error) {
 		transport = cfg.Testkit
 	}
 
+	captures, err := openCaptureStore(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	s := &Server{
 		cfg:          cfg,
 		token:        token,
@@ -75,11 +80,17 @@ func NewServer(cfg Config, token string) (*Server, error) {
 		policy:       policy,
 		grants:       NewGrants(cfg.GrantTTL, cfg.Now),
 		broker:       brk,
-		captures:     NewCaptureStore(cfg.CaptureMaxEntries, cfg.CaptureMaxBytes),
+		captures:     captures,
 		upstream:     newUpstreamClient(cfg.UpstreamTimeout, transport),
 		allowedHosts: allowedHostSet(cfg.Listen),
 	}
 	return s, nil
+}
+
+// Close releases what the daemon holds open beyond its listener: the
+// capture store's file and its sweep.
+func (s *Server) Close() error {
+	return s.captures.Close()
 }
 
 func allowedHostSet(listen string) map[string]bool {
@@ -689,19 +700,20 @@ func (s *Server) statusPayload() map[string]any {
 			"approved":   approved,
 		},
 		"bounds": map[string]any{
-			"ringCapacity":       s.cfg.RingCapacity,
-			"sessionTtlSeconds":  int(s.cfg.SessionTTL.Seconds()),
-			"registerBodyBytes":  s.cfg.RegisterBodyLimit,
-			"eventsBodyBytes":    s.cfg.EventsBodyLimit,
-			"eventLineBytes":     s.cfg.EventLineLimit,
-			"tapBufferEvents":    s.cfg.TapBuffer,
-			"forwardBodyBytes":   s.cfg.ForwardBodyLimit,
-			"captureMaxEntries":  s.cfg.CaptureMaxEntries,
-			"captureMaxBytes":    s.cfg.CaptureMaxBytes,
-			"captureBodyBytes":   s.cfg.CaptureBodyLimit,
-			"grantTtlSeconds":    int(s.cfg.GrantTTL.Seconds()),
-			"policyPollSeconds":  int(s.cfg.PolicyPollTimeout.Seconds()),
-			"upstreamTimeoutSec": int(s.cfg.UpstreamTimeout.Seconds()),
+			"ringCapacity":         s.cfg.RingCapacity,
+			"sessionTtlSeconds":    int(s.cfg.SessionTTL.Seconds()),
+			"registerBodyBytes":    s.cfg.RegisterBodyLimit,
+			"eventsBodyBytes":      s.cfg.EventsBodyLimit,
+			"eventLineBytes":       s.cfg.EventLineLimit,
+			"tapBufferEvents":      s.cfg.TapBuffer,
+			"forwardBodyBytes":     s.cfg.ForwardBodyLimit,
+			"captureMaxEntries":    s.cfg.CaptureMaxEntries,
+			"captureMaxBytes":      s.cfg.CaptureMaxBytes,
+			"captureBodyBytes":     s.cfg.CaptureBodyLimit,
+			"captureMaxAgeSeconds": int(s.cfg.CaptureMaxAge.Seconds()),
+			"grantTtlSeconds":      int(s.cfg.GrantTTL.Seconds()),
+			"policyPollSeconds":    int(s.cfg.PolicyPollTimeout.Seconds()),
+			"upstreamTimeoutSec":   int(s.cfg.UpstreamTimeout.Seconds()),
 		},
 	}
 	if s.cfg.Testkit != nil {

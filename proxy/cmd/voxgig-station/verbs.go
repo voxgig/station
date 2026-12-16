@@ -122,6 +122,16 @@ func printStatus(st map[string]any) {
 	fmt.Fprintf(stdout, "captures: %d entries / %d bytes (bounds %d entries / %d bytes), evicted %d, degraded %d\n",
 		num(cap["entries"]), num(cap["bytes"]), num(cap["maxEntries"]), num(cap["maxBytes"]),
 		num(cap["evicted"]), num(cap["degraded"]))
+	if age := num(cap["maxAgeSeconds"]); age > 0 {
+		fmt.Fprintf(stdout, "  age bound %ds, expired %d\n", age, num(cap["expired"]))
+	}
+	if file := str(cap["file"]); file != "" {
+		fmt.Fprintf(stdout, "  kept in %s too: restored %d at start, %d writes failed\n",
+			file, num(cap["restored"]), num(cap["fileFailures"]))
+		if last := str(cap["lastFileFailure"]); last != "" {
+			fmt.Fprintf(stdout, "  last failure: %s\n", last)
+		}
+	}
 
 	fmt.Fprintf(stdout, "grants: %d active\n", num(m(st["grants"])["active"]))
 

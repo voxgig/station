@@ -21,8 +21,9 @@ traffic. The authoritative design is
 - **In-memory stores**: sessions, the event ring, grants, and the
   capture store live in process memory. The only persisted state is
   the approval file — blessed base/hosts/name **triples, never secret
-  values** — beside the token file. Secret values live in memory only
-  (§8.5); sekreto providers are readers and the proxy writes no copy
+  values** — beside the token file, and, when `--capture-file` names
+  one, a SQLite file that keeps the scrubbed captures as well (below).
+  Secret values live in memory only (§8.5); sekreto providers are readers and the proxy writes no copy
   of a credential anywhere on disk.
 - **Local loopback TCP only**: default `127.0.0.1:8299`.
 
@@ -114,13 +115,33 @@ JSON is that JSON, and any other is a string.
 
 Daemon flags (`run`): `--listen`, `--token-file`, `--config` (own
 station.json; default cwd-up lookup then `~/.voxgig/station.json`),
-`--profile`, `--state-file`, and one flag per bound — `--session-ttl`
-`--grant-ttl` `--ring` `--capture-entries` `--capture-bytes`
-`--capture-body` `--forward-body` `--events-body` `--register-body`
-`--event-line` `--tap-buffer` `--poll-timeout` `--upstream-timeout`.
-Every bound is visible in `GET /v1/status` (§8.5). Defaults:
-ring 10k events; capture store 10k entries / 256MB; capture bodies
-truncated at 64KB; forward bodies capped at 32MB.
+`--profile`, `--state-file`, `--capture-file` (below), and one flag
+per bound — `--session-ttl` `--grant-ttl` `--ring` `--capture-entries`
+`--capture-bytes` `--capture-age` `--capture-body` `--forward-body`
+`--events-body` `--register-body` `--event-line` `--tap-buffer`
+`--poll-timeout` `--upstream-timeout`. Every bound is visible in
+`GET /v1/status` (§8.5). Defaults: ring 10k events; capture store 10k
+entries / 256MB, with no age bound; capture bodies truncated at 64KB;
+forward bodies capped at 32MB. `--capture-age` takes a duration, `72h`
+say: no read sees a capture older than that, and a sweep, a minute
+apart at most, evicts it from an idle store.
+
+`--capture-file <path>` keeps the captures in a SQLite file as well as
+in memory, so that they, their ids and their replay outlive a restart
+(§8.5). Each capture is written to the file as it is stored, and each
+eviction removes it there too. At start the daemon reads the file back
+under the bounds it runs with: a smaller bound evicts at once, and the
+age bound drops what expired while it was down. The file holds what
+the capture store holds, scrubbed, so never a secret value, and it is
+not encrypted (§18). It is created 0600, in a directory created 0700,
+and its write-ahead log takes its mode. One daemon holds a file at a
+time: a second is refused, and so is a file that is not SQLite, holds
+a capture that does not decode, or was written by a later daemon. A
+write the file refuses, on a full disk say, leaves the capture in
+memory and the exchange as it was, and status counts it
+(`fileFailures`, `lastFileFailure`). Status names the store, `sqlite`
+or `memory`, its file, and the captures it `restored`. Opening the
+file compiles SQLite, about a second at the daemon's start.
 
 `testkit` is the same daemon in deterministic mode
 ([`station-testkit.md`](../docs/design/station-testkit.md)): a clock
@@ -188,7 +209,7 @@ sits behind the same bearer auth and Host/Origin hardening (the
 version inside `initialize`). The protocol layer is a minimal stdlib
 implementation of `initialize`, `tools/list` and `tools/call` (JSON-RPC
 2.0): the official Go SDK was evaluated and declined for v1 — it
-requires go ≥ 1.25 against this module's 1.21 floor and brings a
+requires go ≥ 1.25 against this module's 1.22 floor and brings a
 third-party tree into the hardening-focus binary (§15).
 
 Eight generic, descriptor-driven tools (§7 — no per-entity tool
@@ -288,7 +309,7 @@ read to a library exactly like proxy absence.
 
 ## Deferred (later phases, seams left)
 
-- SQLite capture persistence (and its encryption-at-rest question, §18)
+- encryption at rest for the capture file (§18)
 - the `record`, `replay` and `mock` policy modes, and `mock --record`
   and `--replay` (§16: the data plane enforces `block` alone)
 - a configured list of one-time headers beside `Idempotency-Key`
@@ -314,8 +335,14 @@ make clean
 The generated `go.work` points at the sibling `voxgig/sekreto` and
 `voxgig/plugin` checkouts (`SEKRETO_HOME` and `PLUGIN_HOME` override
 the search); sekreto's Go module imports plugin. The module requires
-`github.com/voxgig/sekreto/go` and nothing else, at the revision
-station's CI pins — the proxy holds secrets, so it is the hardening
-focus and keeps a minimal dependency surface (§15). The test suite
+`github.com/voxgig/sekreto/go`, at the revision station's CI pins, and
+`github.com/ncruces/go-sqlite3`, for the capture file, and nothing
+else — the proxy holds secrets, so it is the hardening focus and keeps
+a minimal dependency surface (§15). That driver runs SQLite built to
+WebAssembly, in memory of its own, apart from the credentials; it
+needs no C toolchain, builds wherever `go install` does, and brings
+wazero, julianday and x/sys with it. Its write-ahead log, under the
+exclusive lock that holds the file, needs wazero 1.9, which sets the
+module's floor at go 1.22 (D-2026-12-16-1). The test suite
 includes `TestContract`, a sequential walk of the whole §8 surface
 against one spawned daemon — read it as the protocol narrative.
