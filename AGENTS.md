@@ -60,8 +60,9 @@ which `java/deps/plugin/pom.xml` builds, a `[patch]` in
 c port builds sekreto's core on plugin's C host, the elixir suites
 compile plugin's elixir port under sekreto's, the lua suites put
 plugin's lua port on the path beside sekreto's, the cpp suites compile
-plugin's C++ port under sekreto's, and the perl payload carries
-plugin's modules beside sekreto's.
+plugin's C++ port under sekreto's, the dart library carries plugin's
+Dart library beside its copy of sekreto's, and the perl payload
+carries plugin's modules beside sekreto's.
 
 Attaching to the proxy adds no dependency, but in lua: its link speaks
 through luasocket, the one well-known dependency design §2.2 allows a
@@ -69,8 +70,8 @@ tier B port, which the lua SDK's own fetcher already takes. The lua
 port has no manifest to declare it in, and loads it only if it is
 there: without it a station runs solo, and says why.
 
-FOURTEEN of the sixteen ports take sekreto in shipped code, by eight different
-mechanisms — so a sekreto compatibility sweep has fourteen places to look, not
+FIFTEEN of the sixteen ports take sekreto in shipped code, by eight different
+mechanisms — so a sekreto compatibility sweep has fifteen places to look, not
 two:
 
 | port | how it takes sekreto |
@@ -89,13 +90,14 @@ two:
 | `lua` | the `feature.secrets.sekreto` a generated SDK carries for its own `secrets` feature, required at run time, as struct is, else `sekreto` from `package.path`; the port declares neither, and is env-only, saying so, without it. Its suites put sekreto's and plugin's lua ports on the path from the checkouts CI takes, build the mini vault's module where the lua5.4 headers are, and run once more with `STATION_SEKRETO=off` |
 | `c` | source vendored at `c/vendor/sekreto`, read out of git at `SEKRETO_C_COMMIT` (`tools/vendor.py`) and stamped with it; sekreto's core is built on voxgig/plugin's C host from a sibling checkout (`PLUGIN_HOME`). The sdkgen-station payload takes the sekreto a generated SDK compiles for its own `secrets` feature, and is built env-only without one |
 | `cpp` | the sekreto a generated SDK compiles for its own `secrets` feature, included from beside the header when the SDK carries that feature's `kinds.mk` and sekreto's header, as struct is; the port declares neither, and is env-only, saying so, without it. Its suites build twice, env-only and with `VXSTN_SEKRETO` against the sekreto and plugin checkouts CI takes, and `make -C cpp payload-check` lays the payload out as an SDK does, with and without the `secrets` build |
+| `dart` | source vendored at `dart/lib/src/vendor/sekreto`, read out of git at `SEKRETO_DART_COMMIT` (`tools/vendor.py`) and stamped with it, as pub cannot fetch sekreto's Dart port, which has no `lib/`; plugin's Dart library, which that port imports and which has no pubspec, is vendored beside it from the checkout `make vendor-check` reads. Only `lib/src/secrets.dart` imports either, and the package exports neither |
 
-The remaining two — `swift` and `dart` — do not load
-sekreto at all; they mention it only in comments. (`perl`'s vendored SDK
+The remaining one — `swift` — does not load
+sekreto at all; it mentions it only in comments. (`perl`'s vendored SDK
 payload does carry sekreto's modules, and plugin's, which sekreto loads
 first — see `vendor-check` below.)
 
-The proxy daemon is a fifteenth place. `proxy/go.mod` requires sekreto's Go
+The proxy daemon is a sixteenth place. `proxy/go.mod` requires sekreto's Go
 module at the revision CI pins, and builds its broker the way `go/` does.
 It stopped compiling once when sekreto's API moved, and nothing noticed.
 Its one other direct requirement is `github.com/ncruces/go-sqlite3`, for
@@ -104,7 +106,8 @@ the optional capture file (D-2026-12-16-1).
 So a sekreto change can reach station's *shipped* code, which is never true of
 omni. When sekreto releases, check station: `npm update @voxgig/sekreto` in
 `typescript/`, and the equivalents elsewhere — for `c`, a new
-`SEKRETO_C_COMMIT` and `make vendor-refresh`. The committed lockfiles pin real
+`SEKRETO_C_COMMIT` and `make vendor-refresh`, and for `dart`, a new
+`SEKRETO_DART_COMMIT` and the same. The committed lockfiles pin real
 versions, so a new sekreto does **not** arrive on its own.
 
 ### 2. The corpus is hand-written JSON, NOT compiled from aontu
@@ -263,7 +266,7 @@ write-up of this design; sekreto's `AGENTS.md` documents the same shape.
 ```sh
 make test              # every port whose toolchain is present
 make omni-isolation    # omni is declared by no shipped library, + the guard's own mutation test
-make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + c/vendor/sekreto at its pinned commit)
+make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + the c and dart sekreto copies at their pinned commits, + dart's plugin copy)
 make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby, php, csharp, dart, elixir and lua ports
 make pack-diff         # what a release would add to or remove from the package
 make version-check     # every port declares VERSION, + the gate's own mutation test
@@ -336,9 +339,10 @@ elixir and lua do, cpp, elixir and lua need the **voxgig/sekreto
 checkout** (`SEKRETO_HOME`) as well, and
 c, cpp, go, java, swift, dart, csharp, elixir and lua need a
 **voxgig/struct checkout** (`STRUCT_HOME`, or a sibling). `vendor-refresh` and `vendor-check` additionally need a **voxgig/sekreto
-checkout** (`SEKRETO_HOME`) that holds the commit `c/vendor/sekreto` is
-pinned to, and the voxgig/plugin checkout, whose perl modules the perl
-payload carries.
+checkout** (`SEKRETO_HOME`) that holds the commits `c/vendor/sekreto`
+and `dart/lib/src/vendor/sekreto` are pinned to, and the voxgig/plugin
+checkout, whose perl modules the perl payload carries, and whose Dart
+library the dart port does.
 
 ## Source code comments
 

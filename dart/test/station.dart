@@ -1,6 +1,6 @@
 // Focused unit tests for the contracts the JSON corpus cannot express
 // (design station.md 13): the ambient instance, the event ring + tap,
-// the env-only broker's hit/miss/refusal semantics, the profile lookup
+// the broker's hit/miss/refusal semantics over sekreto, the profile lookup
 // walk, and the adapter half - featureBinding, the wrap-position guard,
 // copy-on-inject, mock skip, hosts policy - exercised against a minimal
 // duck-typed stand-in for the generated SDK's client/utility/ctx
@@ -161,6 +161,58 @@ List<Map<String, dynamic>> ofKind(Station st, String kind) {
 
 bool hasEnv(String name) => Platform.environment.containsKey(name);
 
+Future<StationError> caught(String code, FutureOr<void> Function() body) async {
+  try {
+    await body();
+  } on StationError catch (e) {
+    eq(e.code, code, 'error code');
+    return e;
+  }
+  throw StateError('expected StationError ' + code);
+}
+
+Map<String, dynamic> chainConfig(List<dynamic> providers) => {
+      'station': 1,
+      'profiles': {
+        'default': {
+          'secrets': {'providers': providers}
+        }
+      }
+    };
+
+// A stand-in HashiCorp KV v2 vault on loopback, holding `paths` under the
+// default mount; any `status` other than 200 answers every request.
+Future<HttpServer> stubVault(Map<String, Map<String, String>> paths,
+    {int status = 200}) async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen((req) async {
+    const mount = '/v1/secret/data/';
+    final path = req.uri.path;
+    final fields =
+        path.startsWith(mount) ? paths[path.substring(mount.length)] : null;
+    if (200 != status) {
+      req.response.statusCode = status;
+    } else if ('stub-token' != req.headers.value('x-vault-token')) {
+      req.response.statusCode = 403;
+    } else if (null == fields) {
+      req.response.statusCode = 404;
+    } else {
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode({
+        'data': {'data': fields}
+      }));
+    }
+    await req.response.close();
+  });
+  return server;
+}
+
+Map<String, dynamic> vaultAt(HttpServer vault) => {
+      'kind': 'hashicorp',
+      'addr': 'http://127.0.0.1:${vault.port}',
+      'token': 'stub-token',
+    };
+
 // Register the unit cases with the shared harness (test/run.dart).
 void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
   // The corpus runs these through parseConfig; the refusal loadConfig
@@ -305,28 +357,32 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     eq(st.events().length, 0, 'no events');
   });
 
-  testcase('env-only honesty: unsupported kinds are said at construction', () {
+  testcase('a chain naming a sekreto plugin kind opens with no warning', () {
     final st = Station({
       'proxy': 'off',
-      'config': {
-        'station': 1,
-        'profiles': {
-          'default': {
-            'secrets': {
-              'providers': [
-                {'kind': 'env'},
-                {'kind': 'hashicorp'}
-              ]
-            }
-          }
-        }
-      },
+      'config': chainConfig([
+        {'kind': 'env'},
+        {'kind': 'hashicorp', 'addr': 'https://vault.example', 'token': 't'}
+      ]),
     });
-    final events = st.events();
-    eq(events.length, 1, 'one warning');
-    final warn = events[0]['meta']['warn'].toString();
-    check(warn.contains('no dart sekreto port'), 'says why');
-    check(warn.contains('hashicorp'), 'names the kind');
+    eq(st.events().length, 0, 'no warning');
+  });
+
+  testcase('a kind sekreto does not have is refused at open, in its words',
+      () async {
+    Station.reset();
+    final err = await caught(
+        'station_secret_error',
+        () => Station.open({
+              'proxy': 'off',
+              'config': chainConfig([
+                {'kind': 'env'},
+                {'kind': 'minivault', 'file': 'secrets.vault'}
+              ]),
+            }));
+    check(err.message.contains('unknown provider kind: minivault'),
+        'sekreto refuses: ' + err.message);
+    check(null == Station.current(), 'no ambient station');
   });
 
   testcase('close warns of a declared instance never built', () {
@@ -433,18 +489,26 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     eq(status['events']['dropped'], 0, 'dropped');
   });
 
-  // --- the env-only broker (design station.md 2.2, 5.2) ---
+  // --- the broker, over sekreto (design station.md 5) ---
 
-  testcase('env provider resolves the sekreto env key', () {
+  testcase('env provider resolves the sekreto env key', () async {
+    if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
+      throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
+    }
+    final broker = SecretBroker(null);
+    eq(await broker.value('stationtest-one', 'stationtest_one.apikey'),
+        Platform.environment['STATIONTEST_ONE_APIKEY'], 'env hit');
+  });
+
+  testcase('an env store reads under its prefix', () async {
     if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
       throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
     }
     final broker = SecretBroker([
-      {'kind': 'env'}
+      {'kind': 'env', 'prefix': 'STATIONTEST_'}
     ]);
-    eq(broker.value('stationtest-one', 'stationtest_one.apikey'),
-        Platform.environment['STATIONTEST_ONE_APIKEY'], 'env hit');
-    return null;
+    eq(await broker.value('p', 'one.apikey'),
+        Platform.environment['STATIONTEST_ONE_APIKEY'], 'prefixed hit');
   });
 
   testcase('a miss is not an error: station_secret_no_value', () {
@@ -455,17 +519,66 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         () => broker.value('p', 'stationtest_missing.apikey'));
   });
 
-  testcase('a store this port cannot answer from errs, never falls through',
-      () {
-    final broker = SecretBroker([
-      {'kind': 'env'},
-      {'kind': 'dotenv', 'file': '.env'}
-    ]);
-    return expectCode('station_secret_error',
-        () => broker.value('p', 'stationtest_chain.apikey'));
+  testcase('dotenv and memory stores answer through sekreto', () async {
+    final dir = Directory.systemTemp.createTempSync('station-dotenv-');
+    try {
+      File('${dir.path}/.env')
+          .writeAsStringSync('STATIONTEST_DOT_APIKEY=dot-value\n');
+      final broker = SecretBroker([
+        {'kind': 'dotenv', 'file': '${dir.path}/.env'},
+        {
+          'kind': 'memory',
+          'values': {
+            'STATIONTEST_MEM_APIKEY': 'mem-value',
+            'STATIONTEST_NUM_APIKEY': 42
+          }
+        },
+      ]);
+      eq(await broker.value('p', 'stationtest_dot.apikey'), 'dot-value',
+          'dotenv');
+      eq(await broker.value('p', 'stationtest_mem.apikey'), 'mem-value',
+          'memory');
+      eq(await broker.value('p', 'stationtest_num.apikey'), '42',
+          'a memory value is a string');
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
   });
 
-  testcase('an env hit earlier in the chain never reaches the refusal', () {
+  testcase('a resolved value is scrubbed in its encoded form too', () async {
+    final broker = SecretBroker([
+      {
+        'kind': 'memory',
+        'values': {'STATIONTEST_ENC_APIKEY': 'a b/c!'}
+      },
+    ]);
+    eq(await broker.value('p', 'stationtest_enc.apikey'), 'a b/c!',
+        'resolved');
+    eq(broker.scrub('q=a%20b%2Fc%21&r=a b/c!'), 'q=[redacted]&r=[redacted]',
+        'the placed form and the value');
+  });
+
+  testcase('a store that cannot answer errs, never falls through', () async {
+    final dir = Directory.systemTemp.createTempSync('station-dotenv-');
+    try {
+      final broker = SecretBroker([
+        {'kind': 'dotenv', 'file': dir.path},
+        {
+          'kind': 'memory',
+          'values': {'STATIONTEST_CHAIN_APIKEY': 'weaker'}
+        },
+      ]);
+      final err = await caught('station_secret_error',
+          () => broker.value('p', 'stationtest_chain.apikey'));
+      check(err.message.contains('dotenv provider cannot read'),
+          'sekreto says why: ' + err.message);
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
+  });
+
+  testcase('an env hit earlier in the chain never reaches a later store',
+      () async {
     if (!hasEnv('STATIONTEST_FIRST_APIKEY')) {
       throw Skip('STATIONTEST_FIRST_APIKEY not set - use make test');
     }
@@ -473,25 +586,88 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
       {'kind': 'env'},
       {'kind': 'hashicorp'}
     ]);
-    eq(broker.value('p', 'stationtest_first.apikey'),
+    eq(await broker.value('p', 'stationtest_first.apikey'),
         Platform.environment['STATIONTEST_FIRST_APIKEY'], 'hit');
-    return null;
   });
 
-  testcase('an invalid secret name is a station_secret_error', () {
+  testcase('an invalid secret name is a station_secret_error', () async {
     final broker = SecretBroker([
-      {'kind': 'env'}
+      {'kind': 'memory', 'values': <String, String>{}}
     ]);
-    return expectCode(
+    final err = await caught(
         'station_secret_error', () => broker.value('p', 'Not A Name'));
+    check(err.message.contains('invalid name'), 'sekreto says why');
   });
 
-  testcase('hoisted values win over the chain', () {
+  testcase('envkey refuses what sekreto refuses, as a station error', () {
+    eq(envkey('stationtest_one.apikey'), 'STATIONTEST_ONE_APIKEY', 'key');
+    eq(envkey('one.apikey', 'STATIONTEST_'), 'STATIONTEST_ONE_APIKEY',
+        'prefixed');
+    check(!validname('Not A Name'), 'invalid');
+    return expectCode('station_secret_error', () => envkey('Not A Name'));
+  });
+
+  testcase('hoisted values win over the chain', () async {
     final broker = SecretBroker([
       {'kind': 'env'}
     ]);
     broker.hoist('solardemo', 'resident-key');
-    eq(broker.value('solardemo', 'x.apikey'), 'resident-key', 'override');
+    eq(await broker.value('solardemo', 'x.apikey'), 'resident-key',
+        'override');
+  });
+
+  testcase("refresh drops sekreto's cache as well as the broker's",
+      () async {
+    final dir = Directory.systemTemp.createTempSync('station-secretdir-');
+    try {
+      final file = File('${dir.path}/STATIONTEST_ROT_APIKEY')
+        ..writeAsStringSync('one\n');
+      final broker = SecretBroker([
+        {'kind': 'file', 'dir': dir.path}
+      ]);
+      eq(await broker.value('p', 'stationtest_rot.apikey'), 'one', 'read');
+      file.writeAsStringSync('two\n');
+      eq(await broker.value('p', 'stationtest_rot.apikey'), 'one', 'cached');
+      broker.refresh();
+      eq(await broker.value('p', 'stationtest_rot.apikey'), 'two', 'rotated');
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
+  });
+
+  testcase("a vault read answers through sekreto's hashicorp kind", () async {
+    final vault = await stubVault({
+      'stationtest_vault': {'apikey': 'vault-value'}
+    });
+    try {
+      final broker = SecretBroker([vaultAt(vault)]);
+      eq(await broker.value('p', 'stationtest_vault.apikey'), 'vault-value',
+          'vault hit');
+      await expectCode('station_secret_no_value',
+          () => broker.value('p', 'stationtest_absent.apikey'));
+    } finally {
+      await vault.close(force: true);
+    }
+  });
+
+  testcase('a vault that cannot answer errs, never falls through', () async {
+    final vault = await stubVault({}, status: 500);
+    try {
+      final broker = SecretBroker([
+        vaultAt(vault),
+        {
+          'kind': 'memory',
+          'values': {'STATIONTEST_VAULT_APIKEY': 'weaker'}
+        },
+      ]);
+      final err = await caught('station_secret_error',
+          () => broker.value('p', 'stationtest_vault.apikey'));
+      check(err.message.contains('hashicorp error: 500'),
+          'sekreto says why: ' + err.message);
+      check(!err.message.contains('stub-token'), 'the token stays out');
+    } finally {
+      await vault.close(force: true);
+    }
   });
 
   testcase('scrub is exact-value with no length floor', () {
@@ -770,6 +946,42 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     check(warns[0].contains('[headers]'), 'names the options: ' + warns[0]);
     check(warns[0].contains('{ instance: "gnarly-pets" }'),
         'names the fix: ' + warns[0]);
+  });
+
+  testcase('a vault value reaches the wire through the transport', () async {
+    final vault = await stubVault({
+      'gnarly_pets': {'apikey': 'vault-key'}
+    });
+    try {
+      final st = Station({
+        'config': chainConfig([vaultAt(vault)]),
+        'proxy': 'off',
+      });
+      dynamic seendef;
+      final ctx =
+          makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
+        seendef = def;
+        return {'status': 200, 'headers': {'content-length': '2'}};
+      });
+      final binding = bindCtx(st, ctx)!;
+      final opctx = FakeCtx(client: ctx.client, utility: ctx.utility);
+      binding.prePoint(opctx);
+
+      final fetchdef = <String, dynamic>{
+        'method': 'GET',
+        'headers': <String, dynamic>{
+          'authorization': 'Bearer [station:gnarly-pets]'
+        },
+      };
+      final res = await ctx.utility.fetcher(
+          opctx, 'http://localhost:8903/api/pet/p1', fetchdef);
+      eq(res['status'], 200, 'response through');
+      eq(seendef['headers']['authorization'], 'Bearer vault-key',
+          'the wire got the vault value');
+      eq(st.redact('key=vault-key'), 'key=[redacted]', 'held for redact');
+    } finally {
+      await vault.close(force: true);
+    }
   });
 
   testcase('copy-on-inject: the wire gets the value, ctx keeps the placeholder',

@@ -1,7 +1,21 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.4's third
-part: the cpp port resolves secrets through sekreto. Its header
+Snapshot, **2026-12-16**. `main`'s last code change is W7.4's fourth
+part: the dart port resolves secrets through sekreto. sdkgen has no
+dart target, so no generated SDK carries sekreto into a dart
+application, and pub can fetch neither sekreto's Dart port, which has
+no `lib/` (`sekreto-13`), nor the plugin library it imports, which
+has no pubspec (`plugin-14`). So the dart package carries both under
+`dart/lib/src/vendor/`, as c carries sekreto: sekreto's read out of
+git at the commit CI checks out, plugin's from the checkout, and `make
+vendor-check` compares each with its source. The broker is the
+canonical's, over that copy, and the mini vault, which sekreto's Dart
+port lacks, is refused at `open()` (`sekreto-4`). swift
+follows, and waits on `sekreto-4`. The review of W7.4's third part
+found that a refresh during a lookup can leave a stale value cached,
+in the canonical and in each port whose lookup can overlap a refresh
+(W2.26). Before it came W7.4's third part (voxgig/station#204): the
+cpp port resolves secrets through sekreto. Its header
 declares no sekreto: it includes the copy a generated SDK compiles for
 its own `secrets` feature when the SDK carries that feature's
 `kinds.mk` and sekreto's header beside it, and is env-only without
@@ -10,8 +24,8 @@ kind now fails, where it read the environment in that store's place.
 The application hands `open` the plugin definitions its SDK's
 `featurePlugins("secrets")` gives. A C++ SDK's README still says its
 station reads the environment alone (`sdkgen-34`), and its mini vault
-group does not compile as sdkgen vendors it (`sdkgen-36`), which this
-part found. dart and swift follow. Before it came W7.4's second part
+group does not compile as sdkgen vendors it (`sdkgen-36`), which that
+part found. Before it came W7.4's second part
 (voxgig/station#203): the lua port resolves secrets through sekreto.
 It declares no
 sekreto: its broker resolves through the copy a generated SDK carries
@@ -429,6 +443,19 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.4's dart part, run here on its branch.** dart's whole suite
+  passes, 185 cases where `main` passes 176, with the IPv6 case
+  skipped where `::1` cannot bind, over the copies of sekreto at CI's
+  pin and of plugin's Dart library as its `main` stands. Fourteen
+  mutations, each breaking one rule of the broker, all fail it but
+  one: the broker's own cache, which sekreto's hides while both cache,
+  as in the canonical. sekreto's own Dart seam suite passes at CI's
+  pin against plugin's 0.3.0, whose `dart/lib/` `main` still holds.
+  `make dart-install-check` resolves the commit from git with a fresh
+  pub cache and no package server, and places an environment secret
+  through the sekreto it carries. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W7.4's cpp part, run here on its branch.** cpp's whole suite
   passes: the unit and corpus suites built env-only and again against
   the sekreto and plugin checkouts, and the payload check, which lays
@@ -1012,7 +1039,7 @@ wrong status file is worse than none.**
 | cpp | the SDK's sekreto with `secrets`, env only without | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
 | swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
-| dart | env only | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
+| dart | sekreto, vendored | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
 | elixir | the SDK's sekreto with `secrets`, env only without | 14 | yes | yes | 174 tests: 171 pass, 3 skipped | — |
 | lua | the SDK's sekreto with `secrets`, env only without | 14 | yes | yes | 52, 36 and 16 pass, and the attach suites skip | vendored into SDKs |
 
@@ -1153,7 +1180,8 @@ one, and on a struct from before the change each refuses it.
 ## In flight
 
 **W7.4 is under way**: elixir, lua and cpp resolve through the
-sekreto a generated SDK carries. dart and swift follow, swift once
+sekreto a generated SDK carries, and dart through the copy of
+sekreto's Dart port its package carries. swift follows once
 `sekreto-4` is done.
 
 **W7.2 is under way**: every port with a wire client follows the
@@ -1197,8 +1225,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W7.4**'s dart part, and then the rows still `NOT STARTED` in
-   `progress.md`: W8.4 and W8.5. swift's part of W7.4 waits on
+1. **W2.26**, canonical first, and then the rows still `NOT STARTED`
+   in `progress.md`: W8.4 and W8.5. swift's part of W7.4 waits on
    `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
@@ -1297,7 +1325,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W7.4's third part: cpp resolves through sekreto** (2026-12-16).
+- **W7.4's fourth part: dart resolves through sekreto** (2026-12-16).
+  The package carries sekreto's Dart port, which pub cannot fetch, and
+  the plugin library it imports, vendored as c's sekreto is, and the
+  broker is the canonical's over that copy. A store that cannot answer
+  fails the lookup and never falls through, and the mini vault, which
+  the port lacks, is refused at `open()`. A vault read
+  through sekreto's hashicorp kind reaches the wire and is redacted.
+- **W7.4's third part: cpp resolves through sekreto** (2026-12-16,
+  voxgig/station#204).
   The header includes the sekreto a generated SDK compiles for its
   `secrets` feature, and is env-only without it, saying so in
   `status()` and at `open()`. A store that cannot answer fails the

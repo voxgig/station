@@ -1,38 +1,14 @@
-// The secret broker (design station.md 5): a resolver names a secret,
-// station places the value where the application cannot reach it. The
-// broker holds resolved values privately - they never enter options,
-// events, or captures; the SDK sees only the placeholder.
-//
-// A port of typescript/src/secrets.ts, which is canonical - with the one
-// honest divergence the tier table (station.md 2.2) requires: **no Dart
-// sekreto port exists, so this library is env-only for secrets and says
-// so.** It reads the process environment directly under the sekreto env
-// key of the secret name - the one provider that needs no library - and
-// refuses, rather than pretends, when a chain names any other store:
-//
-//   - an `env` provider that does not hold the name is a MISS and the
-//     chain carries on (station_secret_no_value when every store missed);
-//   - any non-env provider kind is a store this port CANNOT ANSWER from,
-//     which per station.md 5.2 is an error (station_secret_error), never
-//     a fall-through - skipping it would quietly reach for a weaker
-//     store.
-//
-// The permanent fix is a sekreto Dart port, contributed to sekreto
-// (station.md 18); until then, attached-mode proxy-side resolution is the
-// path to vaults for Dart apps, and this broker covers exactly solo.
-//
-// The two sekreto name rules this port needs are restated here EXACTLY
-// once (sekreto typescript/src/Sekreto.ts validname/envkey - the corpus
-// `secretname` section pins the round-trip): a name is dot-separated
-// segments of [a-z0-9_]+, and its env key joins the segments with '_'
-// and upper-cases.
+// The secret broker (design station.md 5): sekreto resolves, station
+// places. Resolved values stay private to the broker; the SDK sees only
+// the placeholder. A port of typescript/src/secrets.ts over the copy of
+// sekreto's Dart port in vendor/, which vendor/VENDORED.md describes.
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'error.dart';
-
-final RegExp _namepart = RegExp(r'^[a-z0-9_]+$');
+import 'vendor/sekreto/plugins/plugins.dart' show allplugins;
+import 'vendor/sekreto/src/sekreto.dart' as sekreto;
+import 'vendor/sekreto/src/support.dart' show specof;
 
 String placeholderFor(dynamic slug) {
   return '[station:' + (slug ?? '').toString() + ']';
@@ -143,22 +119,25 @@ Substituted substitute(
       url.substring(0, q + 1) + query.toString() + url.substring(end), out);
 }
 
-// sekreto's validname: dot-separated lowercase segments.
-bool validname(dynamic name) {
-  if (name is! String || '' == name) {
-    return false;
+bool validname(dynamic name) => sekreto.validname(name);
+
+String envkey(dynamic name, [String prefix = '']) {
+  try {
+    return sekreto.envkey(name, prefix);
+  } catch (e) {
+    throw StationError('station_secret_error', _message(e));
   }
-  return name.split('.').every((seg) => _namepart.hasMatch(seg));
 }
 
-// sekreto's envkey: 'voxgig_solardemo.apikey' -> 'VOXGIG_SOLARDEMO_APIKEY'.
-String envkey(dynamic name, [String prefix = '']) {
-  return prefix +
-      (name ?? '').toString().split('.').join('_').toUpperCase();
-}
+String _message(Object err) =>
+    err is sekreto.SekretoError ? err.message : err.toString();
+
+Map<String, dynamic> _options(dynamic provider) => provider is Map
+    ? {for (final entry in provider.entries) '${entry.key}': entry.value}
+    : <String, dynamic>{};
 
 class SecretBroker {
-  final List<dynamic> _providers;
+  final sekreto.Sekreto _sekreto;
 
   // Values hoisted by adopt() from a resident options apikey (design
   // station.md 3.1).
@@ -171,12 +150,23 @@ class SecretBroker {
   // Every value this broker ever held, for the exact-value scrub.
   final List<String> _held = [];
 
-  SecretBroker(List<dynamic>? providers)
-      : _providers = (null == providers || providers.isEmpty)
-            ? [
-                {'kind': 'env'}
-              ]
-            : providers;
+  SecretBroker(List<dynamic>? providers) : _sekreto = _open(providers);
+
+  // Every kind sekreto has: the profile, not the code, chooses the chain.
+  static sekreto.Sekreto _open(List<dynamic>? providers) {
+    final chain = (null == providers || providers.isEmpty)
+        ? <dynamic>[
+            {'kind': 'env'}
+          ]
+        : providers;
+    try {
+      return sekreto.Sekreto(
+          providers: [for (final p in chain) specof(_options(p))],
+          plugins: allplugins);
+    } catch (e) {
+      throw StationError('station_secret_error', _message(e));
+    }
+  }
 
   void hoist(String slug, String value) {
     _overrides[slug] = value;
@@ -185,14 +175,10 @@ class SecretBroker {
 
   bool hoisted(String slug) => _overrides.containsKey(slug);
 
-  // Resolve the value for a plugin's secret name against the profile's
-  // provider chain. Throws StationError - misses and store errors keep
-  // sekreto's distinction (design station.md 5.2): a miss is
-  // station_secret_no_value, a store that could not answer is
-  // station_secret_error, and never a retry against a weaker store. The
-  // caller (the transport middleware) catches and returns the error as
-  // a value, the generated pipeline's iserr convention.
-  String value(String slug, String name) {
+  // A miss is station_secret_no_value, and a store that could not answer
+  // is station_secret_error, never a fall-through to a weaker store
+  // (design station.md 5.2).
+  Future<String> value(String slug, String name) async {
     final override = _overrides[slug];
     if (null != override) {
       return override;
@@ -203,63 +189,31 @@ class SecretBroker {
       return cached;
     }
 
-    if (!validname(name)) {
-      throw StationError('station_secret_error',
-          'invalid secret name (sekreto name rules): "' + name + '"');
+    String? found;
+    try {
+      found = await _sekreto.tryget(name);
+    } catch (e) {
+      throw StationError('station_secret_error', _message(e));
+    }
+    if (null == found) {
+      throw StationError('station_secret_no_value',
+          'no store had "' + name + '" for plugin "' + slug + '"');
     }
 
-    for (final p in _providers) {
-      final kind = p is Map ? p['kind'] : null;
-      if ('env' == kind) {
-        final prefix =
-            (p is Map && p['prefix'] is String) ? p['prefix'] as String : '';
-        final found = Platform.environment[envkey(name, prefix)];
-        if (null != found) {
-          _cache[name] = found;
-          _held.add(found);
-          return found;
-        }
-        // A store that does not hold the secret is a miss and the chain
-        // carries on.
-      } else {
-        throw StationError(
-            'station_secret_error',
-            'provider kind "' +
-                kind.toString() +
-                '" is unavailable: no dart sekreto port exists, so solo ' +
-                'mode is env-only (§2.2); the chain stops here ' +
-                'rather than falling through to a weaker store ' +
-                '(§5.2)');
-      }
-    }
-
-    throw StationError('station_secret_no_value',
-        'no store had "' + name + '" for plugin "' + slug + '"');
+    _cache[name] = found;
+    _held.add(found);
+    return found;
   }
 
-  // The provider kinds this env-only port cannot serve, for the says-so
-  // warning at construction (design station.md 2.2).
-  List<String> unsupportedKinds() {
-    final out = <String>[];
-    for (final p in _providers) {
-      final kind = (p is Map ? p['kind'] : null).toString();
-      if ('env' != kind && !out.contains(kind)) {
-        out.add(kind);
-      }
-    }
-    return out;
-  }
+  // sekreto's redact runs second; run first, it could split an encoded form.
+  String scrub(dynamic text) =>
+      _sekreto.redact(_scrubHeld((text ?? '').toString()));
 
-  // Exact-value scrub, deliberately WITHOUT sekreto's four-character
-  // readability floor (design station.md 7 as revised): on boundaries
-  // where the promise is absolute, every held value is scrubbed whatever
-  // its length. There is no sekreto instance underneath this env-only
-  // broker, so the held list is the complete set of values ever resolved
-  // or hoisted - nothing more to delegate to. Every form is matched
+  // Exact-value, deliberately WITHOUT sekreto's four-character readability
+  // floor (design station.md 7): every form of every held value is matched
   // against the original text and the union of the matches redacted, so no
   // replacement can hide another form.
-  String scrub(dynamic text) {
-    final source = (text ?? '').toString();
+  String _scrubHeld(String source) {
     final forms = <String>[];
     for (final value in _held) {
       if ('' != value) {
@@ -298,10 +252,11 @@ class SecretBroker {
     return out.toString();
   }
 
-  // Drop the cache so the next resolve asks the stores again (rotation
+  // Drop both caches so the next resolve asks the stores again (rotation
   // support, design station.md 5.3). Hoisted overrides survive, as in
   // the canonical broker.
   void refresh() {
     _cache.clear();
+    _sekreto.refresh();
   }
 }

@@ -1,8 +1,7 @@
 // The station library core (design station.md, D1): fully functional
 // in-process with no other component running, and attached to the local
 // proxy (D2) when one answers (station-attach.md). A port of
-// typescript/src/Station.ts, which is canonical, over the env-only secret
-// broker, as no Dart sekreto port exists (station.md 2.2).
+// typescript/src/Station.ts, which is canonical.
 
 import 'dart:convert' show utf8;
 
@@ -149,23 +148,6 @@ class Station {
       }, appName(_opts['folder'] is String ? _opts['folder'] as String : ''));
       _buffer.tap((ev) => _link?.queueEvent(
           ev, ev['plugin'] is String ? ev['plugin'] as String : null));
-    }
-
-    // Env-only honesty (station.md 2.2): a chain naming a store this
-    // port cannot answer from is said at construction, not discovered
-    // at first request.
-    final unsupported = _broker.unsupportedKinds();
-    if (unsupported.isNotEmpty) {
-      emit(<String, dynamic>{
-        't': _now(),
-        'kind': 'station',
-        'meta': {
-          'warn': 'secrets are env-only: no dart sekreto port exists, so '
-                  'these configured provider kinds cannot be served in '
-                  'solo mode: ' +
-              unsupported.join(', '),
-        },
-      });
     }
 
     _warnPackages();
@@ -414,8 +396,7 @@ class Station {
       'meta': {
         'warn': 'a resident credential was hoisted into the broker and '
             'replaced by the placeholder; prefer configuring the secret '
-            'name and letting the environment (or, one day, a dart '
-            'sekreto port) resolve it',
+            'name and letting sekreto resolve it',
       },
     });
   }
@@ -566,7 +547,7 @@ class Station {
     if (live && null != entry && 'R1' == entry.rung) {
       String value;
       try {
-        value = _broker.value(name, entry.secretname!);
+        value = await _broker.value(name, entry.secretname!);
       } catch (e) {
         _emitErr(name, fctx, e);
         return e;
@@ -665,7 +646,7 @@ class Station {
     var value = '';
     if ('R1' == rung) {
       try {
-        value = _broker.value(name, entry!.secretname!);
+        value = await _broker.value(name, entry!.secretname!);
       } catch (e) {
         _emitErr(name, fctx, e);
         return e;
@@ -1367,15 +1348,15 @@ class Station {
       bysecret.putIfAbsent(secretname, () => <String>[]).add(name);
     }
 
-    bysecret.forEach((secretname, group) {
+    for (final MapEntry(key: secretname, value: group) in bysecret.entries) {
       var resolved = true;
       try {
-        _broker.value(group[0], secretname);
+        await _broker.value(group[0], secretname);
       } catch (_e) {
         resolved = false;
       }
       (resolved ? warmed : missed).addAll(group);
-    });
+    }
 
     warmed.sort();
     missed.sort();

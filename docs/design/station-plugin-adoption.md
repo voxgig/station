@@ -236,10 +236,13 @@ What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
 port that takes sekreto already builds with plugin: typescript,
 javascript, python, go, rust, csharp, ruby, java, php, perl and c.
-Taking it directly adds nothing to those builds. swift and dart take
-no sekreto, and elixir, lua and cpp only the copy a generated SDK
+Taking it directly adds nothing to those builds. swift takes no
+sekreto, and elixir, lua and cpp only the copy a generated SDK
 carries with its `secrets` feature, so for them plugin is a new dependency,
-found the way their language finds a sibling checkout.
+found the way their language finds a sibling checkout. dart's package
+carries a copy of sekreto's Dart port, which pub cannot fetch, and of
+plugin's Dart library beside it, which that port imports, so its build
+already holds plugin.
 
 ### 4.3 Two copies of plugin
 
@@ -285,7 +288,9 @@ came out 33 lines smaller.
    vendored the way c vendors sekreto. A generated SDK with `secrets`
    compiles plugin's C++ port under sekreto's, but one without it
    carries none, so the library cannot lean on that copy.
-6. **swift, dart, elixir and lua** (W8.4). Plugin is new to each build.
+6. **swift, dart, elixir and lua** (W8.4). Plugin is new to the swift,
+   elixir and lua builds; dart's already carries plugin's Dart library,
+   vendored beside its copy of sekreto's.
    Each should take plugin when it takes the `config` and `feature`
    sections it lacks (W4), so that none writes an order resolver only
    to delete it.
