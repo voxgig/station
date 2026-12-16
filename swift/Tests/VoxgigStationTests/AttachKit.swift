@@ -843,7 +843,8 @@ extension XCTestCase {
   /// A station over the env provider, its secret in ACME_APIKEY; `sdk` is
   /// the profile's sdk blocks, as JSON text.
   func attachStation(
-    _ proxy: String?, folder: String? = nil, value: String = attachValue, sdk: String? = nil
+    _ proxy: String?, folder: String? = nil, value: String = attachValue, sdk: String? = nil,
+    closeAtTeardown: Bool = true
   ) throws -> Station {
     setenv("ACME_APIKEY", value, 1)
     var text = #"{"station":1,"profiles":{"default":{"secrets":{"providers":[{"kind":"env"}]}"#
@@ -859,7 +860,9 @@ extension XCTestCase {
       opts["folder"] = .str(folder)
     }
     let st = try Station(.map(opts))
-    addTeardownBlock { st.close() }
+    if closeAtTeardown {
+      addTeardownBlock { st.close() }
+    }
     return st
   }
 }

@@ -1,15 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W2.25: the
-proxy daemon answers each held policy poll with the policy as it
+Snapshot, **2026-12-16**. `main`'s last code change is the repair of
+the review of W7.2's third part: a swift link let go without
+`close()` ends its policy polls. Each poll's worker held the link and
+started the next poll before it let go, so a link let go went on
+polling while the proxy answered, and its heartbeat kept its sessions
+alive. Before it came W2.25 (voxgig/station#199): the proxy daemon
+answers each held policy poll with the policy as it
 stands, and ends each tap stream, as its stop begins, where the stop
 waited out its 5-second grace period for them. Before it came W7.2's
 third part (voxgig/station#198): the swift, dart, csharp, elixir and
 rust links hold the policy long-poll, as the typescript, javascript,
 go, python, ruby and java links do. So an approval or a revocation
-reaches a running application in any of them at once. Its review
-found that a swift link let go without `close()` stays alive while
-the proxy answers its poll, which is repaired next. perl and lua
+reaches a running application in any of them at once. perl and lua
 follow, and `station_call`'s write scopes wait on the owner (below).
 Before it came the repair of the two findings of the review of
 W7.2's second part (voxgig/station#197): in go, python, ruby and java a
@@ -393,6 +396,13 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **The repair of W7.2's third part, run here on its branch.**
+  swift's whole suite passes, 133 tests. A new case lets a station go
+  while its poll is held, and waits for the link to go and the poll to
+  be cut. It passes ten runs in a row, and fails with the poll holding
+  its link, as before the repair, and with a link let go that leaves
+  its polls. `make comments comments-test version-check
+  omni-isolation` pass, and every pending patch still applies.
 - **W2.25, run here on its branch.** The proxy's whole suite passes,
   and so do `make build-clean` and `make build`. Two daemon cases stop
   its server within a grace period of 2 seconds, one with a policy
@@ -1051,9 +1061,7 @@ one, and on a struct from before the change each refuses it.
 
 **W7.2 is under way**: every port with a wire client follows the
 policy long-poll but perl and lua, which follow in a part of their
-own. The review of its third part found that a swift link let go
-without `close()` stays alive while the proxy answers its poll; the
-repair is next. Its write scopes wait on the owner (below).
+own. Its write scopes wait on the owner (below).
 
 **W6.1 is half done**: replay of one capture landed, and the record,
 replay and mock modes wait on the owner (below).
@@ -1093,9 +1101,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The repair of the swift link that its poll keeps alive, from the
-   review of W7.2's third part; W7.2's perl and lua; then the rows
-   still `NOT STARTED` in `progress.md`: W7.4, W8.4 and W8.5.
+1. W7.2's perl and lua; then the rows still `NOT STARTED` in
+   `progress.md`: W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
@@ -1193,7 +1200,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W2.25: the daemon's stop ends what it holds open** (2026-12-16).
+- **The repair of W7.2's third part** (2026-12-16). A swift link let
+  go without `close()` stayed alive while the proxy answered its poll,
+  as each poll's worker held the link and started the next poll before
+  it let go, so the link went on polling and its heartbeat kept its
+  sessions alive. Each poll now makes its exchange without holding the
+  link, and a link let go ends its polls.
+- **W2.25: the daemon's stop ends what it holds open** (2026-12-16,
+  voxgig/station#199).
   A stop answers each held policy poll with the policy as it stands,
   and ends each tap stream, as it begins. It waited out its 5-second
   grace period for them, and since W7.2 every attached session holds

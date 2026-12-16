@@ -923,6 +923,23 @@ final class AttachTest: XCTestCase {
     XCTAssertEqual(["/v1/policy/acme"], fake.cutPaths(), "the poll is cut")
   }
 
+  func testAStationLetGoEndsItsHeldPoll() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.binding = { _ in #"{"state":"approved","resolve":"library","ttlSeconds":300,"version":1}"# }
+    }
+    weak var link: ProxyLink?
+    try {
+      let st = try attachStation(fake.url, closeAtTeardown: false)
+      _ = try Acme(st)
+      try until("a poll", 3000) { 1 == fake.calls("/v1/policy/acme").count }
+      link = st.link
+    }()
+    try until("the link is let go", 3000) { nil == link }
+    try until("its poll is cut", 1000) { 1 == fake.cutPaths().count }
+    XCTAssertEqual(["/v1/policy/acme"], fake.cutPaths(), "the held poll is cut")
+  }
+
   func testStatusNamesTheProxyAndItsSessionsAndCloseEndsThem() throws {
     withToken(attachToken)
     let fake = try self.fake()
