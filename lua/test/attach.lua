@@ -46,6 +46,41 @@ local CARRIES = [[
   return { binding = function() return carries_binding() end }
 ]]
 
+local function polls_from(fake)
+  local out = {}
+  for _, call in ipairs(fake:calls('/v1/policy/acme')) do
+    out[#out + 1] = tonumber(string.match(call.query or '', 'version=(%d+)'))
+  end
+  return out
+end
+
+local function states(station)
+  local out = {}
+  for _, sess in ipairs(station:status().proxy.sessions) do
+    out[#out + 1] = sess.state
+  end
+  return out
+end
+
+local function ended(fake, sid)
+  for _, call in ipairs(fake:calls('/v1/session')) do
+    if call.method == 'DELETE' and call:get('Station-Session') == sid then
+      return true
+    end
+  end
+  return false
+end
+
+-- Calls into the station for a while, as an application would, so a link
+-- that would poll again has its chance.
+local function idle(station, ms)
+  local stop = K.mono() + ms
+  while K.mono() < stop do
+    station:status()
+    K.sleep(10)
+  end
+end
+
 case('carries the operation as an envelope', function()
   K.with_token(ATTACH_TOKEN)
   local fake = K.start_fake()
@@ -105,6 +140,8 @@ case('carries the operation as an envelope', function()
       check(not string.find(call.body, ATTACH_VALUE, 1, true),
         'only the envelope carries the value: ' .. call.path)
     end
+    check(1 ~= string.find(call.path, '/v1/policy/', 1, true),
+      'a binding without a version starts no poll')
   end
 end)
 
@@ -123,7 +160,13 @@ end)
 case('a batch the proxy answers 404 registers its session again', function()
   K.with_token(ATTACH_TOKEN)
   local fake = K.start_fake([[
-    return { events = function(n) return n == 1 and 404 or 200 end }
+    return {
+      events = function(n) return n == 1 and 404 or 200 end,
+      binding = function()
+        return { state = 'approved', resolve = 'library', ttlSeconds = 300, version = 1 }
+      end,
+      policy = function() return nil end,
+    }
   ]])
   local station = K.attach_station({ proxy = fake.url })
   K.attached(station)
@@ -136,6 +179,13 @@ case('a batch the proxy answers 404 registers its session again', function()
   eq(must(h, 'http://api.test/x').status, 201, 'the next operation goes through')
   eq(fake:nth('/v1/forward', 1):get('Station-Session'), 's2', 'under the new session')
   eq(station:status().mode, 'attached', 'still attached')
+  K.wait_until('the new session polls', 3000, function()
+    return fake:count('/v1/policy/acme') == 2
+  end)
+  K.wait_until("the forgotten session's poll is cut", 1000, function()
+    return #fake:cuts() == 1
+  end)
+  same(fake:cuts(), { '/v1/policy/acme' }, "the forgotten session's poll ends with it")
 end)
 
 case('without a token is solo at once', function()
@@ -298,31 +348,34 @@ case('an expired grant re-registers once', function()
   K.with_token(ATTACH_TOKEN)
   local fake = K.start_fake([[
     return {
-      binding = function() return granted('g') end,
+      binding = function()
+        local b = granted('g')
+        b.version = 1
+        return b
+      end,
       forward = function(_, _, n)
         if n == 1 then
           return { 403, {}, '{"error":{"code":"station_grant_expired","message":"expired"}}' }
         end
         return { 200, { { 'Station-Status', '200' } }, 'ok' }
       end,
+      policy = function() return nil end,
     }
   ]])
   local station = K.attach_station({ proxy = fake.url, sdk = via_proxy() })
   local h = K.bound_acme(station)
+  K.wait_until('a poll', 3000, function() return fake:count('/v1/policy/acme') == 1 end)
   eq(must(h, 'http://api.test/x').body, 'ok', 'the second forward answers')
   local sessions = {}
   for _, call in ipairs(fake:calls('/v1/forward')) do
     sessions[#sessions + 1] = call:get('Station-Session')
   end
   same(sessions, { 's1', 's2' }, 'under a fresh session')
-  K.wait_until('the old session is ended', 3000, function()
-    for _, call in ipairs(fake:calls('/v1/session')) do
-      if call.method == 'DELETE' and call:get('Station-Session') == 's1' then
-        return true
-      end
-    end
-    return false
+  K.wait_until('the old session is ended', 3000, function() return ended(fake, 's1') end)
+  K.wait_until('and its poll, while the new one holds', 3000, function()
+    return fake:count('/v1/policy/acme') == 2 and #fake:cuts() == 1
   end)
+  same(fake:cuts(), { '/v1/policy/acme' }, 'the renewal ends the old poll')
 end)
 
 case('a grant two thirds through its life is renewed before the next forward', function()
@@ -942,6 +995,113 @@ case('an approval given after registering takes effect at the next operation', f
   eq(fake:nth('/v1/forward', 0):get('Station-Grant'), 'g2', 'under the grant given since')
 end)
 
+case("a session polls its policy from the binding's version and registers again once it moves",
+  function()
+    K.with_token(ATTACH_TOKEN)
+    local fake = K.start_fake([[
+      return {
+        binding = function(n)
+          return { state = n == 1 and 'pending' or 'approved', resolve = 'library',
+            ttlSeconds = 300, version = n }
+        end,
+        policy = function(_, _, n)
+          if n == 1 and awaits('approved', 5000) then
+            return { version = 2 }
+          end
+          return nil
+        end,
+      }
+    ]])
+    local station = K.attach_station({ proxy = fake.url })
+    K.bound_acme(station)
+    K.wait_until('a poll', 3000, function() return fake:count('/v1/policy/acme') == 1 end)
+    same(states(station), { 'pending' }, 'pending while the policy holds')
+    fake:signal('approved')
+    K.wait_until('a poll from the version that moved', 3000, function()
+      return fake:count('/v1/policy/acme') == 2
+    end)
+    same(polls_from(fake), { 1, 2 }, "each poll holds from its binding's version")
+    same(states(station), { 'approved' }, 'the binding the policy now gives')
+    K.wait_until('the session the old policy bound is ended', 3000, function()
+      return ended(fake, 's1')
+    end)
+    same(fake:cuts(), {}, 'nothing is cut')
+    local started = K.mono()
+    station:close()
+    check(K.mono() - started < 1000, 'close waits on no poll')
+    K.wait_until('close ended the held poll', 1000, function() return #fake:cuts() == 1 end)
+    same(fake:cuts(), { '/v1/policy/acme' }, 'close ends the held poll')
+  end)
+
+for _, failed in ipairs({ { 'refused', '{ status = 500 }' }, { 'cut short', '{ cut = true }' } }) do
+  local how, answer = failed[1], failed[2]
+  case('a poll answered at the same version is held again, and one ' .. how ..
+    ' waits for the heartbeat', function()
+    K.with_token(ATTACH_TOKEN)
+    local fake = K.start_fake([[
+      return {
+        binding = function()
+          return { state = 'approved', resolve = 'library', ttlSeconds = 300, version = 4 }
+        end,
+        policy = function(_, version, n)
+          if n < 3 then
+            return { version = version }
+          end
+          if n == 3 then
+            return ]] .. answer .. [[
+
+          end
+          return nil
+        end,
+      }
+    ]])
+    local station = K.attach_station({ proxy = fake.url })
+    K.bound_acme(station)
+    K.wait_until('three polls', 3000, function() return fake:count('/v1/policy/acme') == 3 end)
+    idle(station, 400)
+    same(polls_from(fake), { 4, 4, 4 }, 'nothing polls again before the heartbeat')
+    eq(fake:count('/v1/register'), 1, 'an unmoved version registers nothing')
+    eq(station:status().mode, 'attached', 'a failed poll is not a lost proxy')
+  end)
+end
+
+case('the heartbeat starts a refused poll again', function()
+  K.with_token(ATTACH_TOKEN)
+  local fake = K.start_fake([[
+    return {
+      binding = function()
+        return { state = 'approved', resolve = 'library', ttlSeconds = 0.6, version = 1 }
+      end,
+      policy = function() return { status = 500 } end,
+    }
+  ]])
+  local station = K.attach_station({ proxy = fake.url })
+  K.bound_acme(station)
+  K.wait_until('three polls', 2000, function() return fake:count('/v1/policy/acme') >= 3 end)
+end)
+
+case('losing the proxy ends the held poll', function()
+  K.with_token(ATTACH_TOKEN)
+  local fake = K.start_fake([[
+    return {
+      binding = function()
+        return { state = 'approved', resolve = 'library', ttlSeconds = 300, version = 1 }
+      end,
+      forward = function()
+        return { 401, {}, '{"error":{"code":"station_token_allow","message":"no"}}' }
+      end,
+      policy = function() return nil end,
+    }
+  ]])
+  local station = K.attach_station({ proxy = fake.url })
+  local h = K.bound_acme(station)
+  K.wait_until('a poll', 3000, function() return fake:count('/v1/policy/acme') == 1 end)
+  must(h, 'http://api.test/x')
+  eq(station:status().mode, 'solo', 'the proxy is lost')
+  K.wait_until('the poll is cut', 1000, function() return #fake:cuts() == 1 end)
+  same(fake:cuts(), { '/v1/policy/acme' }, 'its poll ends')
+end)
+
 case('close ends a session and bounds its wait', function()
   K.with_token(ATTACH_TOKEN)
   local fake = K.start_fake("return { stall = { '/v1/session' } }")
@@ -1184,6 +1344,11 @@ for _, c in ipairs({
     eq((ex.error or {}).kind, c[3], 'refused')
   end)
 end
+
+case('wire: the policy poll names its instance percent-encoded', function()
+  eq(A.policy_path('a b/\xc3\xa9', 3), '/v1/policy/a%20b%2F%C3%A9?version=3',
+    'every byte outside the unreserved set')
+end)
 
 case('wire: a base without a host is no base', function()
   for _, url in ipairs({ 'http://:8299', 'http://user@:8299', 'http://h:99999', 'ftp://h' }) do

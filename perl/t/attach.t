@@ -82,14 +82,43 @@ sub nth_call {
 }
 
 sub granted {
-    my ( $grant, $ttl ) = @_;
+    my ( $grant, $ttl, $version ) = @_;
     return {
         state           => 'approved',
         resolve         => 'proxy',
         ttlSeconds      => 300,
         grant           => $grant,
         grantTtlSeconds => defined $ttl ? $ttl : 900,
+        ( defined $version ? ( version => $version ) : () ),
     };
+}
+
+sub polls_from {
+    my ($fake) = @_;
+    return [ map { ( ( $_->query // '' ) =~ /version=(\d+)/ )[0] } $fake->calls('/v1/policy/acme') ];
+}
+
+sub states {
+    my ($st) = @_;
+    return [ map { $_->{state} } @{ $st->status->{proxy}{sessions} } ];
+}
+
+sub ended {
+    my ( $fake, $sid ) = @_;
+    return grep { 'DELETE' eq $_->method && $sid eq ( $_->get('Station-Session') // '' ) }
+      $fake->calls('/v1/session');
+}
+
+# Calls into the station for a while, as an application would, so a link
+# that would poll again has its chance.
+sub idle {
+    my ( $st, $ms ) = @_;
+    my $stop = mono() + $ms;
+    while ( mono() < $stop ) {
+        $st->status;
+        Time::HiRes::sleep(0.01);
+    }
+    return;
 }
 
 sub batches_with {
@@ -177,6 +206,8 @@ attach_case 'carries the operation as an envelope' => sub {
         ok( index( $call->body, ATTACH_VALUE ) < 0,
             'only the envelope carries the value, and Station-Redact names it: ' . $call->path );
     }
+    ok( !( grep { 0 == index( $_->path, '/v1/policy/' ) } $fake->all ),
+        'a binding without a version starts no poll' );
 };
 
 attach_case 'events reach the proxy in a batch while the station is open' => sub {
@@ -193,8 +224,12 @@ attach_case 'events reach the proxy in a batch while the station is open' => sub
 
 attach_case 'a batch the proxy answers 404 registers its session again' => sub {
     with_token(ATTACH_TOKEN);
-    my $fake = start_fake( events => sub { 1 == $_[0] ? 404 : 200 } );
-    my $st   = attach_station( proxy => $fake->url );
+    my $fake = start_fake(
+        events  => sub { 1 == $_[0] ? 404 : 200 },
+        binding => always( { state => 'approved', resolve => 'library', ttlSeconds => 300, version => 1 } ),
+        policy  => sub { return undef },
+    );
+    my $st = attach_station( proxy => $fake->url );
     attached($st);
     my ($h) = bound_acme($st);
     is( must( $h, 'http://api.test/x' )->{status}, 201, 'through the proxy' );
@@ -204,6 +239,9 @@ attach_case 'a batch the proxy answers 404 registers its session again' => sub {
     is( must( $h, 'http://api.test/x' )->{status}, 201, 'the next operation goes through' );
     is( nth_call( $fake, '/v1/forward', 1 )->get('Station-Session'), 's2', 'under the new session' );
     is( $st->status->{mode}, 'attached', 'still attached' );
+    wait_until( 'the new session polls', 3000, sub { 2 == count_of( $fake, '/v1/policy/acme' ) } );
+    wait_until( 'the forgotten session\'s poll is cut', 1000, sub { 1 == $fake->cuts } );
+    is_deeply( [ $fake->cuts ], ['/v1/policy/acme'], 'the forgotten session\'s poll ends with it' );
 };
 
 attach_case 'without a token is solo at once' => sub {
@@ -326,29 +364,28 @@ attach_case "the proxy's refusals map onto the catalog" => sub {
 attach_case 'an expired grant re-registers once' => sub {
     with_token(ATTACH_TOKEN);
     my $fake = start_fake(
-        binding => always( granted('g') ),
+        binding => always( granted( 'g', undef, 1 ) ),
         forward => sub {
             return [ 403, [], '{"error":{"code":"station_grant_expired","message":"expired"}}' ]
               if 1 == $_[2];
             return [ 200, [ [ 'Station-Status', '200' ] ], 'ok' ];
         },
+        policy => sub { return undef },
     );
     my $st  = attach_station( proxy => $fake->url, sdk => via_proxy() );
     my ($h) = bound_acme($st);
+    wait_until( 'a poll', 3000, sub { 1 == count_of( $fake, '/v1/policy/acme' ) } );
     is( body_text( must( $h, 'http://api.test/x' ) ), 'ok', 'the second forward answers' );
     is_deeply( [ map { $_->get('Station-Session') } $fake->calls('/v1/forward') ],
         [ 's1', 's2' ], 'under a fresh session' );
-    ok(
-        wait_until(
-            'the old session is ended',
-            3000,
-            sub {
-                grep { 'DELETE' eq $_->method && 's1' eq ( $_->get('Station-Session') // '' ) }
-                  $fake->calls('/v1/session');
-            }
-        ),
-        'the old session is ended'
+    ok( wait_until( 'the old session is ended', 3000, sub { ended( $fake, 's1' ) } ),
+        'the old session is ended' );
+    wait_until(
+        'and its poll, while the new one holds',
+        3000,
+        sub { 2 == count_of( $fake, '/v1/policy/acme' ) && 1 == $fake->cuts }
     );
+    is_deeply( [ $fake->cuts ], ['/v1/policy/acme'], 'the renewal ends the old poll' );
 };
 
 attach_case 'a grant two thirds through its life is renewed before the next forward' => sub {
@@ -834,6 +871,90 @@ attach_case 'an approval given after registering takes effect at the next operat
     is( nth_call( $fake, '/v1/forward', 0 )->get('Station-Grant'), 'g2', 'under the grant given since' );
 };
 
+attach_case 'a session polls its policy from the binding\'s version and registers again once it moves' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        binding => sub {
+            return {
+                state      => 1 == $_[0] ? 'pending' : 'approved',
+                resolve    => 'library',
+                ttlSeconds => 300,
+                version    => $_[0],
+            };
+        },
+        policy => sub {
+            my ( $instance, $version, $n, $fake ) = @_;
+            return 1 == $n && $fake->awaits( 'approved', 5000 ) ? { version => 2 } : undef;
+        },
+    );
+    my $st = attach_station( proxy => $fake->url );
+    bound_acme($st);
+    wait_until( 'a poll', 3000, sub { 1 == count_of( $fake, '/v1/policy/acme' ) } );
+    is_deeply( states($st), ['pending'], 'pending while the policy holds' );
+    $fake->signal('approved');
+    wait_until( 'a poll from the version that moved', 3000,
+        sub { 2 == count_of( $fake, '/v1/policy/acme' ) } );
+    is_deeply( polls_from($fake), [ 1, 2 ], 'each poll holds from its binding\'s version' );
+    is_deeply( states($st), ['approved'], 'the binding the policy now gives' );
+    ok( wait_until( 'the session the old policy bound is ended', 3000, sub { ended( $fake, 's1' ) } ),
+        'the old session is ended' );
+    is_deeply( [ $fake->cuts ], [], 'nothing is cut' );
+    my $started = mono();
+    $st->close;
+    cmp_ok( mono() - $started, '<', 1000, 'close waits on no poll' );
+    wait_until( 'close ended the held poll', 1000, sub { 1 == $fake->cuts } );
+    is_deeply( [ $fake->cuts ], ['/v1/policy/acme'], 'close ends the held poll' );
+};
+
+for my $failed ( [ 'refused', { status => 500 } ], [ 'cut short', { cut => 1 } ] ) {
+    my ( $how, $answer ) = @$failed;
+    attach_case "a poll answered at the same version is held again, and one $how waits for the heartbeat" => sub {
+        with_token(ATTACH_TOKEN);
+        my $fake = start_fake(
+            binding => always( { state => 'approved', resolve => 'library', ttlSeconds => 300, version => 4 } ),
+            policy  => sub {
+                my ( $instance, $version, $n ) = @_;
+                return $n < 3 ? { version => $version } : 3 == $n ? $answer : undef;
+            },
+        );
+        my $st = attach_station( proxy => $fake->url );
+        bound_acme($st);
+        wait_until( 'three polls', 3000, sub { 3 == count_of( $fake, '/v1/policy/acme' ) } );
+        idle( $st, 400 );
+        is_deeply( polls_from($fake), [ 4, 4, 4 ], 'nothing polls again before the heartbeat' );
+        is( count_of( $fake, '/v1/register' ), 1, 'an unmoved version registers nothing' );
+        is( $st->status->{mode}, 'attached', 'a failed poll is not a lost proxy' );
+    };
+}
+
+attach_case 'the heartbeat starts a refused poll again' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        binding => always( { state => 'approved', resolve => 'library', ttlSeconds => 0.6, version => 1 } ),
+        policy  => sub { return { status => 500 } },
+    );
+    my $st = attach_station( proxy => $fake->url );
+    bound_acme($st);
+    ok( wait_until( 'three polls', 2000, sub { count_of( $fake, '/v1/policy/acme' ) >= 3 } ),
+        'each heartbeat polls again' );
+};
+
+attach_case 'losing the proxy ends the held poll' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        binding => always( { state => 'approved', resolve => 'library', ttlSeconds => 300, version => 1 } ),
+        forward => sub { return [ 401, [], '{"error":{"code":"station_token_allow","message":"no"}}' ] },
+        policy  => sub { return undef },
+    );
+    my $st  = attach_station( proxy => $fake->url );
+    my ($h) = bound_acme($st);
+    wait_until( 'a poll', 3000, sub { 1 == count_of( $fake, '/v1/policy/acme' ) } );
+    must( $h, 'http://api.test/x' );
+    is( $st->status->{mode}, 'solo', 'the proxy is lost' );
+    wait_until( 'the poll is cut', 1000, sub { 1 == $fake->cuts } );
+    is_deeply( [ $fake->cuts ], ['/v1/policy/acme'], 'its poll ends' );
+};
+
 attach_case 'close ends a session and bounds its wait' => sub {
     with_token(ATTACH_TOKEN);
     my $fake = start_fake( stall => ['/v1/session'] );
@@ -1109,6 +1230,11 @@ attach_case 'wire: a lookup holds none of the process\'s sockets open' => sub {
     is( scalar( () = Voxgig::Station::ProxyLink::Exchange::_infos($whole) ), 1, 'a whole answer is read' );
     is( scalar( () = Voxgig::Station::ProxyLink::Exchange::_infos( substr( $whole, 0, -1 ) ) ), 0,
         'and one cut short is nothing' );
+};
+
+subtest 'wire: the policy poll names its instance percent-encoded' => sub {
+    is( Voxgig::Station::Attach::policy_path( "a b/\x{e9}", 3 ),
+        '/v1/policy/a%20b%2F%C3%A9?version=3', 'every byte of its UTF-8 outside the unreserved set' );
 };
 
 subtest 'wire: a base without a host is no base' => sub {

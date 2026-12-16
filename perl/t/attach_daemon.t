@@ -350,4 +350,66 @@ attach_case 'renews a grant the testkit clock expires, and sends once more' => s
     holds_none( 'the traffic', $traffic );
 };
 
+attach_case 'an approval and a revocation reach a running station through its policy poll' => sub {
+    my $wire = with_testkit(
+        {
+            station  => 1,
+            profiles => {
+                default => {
+                    secrets =>
+                      { providers => [ { kind => 'memory', values => { ACME_APIKEY => DAEMON_VALUE } } ] },
+                    sdk => {
+                        acme => {
+                            resolve => 'proxy',
+                            capture => 'full',
+                            policy  => { hosts => ['api.acme.test'] },
+                        },
+                    },
+                },
+            },
+        },
+        {
+            transcript => 1,
+            exchanges  => [
+                {
+                    name    => 'item',
+                    request => {
+                        method  => 'GET',
+                        url     => 'https://api.acme.test/item',
+                        headers => { authorization => 'Bearer ' . DAEMON_VALUE },
+                    },
+                    response => { headers => { 'content-type' => 'text/plain' }, body => 'item' },
+                }
+            ],
+        }
+    );
+    my $st = daemon_station( $wire->url,
+        { station => 1, profiles => { default => { sdk => { acme => { resolve => 'proxy' } } } } } );
+    my $h     = bound_to_daemon($st);
+    my $state = sub { join ',', map { $_->{state} } @{ $st->status->{proxy}{sessions} } };
+    wait_until( 'pending', 5000, sub { 'pending' eq $state->() } );
+    my %pending = map { $_ => 1 } @{ session_ids($wire) };
+
+    $wire->call( 'POST', '/v1/approve/acme' );
+    wait_until( 'approved', 5000, sub { 'approved' eq $state->() } );
+    wait_until( 'the session the pending policy bound is ended',
+        5000, sub { 1 == @{ session_ids($wire) } } );
+    my $approved = session_ids($wire);
+    ok( !$pending{ $approved->[0] }, 'the approval registered the instance again, before any call' );
+
+    is( body_text( must( $h, 'https://api.acme.test/item' ) ), 'item', 'the call answers' );
+    is_deeply( session_ids($wire), $approved, 'the call went with the grant that registration brought' );
+
+    $wire->call( 'DELETE', '/v1/grants/acme' );
+    wait_until(
+        'registered again',
+        5000,
+        sub {
+            my $now = session_ids($wire);
+            1 == @$now && $approved->[0] ne $now->[0];
+        }
+    );
+    is( $state->(), 'approved', 'a revocation ends the grant, and the instance registers again under its approval' );
+};
+
 done_testing;

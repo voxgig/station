@@ -20,7 +20,7 @@ use Time::HiRes ();
 
 use Voxgig::Station::Attach qw(
   ATTACH_WAIT BACKOFF_MIN CALL_TIMEOUT CLOSE_WAIT FLUSH_DELAY FORWARD_TIMEOUT
-  PROBE_TIMEOUT QUEUE_MAX
+  POLL_TIMEOUT PROBE_TIMEOUT QUEUE_MAX
 );
 use Voxgig::Station::Struct ();
 
@@ -164,8 +164,7 @@ sub session {
 # A fresh session and grant: a grant renews only by re-registering.
 sub renew {
     my ( $self, $ref ) = @_;
-    my $old = delete $self->{sessions}{$ref};
-    $self->_end_session( $old->{id} ) if $old;
+    $self->_retire($ref);
     return $self->session($ref);
 }
 
@@ -283,6 +282,7 @@ sub forward {
 sub _lose {
     my ( $self, $cause ) = @_;
     return unless 'attached' eq $self->{state};
+    $self->_unfollow($_) for values %{ $self->{sessions} };
     $self->{sessions}    = {};
     $self->{registering} = {};
     $self->_solo($cause);
@@ -425,6 +425,7 @@ sub _registered {
     return $self->_post_own( $ref, $sid ) if $self->{closing};
     $self->_start_beat;
     $self->_schedule_flush;
+    $self->_follow( $self->{sessions}{$ref} );
     return;
 }
 
@@ -449,6 +450,64 @@ sub _end_session {
     my ( $self, $sid ) = @_;
     return $self->_start( 'DELETE', '/v1/session', { 'station-session' => $sid },
         undef, CLOSE_WAIT, [] );
+}
+
+sub _retire {
+    my ( $self, $ref ) = @_;
+    my $old = delete $self->{sessions}{$ref} or return;
+    $self->_unfollow($old);
+    $self->_end_session( $old->{id} );
+    return;
+}
+
+# Held open while the session lives: a version that moves registers the
+# instance again, and a poll that fails waits for the next heartbeat.
+sub _follow {
+    my ( $self, $sess ) = @_;
+    my $version = $sess->{binding}{version};
+    return
+      if $self->{closing}
+      || 'attached' ne $self->{state}
+      || $sess->{poll}
+      || !defined $version
+      || !$self->_current($sess);
+
+    my $path = Voxgig::Station::Attach::policy_path( $sess->{instance}, $version );
+    $sess->{poll} = $self->_start( 'GET', $path, {}, undef, POLL_TIMEOUT, [ '_polled', $sess ] );
+    $sess->{poll}{held} = 1;
+    return;
+}
+
+sub _polled {
+    my ( $self, $ex, $sess ) = @_;
+    delete $sess->{poll}
+      if $sess->{poll} && Scalar::Util::refaddr( $sess->{poll} ) == Scalar::Util::refaddr($ex);
+    return if $ex->{error} || 200 != $ex->{status};
+    my $parsed   = _parse_json( $ex->{body} );
+    my $answered = ref($parsed) eq 'HASH' ? $parsed->{version} : undef;
+    return
+      if !_number($answered)
+      || $self->{closing}
+      || 'attached' ne $self->{state}
+      || !$self->_current($sess);
+    return $self->_follow($sess) if $answered == $sess->{binding}{version};
+
+    $self->_retire( $sess->{ref} );
+    $self->_session_start( $sess->{ref} );
+    return;
+}
+
+sub _unfollow {
+    my ( $self, $sess ) = @_;
+    my $poll = delete $sess->{poll} or return;
+    $poll->abandon;
+    return;
+}
+
+sub _current {
+    my ( $self, $sess ) = @_;
+    my $now = $self->{sessions}{ $sess->{ref} };
+    return $now && Scalar::Util::refaddr($now) == Scalar::Util::refaddr($sess);
 }
 
 sub _schedule_flush {
@@ -511,7 +570,7 @@ sub _posted {
         if ( 404 == $ex->{status} ) {
             for my $ref ( sort keys %{ $self->{sessions} } ) {
                 next unless $self->{sessions}{$ref}{id} eq $sid;
-                delete $self->{sessions}{$ref};
+                $self->_unfollow( delete $self->{sessions}{$ref} );
                 $self->_session_start($ref);
             }
         }
@@ -555,6 +614,7 @@ sub _timers {
     }
     if ( defined $self->{beat_at} && $now >= $self->{beat_at} ) {
         $self->{beat_at} = $now + $self->{beat_every};
+        $self->_follow($_) for $self->_ordered;
         $self->_flush;
         $self->_post( $_->{id}, [] ) for $self->_ordered;
     }
@@ -631,14 +691,15 @@ sub _pump {
     return;
 }
 
-# Pumps until $done holds, the bound passes, or nothing is left in flight.
+# Pumps until $done holds, the bound passes, or nothing but a poll is left
+# in flight.
 sub _until {
     my ( $self, $until, $done ) = @_;
     return if $self->{depth};
     while ( !$done->() ) {
         my $now = _mono();
         last if defined $until && $now >= $until;
-        last unless @{ $self->{exchanges} };
+        last unless grep { !$_->[0]{held} } @{ $self->{exchanges} };
         $self->_pump( defined $until ? $until - $now : 1000 );
     }
     return;
@@ -676,6 +737,7 @@ sub _binding_of {
         grantTtlSeconds => _number( $fields->{grantTtlSeconds} ) ? $fields->{grantTtlSeconds} : undef,
         grant           => _string( $fields->{grant} ) ? $fields->{grant} : undef,
         carries         => $fields->{carries},
+        version         => _number( $fields->{version} ) ? $fields->{version} : undef,
     };
 }
 

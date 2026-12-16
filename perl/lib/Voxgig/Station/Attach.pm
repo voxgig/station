@@ -22,7 +22,7 @@ use Voxgig::Station::Secrets qw(encode_query_value substitute);
 
 our @EXPORT_OK = qw(
   ATTACH_WAIT BACKOFF_MIN CALL_TIMEOUT CLOSE_WAIT FLUSH_DELAY FORWARD_TIMEOUT
-  PROBE_TIMEOUT QUEUE_MAX
+  POLL_TIMEOUT PROBE_TIMEOUT QUEUE_MAX
 );
 
 use constant {
@@ -41,6 +41,9 @@ use constant {
     CLOSE_WAIT      => 1000,
     BACKOFF_MIN     => 1000,
     BACKOFF_MAX     => 30_000,
+
+    # The proxy holds a long-poll for 25s by default.
+    POLL_TIMEOUT => 35_000,
 };
 
 my %EMPTY_STATUS = map { $_ => 1 } ( 204, 205, 304 );
@@ -107,6 +110,17 @@ sub probe_request {
     my ( $token, $nonce ) = @_;
     my $path = '/v1/health?nonce=' . $nonce;
     return { method => 'GET', path => $path, headers => wire_headers( $token, $path, {} ) };
+}
+
+# station-attach.md 2: the long-poll on an instance's policy, from the
+# version its binding was made at.
+sub policy_path {
+    my ( $instance, $version ) = @_;
+
+    # Text, as the registration's JSON takes it, whatever its internal form.
+    my $text = "$instance";
+    utf8::upgrade($text);
+    return '/v1/policy/' . encode_query_value($text) . '?version=' . $version;
 }
 
 # station-attach.md 1: the link after the probe's answer, or after none.
