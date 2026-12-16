@@ -6,7 +6,7 @@
 
 defmodule Voxgig.Station.DeclarativeTest do
   use ExUnit.Case, async: false
-  @compile {:no_warn_undefined, Voxgig.Struct}
+  @compile {:no_warn_undefined, [Voxgig.Struct, Sekreto, Sekreto.Plugins.Minivault]}
 
   alias Voxgig.Station
   alias Voxgig.Station.Adapter
@@ -14,7 +14,9 @@ defmodule Voxgig.Station.DeclarativeTest do
   alias Voxgig.Station.Error
   alias Voxgig.Station.Feature
   alias Voxgig.Station.Json
+  alias Voxgig.Station.Secrets
   alias Voxgig.Struct, as: S
+  alias Sekreto.Plugins.Minivault
 
   @secret "STATIONTEST_ONE_APIKEY"
 
@@ -692,6 +694,182 @@ defmodule Voxgig.Station.DeclarativeTest do
 
       assert_received {:sent, %{"headers" => %{"authorization" => "v-one"}}}, name
     end
+  end
+
+  # --- sekreto resolves the profile's chain (design station.md 5) ---
+
+  # `extra` holds more sdk blocks beside the one instance every case sends.
+  defp chain_station(providers, plugins \\ [], extra \\ %{}) do
+    Station.new(%{
+      "config" => %{
+        "station" => 1,
+        "profiles" => %{
+          "default" => %{
+            "secrets" => %{"providers" => providers},
+            "api" => %{"taskpad" => %{"secret" => "stationtest_one.apikey"}},
+            "sdk" => Map.put(extra, "taskpad", %{})
+          }
+        }
+      },
+      "proxy" => "off",
+      "plugins" => plugins
+    })
+  end
+
+  defp send_one(st) do
+    Station.sdk(st, "taskpad")
+
+    through(st, "taskpad", "http://localhost:8000/api/todo", [
+      "authorization",
+      Secrets.placeholder_for("taskpad")
+    ])
+  end
+
+  defp scratch do
+    dir = Path.join(System.tmp_dir!(), "station-secrets-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    dir
+  end
+
+  defp vault(dir) do
+    file = Path.join(dir, "app.skmv")
+    handle = Minivault.createvault(%{"file" => file, "passphrase" => "master-pass"})
+    Minivault.set(handle, "stationtest_one.apikey", "v-vault")
+    Minivault.set(handle, "stationtest_two.apikey", "v-two")
+    {file, handle}
+  end
+
+  test "sekreto answers a dotenv, a file and a memory store, and says nothing of env-only" do
+    provide()
+    dir = scratch()
+    File.write!(Path.join(dir, ".env"), @secret <> "=v-dotenv\n")
+    File.mkdir_p!(Path.join(dir, "files"))
+    File.write!(Path.join([dir, "files", @secret]), "v-file\n")
+
+    stores = [
+      {%{"kind" => "dotenv", "file" => Path.join(dir, ".env")}, "v-dotenv"},
+      {%{"kind" => "file", "dir" => Path.join(dir, "files")}, "v-file"},
+      {%{"kind" => "memory", "values" => %{@secret => "v-memory"}}, "v-memory"}
+    ]
+
+    for {provider, value} <- stores do
+      st = chain_station([provider])
+      assert {_res, nil} = send_one(st)
+      assert_received {:sent, %{"headers" => %{"authorization" => ^value}}}, provider["kind"]
+      refute Map.has_key?(Station.status(st), "secrets")
+      assert [] == Enum.filter(warnings(Station.events(st)), &(&1 =~ "env-only"))
+    end
+  end
+
+  test "a mini vault answers once its definition is handed in, and a key reads only its grant" do
+    provide()
+    {file, handle} = vault(scratch())
+    Minivault.grant(handle, %{"key" => "ci", "passphrase" => "ci-pass", "names" => ["stationtest_one.apikey"]})
+
+    spec = %{"kind" => "minivault", "file" => file, "vaultkey" => "ci", "passphrase" => "ci-pass"}
+    extra = %{"taskpad$two" => %{"secret" => "stationtest_two.apikey"}}
+    st = chain_station([spec], [Minivault.minivault()], extra)
+
+    assert {_res, nil} = send_one(st)
+    assert_received {:sent, %{"headers" => %{"authorization" => "v-vault"}}}
+    assert %{"warmed" => ["taskpad"], "missed" => ["taskpad$two"]} == Station.warm(st)
+  end
+
+  test "a chain naming a kind not handed in is refused at open, in sekreto's words" do
+    err = assert_raise Error, fn -> chain_station([%{"kind" => "minivault", "file" => "x.skmv"}]) end
+    assert "station_secret_error" == err.code
+    assert Exception.message(err) =~ "unknown provider kind: minivault"
+    assert Exception.message(err) =~ "plugins option"
+  end
+
+  # A kind of the test's own reports the spec sekreto built from the profile.
+  test "a provider's keys reach sekreto as its spec, nested auth and memory values among them" do
+    me = self()
+
+    probe =
+      Sekreto.providerplugin("probe", fn spec ->
+        send(me, {:spec, spec})
+        %{lookup: fn _name -> nil end, describe: fn -> "probe" end}
+      end)
+
+    provider = %{
+      "kind" => "probe",
+      "name" => "vault1",
+      "addr" => "http://vault.test",
+      "kv" => 1,
+      "nosuchkey" => "x",
+      "auth" => %{"method" => "approle", "roleid" => "r1", "nosuch" => "y"},
+      "values" => %{"B_KEY" => "b", "A_KEY" => 7}
+    }
+
+    chain_station([provider], [probe])
+    assert_received {:spec, spec}
+    assert %{kind: "probe", name: "vault1", addr: "http://vault.test", kv: 1} = spec
+    assert %{method: "approle", roleid: "r1", secretid: ""} = spec.auth
+    assert "Elixir.Sekreto.AuthSpec" == Atom.to_string(spec.auth.__struct__)
+    assert [{"A_KEY", "7"}, {"B_KEY", "b"}] == spec.values
+  end
+
+  # The env store behind the vault holds the same name, so a fall-through
+  # would send its value.
+  test "a vault that cannot answer fails the lookup and never falls through" do
+    provide()
+    dir = scratch()
+    {file, _handle} = vault(dir)
+    System.put_env(@secret, "v-env")
+
+    for spec <- [
+          %{"kind" => "minivault", "file" => file, "passphrase" => "wrong-pass"},
+          %{"kind" => "minivault", "file" => Path.join(dir, "none.skmv"), "passphrase" => "x"}
+        ] do
+      st = chain_station([spec, %{"kind" => "env"}], [Minivault.minivault()])
+      assert {nil, err} = send_one(st)
+      assert "station_secret_error" == err.code
+      assert Exception.message(err) =~ "minivault"
+      refute_received {:sent, _}
+    end
+  end
+
+  test "a value rotated in the vault is read after refresh_secrets" do
+    provide()
+    {file, handle} = vault(scratch())
+    spec = %{"kind" => "minivault", "file" => file, "passphrase" => "master-pass"}
+    st = chain_station([spec], [Minivault.minivault()])
+
+    assert {_res, nil} = send_one(st)
+    assert_received {:sent, %{"headers" => %{"authorization" => "v-vault"}}}
+
+    Minivault.set(handle, "stationtest_one.apikey", "v-rotated")
+    assert {_res, nil} = send_one(st)
+    assert_received {:sent, %{"headers" => %{"authorization" => "v-vault"}}}, "cached"
+
+    Station.refresh_secrets(st)
+    assert {_res, nil} = send_one(st)
+    assert_received {:sent, %{"headers" => %{"authorization" => "v-rotated"}}}
+    assert "[redacted] [redacted]" == Station.redact(st, "v-vault v-rotated")
+  end
+
+  # Without sekreto, as in an SDK whose `secrets` feature is off.
+  @tag :envonly
+  test "env-only: the chain's other kinds are said at open and refused at lookup" do
+    provide()
+    System.put_env(@secret, "v-env")
+    st = chain_station([%{"kind" => "env"}, %{"kind" => "minivault", "file" => "x.skmv"}])
+
+    assert "env-only" == Station.status(st)["secrets"]
+    assert [warn] = Enum.filter(warnings(Station.events(st)), &(&1 =~ "env-only"))
+    assert warn =~ "sekreto is not loaded"
+    assert warn =~ ~s("minivault")
+
+    assert {_res, nil} = send_one(st)
+    assert_received {:sent, %{"headers" => %{"authorization" => "v-env"}}}
+
+    System.delete_env(@secret)
+    Station.refresh_secrets(st)
+    assert {nil, err} = send_one(st)
+    assert "station_secret_error" == err.code
+    assert Exception.message(err) =~ "env-only"
   end
 
   test "the shared descriptor does not carry per-instance feature state" do

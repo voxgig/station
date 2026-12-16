@@ -155,6 +155,7 @@ defmodule Voxgig.StationTest do
     assert [] == Station.events(st)
   end
 
+  @tag :envonly
   test "env-only honesty: unsupported provider kinds are said at construction" do
     config = %{
       "station" => 1,
@@ -167,7 +168,7 @@ defmodule Voxgig.StationTest do
 
     st = Station.new(%{"config" => config, "proxy" => "off"})
     [ev] = Station.events(st)
-    assert ev["meta"]["warn"] =~ "no elixir sekreto port"
+    assert ev["meta"]["warn"] =~ "sekreto is not loaded"
     assert ev["meta"]["warn"] =~ "hashicorp"
   end
 
@@ -294,80 +295,125 @@ defmodule Voxgig.StationTest do
     assert %{"buffered" => 0, "dropped" => 0} == status["events"]
   end
 
-  # --- the env-only broker (design station.md 2.2, 5.2) ---
+  # --- the broker (design station.md 2.2, 5.2) ---
 
+  @tag :eitherbroker
   test "env provider resolves the sekreto env key, and caches per plugin" do
     System.put_env("STATIONTEST_ONE_APIKEY", "v-one")
 
-    broker = Secrets.broker()
-    providers = [%{"kind" => "env"}]
+    broker = Secrets.broker([%{"kind" => "env"}])
 
-    {:ok, "v-one", broker} =
-      Secrets.value(broker, providers, "stationtest-one", "stationtest_one.apikey")
+    {:ok, "v-one", broker} = Secrets.value(broker, "stationtest-one", "stationtest_one.apikey")
 
     # Cached: a changed environment is not re-read until refresh.
     System.put_env("STATIONTEST_ONE_APIKEY", "v-two")
 
-    {:ok, "v-one", broker} =
-      Secrets.value(broker, providers, "stationtest-one", "stationtest_one.apikey")
+    {:ok, "v-one", broker} = Secrets.value(broker, "stationtest-one", "stationtest_one.apikey")
 
     broker = Secrets.refresh(broker)
 
-    {:ok, "v-two", _broker} =
-      Secrets.value(broker, providers, "stationtest-one", "stationtest_one.apikey")
+    {:ok, "v-two", _broker} = Secrets.value(broker, "stationtest-one", "stationtest_one.apikey")
 
     System.delete_env("STATIONTEST_ONE_APIKEY")
   end
 
+  @tag :eitherbroker
   test "a miss is not an error: station_secret_no_value when every store missed" do
     System.delete_env("STATIONTEST_MISSING_APIKEY")
 
     {:error, err} =
-      Secrets.value(Secrets.broker(), [%{"kind" => "env"}], "p", "stationtest_missing.apikey")
+      Secrets.value(Secrets.broker([%{"kind" => "env"}]), "p", "stationtest_missing.apikey")
 
     assert "station_secret_no_value" == err.code
     assert Exception.message(err) =~ "stationtest_missing.apikey"
   end
 
+  @tag :envonly
   test "a store this port cannot answer from is an error, never a fall-through" do
     # env misses first, then the chain reaches dotenv - which must stop
     # the chain (station.md 5.2), not silently skip to nothing.
     System.delete_env("STATIONTEST_CHAIN_APIKEY")
 
-    {:error, err} =
-      Secrets.value(
-        Secrets.broker(),
-        [%{"kind" => "env"}, %{"kind" => "dotenv", "file" => ".env"}],
-        "p",
-        "stationtest_chain.apikey"
-      )
+    broker = Secrets.broker([%{"kind" => "env"}, %{"kind" => "dotenv", "file" => ".env"}])
+    {:error, err} = Secrets.value(broker, "p", "stationtest_chain.apikey")
 
     assert "station_secret_error" == err.code
     assert Exception.message(err) =~ "env-only"
   end
 
+  @tag :envonly
   test "an env provider earlier in the chain answering never reaches the refusal" do
     System.put_env("STATIONTEST_FIRST_APIKEY", "hit")
 
-    {:ok, "hit", _} =
-      Secrets.value(
-        Secrets.broker(),
-        [%{"kind" => "env"}, %{"kind" => "hashicorp"}],
-        "p",
-        "stationtest_first.apikey"
-      )
+    broker = Secrets.broker([%{"kind" => "env"}, %{"kind" => "hashicorp"}])
+    {:ok, "hit", _} = Secrets.value(broker, "p", "stationtest_first.apikey")
 
     System.delete_env("STATIONTEST_FIRST_APIKEY")
   end
 
+  @tag :eitherbroker
   test "an invalid secret name is a station_secret_error" do
-    {:error, err} = Secrets.value(Secrets.broker(), [%{"kind" => "env"}], "p", "Not A Name")
+    {:error, err} = Secrets.value(Secrets.broker([%{"kind" => "env"}]), "p", "Not A Name")
     assert "station_secret_error" == err.code
   end
 
+  @tag :eitherbroker
   test "hoisted values win over the chain" do
-    broker = Secrets.hoist(Secrets.broker(), "solardemo", "resident-key")
-    {:ok, "resident-key", _} = Secrets.value(broker, [%{"kind" => "env"}], "solardemo", "x.apikey")
+    broker = Secrets.hoist(Secrets.broker([%{"kind" => "env"}]), "solardemo", "resident-key")
+    {:ok, "resident-key", _} = Secrets.value(broker, "solardemo", "x.apikey")
+  end
+
+  @tag :envonly
+  test "status says env-only without sekreto" do
+    st = Station.new(%{"config" => nil, "proxy" => "off"})
+    assert "env-only" == Station.status(st)["secrets"]
+  end
+
+  test "status carries no secrets field with sekreto" do
+    st = Station.new(%{"config" => nil, "proxy" => "off"})
+    refute Map.has_key?(Station.status(st), "secrets")
+  end
+
+  @tag :eitherbroker
+  test "inspecting a broker shows its chain's kinds, and no value it holds" do
+    System.put_env("STATIONTEST_ONE_APIKEY", "v-inspected")
+
+    broker = Secrets.broker([%{"kind" => "env"}])
+    {:ok, "v-inspected", broker} = Secrets.value(broker, "p", "stationtest_one.apikey")
+    text = inspect(Secrets.hoist(broker, "q", "v-hoisted"))
+
+    assert text =~ "env"
+    refute text =~ "v-inspected"
+    refute text =~ "v-hoisted"
+
+    System.delete_env("STATIONTEST_ONE_APIKEY")
+  end
+
+  # sekreto's processes are linked to the process that built the broker.
+  test "a chain whose opener has exited is an error, not a miss, and still inspects" do
+    parent = self()
+
+    opener =
+      spawn(fn ->
+        send(parent, {:broker, Secrets.broker([%{"kind" => "env"}])})
+        receive do: (:never -> :ok)
+      end)
+
+    assert_receive {:broker, broker}
+    {:links, links} = Process.info(opener, :links)
+    assert [] != links
+    refs = Enum.map(links, &Process.monitor/1)
+    Process.exit(opener, :kill)
+    for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 1000)
+
+    System.put_env("STATIONTEST_GONE_APIKEY", "v-gone")
+
+    {:error, err} = Secrets.value(Secrets.refresh(broker), "p", "stationtest_gone.apikey")
+    assert "station_secret_error" == err.code
+    assert Exception.message(err) =~ "sekreto's chain has stopped"
+    assert inspect(broker) =~ "env"
+
+    System.delete_env("STATIONTEST_GONE_APIKEY")
   end
 
   test "scrub is exact-value with no length floor" do

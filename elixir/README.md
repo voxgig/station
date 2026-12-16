@@ -2,8 +2,8 @@
 
 Elixir port of the canonical TypeScript implementation
 (`typescript/src/`): plugin registry, profiles validated at `open()`,
-the declarative front door, env-only secret broker with placeholder
-injection, the feature merge and its order, bounded event ring + tap,
+the declarative front door, the secret broker over sekreto with
+placeholder injection, the feature merge and its order, bounded event ring + tap,
 descriptor normalizer and canonical serializer.
 
 It attaches to the local proxy as the canonical library does
@@ -17,7 +17,11 @@ closed with `station_no_proxy`. The link speaks HTTP/1.1 itself, over
 make test        # mix test: unit suites, the front door, attaching, and the
                  # spec/station.json corpus through the sibling
                  # voxgig/omni checkout (OMNI_HOME); struct's elixir
-                 # port comes from a voxgig/struct checkout (STRUCT_HOME)
+                 # port comes from a voxgig/struct checkout (STRUCT_HOME),
+                 # and sekreto's, with plugin's under it, from the
+                 # voxgig/sekreto and voxgig/plugin checkouts
+                 # (SEKRETO_HOME, PLUGIN_HOME); then again with
+                 # STATION_SEKRETO=off, which leaves sekreto out
 ```
 
 ## Install
@@ -38,7 +42,8 @@ commit, beside the generated SDK it binds, by this entry in its
 no dependency: `Voxgig.Struct`, which its adapter calls and which
 validates `station.json` at `open()`, comes from the SDK, which carries
 its own copy. So `open()` with a config needs a generated SDK built into
-the application, and without one it raises, saying so.
+the application, and without one it raises, saying so. sekreto comes
+from the SDK too, where its `secrets` feature is on ([Secrets](#secrets)).
 
 An SDK's own `mix.exs` names station as a Hex requirement where the
 sdkgen that generated it does not read the feature model's `optional`
@@ -76,6 +81,37 @@ station feature:
 ```elixir
 solar = Voxgig.Station.connect(st, Solardemo)
 ```
+
+## Secrets
+
+The profile's `secrets.providers` chain goes to sekreto, as in every
+other sekreto port, and `[{ "kind": "env" }]` is its default. The port
+declares no sekreto: a generated SDK carries sekreto's elixir port, and
+voxgig/plugin's under it, for its own `secrets` feature, and station
+resolves through that `Sekreto` wherever it is loaded. The four
+built-in kinds - `env`, `memory`, `dotenv` and `file` - need nothing
+more. A plugin kind resolves only when the application hands its
+definition to `open`, which is sekreto's own rule, and the SDK's config
+lists the ones its model turned on:
+
+```elixir
+st = Voxgig.Station.open(plugins: Taskpad.Config.feature_plugins("secrets"))
+```
+
+A chain naming a kind that was not handed in fails `open()` with
+`station_secret_error` and sekreto's refusal, which names the kind and
+the `plugins` option. A store that cannot answer - a wrong passphrase,
+a missing vault file - fails the lookup with `station_secret_error`,
+and never falls through to the store behind it.
+
+Without sekreto, in an SDK whose `secrets` feature is off, the broker
+reads the process environment under the sekreto env key of the secret
+name (`voxgig_solardemo.apikey` -> `VOXGIG_SOLARDEMO_APIKEY`), and says
+so: `status()` reports `secrets: "env-only"`, a chain naming any other
+store warns at `open()`, and a lookup that reaches one fails rather
+than falling through. A vault reaches that application through the
+proxy, with `resolve: proxy`: the proxy's sekreto runs the chain, and
+the value never enters the process.
 
 ## The declarative front door (design §6)
 
@@ -126,8 +162,7 @@ feature, and each row to it.
 
 The front door is synchronous: for an R2 instance, `warm` waits for the
 proxy to attach and register it, as that instance's operations do.
-Secrets here come from the process environment, and instances that
-share one secret name cost one read between them.
+Instances that share one secret name cost one read between them.
 
 An Elixir map keeps no declared order, so §8.4's last tie-break, the
 declared order, cannot hold here: features in one band with no
@@ -163,7 +198,7 @@ section pins every code for every port) and is never raised.
 | `lib/voxgig/station/factory.ex` | the process-wide factory table behind `provide` (ports `factory.ts`) |
 | `lib/voxgig/station/feature.ex` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `lib/voxgig/station/ref.ex` | the instance ref grammar, and the registry key an SDK binds as (ports `ref.ts`) |
-| `lib/voxgig/station/secrets.ex` | the env-only broker (no Elixir sekreto port - it says so) |
+| `lib/voxgig/station/secrets.ex` | the broker: over the SDK's sekreto, or env-only without it, and saying so |
 | `lib/voxgig/station/events.ex` | bounded ring + taps |
 | `lib/voxgig/station/error.ex` | the station.md 14 error catalog |
 | `lib/voxgig/station/json.ex` | dependency-free JSON parser for station.json |
@@ -180,6 +215,13 @@ sections run, and `@pending` is empty: the wire's three, `degrade`,
 `envelope` and `redact`, run with the rest, since this port attaches to
 the proxy.
 
+`make test` runs the suites twice. The first compiles sekreto's elixir
+core and its mini vault, with plugin's port under them, from the
+checkouts, as an SDK with `secrets` carries them. The second, with
+`STATION_SEKRETO=off`, leaves them out, as an SDK without `secrets`
+does, and runs only the tests tagged `envonly` or `eitherbroker`; the
+first leaves out those tagged `envonly`.
+
 `test/test_helper.exs` gives the run a home of its own: a station
 opened with the default `proxy: "auto"` reads the token file under
 `HOME`, so without it the suites would attach to a daemon the developer
@@ -192,14 +234,9 @@ bind.
 
 ## Notes
 
-- **Secrets are env-only, and the library says so** (design station.md
-  2.2): no Elixir sekreto port exists, so the broker reads the process
-  environment directly under the sekreto env key of the secret name
-  (`voxgig_solardemo.apikey` -> `VOXGIG_SOLARDEMO_APIKEY`). A chain
-  naming any other store warns at construction and errors (never falls
-  through) when resolution reaches it. A vault reaches an Elixir
-  application through the proxy, with `resolve: proxy`: the proxy's
-  sekreto runs the chain, and the value never enters the process.
+- **Secrets go through the sekreto the SDK carries** (design station.md
+  2.2), and are env-only, saying so, in an SDK without it
+  ([Secrets](#secrets)).
 - A station instance is a tagged reference whose state lives in a public
   named ETS table - deliberately the generated SDKs' vendored
   `Voxgig.Struct` heap arrangement, hazards included (the table dies

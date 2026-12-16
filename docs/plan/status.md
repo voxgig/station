@@ -1,13 +1,23 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.2's fourth
-part: the perl and lua links hold the policy long-poll, as the other
-eleven do, so an approval or a revocation reaches a running
-application in every port with a wire client. perl and lua move a
-poll on as they move their heartbeat, at the calls the application
-makes into the station. `station_call`'s write scopes wait on the
-owner (below). Before it came the repair of the review of W7.2's
-third part (voxgig/station#200): a swift link let go without
+Snapshot, **2026-12-16**. `main`'s last code change is W7.4's first
+part: the elixir port resolves secrets through sekreto. It declares
+no sekreto: its broker resolves through the `Sekreto` a generated SDK
+carries for its own `secrets` feature, as c's payload does since
+W3.12, and is env-only without it, and says so. The application hands
+`open` the plugin definitions its SDK's model turned on, as sekreto's
+own rule asks. An elixir SDK's README still says its station reads
+the environment alone (`sdkgen-34`), and an elixir or python SDK's
+error carries a station failure's code in its message but not in
+`err.code` (`sdkgen-35`), which this part found. lua, cpp, dart and
+swift follow. Before it came W7.2's fourth part
+(voxgig/station#201): the perl and lua links hold the policy
+long-poll, as the other eleven do, so an approval or a revocation
+reaches a running application in every port with a wire client. perl
+and lua move a poll on as they move their heartbeat, at the calls the
+application makes into the station. `station_call`'s write scopes wait
+on the owner (below). Before it came the repair of the review of
+W7.2's third part (voxgig/station#200): a swift link let go without
 `close()` ends its policy polls. Each poll's worker held the link and
 started the next poll before it let go, so a link let go went on
 polling while the proxy answered, and its heartbeat kept its sessions
@@ -1078,6 +1088,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W7.4 is under way**: elixir resolves through the sekreto a
+generated SDK carries. lua, cpp, dart and swift follow, swift once
+`sekreto-4` is done.
+
 **W7.2 is under way**: every port with a wire client follows the
 policy long-poll. Its write scopes wait on the owner (below).
 
@@ -1119,8 +1133,9 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W7.4, W8.4 and
-   W8.5.
+1. **W7.4**'s lua, cpp and dart parts, in that order, and then the
+   rows still `NOT STARTED` in `progress.md`: W8.4 and W8.5. swift's
+   part of W7.4 waits on `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
@@ -1218,8 +1233,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W7.4's first part: elixir resolves through sekreto** (2026-12-16).
+  The broker resolves through the `Sekreto` a generated SDK carries
+  for its `secrets` feature, and is env-only without it, saying so in
+  `status()` and at `open()`. A store that cannot answer fails the
+  lookup and never falls through. A taskpad SDK generated with
+  `secrets` and its mini vault answered through a dotenv chain and a
+  vault, and one without `secrets` said env-only.
 - **W7.2's fourth part: perl and lua follow the policy too**
-  (2026-12-16). Their links hold the long-poll for each session as the
+  (2026-12-16, voxgig/station#201). Their links hold the long-poll for each session as the
   other eleven do. Each runs one thread, so a poll moves on as the
   heartbeat does, at the calls the application makes into the station:
   an answer read as an operation begins registers the instance before

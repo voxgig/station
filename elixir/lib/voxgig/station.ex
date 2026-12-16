@@ -27,9 +27,9 @@
 # "no station open", which per design station.md 3.1 makes bound
 # features inert no-ops rather than failures.
 #
-# SECRETS. There is no Elixir sekreto port, so this library is env-only
-# for secrets and says so (design station.md 2.2) - see
-# Voxgig.Station.Secrets for the exact refusal semantics.
+# SECRETS. The broker resolves through the `Sekreto` a generated SDK
+# carries for its own `secrets` feature, and is env-only without it
+# (design station.md 2.2) - see Voxgig.Station.Secrets.
 
 defmodule Voxgig.Station do
   alias Voxgig.Station.Adapter
@@ -117,6 +117,7 @@ defmodule Voxgig.Station do
     if nil != config, do: Shape.validate_config(Shape.normalize_config(config))
 
     profile = Profile.resolve(config, Profile.select(o["profile"]))
+    broker = Secrets.broker(profile["providers"], o["plugins"] || [])
     proxy = if nil != o["proxy"], do: o["proxy"], else: "auto"
     require = "require" == proxy
 
@@ -135,7 +136,7 @@ defmodule Voxgig.Station do
       clients: %{},
       alias_of: %{},
       descriptors: %{},
-      broker: Secrets.broker(),
+      broker: broker,
       buffer: Events.buffer()
     }
 
@@ -168,9 +169,9 @@ defmodule Voxgig.Station do
     update!(station, &%{&1 | link: link})
 
     # Env-only honesty (design station.md 2.2): a chain naming stores
-    # this port has no sekreto for is SAID, at construction, not
+    # this station has no sekreto for is SAID, at construction, not
     # discovered at first request.
-    case Secrets.unsupported_kinds(profile["providers"]) do
+    case Secrets.unsupported_kinds(broker) do
       [] ->
         :ok
 
@@ -180,11 +181,12 @@ defmodule Voxgig.Station do
           "kind" => "station",
           "meta" => %{
             "warn" =>
-              "no elixir sekreto port: provider kind(s) " <>
+              "sekreto is not loaded: provider kind(s) " <>
                 Enum.join(kinds, ", ") <>
                 " are unavailable in solo mode - secrets are env-only " <>
                 "(§2.2), and resolution reaching such a provider " <>
-                "fails rather than falling through"
+                "fails rather than falling through. A generated SDK " <>
+                "carries sekreto with its `secrets` feature"
           }
         })
     end
@@ -452,14 +454,14 @@ defmodule Voxgig.Station do
 
   defp declared_ref(state, name), do: Map.get(state.alias_of, name, name)
 
-  # Resolve an instance's secret through the env-only broker: a hoisted
-  # value by instance, else one cached or resolved by its secret name.
+  # Resolve an instance's secret through the broker: a hoisted value by
+  # instance, else one cached or resolved by its secret name.
   @doc false
   def secret_value(station, name) do
     state = state!(station)
     secretname = secretname_of(state, name)
 
-    case Secrets.value(state.broker, state.profile["providers"], name, secretname) do
+    case Secrets.value(state.broker, name, secretname) do
       {:ok, value, broker} ->
         update!(station, &%{&1 | broker: broker})
         {:ok, value}
@@ -822,7 +824,7 @@ defmodule Voxgig.Station do
   defp secret_resolve(station, name, secretname) do
     state = state!(station)
 
-    case Secrets.value(state.broker, state.profile["providers"], name, secretname) do
+    case Secrets.value(state.broker, name, secretname) do
       {:ok, _value, broker} ->
         update!(station, &%{&1 | broker: broker})
         :ok
@@ -904,6 +906,7 @@ defmodule Voxgig.Station do
       "events" => Events.status(state.buffer)
     }
 
+    out = if Secrets.env_only?(state.broker), do: Map.put(out, "secrets", "env-only"), else: out
     if nil != proxy, do: Map.put(out, "proxy", proxy), else: out
   end
 
