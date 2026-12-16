@@ -1,0 +1,602 @@
+From 28c63649f3943038e4f764d0b840c8ad9e789b99 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 00:31:05 +0000
+Subject: [PATCH] W5.9: the proxy daemon's module gets a release route
+
+The daemon is a second Go module in this repository, at proxy/, and a
+Go module in a subdirectory is released by a tag that names its
+directory: proxy/v<version>. `go install
+github.com/voxgig/station/proxy/cmd/voxgig-station@v<version>` then
+takes it, as `go get` takes go/v<version>.
+
+tools/release_plan.py plans proxy as it plans go: a tag alone, put on
+the commit the npm release came from, or on a later commit of main
+where proxy/ is still the same tree. 0.5.0 shipped without the route,
+so at 0.5.0 and before the plan gives proxy no tag, and refuses a
+pushed proxy/v0.5.0 as no port tag of that version.
+
+release.yml gains a proxy job, which checks the module as the go job
+checks go's, since the module proxy keeps whatever a tag names for
+good: no replace or exclude directive, either of which `go install`
+refuses; build, vet and test with no workspace; and the daemon it
+builds must report VERSION. publish and tag wait for it, and a pushed
+proxy/v* tag starts a run.
+
+AGENTS.md, README.md and proxy/README.md say how the daemon is
+released and installed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
+---
+ .github/workflows/release.yml |  76 +++++++++++++++++++++---
+ AGENTS.md                     |  37 +++++++-----
+ README.md                     |   3 +-
+ proxy/README.md               |  12 ++++
+ tools/release_plan.py         |  64 ++++++++++++++------
+ tools/release_plan_test.py    | 107 ++++++++++++++++++++++++++++++----
+ 6 files changed, 246 insertions(+), 53 deletions(-)
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index c3d1033..5772cee 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -8,11 +8,12 @@
+ # EVERY PORT, ONE VERSION. VERSION at the repository root is the version of
+ # every port, and tools/version.py fails the run if any port declares
+ # another. A run brings each port up to it: typescript and javascript
+-# publish to npm and are tagged, go is a tag alone. tools/release_plan.py
++# publish to npm and are tagged, go is a tag alone, and so is proxy, the
++# daemon's module, which `go install` takes by its tag. tools/release_plan.py
+ # decides what each port still needs. A port already released at VERSION is
+ # left alone, but only while its directory is unchanged since its tag, so
+ # one version never names two trees of a port. Every tag is pushed in one
+-# atomic push, after every publish has succeeded and the go module has
++# atomic push, after every publish has succeeded and each Go module has
+ # passed as a consumer resolves it.
+ #
+ # ONE FILE, BECAUSE NPM ALLOWS EXACTLY ONE. A trusted publisher is registered
+@@ -41,6 +42,7 @@
+ #                              the tests - every third-party script there
+ #                              is, and no token to reach for. Ends by packing.
+ #   go       contents: read.   Builds and tests the go module.
++#   proxy    contents: read.   Builds and tests the daemon's module.
+ #   publish  id-token: write.  Per npm port: downloads that tarball and
+ #                              publishes it, with NO CHECKOUT AT ALL.
+ #   tag      contents: write.  git, and nothing else.
+@@ -95,6 +97,7 @@ on:
+       - 'typescript/v*'
+       - 'javascript/v*'
+       - 'go/v*'
++      - 'proxy/v*'
+   workflow_dispatch:
+     inputs:
+       allow_removals:
+@@ -122,6 +125,7 @@ jobs:
+       publish: ${{ steps.plan.outputs.publish }}
+       tags: ${{ steps.plan.outputs.tags }}
+       go: ${{ steps.plan.outputs.go }}
++      proxy: ${{ steps.plan.outputs.proxy }}
+ 
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+@@ -336,21 +340,76 @@ jobs:
+           go build ./...
+           go test -count=1 ./...
+ 
++  # The daemon's module, checked as go's is and for the same reason: `go
++  # install .../proxy/cmd/voxgig-station@v<version>` resolves it from the
++  # module proxy, which keeps whatever the tag names for good.
++  proxy:
++    name: check proxy
++    needs: plan
++    if: ${{ needs.plan.outputs.proxy == 'true' }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++
++    permissions:
++      contents: read
++
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++
++      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
++        with:
++          go-version: '1.24'
++          cache-dependency-path: proxy/go.sum
++
++      # `go install pkg@version` refuses a module whose go.mod carries
++      # either directive, so one that passes here because of it would fail
++      # for everyone else.
++      - name: The module must carry no replace or exclude directive
++        working-directory: proxy
++        run: |
++          set -euo pipefail
++          go mod edit -json | python3 -c 'import json, sys; m = json.load(sys.stdin); sys.exit("go.mod has a replace or exclude directive" if m.get("Replace") or m.get("Exclude") else 0)'
++
++      - name: The module builds and passes its tests outside a workspace
++        working-directory: proxy
++        env:
++          GOWORK: 'off'
++        run: |
++          go build ./...
++          go vet ./...
++          go test -count=1 ./...
++
++      # The binary `go install` builds must name the version it is tagged at.
++      - name: The daemon reports the version it is tagged at
++        working-directory: proxy
++        env:
++          GOWORK: 'off'
++          VERSION: ${{ needs.plan.outputs.version }}
++        run: |
++          set -euo pipefail
++          go build -o "$RUNNER_TEMP/voxgig-station" ./cmd/voxgig-station
++          said="$("$RUNNER_TEMP/voxgig-station" version)"
++          case "$said" in
++            "voxgig-station $VERSION (protocol "*) echo "$said" ;;
++            *) echo "::error::the daemon says '$said', not $VERSION"; exit 1 ;;
++          esac
++
+   # THE ONLY JOB WITH id-token: write, and it deliberately does NOT check
+   # anything out - not this repository, and none of the three siblings the
+   # tests need. No project code and no dependency lifecycle script is in
+-  # scope while the OIDC token exists. It waits for the go check too: a run
+-  # whose go module fails publishes nothing, rather than leaving npm at a
+-  # version go can never be tagged at from the same commit.
++  # scope while the OIDC token exists. It waits for the Go checks too: a run
++  # whose go or proxy module fails publishes nothing, rather than leaving npm
++  # at a version that module can never be tagged at from the same commit.
+   publish:
+     name: npm publish ${{ matrix.port }}
+-    needs: [plan, npm, go]
++    needs: [plan, npm, go, proxy]
+     if: >-
+       ${{ always()
+           && needs.plan.result == 'success'
+           && needs.plan.outputs.publish != '[]'
+           && needs.npm.result == 'success'
+-          && (needs.go.result == 'success' || needs.go.result == 'skipped') }}
++          && (needs.go.result == 'success' || needs.go.result == 'skipped')
++          && (needs.proxy.result == 'success' || needs.proxy.result == 'skipped') }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+ 
+@@ -410,13 +469,14 @@ jobs:
+   # one atomic push, so a release never ends with some ports tagged.
+   tag:
+     name: tag
+-    needs: [plan, npm, go, publish]
++    needs: [plan, npm, go, proxy, publish]
+     if: >-
+       ${{ always()
+           && needs.plan.result == 'success'
+           && needs.plan.outputs.tags != ''
+           && (needs.npm.result == 'success' || needs.npm.result == 'skipped')
+           && (needs.go.result == 'success' || needs.go.result == 'skipped')
++          && (needs.proxy.result == 'success' || needs.proxy.result == 'skipped')
+           && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+     runs-on: ubuntu-latest
+     timeout-minutes: 10
+diff --git a/AGENTS.md b/AGENTS.md
+index 89b6b55..8555cb6 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -139,13 +139,18 @@ that differ; CI runs it in the `versions` job, and every release runs it
+ before it plans. `make version-set V=X.Y.Z` rewrites them all in one diff. **Never
+ bump one port alone.**
+ 
+-Three ports have a release route, and a release ships all three at `VERSION`:
++Three ports have a release route, and so does the proxy daemon. A release
++ships all four at `VERSION`:
+ 
+ | port | released as | tag |
+ | --- | --- | --- |
+ | `typescript/` | npm `@voxgig/station` | `typescript/v<version>` |
+ | `javascript/` | npm `@voxgig/station-js` | `javascript/v<version>` |
+ | `go/` | the tag itself: `go get github.com/voxgig/station/go@v<version>` | `go/v<version>` |
++| `proxy/` | the tag itself: `go install github.com/voxgig/station/proxy/cmd/voxgig-station@v<version>` | `proxy/v<version>` |
++
++The daemon's route begins after 0.5.0, which shipped without it, so the plan
++gives `proxy/` no tag at 0.5.0 or before.
+ 
+ The other thirteen ports ship no package and have no publish flow; they are
+ consumed from this repository, and their declarations still follow `VERSION`.
+@@ -179,11 +184,12 @@ reads as "the package does not exist" and costs an hour if you have not met it.
+    commit the diff.
+ 2. **Once it merges, Actions → release → Run workflow** on `main`. One run
+    releases every port at `VERSION` from that commit: typescript and
+-   javascript publish to npm, then all three tags go up in one atomic push,
+-   after every publish has succeeded and the go module has passed as a
+-   consumer resolves it. A port already released at `VERSION` is skipped,
+-   but only while its directory is unchanged since its tag; otherwise the run
+-   refuses, because one version must not name two trees of a port.
++   javascript publish to npm, then every tag goes up in one atomic push,
++   after every publish has succeeded and each Go module, go's and the
++   daemon's, has passed as a consumer resolves it. A port already released
++   at `VERSION` is skipped, but only while its directory is unchanged since
++   its tag; otherwise the run refuses, because one version must not name
++   two trees of a port.
+ 3. `make release-plan` then reports every port `done`.
+ 
+ `allow_removals` exists because a release that would *remove* files from the
+@@ -191,13 +197,14 @@ published package fails unless you declare it deliberate: adding files is
+ ordinary, silently dropping some is how a patch release breaks consumers.
+ `make pack-diff` is the same check by hand.
+ 
+-### Five jobs, each with the least it needs
++### Six jobs, each with the least it needs
+ 
+ | job | holds | runs |
+ | --- | --- | --- |
+ | `plan` | `contents: read` | the version gate and `tools/release_plan.py`: what each port still needs. |
+ | `npm` | `contents: read` | per npm port: sibling checkouts, install, build, tests, packaging checks — all project code and every dependency lifecycle script. Uploads the tarball. |
+ | `go` | `contents: read` | builds and tests the go module with no workspace, as a consumer resolves it. |
++| `proxy` | `contents: read` | the same for the daemon's module, as `go install` resolves it, and checks that the daemon it builds reports `VERSION`. |
+ | `publish` | `id-token: write`, `contents: read` | per npm port: downloads that tarball and publishes it. **No checkout at all.** |
+ | `tag` | `contents: write` | git, and nothing else. |
+ 
+@@ -233,16 +240,16 @@ git tag <port>/v<version> <that commit>
+ git push origin <port>/v<version>
+ ```
+ 
+-`release.yml` triggers on `typescript/v*`, `javascript/v*` and `go/v*` **tag
+-pushes**, and that run plans at the tagged commit: it publishes whatever is
+-missing and pushes the remaining tags. The pushed tag must be one of
++`release.yml` triggers on `typescript/v*`, `javascript/v*`, `go/v*` and
++`proxy/v*` **tag pushes**, and that run plans at the tagged commit: it
++publishes whatever is missing and pushes the remaining tags. The pushed tag must be one of
+ `VERSION`'s port tags, and its commit must be on `main`.
+ 
+-**go is the exception, because it is a tag and nothing more.** A dispatch can
+-still tag go after `main` has moved, as long as `go/` is the same tree it was
+-on the commit the npm release came from. The plan says so when it does, and
+-names both commits. If `go/` has changed since, the plan refuses, and
+-`go/v<version>` is pushed by hand on that commit, as above.
++**go and proxy are the exception, because each is a tag and nothing more.** A
++dispatch can still tag either after `main` has moved, as long as its directory
++is the same tree it was on the commit the npm release came from. The plan says
++so when it does, and names both commits. If the directory has changed since,
++the plan refuses, and its tag is pushed by hand on that commit, as above.
+ 
+ Never publish locally over a token — that bypasses OIDC and its provenance
+ attestation.
+diff --git a/README.md b/README.md
+index 56be1f1..af282d3 100644
+--- a/README.md
++++ b/README.md
+@@ -19,7 +19,8 @@ The solo-mode library is written in sixteen languages and is green in
+ CI in all of them, beside the `@voxgig/sdkgen-station` feature package
+ that turns generated SDKs into station plugins. Three ports have a
+ release route: `@voxgig/station` and `@voxgig/station-js` on npm, and
+-the Go module by tag. The others are consumed from this repository.
++the Go module by tag, as the proxy daemon's module is from the first
++release after 0.5.0. The others are consumed from this repository.
+ 
+ The proxy (D2) is written, in [`proxy/`](./proxy/), with
+ `voxgig-station testkit`, the same daemon in deterministic mode, for
+diff --git a/proxy/README.md b/proxy/README.md
+index 7fb70e5..818e58d 100644
+--- a/proxy/README.md
++++ b/proxy/README.md
+@@ -71,6 +71,18 @@ traffic. The authoritative design is
+   within the capture body bound of its body, text or bytes, degrades
+   to `headers` and says so in status.
+ 
++## Install
++
++Each release after 0.5.0 tags the daemon's module, `proxy/v<version>`,
++which `go install` takes:
++
++```
++go install github.com/voxgig/station/proxy/cmd/voxgig-station@v<version>
++```
++
++0.5.0 and earlier shipped without that tag: build those from a
++checkout, with `make build` (see Develop, below).
++
+ ## Run, approve, tap
+ 
+ ```
+diff --git a/tools/release_plan.py b/tools/release_plan.py
+index 9c91af8..9f11088 100644
+--- a/tools/release_plan.py
++++ b/tools/release_plan.py
+@@ -7,10 +7,11 @@
+ Every port with a release route ships at VERSION from one commit on main. A
+ port already released at VERSION is left alone only while its directory is
+ unchanged since its tag, so one version never names two trees of a port. go
+-is tagged on the commit the npm release came from, or on a later commit of
+-main where go/ is still the same tree, so a run after main has moved can
+-finish the release. Tags and main are fetched first, because a tag pushed by
+-a release run exists only on origin.
++and proxy, Go modules released by their tags alone, are tagged on the commit
++the npm release came from, or on a later commit of main where the module is
++still the same tree, so a run after main has moved can finish the release.
++Tags and main are fetched first, because a tag pushed by a release run exists
++only on origin.
+ """
+ 
+ import argparse
+@@ -27,9 +28,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ REGISTRY = 'https://registry.npmjs.org'
+ 
+ NPM_PORTS = ('typescript', 'javascript')
+-TAG_PORTS = ('go',)
++TAG_PORTS = ('go', 'proxy')
+ PORTS = NPM_PORTS + TAG_PORTS
+ 
++# The last version each later route did not ship with: proxy, the daemon's
++# module, has no tag at 0.5.0 or before.
++SHIPPED_WITHOUT = {'proxy': '0.5.0'}
++
+ PUBLISH = ('publish', 'publish+tag')
+ TAG = ('tag', 'publish+tag')
+ 
+@@ -38,6 +43,15 @@ class Refusal(Exception):
+     pass
+ 
+ 
++def release_of(version):
++    return tuple(int(n) for n in version.split('-')[0].split('.'))
++
++
++def routed(port, version):
++    without = SHIPPED_WITHOUT.get(port)
++    return without is None or release_of(version) > release_of(without)
++
++
+ def decide(port, tag, head, at, same_tree, registry, warn):
+     """The state of one port.
+ 
+@@ -91,37 +105,45 @@ def newest(commits, is_ancestor):
+ 
+ def plan(version, head, pushed, tag_at, same_tree, registry_of, warn,
+          on_main, is_ancestor):
+-    if pushed and pushed not in ['%s/v%s' % (p, version) for p in PORTS]:
++    if pushed and pushed not in ['%s/v%s' % (p, version) for p in PORTS
++                                 if routed(p, version)]:
+         raise Refusal('pushed tag %s is not a port tag for VERSION %s'
+                       % (pushed, version))
+     registry = {p: registry_of(p, version) for p in NPM_PORTS}
+     states = {}
+     for port in PORTS:
++        if not routed(port, version):
++            states[port] = 'none'
++            continue
+         tag = '%s/v%s' % (port, version)
+         states[port] = decide(port, tag, head, tag_at(tag),
+                               lambda c, p=port: same_tree(p, c),
+                               registry.get(port), warn)
+ 
+-    if any('done' != s for s in states.values()) and not on_main():
++    if any(s not in ('done', 'none') for s in states.values()) and not on_main():
+         raise Refusal('%s is not on origin/main, and releases come from main'
+                       % head[:12])
+ 
+-    if 'tag' == states['go']:
++    tagging = [p for p in TAG_PORTS if 'tag' == states[p]]
++    if tagging:
+         sources = [src for published, src in registry.values() if published and src]
+         if any(states[p] in PUBLISH for p in NPM_PORTS):
+             sources.append(head)
+         release = newest(sources, is_ancestor)
+         if release and release != head:
+-            if not is_ancestor(release, head):
+-                raise Refusal('go/v%s belongs on %s, the commit the npm release '
+-                              'came from, and %s does not descend from it'
+-                              % (version, release[:12], head[:12]))
+-            if not same_tree('go', release):
+-                raise Refusal('go/v%s belongs on %s, the commit the npm release '
+-                              'came from: go/ has changed since, so it cannot go '
+-                              'on %s' % (version, release[:12], head[:12]))
+-            warn('go/v%s goes on %s: go/ is unchanged since %s, the commit the '
+-                 'npm release came from' % (version, head[:12], release[:12]))
++            for port in tagging:
++                if not is_ancestor(release, head):
++                    raise Refusal('%s/v%s belongs on %s, the commit the npm '
++                                  'release came from, and %s does not descend '
++                                  'from it' % (port, version, release[:12], head[:12]))
++                if not same_tree(port, release):
++                    raise Refusal('%s/v%s belongs on %s, the commit the npm '
++                                  'release came from: %s/ has changed since, so '
++                                  'it cannot go on %s'
++                                  % (port, version, release[:12], port, head[:12]))
++                warn('%s/v%s goes on %s: %s/ is unchanged since %s, the commit '
++                     'the npm release came from'
++                     % (port, version, head[:12], port, release[:12]))
+     return states
+ 
+ 
+@@ -220,6 +242,9 @@ def main(argv=None):
+     registry = {p: registry_of(p, version) for p in NPM_PORTS}
+     for port in PORTS:
+         tag = '%s/v%s' % (port, version)
++        if not routed(port, version):
++            print('%-11s %-22s no release route at %s' % (port, tag, version))
++            continue
+         facts = []
+         if tag_at(tag):
+             facts.append('tagged on %s' % tag_at(tag)[:12])
+@@ -248,7 +273,8 @@ def main(argv=None):
+             f.write('version=%s\n' % version)
+             f.write('publish=%s\n' % json.dumps(publish))
+             f.write('tags=%s\n' % ' '.join(tags))
+-            f.write('go=%s\n' % ('true' if 'tag' == states['go'] else 'false'))
++            for port in TAG_PORTS:
++                f.write('%s=%s\n' % (port, 'true' if 'tag' == states[port] else 'false'))
+     return 0
+ 
+ 
+diff --git a/tools/release_plan_test.py b/tools/release_plan_test.py
+index a7aae8d..51f70b6 100644
+--- a/tools/release_plan_test.py
++++ b/tools/release_plan_test.py
+@@ -1,8 +1,13 @@
+ #!/usr/bin/env python3
+ """Every state tools/release_plan.py can reach, and every refusal."""
+ 
++import contextlib
+ import importlib.util
++import io
+ import os
++import sys
++import tempfile
++import types
+ import unittest
+ 
+ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+@@ -61,11 +66,11 @@ class Decide(unittest.TestCase):
+ class Plan(unittest.TestCase):
+ 
+     def run_plan(self, pushed='', tags=None, registry=None, changed=(),
+-                 on_main=True, warnings=None):
++                 on_main=True, warnings=None, version='1.0.0'):
+         tags = tags or {}
+         registry = registry or {}
+         warnings = [] if warnings is None else warnings
+-        return RP.plan('1.0.0', HEAD, pushed, tags.get,
++        return RP.plan(version, HEAD, pushed, tags.get,
+                        lambda port, c: port not in changed,
+                        lambda port, v: registry.get(port, (False, '')),
+                        warnings.append,
+@@ -75,13 +80,14 @@ class Plan(unittest.TestCase):
+     def test_first_release(self):
+         self.assertEqual({'typescript': 'publish+tag',
+                           'javascript': 'publish+tag',
+-                          'go': 'tag'}, self.run_plan())
++                          'go': 'tag',
++                          'proxy': 'tag'}, self.run_plan())
+ 
+     def test_bringing_lagging_ports_up(self):
+         states = self.run_plan(tags={'typescript/v1.0.0': OLD},
+                                registry={'typescript': (True, OLD)})
+         self.assertEqual({'typescript': 'done', 'javascript': 'publish+tag',
+-                          'go': 'tag'}, states)
++                          'go': 'tag', 'proxy': 'tag'}, states)
+ 
+     def test_a_changed_released_port_refuses_the_whole_run(self):
+         with self.assertRaisesRegex(RP.Refusal, 'typescript changed since'):
+@@ -93,6 +99,9 @@ class Plan(unittest.TestCase):
+         states = self.run_plan(pushed='go/v1.0.0', tags={'go/v1.0.0': HEAD})
+         self.assertEqual('done', states['go'])
+         self.assertEqual('publish+tag', states['typescript'])
++        states = self.run_plan(pushed='proxy/v1.0.0', tags={'proxy/v1.0.0': HEAD})
++        self.assertEqual('done', states['proxy'])
++        self.assertEqual('tag', states['go'])
+         with self.assertRaisesRegex(RP.Refusal, 'not a port tag'):
+             self.run_plan(pushed='go/v1.0.1')
+         with self.assertRaisesRegex(RP.Refusal, 'not a port tag'):
+@@ -128,13 +137,29 @@ class Plan(unittest.TestCase):
+ 
+         warnings = []
+         states = self.run_plan(tags=npm_done, registry=released, warnings=warnings)
+-        self.assertEqual({'typescript': 'done', 'javascript': 'done', 'go': 'tag'},
+-                         states)
+-        self.assertEqual(1, len(warnings))
+-        self.assertRegex(warnings[0], 'go/v1.0.0 goes on hhhh.*unchanged since mmmm')
+-
+-        with self.assertRaisesRegex(RP.Refusal, 'belongs on mmmm.*has changed since'):
++        self.assertEqual({'typescript': 'done', 'javascript': 'done', 'go': 'tag',
++                          'proxy': 'tag'}, states)
++        self.assertEqual(2, len(warnings))
++        self.assertRegex(warnings[0], 'go/v1.0.0 goes on hhhh.*go/ is unchanged since mmmm')
++        self.assertRegex(warnings[1],
++                         'proxy/v1.0.0 goes on hhhh.*proxy/ is unchanged since mmmm')
++
++        with self.assertRaisesRegex(RP.Refusal, 'go/v1.0.0 belongs on mmmm.*go/ has changed'):
+             self.run_plan(tags=npm_done, registry=released, changed=('go',))
++        with self.assertRaisesRegex(RP.Refusal,
++                                    'proxy/v1.0.0 belongs on mmmm.*proxy/ has changed'):
++            self.run_plan(tags=npm_done, registry=released, changed=('proxy',))
++
++    def test_a_tagged_module_needs_only_its_own_tree(self):
++        tags = {'typescript/v1.0.0': OLD, 'javascript/v1.0.0': MID, 'go/v1.0.0': HEAD}
++        released = {'typescript': (True, OLD), 'javascript': (True, MID)}
++        warnings = []
++        states = self.run_plan(tags=tags, registry=released, changed=('go',),
++                               warnings=warnings)
++        self.assertEqual({'typescript': 'done', 'javascript': 'done', 'go': 'done',
++                          'proxy': 'tag'}, states)
++        self.assertEqual(1, len(warnings))
++        self.assertRegex(warnings[0], 'proxy/v1.0.0 goes on hhhh')
+ 
+     def test_go_never_goes_on_a_commit_the_release_is_not_behind(self):
+         elsewhere = {'typescript/v1.0.0': OTHER, 'javascript/v1.0.0': OTHER}
+@@ -142,6 +167,19 @@ class Plan(unittest.TestCase):
+         with self.assertRaisesRegex(RP.Refusal, 'belongs on xxxx.*does not descend'):
+             self.run_plan(tags=elsewhere, registry=released)
+ 
++    def test_proxy_has_no_route_at_a_version_shipped_without_it(self):
++        tags = {'%s/v0.5.0' % p: OLD for p in ('typescript', 'javascript', 'go')}
++        registry = {p: (True, OLD) for p in RP.NPM_PORTS}
++        states = self.run_plan(tags=tags, registry=registry, changed=('proxy',),
++                               on_main=False, version='0.5.0')
++        self.assertEqual({'typescript': 'done', 'javascript': 'done', 'go': 'done',
++                          'proxy': 'none'}, states)
++        with self.assertRaisesRegex(RP.Refusal, 'not a port tag'):
++            self.run_plan(pushed='proxy/v0.5.0', version='0.5.0')
++        self.assertEqual('none', self.run_plan(version='0.4.2')['proxy'])
++        self.assertEqual('tag', self.run_plan(version='0.5.1')['proxy'])
++        self.assertEqual('tag', self.run_plan(version='0.6.0-beta.1')['proxy'])
++
+     def test_everything_released(self):
+         tags = {'%s/v1.0.0' % p: HEAD for p in RP.PORTS}
+         registry = {p: (True, HEAD) for p in RP.NPM_PORTS}
+@@ -149,5 +187,54 @@ class Plan(unittest.TestCase):
+                          self.run_plan(tags=tags, registry=registry))
+ 
+ 
++class Main(unittest.TestCase):
++    """What the plan job hands release.yml's later jobs."""
++
++    def run_main(self, version, tags=None, registry=None):
++        tags = tags or {}
++        registry = registry or {}
++        stand_ins = {
++            'git': lambda *args: types.SimpleNamespace(stdout=HEAD + '\n'),
++            'registry_of': lambda port, v: registry.get(port, (False, '')),
++            'tag_at': tags.get,
++            'same_tree': lambda port, c: True,
++            'on_main': lambda: True,
++            'is_ancestor': lambda a, b: (a, b) in LINE,
++        }
++        real = {name: getattr(RP, name) for name in stand_ins}
++        real_version = sys.modules.get('version')
++        sys.modules['version'] = types.SimpleNamespace(shared=lambda root: version)
++        for name, fn in stand_ins.items():
++            setattr(RP, name, fn)
++        try:
++            with tempfile.TemporaryDirectory() as d:
++                out = os.path.join(d, 'output')
++                with contextlib.redirect_stdout(io.StringIO()):
++                    self.assertEqual(0, RP.main(['--no-fetch', '--github-output', out]))
++                with open(out, encoding='utf-8') as f:
++                    return dict(line.split('=', 1) for line in f.read().splitlines())
++        finally:
++            for name, fn in real.items():
++                setattr(RP, name, fn)
++            if real_version is None:
++                del sys.modules['version']
++            else:
++                sys.modules['version'] = real_version
++
++    def test_each_tagged_module_is_checked_before_its_tag(self):
++        out = self.run_main('1.0.0')
++        self.assertEqual('true', out['go'])
++        self.assertEqual('true', out['proxy'])
++        self.assertEqual('typescript/v1.0.0 javascript/v1.0.0 go/v1.0.0 proxy/v1.0.0',
++                         out['tags'])
++
++    def test_no_route_means_no_check_and_no_tag(self):
++        tags = {'%s/v0.5.0' % p: HEAD for p in ('typescript', 'javascript', 'go')}
++        registry = {p: (True, HEAD) for p in RP.NPM_PORTS}
++        out = self.run_main('0.5.0', tags, registry)
++        self.assertEqual({'version': '0.5.0', 'publish': '[]', 'tags': '',
++                          'go': 'false', 'proxy': 'false'}, out)
++
++
+ if __name__ == '__main__':
+     unittest.main()
+-- 
+2.43.0
+
