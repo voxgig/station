@@ -45,6 +45,8 @@ import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import voxgig.plugin.Plugin;
+
 @SuppressWarnings({"unchecked"})
 public class Station {
 
@@ -261,47 +263,20 @@ public class Station {
 
   // --- the ref grammar (design 6.1) ---
 
-  // The ref grammar is the JOINT identity model's: a name is a package-ish
-  // specifier, a tag is not (it MAY start with a digit because auto-tagging
-  // assigns integer tags, and admits neither `@` nor `/`); both cap at
-  // 1024; the split is on the FIRST `$`, so `a$b$c` is a good name with a
+  // The joint ref grammar is plugin's: a name, then optionally `$` and a
+  // tag. The split is on the FIRST `$`, so `a$b$c` is a good name with a
   // bad tag.
-  private static final Pattern REF_NAME_RE =
-      Pattern.compile("^[a-zA-Z@][a-zA-Z0-9.~_\\-/]*$");
-  private static final Pattern REF_TAG_RE =
-      Pattern.compile("^[a-zA-Z0-9.~_-]+$");
-  private static final int REF_MAX = 1024;
-
   static final String NAME_RULE = "a name starts with a letter or `@` and uses "
       + "`[a-zA-Z0-9.~_-/]`, max 1024";
 
   static final String TAG_RULE = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024";
 
   public static boolean checkInstanceName(Object name) {
-    if (!(name instanceof String)) {
-      return false;
-    }
-    String text = (String) name;
-    if (text.isEmpty() || REF_MAX < text.length()) {
-      return false;
-    }
-    return REF_NAME_RE.matcher(text).matches();
+    return Plugin.checkName(name);
   }
 
   public static boolean checkInstanceTag(Object tag) {
-    if (!(tag instanceof String)) {
-      return false;
-    }
-    String text = (String) tag;
-    // The empty tag is an ordinary tag: the single-instance case writes no
-    // tag and never learns tags exist.
-    if (text.isEmpty()) {
-      return true;
-    }
-    if (REF_MAX < text.length()) {
-      return false;
-    }
-    return REF_TAG_RE.matcher(text).matches();
+    return Plugin.checkTag(tag);
   }
 
   /**

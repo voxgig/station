@@ -1,10 +1,12 @@
 .PHONY: build test install install-check clean inspect sync-shape
 
-# voxgig/sekreto (secrets, station design 10) and voxgig/struct (the
-# config-shape validator, design 4 and 9) are the two RUNTIME dependencies,
-# sekreto's core takes voxgig/plugin, and voxgig/omni is the conformance
-# runner. They may sit anywhere: find them the way this port already found
-# omni, and build them if they have not been built.
+# voxgig/sekreto (secrets, station design 10), voxgig/struct (the
+# config-shape validator, design 4 and 9) and voxgig/plugin (the ref
+# grammar, the feature order, the option ladder) are the three RUNTIME
+# dependencies, and voxgig/omni is the conformance runner. sekreto's core
+# takes plugin too, and its build holds the one copy both compile against.
+# They may sit anywhere: find them the way this port already found omni,
+# and build them if they have not been built.
 SEKRETO := $(shell \
   for d in "$$SEKRETO_HOME" ../../sekreto ../../../sekreto /workspace/sekreto /home/user/sekreto; do \
     if [ -n "$$d" ] && [ -f "$$d/spec/sekreto.json" ]; then \

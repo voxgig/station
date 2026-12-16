@@ -445,7 +445,7 @@ public final class Shape {
    * faults in the same order.
    */
   @SuppressWarnings("unchecked")
-  private static List<String> checkKeys(Object cfg) {
+  static List<String> checkKeys(Object cfg) {
     List<String> faults = new ArrayList<>();
     Object profiles = getprop(cfg, "profiles");
     if (!ismap(profiles)) {

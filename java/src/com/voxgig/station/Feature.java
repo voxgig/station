@@ -1,22 +1,24 @@
 // Feature management (station design 8): the three-level merge, the
-// constraint-and-band resolver, and the descriptor-derived checker.
-//
-// The resolver is written to voxgig/plugin's 7 semantics so plugin can
-// extract it - this is one of the pieces the joint plan means by "station
-// builds natively to plugin's semantics".
+// constraint-and-band resolver, which is plugin's, and the
+// descriptor-derived checker.
 //
 // A port of typescript/src/feature.ts, which is canonical.
 
 package com.voxgig.station;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+
+import voxgig.plugin.Order;
+import voxgig.plugin.Plugin;
+import voxgig.plugin.PluginException;
 
 @SuppressWarnings({"unchecked"})
 public final class Feature {
@@ -133,10 +135,10 @@ public final class Feature {
   /** One row of the resolved order, OUTERMOST FIRST. */
   public static final class Ordered {
     public final String name;
-    public final int band;
+    public final double band;
     public final Object entry;
 
-    Ordered(String name, int band, Object entry) {
+    Ordered(String name, double band, Object entry) {
       this.name = name;
       this.band = band;
       this.entry = entry;
@@ -152,10 +154,6 @@ public final class Feature {
    * loads fine in a project with no test feature, which is sdkgen's
    * `__after__` behaviour kept rather than reinvented.
    *
-   * <p>Constraints beat bands; bands break ties no constraint decides;
-   * remaining ties break by declaration position, so the result is a stable
-   * topological sort with no alphabetical accident in it.
-   *
    * <p>Returns OUTERMOST FIRST, the direction plugin's chain composes in;
    * composefeatures turns it into the constructor's init order. Java keeps the
    * declaration order for free: omni and sekreto both parse JSON objects
@@ -169,88 +167,83 @@ public final class Feature {
       }
     }
 
-    Map<String, Integer> pos = new LinkedHashMap<>();
+    Map<String, Integer> pos = new HashMap<>();
+    double[] band = new double[names.size()];
     for (int index = 0; index < names.size(); index++) {
-      pos.put(names.get(index), index);
+      String name = names.get(index);
+      pos.put(name, index);
+      Object raw = Descriptor.getprop(orderof(merged.get(name)), "band");
+      band[index] = raw instanceof Number
+          ? ((Number) raw).doubleValue() : defaultband(name);
+    }
+    double[] sorted = band.clone();
+    Arrays.sort(sorted);
+
+    // Plugin orders refs and a feature name need not be one: send positions.
+    // Its band is an integral Double, so each band goes as its rank.
+    List<Order.Binding> bindings = new ArrayList<>();
+    for (int index = 0; index < names.size(); index++) {
+      Object order = orderof(merged.get(names.get(index)));
+      Map<String, Object> block = new HashMap<>();
+      block.put("band", (double) rank(sorted, band[index]));
+      block.put("after", refs(Descriptor.getprop(order, "after"), pos));
+      block.put("before", refs(Descriptor.getprop(order, "before"), pos));
+      bindings.add(new Order.Binding("f" + index, index, block));
     }
 
-    Map<String, Integer> band = new LinkedHashMap<>();
-    for (String name : names) {
-      Object order = Descriptor.getprop(merged.get(name), "order");
-      Object raw = Descriptor.getprop(order, "band");
-      band.put(name, raw instanceof Number
-          ? ((Number) raw).intValue() : defaultband(name));
-    }
-
-    // edges: from OUTER to INNER. `after: X` means "further in than X".
-    Map<String, Set<String>> inner = new LinkedHashMap<>();
-    for (String name : names) {
-      inner.put(name, new LinkedHashSet<>());
-    }
-
-    for (String name : names) {
-      Object order = Descriptor.getprop(merged.get(name), "order");
-      if (!(order instanceof Map)) {
-        continue;
+    List<String> order;
+    try {
+      order = Plugin.resolveOrder(bindings, null);
+    } catch (PluginException err) {
+      if (!"plugin_order_cycle".equals(err.code)) {
+        throw err;
       }
-      // Vacuous when absent: an unknown name is not an error here.
-      for (String other : listof(Descriptor.getprop(order, "after"))) {
-        if (inner.containsKey(other)) {
-          inner.get(other).add(name);
-        }
-      }
-      for (String other : listof(Descriptor.getprop(order, "before"))) {
-        if (inner.containsKey(other)) {
-          inner.get(name).add(other);
-        }
-      }
-    }
-
-    Map<String, Integer> indeg = new LinkedHashMap<>();
-    for (String name : names) {
-      indeg.put(name, 0);
-    }
-    for (String name : names) {
-      for (String to : inner.get(name)) {
-        indeg.put(to, indeg.get(to) + 1);
-      }
-    }
-
-    // Kahn, picking the LOWEST BAND first (outermost), then declaration
-    // position - so ties break the same way in every port.
-    List<String> ready = new ArrayList<>();
-    for (String name : names) {
-      if (0 == indeg.get(name)) {
-        ready.add(name);
-      }
-    }
-
-    List<Ordered> out = new ArrayList<>();
-    while (!ready.isEmpty()) {
-      ready.sort((a, b) -> {
-        int d = band.get(a) - band.get(b);
-        return 0 != d ? d : pos.get(a) - pos.get(b);
-      });
-      String name = ready.remove(0);
-      out.add(new Ordered(name, band.get(name), merged.get(name)));
-      for (String to : inner.get(name)) {
-        indeg.put(to, indeg.get(to) - 1);
-        if (0 == indeg.get(to)) {
-          ready.add(to);
-        }
-      }
-    }
-
-    if (out.size() != names.size()) {
-      TreeSet<String> stuck = new TreeSet<>(names);
-      for (Ordered one : out) {
-        stuck.remove(one.name);
+      TreeSet<String> stuck = new TreeSet<>();
+      for (String ref : listof(Descriptor.getprop(err.details, "cycle"))) {
+        stuck.add(names.get(posof(ref)));
       }
       throw new StationError("station_feature_order",
           "feature ordering constraints form a cycle among ["
               + String.join(", ", stuck) + "]");
     }
 
+    List<Ordered> out = new ArrayList<>();
+    for (String ref : order) {
+      int index = posof(ref);
+      String name = names.get(index);
+      out.add(new Ordered(name, band[index], merged.get(name)));
+    }
+    return out;
+  }
+
+  private static Object orderof(Object entry) {
+    return Descriptor.getprop(entry, "order");
+  }
+
+  private static int posof(String ref) {
+    return Integer.parseInt(ref.substring(1));
+  }
+
+  // The count of distinct bands below this one. Compared as numbers, as a
+  // keyed map tells 0.0 from -0.0.
+  private static int rank(double[] sorted, double band) {
+    int below = 0;
+    for (int index = 0; index < sorted.length; index++) {
+      if (sorted[index] < band && (0 == index || sorted[index - 1] < sorted[index])) {
+        below++;
+      }
+    }
+    return below;
+  }
+
+  // Vacuous when absent: a constraint on a feature that is not active is dropped.
+  private static List<Object> refs(Object val, Map<String, Integer> pos) {
+    List<Object> out = new ArrayList<>();
+    for (String other : listof(val)) {
+      if (pos.containsKey(other)) {
+        out.add("f" + pos.get(other));
+      }
+    }
     return out;
   }
 
