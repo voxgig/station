@@ -190,27 +190,53 @@ func (cs *CaptureStore) sweep(interval time.Duration, stop chan struct{}) {
 	}
 }
 
+// restore keeps the newest captures the bounds allow, and holds no other:
+// once one is declined, so is every older one.
 func (cs *CaptureStore) restore(file *captureDB) error {
-	entries, next, err := file.load()
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	var cutoff time.Time
+	if cs.maxAge > 0 {
+		cutoff = cs.now().Add(-cs.maxAge)
+	}
+	var kept []*CaptureEntry
+	var bytes int64
+	var gone uint64
+	next, err := file.load(func(e *CaptureEntry) {
+		cs.restored++
+		e.size = e.accounting()
+		e.at = captureTime(e, cs.now)
+		expired := e.at.Before(cutoff)
+		if gone == 0 && !expired && len(kept) < cs.maxEntries && bytes+e.size <= cs.maxBytes {
+			kept = append(kept, e)
+			bytes += e.size
+			return
+		}
+		if gone == 0 {
+			gone = e.ID
+		}
+		if expired {
+			cs.expired++
+		} else {
+			cs.evicted++
+		}
+	})
 	if err != nil {
 		return err
 	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
 	cs.file, cs.filePath = file, file.path
-	for _, e := range entries {
-		e.size = e.accounting()
-		e.at = captureTime(e, cs.now)
-		cs.entries = append(cs.entries, e)
-		cs.bytes += e.size
+	for i := len(kept) - 1; i >= 0; i-- {
+		cs.entries = append(cs.entries, kept[i])
 	}
+	cs.bytes = bytes
 	cs.nextID = next
-	cs.restored = uint64(len(entries))
-	if gone := cs.trimLocked(); gone > 0 {
+	if gone > 0 {
 		return file.drop(gone)
 	}
 	return nil
 }
+
+const captureTimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
 func captureTime(e *CaptureEntry, now func() time.Time) time.Time {
 	if at, err := time.Parse(time.RFC3339, e.T); err == nil {
@@ -236,13 +262,16 @@ func (cs *CaptureStore) Close() error {
 	return err
 }
 
+// Add stamps the capture's time with its id, under the lock, so id order
+// is time order, which the age bound walks in memory and in the file.
 func (cs *CaptureStore) Add(e *CaptureEntry) uint64 {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	e.at = cs.now()
+	e.T = e.at.UTC().Format(captureTimeLayout)
 	cs.nextID++
 	e.ID = cs.nextID
 	e.size = e.accounting()
-	e.at = captureTime(e, cs.now)
 	cs.entries = append(cs.entries, e)
 	cs.bytes += e.size
 	cs.total++

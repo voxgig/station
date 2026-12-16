@@ -649,7 +649,6 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 	}
 
 	entry := &CaptureEntry{
-		T:        s.cfg.Now().UTC().Format(time.RFC3339),
 		Session:  x.sess.ID,
 		Plugin:   x.sess.Plugin,
 		Corr:     x.corr,

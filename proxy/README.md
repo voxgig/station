@@ -129,9 +129,10 @@ apart at most, evicts it from an idle store.
 `--capture-file <path>` keeps the captures in a SQLite file as well as
 in memory, so that they, their ids and their replay outlive a restart
 (§8.5). Each capture is written to the file as it is stored, and each
-eviction removes it there too. At start the daemon reads the file back
-under the bounds it runs with: a smaller bound evicts at once, and the
-age bound drops what expired while it was down. The file holds what
+eviction removes it there too. At start the daemon reads the file back,
+newest first, and holds only what the bounds it runs with keep: a
+smaller bound evicts at once, and the age bound drops what expired
+while it was down. The file holds what
 the capture store holds, scrubbed, so never a secret value, and it is
 not encrypted (§18). It is created 0600, in a directory created 0700,
 and its write-ahead log takes its mode. One daemon holds a file at a

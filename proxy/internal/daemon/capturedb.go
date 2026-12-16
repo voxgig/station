@@ -106,8 +106,9 @@ func (d *captureDB) prepare(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// load reads every capture back, oldest first, with the next id to give.
-func (d *captureDB) load() ([]*CaptureEntry, uint64, error) {
+// load hands visit every capture, newest first, and returns the next id
+// to give.
+func (d *captureDB) load(visit func(*CaptureEntry)) (uint64, error) {
 	ctx := context.Background()
 	var next uint64
 	var text string
@@ -115,35 +116,34 @@ func (d *captureDB) load() ([]*CaptureEntry, uint64, error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
-		return nil, 0, err
+		return 0, err
 	default:
 		if next, err = strconv.ParseUint(text, 10, 64); err != nil {
-			return nil, 0, fmt.Errorf("its next capture id %q is not a number", text)
+			return 0, fmt.Errorf("its next capture id %q is not a number", text)
 		}
 	}
 
-	rows, err := d.conn.QueryContext(ctx, "SELECT id, entry FROM captures ORDER BY id")
+	rows, err := d.conn.QueryContext(ctx, "SELECT id, entry FROM captures ORDER BY id DESC")
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	defer rows.Close()
-	var entries []*CaptureEntry
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id, &text); err != nil {
-			return nil, 0, err
+			return 0, err
 		}
 		e := &CaptureEntry{}
 		if err := json.Unmarshal([]byte(text), e); err != nil {
-			return nil, 0, fmt.Errorf("capture %d does not decode: %v", id, err)
+			return 0, fmt.Errorf("capture %d does not decode: %v", id, err)
 		}
 		e.ID = uint64(id)
-		entries = append(entries, e)
 		if e.ID > next {
 			next = e.ID
 		}
+		visit(e)
 	}
-	return entries, next, rows.Err()
+	return next, rows.Err()
 }
 
 // add writes e, unless the bounds evicted it at once, records next, and

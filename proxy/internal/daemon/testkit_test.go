@@ -268,7 +268,7 @@ func TestTestkitAnswersForward(t *testing.T) {
 		t.Errorf("unmatched = %v, want 1", state["unmatched"])
 	}
 	for _, c := range srv.captures.Snapshot() {
-		if c.T != "2026-01-01T00:00:00Z" || c.DurationMs != 0 {
+		if c.T != "2026-01-01T00:00:00.000Z" || c.DurationMs != 0 {
 			t.Errorf("capture at %s lasting %dms, want the testkit clock's time and no duration", c.T, c.DurationMs)
 		}
 	}
@@ -323,7 +323,7 @@ func TestTestkitClockExpiresAGrant(t *testing.T) {
 		t.Errorf("state = %v", state)
 	}
 	captures := srv.captures.Snapshot()
-	if len(captures) != 2 || captures[0].T != "2026-01-01T00:00:00Z" || captures[1].T != "2026-01-01T00:16:00Z" {
+	if len(captures) != 2 || captures[0].T != "2026-01-01T00:00:00.000Z" || captures[1].T != "2026-01-01T00:16:00.000Z" {
 		t.Errorf("captures are not stamped by the testkit clock: %+v", captures)
 	}
 	if strings.Contains(srv.captures.DumpForScan(), testSecret) {
@@ -353,7 +353,7 @@ func TestTestkitAnswersStationCall(t *testing.T) {
 		t.Errorf("payload = %v, want the transcript's body", payload)
 	}
 	for _, c := range srv.captures.Snapshot() {
-		if c.T != "2026-01-01T00:00:00Z" || c.DurationMs != 0 {
+		if c.T != "2026-01-01T00:00:00.000Z" || c.DurationMs != 0 {
 			t.Errorf("capture at %s lasting %dms, want the testkit clock's time and no duration", c.T, c.DurationMs)
 		}
 	}
