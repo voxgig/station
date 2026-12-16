@@ -24,9 +24,10 @@ the Go module by tag. The others are consumed from this repository.
 The proxy (D2) is written, in [`proxy/`](./proxy/), with
 `voxgig-station testkit`, the same daemon in deterministic mode, for
 the libraries' tests. On `main`, TypeScript, JavaScript, Go, Python,
-Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua attach to it; 0.6.0 is the release planned
-to carry that. CI does not build it yet, so the suites that need the
-daemon skip there. Every other port runs in-process.
+Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua attach to it;
+0.6.0 is the release planned to carry that. CI does not build it yet,
+so the suites that need the daemon skip there. Every other port runs
+in-process.
 
 **The plan, the per-item register and the current status are in
 [`docs/plan/`](./docs/plan/README.md).** The table below is for
@@ -34,23 +35,23 @@ orientation; that directory is the authority.
 
 | port | dir | secrets | tested in CI | declarative config |
 |---|---|---|---|---|
-| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (16 sections), plugin conformance | full declarative front door |
-| JavaScript | `javascript/` | sekreto-js | unit, corpus (16 sections) | full declarative front door |
-| Go | `go/` | sekreto go | unit, corpus (16 sections) | full declarative front door |
-| Python | `python/` | sekreto py | unit, corpus (16 sections) | full declarative front door |
-| Ruby | `ruby/` | sekreto rb | unit, corpus (16 sections) | full declarative front door |
-| PHP | `php/` | sekreto php | unit, corpus (13) | full declarative front door |
-| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (16 sections) | full declarative front door |
-| Java | `java/` | sekreto java | unit, corpus (16 sections) | full declarative front door |
+| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (19 sections), plugin conformance | full declarative front door |
+| JavaScript | `javascript/` | sekreto-js | unit, corpus (19 sections) | full declarative front door |
+| Go | `go/` | sekreto go | unit, corpus (19 sections) | full declarative front door |
+| Python | `python/` | sekreto py | unit, corpus (19 sections) | full declarative front door |
+| Ruby | `ruby/` | sekreto rb | unit, corpus (19 sections) | full declarative front door |
+| PHP | `php/` | sekreto php | unit, corpus (16) | full declarative front door |
+| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (19 sections) | full declarative front door |
+| Java | `java/` | sekreto java | unit, corpus (19 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
-| C# | `csharp/` | sekreto csharp | unit, corpus (16 sections) | full declarative front door |
-| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (16 sections) | full declarative front door |
-| Dart | `dart/` | env-only, or the proxy's when attached | unit, corpus (16 sections) | full declarative front door |
-| Elixir | `elixir/` | env-only, or the proxy's when attached | unit, corpus (16 sections) | full declarative front door |
-| Lua | `lua/` | env-only, or the proxy's when attached (vendored into SDKs) | unit, corpus (16 sections) | full declarative front door |
-| Rust | `rust/` | sekreto rust | unit, corpus (16 sections) | full declarative front door |
-| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (13), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
-| C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (13) | full declarative front door |
+| C# | `csharp/` | sekreto csharp | unit, corpus (19 sections) | full declarative front door |
+| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
+| Dart | `dart/` | env-only, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
+| Elixir | `elixir/` | env-only, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
+| Lua | `lua/` | env-only, or the proxy's when attached (vendored into SDKs) | unit, corpus (19 sections) | full declarative front door |
+| Rust | `rust/` | sekreto rust | unit, corpus (19 sections) | full declarative front door |
+| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (16), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
+| C++ (tier C) | `cpp/` | env-only (vendored) | unit, corpus (16) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises
 this table. All sixteen ports carry the full front door
@@ -72,7 +73,8 @@ generates neither, so there both skip.
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference
 points). TypeScript, JavaScript, Go, Python, Ruby, Java, Perl,
-Swift, Dart, C#, Elixir, Rust and Lua attach to the proxy. Not built yet: attaching any other port, and the proxy features
+Swift, Dart, C#, Elixir, Rust and Lua attach to the proxy. Not built
+yet: attaching any other port, and the proxy features
 `proxy/README.md` lists as deferred.
 
 - [`docs/plan/`](./docs/plan/README.md) — the plan and its registers:
@@ -119,8 +121,9 @@ Swift, Dart, C#, Elixir, Rust and Lua attach to the proxy. Not built yet: attach
 - [`proxy/`](./proxy/) — the companion proxy daemon, `voxgig-station`
   (design D2, §8): the wire surface, proxy-side policy, capture, tap
   and the MCP tools. TypeScript, JavaScript, Go, Python, Ruby, Java, Perl,
-  Swift, Dart, C#, Elixir, Rust and Lua attach to it, and CI does not build it yet; [`docs/plan/status.md`](./docs/plan/status.md)
-  has its state.
+  Swift, Dart, C#, Elixir, Rust and Lua attach to it, and CI does not
+  build it yet; [`docs/plan/status.md`](./docs/plan/status.md) has its
+  state.
 - [`spec/`](./spec/README.md) — the omni conformance corpus (the
   pure-contract sections; the SDK-machinery sections live in the
   integration suites for now).
