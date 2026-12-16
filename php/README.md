@@ -32,6 +32,7 @@ application's `composer.json`:
         },
         "require": {
           "php": ">=8.2",
+          "voxgig/plugin": "*",
           "voxgig/sekreto": "*",
           "voxgig/struct": "*"
         },
@@ -86,20 +87,22 @@ of its repository, where none of the four keeps one. So the application
 declares each as a package whose files are its repository at a commit:
 sekreto at the one station's CI checks out, plugin and struct at the
 checkpoint the generated SDKs vendor. `php/composer.json` says what
-station requires, [voxgig/sekreto](https://github.com/voxgig/sekreto)
-and [voxgig/struct](https://github.com/voxgig/struct), and sekreto
-requires [voxgig/plugin](https://github.com/voxgig/plugin). PHP 8.2 or
-later.
+station requires, [voxgig/sekreto](https://github.com/voxgig/sekreto),
+[voxgig/plugin](https://github.com/voxgig/plugin), whose ref grammar,
+feature order and option ladder station uses, and
+[voxgig/struct](https://github.com/voxgig/struct); sekreto requires
+plugin too. PHP 8.2 or later.
 
 Station is the only one of the four Composer loads. A generated SDK
 carries its own copy of struct, and of sekreto and plugin when it has
 the `secrets` feature, and loads it by path, while PHP holds one
 definition of a class per process. So the other three declare no
 autoload: station loads each on first use, taking a copy the
-application already has before the one Composer installed, and sekreto
-finds plugin beside it under `vendor/`. Beside an SDK with the
-`secrets` feature, station takes the copy of sekreto that SDK carries,
-which holds the plugins of only the groups its model turned on. A
+application already has before the one Composer installed. sekreto
+finds plugin beside it under `vendor/`, and station uses the copy
+sekreto loaded. Beside an SDK with the `secrets` feature, station takes
+the copy of sekreto that SDK carries, and the copy of plugin it brings.
+That sekreto holds the plugins of only the groups its model turned on. A
 profile there can name those kinds and the four built in: any other
 fails at `open()` with sekreto's `unknown provider kind`, which lists
 the kinds available.
@@ -166,22 +169,25 @@ TAG, never a free name: `connect(SDK, ['as' => 'test'])` on api
 
 ## Dependencies
 
-Two, and no third-party code beyond them.
+Three, and no third-party code beyond them.
 
 [voxgig/sekreto](https://github.com/voxgig/sekreto)'s PHP port (design
 station.md 5): station names a secret, sekreto resolves it, on
-[voxgig/plugin](https://github.com/voxgig/plugin)'s PHP host.
+[voxgig/plugin](https://github.com/voxgig/plugin)'s PHP host. Station's
+ref grammar, feature order and option ladder are plugin's too:
+`check_name` and `check_tag`, `resolve_order` and `resolve_options`.
 [voxgig/struct](https://github.com/voxgig/struct)'s PHP port backs
 `validate_config` (design 4) - a RUNTIME dependency, since validation
 runs at `open()` and not only under test.
 
-Neither ships as a Composer package yet, so this port locates them the
-same way (`src/Sekreto.php`, `src/Structhome.php`): a class already
+None ships as a Composer package yet, so this port locates sekreto and
+struct the same way (`src/Sekreto.php`, `src/Structhome.php`): a class already
 loaded or autoloadable wins, then where the application's Composer
 installed it (`src/Installed.php`), then `SEKRETO_HOME` /
 `STRUCT_HOME`, then the usual sibling-checkout locations. sekreto
 locates plugin for itself, by `PLUGIN_HOME` and then beside its own
-checkout. `src/config-shape.json` is `spec/config-shape.json`, byte for
+checkout, and station takes the copy sekreto loaded (`src/Plugin.php`),
+so one serves both. `src/config-shape.json` is `spec/config-shape.json`, byte for
 byte, since an installed station has no `spec/` above it:
 `make sync-shape` writes it, and `test/run.php` fails on drift.
 
@@ -193,14 +199,15 @@ byte, since an installed station has no `spec/` above it:
 | `src/Adapter.php` | `feature_binding` (the ONE binding path), the carried adapter, the wrap marker, the policy allowlist |
 | `src/Descriptor.php` | descriptor normalizer + canonical serializer, envtoken/secretname rules |
 | `src/Secrets.php` | the secret broker over sekreto: placeholder, miss-vs-error, exact-value scrub |
-| `src/Profile.php` | station.json lookup, config scope, profile selection + wholesale-providers resolution |
+| `src/Profile.php` | station.json lookup, config scope, profile selection + wholesale-providers resolution, and the option ladder, which is plugin's |
 | `src/Shape.php` | `normalize_config` / `validate_config`: the defaults tables, the struct run, the 4.4 and 5.2 scans, and each `api` and `sdk` key held to what its map is keyed by |
-| `src/Ref.php` | the ref grammar, and the wording of its two rules |
-| `src/Feature.php` | the 8.3 merge, the 8.4 constraint-and-band order + station pin, the 8.5 descriptor-derived checker |
+| `src/Ref.php` | the ref grammar, which is plugin's, and the wording of its two rules |
+| `src/Feature.php` | the 8.3 merge, the 8.4 constraint-and-band order, which is plugin's, + station pin, the 8.5 descriptor-derived checker |
 | `src/Factory.php` | the process-global factory table: `provide`, `factory_for`, `provided` |
 | `src/Loader.php` | `check_package`, `factory_from_module`, `load_sync` - the 6.3 loader |
 | `src/Kind.php` | the one place php's map/list ambiguity is decided |
 | `src/Sekreto.php` | locate and load voxgig/sekreto |
+| `src/Plugin.php` | take voxgig/plugin as sekreto loaded it |
 | `src/Structhome.php` | locate and load voxgig/struct |
 | `src/Installed.php` | where the application's Composer installed a dependency |
 | `src/config-shape.json` | `spec/config-shape.json`, carried with the library |

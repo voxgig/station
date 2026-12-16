@@ -6,6 +6,7 @@
   "keywords": ["voxgig", "station", "sdk", "secrets", "observability"],
   "require": {
     "php": ">=8.2",
+    "voxgig/plugin": "*",
     "voxgig/sekreto": "*",
     "voxgig/struct": "*"
   },

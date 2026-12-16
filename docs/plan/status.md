@@ -1,11 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's second
-part: ruby takes voxgig/plugin directly, for its ref grammar, its
-feature order and its option ladder, as python does.
-`ruby/voxgig_station.gemspec` declares it, and an application's Gemfile
-takes it from the checkout by path it already named for sekreto. Before
-it came W8.4's first part (voxgig/station#208), which did the same in
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's third
+part: php takes voxgig/plugin directly, for its ref grammar, its
+feature order and its option ladder, as python and ruby do.
+`php/composer.json` declares it, and station takes the copy sekreto
+loaded, so that beside a generated SDK it shares the SDK's. Before it
+came W8.4's second part (voxgig/station#209), which did the same in
+ruby: `ruby/voxgig_station.gemspec` declares it, and an application's
+Gemfile takes it from the checkout by path it already named for
+sekreto. Before that came W8.4's first part (voxgig/station#208), which did the same in
 python: `python/pyproject.toml` names plugin as sekreto names it,
 unpinned, since pip refuses two different URLs for one package
 (`sekreto-2`). Before that came W2.26's second part (voxgig/station#207), which
@@ -466,6 +469,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's php part, run here on its branch.** php's whole suite
+  passes, 114 tests where `main` passes 108, the corpus's `config`,
+  `feature`, `instanceref` and `order` sections among them, on plugin's
+  php port as plugin's checkout at its 0.3.0 release holds it, and so do
+  the quickstart's 12 and the retrofit's 3 against the generated php
+  SDKs. Ten deliberate breaks each fail it. `make php-install-check`
+  installs the commit both ways, with plugin 0.2.0 from the archive of
+  `8605cdc` that `php/README.md` names, whose `php/` is 0.3.0's, and
+  station's plugin functions load from the application's own copy.
+  `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
 - **W8.4's ruby part, run here on its branch.** ruby's whole suite
   passes, 221 runs where `main` passes 216, with the same 16 skipped,
   the corpus's `config`, `feature`, `instanceref` and `order` sections
@@ -1243,9 +1257,9 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python and ruby take voxgig/plugin for their
-ref grammar, feature order and option ladder. php, java, perl, rust and
-c follow, then csharp, cpp, and swift, dart, elixir and lua.
+**W8.4 is under way**: python, ruby and php take voxgig/plugin for
+their ref grammar, feature order and option ladder. java, perl, rust
+and c follow, then csharp, cpp, and swift, dart, elixir and lua.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1298,8 +1312,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: php, java, perl, rust
-   and c, then csharp, cpp, and swift, dart, elixir and lua; then
+1. **W8.4**'s other ports, in its row's order: java, perl, rust and
+   c, then csharp, cpp, and swift, dart, elixir and lua; then
    W8.5, the documents, once the ports have moved. swift's part of
    W7.4 waits on `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
@@ -1400,8 +1414,12 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's second part: ruby takes voxgig/plugin** (2026-12-16), as
-  python does. Each band's rank is counted by value, since a Ruby hash
+- **W8.4's third part: php takes voxgig/plugin** (2026-12-16), as
+  python and ruby do. station takes the copy sekreto loaded, so beside a
+  generated SDK's sekreto it shares that SDK's plugin, and PHP never
+  meets a second definition of one of plugin's functions.
+- **W8.4's second part: ruby takes voxgig/plugin** (2026-12-16,
+  voxgig/station#209), as python does. Each band's rank is counted by value, since a Ruby hash
   tells `0` from `0.0`, and positions keep a constraint from matching a
   feature by a ref's name part, which ruby's plugin would.
 - **W8.4's first part: python takes voxgig/plugin** (2026-12-16,

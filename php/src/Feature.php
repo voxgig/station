@@ -2,11 +2,8 @@
 
 /**
  * Feature management (design station.md 8): the three-level merge, the
- * constraint-and-band resolver, and the descriptor-derived checker.
- *
- * The resolver is written to voxgig/plugin's 7 semantics so plugin can
- * extract it - this is one of the pieces the joint plan means by
- * "station builds natively to plugin's semantics".
+ * constraint-and-band resolver, which is plugin's, and the
+ * descriptor-derived checker.
  *
  * A port of typescript/src/feature.ts, which is canonical.
  */
@@ -17,6 +14,7 @@ namespace Voxgig\Station;
 
 require_once __DIR__ . '/Error.php';
 require_once __DIR__ . '/Kind.php';
+require_once __DIR__ . '/Plugin.php';
 
 // ---------------------------------------------------------------------
 // 8.3 - the merge
@@ -147,10 +145,6 @@ function feature_active(mixed $entry): bool
  * loads fine in a project with no test feature, which is sdkgen's
  * `__after__` behaviour kept rather than reinvented.
  *
- * Constraints beat bands; bands break ties no constraint decides;
- * remaining ties break by DECLARATION POSITION, so the result is a
- * stable topological sort with no alphabetical accident in it.
- *
  * Returns OUTERMOST FIRST, the direction plugin's chain composes in;
  * compose_features turns it into the constructor's init order.
  *
@@ -178,75 +172,39 @@ function resolve_order(mixed $merged): array
         $band[$n] = (is_int($b) || is_float($b)) ? $b : default_band($n);
     }
 
-    // edges: from OUTER to INNER. `after: X` means "further in than X".
-    $inner = [];
-    foreach ($names as $n) {
-        $inner[$n] = [];
-    }
-
-    foreach ($names as $n) {
+    // Plugin orders refs and a feature name need not be one: send
+    // positions. Its band is an integer, so each band goes as its rank,
+    // the number of bands below it.
+    $bands = array_values($band);
+    $refs = function (mixed $v) use ($pos): array {
+        $out = [];
+        foreach (listof($v) as $o) {
+            if (array_key_exists($o, $pos)) {
+                $out[] = 'f' . $pos[$o];
+            }
+        }
+        return $out;
+    };
+    $bindings = [];
+    foreach ($names as $i => $n) {
         $order = is_map($entries[$n]) ? mval($entries[$n], 'order') : null;
-        if (!is_map($order)) {
-            continue;
-        }
-        // Vacuous when absent: an unknown name is not an error here.
-        foreach (listof(mval($order, 'after')) as $other) {
-            if (array_key_exists($other, $inner) && !in_array($n, $inner[$other], true)) {
-                $inner[$other][] = $n;
-            }
-        }
-        foreach (listof(mval($order, 'before')) as $other) {
-            if (array_key_exists($other, $inner) && !in_array($other, $inner[$n], true)) {
-                $inner[$n][] = $other;
-            }
-        }
+        $bindings[] = ['ref' => 'f' . $i, 'pos' => $i, 'order' => [
+            'band' => count(array_filter($bands, fn ($l) => $l < $band[$n])),
+            'after' => $refs(mval($order, 'after')),
+            'before' => $refs(mval($order, 'before')),
+        ]];
     }
 
-    $indeg = [];
-    foreach ($names as $n) {
-        $indeg[$n] = 0;
-    }
-    foreach ($names as $n) {
-        foreach ($inner[$n] as $m) {
-            $indeg[$m]++;
+    plugin_load();
+    try {
+        $sorted = \Voxgig\Plugin\resolve_order($bindings);
+    } catch (\Voxgig\Plugin\PluginError $e) {
+        if ('plugin_order_cycle' !== $e->code) {
+            throw $e;
         }
-    }
-
-    // Kahn, picking the LOWEST BAND first (outermost), then declaration
-    // position - so ties break the same way in every port.
-    $ready = [];
-    foreach ($names as $n) {
-        if (0 === $indeg[$n]) {
-            $ready[] = $n;
-        }
-    }
-
-    $out = [];
-    $done = [];
-    while (0 < count($ready)) {
-        usort($ready, function (string $a, string $b) use ($band, $pos): int {
-            if ($band[$a] != $band[$b]) {
-                return $band[$a] < $band[$b] ? -1 : 1;
-            }
-            return $pos[$a] <=> $pos[$b];
-        });
-        $n = array_shift($ready);
-        $out[] = ['name' => $n, 'band' => $band[$n], 'entry' => $entries[$n]];
-        $done[$n] = true;
-        foreach ($inner[$n] as $m) {
-            $indeg[$m]--;
-            if (0 === $indeg[$m]) {
-                $ready[] = $m;
-            }
-        }
-    }
-
-    if (count($out) !== count($names)) {
         $stuck = [];
-        foreach ($names as $n) {
-            if (!isset($done[$n])) {
-                $stuck[] = $n;
-            }
+        foreach ($e->details['cycle'] ?? [] as $ref) {
+            $stuck[] = $names[(int) substr($ref, 1)];
         }
         sort($stuck, SORT_STRING);
         throw new StationError('station_feature_order',
@@ -254,6 +212,11 @@ function resolve_order(mixed $merged): array
             implode(', ', $stuck) . ']');
     }
 
+    $out = [];
+    foreach ($sorted as $ref) {
+        $n = $names[(int) substr($ref, 1)];
+        $out[] = ['name' => $n, 'band' => $band[$n], 'entry' => $entries[$n]];
+    }
     return $out;
 }
 
