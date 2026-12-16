@@ -116,12 +116,15 @@ module VoxgigStation
       # sekreto keeps every kind but dotenv/env/file/memory behind a plugin
       # definition the caller passes in, so without it a profile naming
       # hashicorp or minivault fails at open() with "unknown provider kind".
+      # The broker's cache is the only one, so refresh reaches a lookup in
+      # flight.
       @sekreto = VoxgigSekreto::Sekreto.new('plugins' => VoxgigSekreto::Plugins::ALL,
-                                            'providers' => providers)
+                                            'providers' => providers, 'cache' => false)
       # Values hoisted by adopt() from resident options apikey
       # (design station.md 3.1).
       @overrides = {}
       @cache = {}
+      @refreshes = 0
       # Every value this broker ever held, for the exact-value scrub.
       @held = []
       @mutex = Mutex.new
@@ -154,12 +157,14 @@ module VoxgigStation
     # Keying the cache by instance instead is the defect this replaces:
     # at 26 instances over 20 apis it turns one store round-trip into 26.
     def value(instance, name)
-      @mutex.synchronize do
+      refreshes = @mutex.synchronize do
         override = @overrides[instance]
         return override unless override.nil?
 
         cached = @cache[name]
         return cached unless cached.nil?
+
+        @refreshes
       end
 
       begin
@@ -173,7 +178,7 @@ module VoxgigStation
       end
 
       @mutex.synchronize do
-        @cache[name] = value
+        @cache[name] = value if refreshes == @refreshes
         @held << value
       end
       value
@@ -198,8 +203,11 @@ module VoxgigStation
     # Drop caches so the next resolve asks the stores again (rotation
     # support rides on sekreto's refresh, design station.md 5.3).
     def refresh
-      @mutex.synchronize { @cache.clear }
       @sekreto.refresh if @sekreto.respond_to?(:refresh)
+      @mutex.synchronize do
+        @refreshes += 1
+        @cache.clear
+      end
     end
   end
 end

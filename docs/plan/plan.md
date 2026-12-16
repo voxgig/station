@@ -287,6 +287,10 @@ every language, and can ship in 0.3.x:
   before a refresh is to return its value without caching it, in the
   broker or in sekreto: a broker whose lookup can overlap a refresh
   runs sekreto with its read cache off, and counts refreshes.
+  typescript's, javascript's, python's, ruby's, dart's, cpp's and
+  elixir's now do, and elixir's station joins what each lookup learned
+  to the broker as it then stands, where it wrote back the broker the
+  lookup began from and undid a refresh.
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

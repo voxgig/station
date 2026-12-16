@@ -213,6 +213,39 @@ Map<String, dynamic> vaultAt(HttpServer vault) => {
       'token': 'stub-token',
     };
 
+// A stand-in vault whose first answer waits for release; later ones come
+// at once. Each request takes the next of `answers`, the last repeating.
+class HeldVault {
+  final HttpServer server;
+  final Completer<void> entered = Completer<void>();
+  final Completer<void> released = Completer<void>();
+  int calls = 0;
+
+  HeldVault._(this.server);
+
+  static Future<HeldVault> start(List<String> answers) async {
+    final held =
+        HeldVault._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+    held.server.listen((req) async {
+      final answer =
+          answers[held.calls < answers.length ? held.calls : answers.length - 1];
+      held.calls++;
+      if (1 == held.calls) {
+        held.entered.complete();
+        await held.released.future;
+      }
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode({
+        'data': {
+          'data': {'apikey': answer}
+        }
+      }));
+      await req.response.close();
+    });
+    return held;
+  }
+}
+
 // Register the unit cases with the shared harness (test/run.dart).
 void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
   // The corpus runs these through parseConfig; the refusal loadConfig
@@ -616,8 +649,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         'override');
   });
 
-  testcase("refresh drops sekreto's cache as well as the broker's",
-      () async {
+  testcase('a refresh reads a rotated store again', () async {
     final dir = Directory.systemTemp.createTempSync('station-secretdir-');
     try {
       final file = File('${dir.path}/STATIONTEST_ROT_APIKEY')
@@ -647,6 +679,25 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
           () => broker.value('p', 'stationtest_absent.apikey'));
     } finally {
       await vault.close(force: true);
+    }
+  });
+
+  testcase('a lookup a refresh overtook answers, and caches nothing',
+      () async {
+    final vault = await HeldVault.start(['old', 'new']);
+    try {
+      final broker = SecretBroker([vaultAt(vault.server)]);
+      final pending = broker.value('p', 'held.apikey');
+      await vault.entered.future;
+      broker.refresh();
+      vault.released.complete();
+      eq(await pending, 'old', 'the overtaken lookup answers');
+      eq(await broker.value('p', 'held.apikey'), 'new', 'read again');
+      eq(await broker.value('p', 'held.apikey'), 'new', 'cached');
+      eq(vault.calls, 2, 'the broker caches what it read after the refresh');
+      eq(broker.scrub('old new'), '[redacted] [redacted]', 'both scrubbed');
+    } finally {
+      await vault.server.close(force: true);
     }
   });
 

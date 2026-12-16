@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +18,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <unistd.h>
@@ -154,6 +157,47 @@ std::shared_ptr<void> probedef(const std::string& kind, sekreto::ProviderSpec* s
         probe->answer = answer;
         probe->raise = raise;
         return std::static_pointer_cast<sekreto::Provider>(probe);
+      }));
+}
+
+// A store kind whose first answer waits for release; later ones come at
+// once. Each lookup takes the next of `answers`, the last repeating.
+struct Held : sekreto::Provider {
+  std::vector<std::string> answers;
+  std::mutex mutex;
+  std::condition_variable moved;
+  int calls = 0;
+  bool released = false;
+  std::optional<std::string> lookup(const std::string&) override {
+    std::unique_lock<std::mutex> lock(mutex);
+    std::string answer = answers[std::min<size_t>(calls, answers.size() - 1)];
+    calls++;
+    moved.notify_all();
+    if (1 == calls) {
+      moved.wait_for(lock, std::chrono::seconds(5), [this] { return released; });
+    }
+    return answer;
+  }
+  std::string describe() const override { return "held"; }
+  bool entered() {
+    std::unique_lock<std::mutex> lock(mutex);
+    return moved.wait_for(lock, std::chrono::seconds(5), [this] { return 0 < calls; });
+  }
+  void release() {
+    std::lock_guard<std::mutex> lock(mutex);
+    released = true;
+    moved.notify_all();
+  }
+  int count() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return calls;
+  }
+};
+
+std::shared_ptr<void> helddef(const std::shared_ptr<Held>& held) {
+  return std::static_pointer_cast<void>(
+      sekreto::providerplugin("held", [held](const sekreto::ProviderSpec&) {
+        return std::static_pointer_cast<sekreto::Provider>(held);
       }));
 }
 
@@ -684,6 +728,30 @@ int main(int argc, char** argv) {
     checkeq(broker.value("unit", "unit_rot.file"), "file-two", "file rotated");
     checkeq(broker.value("unit", "unit_vault.two"), "v-two-rotated", "vault rotated");
     std::filesystem::remove_all(dir);
+  });
+
+  SEKRETO_CASE("a lookup a refresh overtook answers, and caches nothing", [] {
+    auto held = std::make_shared<Held>();
+    held->answers = {"old", "new"};
+    vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "held" }])"), {helddef(held)});
+    std::string got;
+    std::thread worker([&broker, &got] {
+      try {
+        got = broker.value("unit", "unit_held.apikey");
+      } catch (const std::exception& err) {
+        got = std::string("threw: ") + err.what();
+      }
+    });
+    check(held->entered(), "the lookup reached the store");
+    broker.refresh();
+    held->release();
+    worker.join();
+    checkeq(got, "old", "the overtaken lookup answers");
+    checkeq(broker.value("unit", "unit_held.apikey"), "new", "read again");
+    checkeq(broker.value("unit", "unit_held.apikey"), "new", "cached");
+    checkeq(std::to_string(held->count()), "2",
+            "the broker caches what it read after the refresh");
+    checkeq(broker.scrub("old new"), "[redacted] [redacted]", "both scrubbed");
   });
 
   SEKRETO_CASE("open compares plugin definitions by name", [] {

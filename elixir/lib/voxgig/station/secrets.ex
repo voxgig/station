@@ -96,8 +96,9 @@ defmodule Voxgig.Station.Secrets do
   # overrides: values hoisted by adopt() from a resident options apikey
   # (design station.md 3.1), by instance; cache: one resolved value per
   # secret name, which instances may share; held: every value this broker
-  # ever held, for the exact-value scrub; sekreto: nil when env-only.
-  defstruct overrides: %{}, cache: %{}, held: [], chain: [], sekreto: nil
+  # ever held, for the exact-value scrub; refreshes: how many refreshes
+  # there have been; sekreto: nil when env-only.
+  defstruct overrides: %{}, cache: %{}, held: [], refreshes: 0, chain: [], sekreto: nil
 
   # `plugins` are the sekreto plugin definitions a chain may name beyond
   # the four built-in kinds. A chain sekreto cannot build fails here.
@@ -107,8 +108,10 @@ defmodule Voxgig.Station.Secrets do
     %__MODULE__{chain: chain, sekreto: sekreto}
   end
 
+  # The broker's cache is the only one, so a refresh reaches a lookup in
+  # flight.
   defp build(chain, plugins) do
-    Sekreto.new(Enum.map(chain, &spec/1), plugins: List.wrap(plugins))
+    Sekreto.new(Enum.map(chain, &spec/1), plugins: List.wrap(plugins), cache: false)
   rescue
     err -> Error.fail("station_secret_error", Exception.message(err))
   end
@@ -315,7 +318,21 @@ defmodule Voxgig.Station.Secrets do
   # canonical broker.
   def refresh(broker) do
     if nil != broker.sekreto, do: refresh_sekreto(broker.sekreto)
-    %{broker | cache: %{}}
+    %{broker | cache: %{}, refreshes: broker.refreshes + 1}
+  end
+
+  # What a lookup from `before` learned, now in `later`, joined to the
+  # broker as it stands: every value it read is held for the scrub, and
+  # cached only if no refresh came in between.
+  def join(current, before, later) do
+    read = Enum.take(later.held, length(later.held) - length(before.held))
+
+    cache =
+      if current.refreshes == before.refreshes,
+        do: Map.merge(current.cache, Map.drop(later.cache, Map.keys(before.cache))),
+        else: current.cache
+
+    %{current | cache: cache, held: read ++ current.held}
   end
 
   # A stopped chain has no cache to drop, and its next lookup says so.
