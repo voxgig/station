@@ -1,14 +1,14 @@
 # Feature management (design station.md 8): the three-level merge, the
-# constraint-and-band resolver, and the descriptor-derived checker.
-#
-# The resolver is written to voxgig/plugin's 7 semantics so plugin can
-# extract it - this is one of the pieces the joint plan means by
-# "station builds natively to plugin's semantics".
+# constraint-and-band resolver, which is plugin's, and the
+# descriptor-derived checker.
 #
 # A port of typescript/src/feature.ts, which is canonical.
 
 import json
 import re
+
+from voxgig_plugin import PluginError
+from voxgig_plugin import resolve_order as plugin_order
 
 from .error import StationError
 
@@ -111,10 +111,6 @@ def resolve_order(merged):
     loads fine in a project with no test feature, which is sdkgen's
     `__after__` behaviour kept rather than reinvented.
 
-    Constraints beat bands; bands break ties no constraint decides;
-    remaining ties break by declaration position, so the result is a
-    stable topological sort with no alphabetical accident in it.
-
     Returns OUTERMOST FIRST, the direction plugin's chain composes in;
     compose_features turns it into the constructor's init order."""
     names = [n for n in merged if active(merged[n])]
@@ -122,51 +118,42 @@ def resolve_order(merged):
 
     band = {}
     for n in names:
-        o = merged[n].get('order') if _ismap(merged[n]) else None
-        b = o.get('band') if _ismap(o) else None
+        b = _at(_at(merged[n], 'order'), 'band')
         band[n] = b if _isnum(b) else default_band(n)
 
-    # edges: from OUTER to INNER. `after: X` means "further in than X".
-    inner = {n: [] for n in names}
+    # Plugin orders refs and a feature name need not be one: send
+    # positions. Its band is an integer, so each band goes as its rank.
+    def refs(v):
+        return ['f' + str(pos[o]) for o in _listof(v) if o in pos]
 
-    for n in names:
-        o = merged[n].get('order') if _ismap(merged[n]) else None
-        if not _ismap(o):
-            continue
-        # Vacuous when absent: an unknown name is not an error here.
-        for other in _listof(o.get('after')):
-            if other in inner and n not in inner[other]:
-                inner[other].append(n)
-        for other in _listof(o.get('before')):
-            if other in inner and other not in inner[n]:
-                inner[n].append(other)
+    rank = {}
+    for b in sorted(band.values()):
+        rank.setdefault(b, len(rank))
 
-    indeg = {n: 0 for n in names}
-    for n in names:
-        for m in inner[n]:
-            indeg[m] += 1
+    bindings = []
+    for i, n in enumerate(names):
+        order = _at(merged[n], 'order')
+        bindings.append({'ref': 'f' + str(i), 'pos': i, 'order': {
+            'band': rank[band[n]],
+            'after': refs(_at(order, 'after')),
+            'before': refs(_at(order, 'before')),
+        }})
 
-    # Kahn, picking the lowest band first (outermost), then declaration
-    # position - so ties break the same way in every port.
-    ready = [n for n in names if 0 == indeg[n]]
-    out = []
-    while 0 < len(ready):
-        ready.sort(key=lambda n: (band[n], pos[n]))
-        n = ready.pop(0)
-        out.append({'name': n, 'band': band[n], 'entry': merged[n]})
-        for m in inner[n]:
-            indeg[m] -= 1
-            if 0 == indeg[m]:
-                ready.append(m)
-
-    if len(out) != len(names):
-        done = set(o['name'] for o in out)
-        stuck = sorted(n for n in names if n not in done)
+    try:
+        order = plugin_order(bindings)
+    except PluginError as err:
+        if 'plugin_order_cycle' != err.code:
+            raise
+        stuck = sorted(names[int(ref[1:])] for ref in err.details.get('cycle') or [])
         raise StationError(
             'station_feature_order',
             'feature ordering constraints form a cycle among [' +
-            ', '.join(stuck) + ']')
+            ', '.join(stuck) + ']') from None
 
+    out = []
+    for ref in order:
+        n = names[int(ref[1:])]
+        out.append({'name': n, 'band': band[n], 'entry': merged[n]})
     return out
 
 

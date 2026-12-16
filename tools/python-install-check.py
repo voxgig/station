@@ -6,7 +6,7 @@ It installs python/ as the commit HEAD names it, or REV, so commit first.
 The tree comes out by `git archive`: pip cannot clone this checkout, which
 is shallow, without a lazy fetch that recurses. It needs the network: pip
 fetches sekreto and struct from GitHub at the revisions
-python/pyproject.toml pins, and voxgig/plugin through sekreto.
+python/pyproject.toml pins, and voxgig/plugin as sekreto names it.
 """
 import io
 import os

@@ -3,14 +3,16 @@ name = "voxgig-station"
 version = "0.5.0"
 description = "station: one control surface for outbound integrations"
 requires-python = ">=3.10"
-# sekreto resolves secrets and struct validates the config grammar
-# (design 9). Neither has a PyPI release this port can use, so each is
-# pinned by git: sekreto at the commit station's CI checks out, struct
-# at the checkpoint the generated SDKs vendor. voxgig/plugin arrives
-# through sekreto.
+# sekreto resolves secrets, struct validates the config grammar
+# (design 9), and voxgig/plugin orders features and merges blocks. None
+# has a PyPI release this port can use, so each comes from git: sekreto
+# at the commit station's CI checks out, struct at the checkpoint the
+# generated SDKs vendor, and plugin as that sekreto names it, unpinned,
+# since pip refuses two different URLs for one package.
 dependencies = [
     "voxgig-sekreto @ git+https://github.com/voxgig/sekreto.git@32b83acba90a8e4199be96f56d0cdd5f636c5dfb#subdirectory=python",
     "voxgig-struct @ git+https://github.com/voxgig/struct.git@358af9d51c90b589a295a70b2165dbe4629eaf8e#subdirectory=python",
+    "voxgig-plugin @ git+https://github.com/voxgig/plugin.git#subdirectory=python",
 ]
 
 [build-system]

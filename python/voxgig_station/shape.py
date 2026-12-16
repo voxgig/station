@@ -233,7 +233,7 @@ def validate_config(normalized):
         raise StationError(
             'station_config_invalid',
             '; '.join(errs + invalid) + _renamehint(normalized))
-    keys = _checkkeys(normalized)
+    keys = checkkeys(normalized)
     if 0 < len(keys):
         raise StationError('station_instance_api', '; '.join(keys))
     if 0 < len(reserved):
@@ -243,7 +243,7 @@ def validate_config(normalized):
     return normalized
 
 
-def _checkkeys(cfg):
+def checkkeys(cfg):
     """Each key is what its map is keyed by: an `sdk` key a canonical ref,
     an `api` key a name (design 3.1). A key that is neither could never
     be reached by the ref an SDK binds under. Sorted, so every port
