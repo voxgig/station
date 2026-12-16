@@ -361,3 +361,46 @@ func TestRunRefusesASocketItWasGivenAndCannotBind(t *testing.T) {
 		t.Error("the live socket was removed")
 	}
 }
+
+// TestResolveClientWithoutAHome: the default token path is read only for
+// the token file or the socket, so an address and a token given, or the
+// default address, need no home directory.
+func TestResolveClientWithoutAHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("VOXGIG_STATION_URL", "")
+
+	c, err := resolveClient("http://127.0.0.1:1", testToken, "")
+	if err != nil || c.where != "http://127.0.0.1:1" {
+		t.Fatalf("--url and --token: where %q, %v", whereOf(c), err)
+	}
+	t.Setenv("VOXGIG_STATION_URL", "http://127.0.0.1:2")
+	if c, err = resolveClient("", testToken, ""); err != nil || c.where != "http://127.0.0.1:2" {
+		t.Fatalf("VOXGIG_STATION_URL and --token: where %q, %v", whereOf(c), err)
+	}
+	t.Setenv("VOXGIG_STATION_URL", "")
+	if c, err = resolveClient("", testToken, ""); err != nil || c.where != defaultDaemonURL {
+		t.Fatalf("--token alone: where %q, %v, want the default address", whereOf(c), err)
+	}
+
+	if _, err = resolveClient("", "", ""); err == nil || !strings.Contains(err.Error(), "home directory") {
+		t.Fatalf("no token and no home: %v, want the home directory named", err)
+	}
+
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "station.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if c, err = resolveClient("", testToken, filepath.Join(dir, "token")); err != nil || c.where != "unix:"+sock {
+		t.Fatalf("--token-file: where %q, %v, want the socket beside it", whereOf(c), err)
+	}
+}
+
+func whereOf(c *client) string {
+	if c == nil {
+		return ""
+	}
+	return c.where
+}

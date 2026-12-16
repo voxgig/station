@@ -56,24 +56,17 @@ func clientFlags(fs *flag.FlagSet) (urlFlag, tokenFlag, tokenFileFlag *string) {
 // loopback address. The token comes from --token, else the token file
 // (which only the daemon creates - the client never writes it).
 func resolveClient(urlFlag string, tokenFlag string, tokenFileFlag string) (*client, error) {
-	tokenPath := tokenFileFlag
-	if tokenPath == "" {
-		var err error
-		if tokenPath, err = daemon.DefaultTokenPath(); err != nil {
-			return nil, err
-		}
-	}
-
 	base := urlFlag
 	if base == "" {
 		base = os.Getenv("VOXGIG_STATION_URL")
 	}
 	var socket string
 	if base == "" {
-		if path := defaultSocketPath(tokenPath); socketAnswers(path) {
-			socket, base = path, "http://localhost"
-		} else {
-			base = defaultDaemonURL
+		base = defaultDaemonURL
+		if tokenPath, err := tokenPathOf(tokenFileFlag); err == nil {
+			if path := defaultSocketPath(tokenPath); socketAnswers(path) {
+				socket, base = path, "http://localhost"
+			}
 		}
 	}
 	base = strings.TrimRight(base, "/")
@@ -84,7 +77,10 @@ func resolveClient(urlFlag string, tokenFlag string, tokenFileFlag string) (*cli
 
 	token := tokenFlag
 	if token == "" {
-		path := tokenPath
+		path, err := tokenPathOf(tokenFileFlag)
+		if err != nil {
+			return nil, err
+		}
 		text, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf(
@@ -100,6 +96,13 @@ func resolveClient(urlFlag string, tokenFlag string, tokenFileFlag string) (*cli
 		return &client{base: base, where: "unix:" + socket, token: token, http: socketHTTPClient(socket)}, nil
 	}
 	return &client{base: base, where: base, token: token, http: newDaemonHTTPClient()}, nil
+}
+
+func tokenPathOf(tokenFileFlag string) (string, error) {
+	if tokenFileFlag != "" {
+		return tokenFileFlag, nil
+	}
+	return daemon.DefaultTokenPath()
 }
 
 func newDaemonHTTPClient() *http.Client {
