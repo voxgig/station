@@ -69,7 +69,10 @@ $from = [
         \Voxgig\Station\config_shapefile(),
     ],
     'voxgig/sekreto' => [(new ReflectionClass(\Voxgig\Sekreto\Sekreto::class))->getFileName()],
-    'voxgig/plugin' => [(new ReflectionFunction('Voxgig\Plugin\make_host'))->getFileName()],
+    'voxgig/plugin' => [
+        (new ReflectionFunction('Voxgig\Plugin\make_host'))->getFileName(),
+        (new ReflectionFunction('Voxgig\Plugin\resolve_options'))->getFileName(),
+    ],
     'voxgig/struct' => [(new ReflectionClass(\Voxgig\Struct\Struct::class))->getFileName()],
 ];
 foreach ($from as $name => $files) {

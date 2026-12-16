@@ -13,6 +13,7 @@ namespace Voxgig\Station;
 require_once __DIR__ . '/Descriptor.php';
 require_once __DIR__ . '/Error.php';
 require_once __DIR__ . '/Kind.php';
+require_once __DIR__ . '/Plugin.php';
 require_once __DIR__ . '/Sekreto.php';
 require_once __DIR__ . '/Shape.php';
 
@@ -204,19 +205,26 @@ function refapi(string $ref): string
 }
 
 /**
- * Shallow merge, per key, left to right - each source over the one
- * before it. An overlay's `policy` REPLACES the base's entirely rather
- * than merging `hosts` into it; an allowlist that widens because two
- * precedence levels merged is the failure this rule prevents.
- *
- * @return array<string, mixed>
+ * §3.3: a block merges shallow, one key at a time, and plugin merges maps
+ * deeply unless the shape says otherwise. So every map-valued block key
+ * replaces, and a test holds this list to the grammar.
  */
-function shallow(mixed ...$sources): array
+const BLOCK_SHAPE = [
+    'options' => ['$MERGE' => 'replace'],
+    'policy' => ['$MERGE' => 'replace'],
+    'agent' => ['$MERGE' => 'replace'],
+    'feature' => ['$MERGE' => 'replace'],
+];
+
+function ladder_blocks(mixed $src): ?array
 {
+    if (!is_array($src)) {
+        return null;
+    }
     $out = [];
-    foreach ($sources as $src) {
-        if (is_array($src)) {
-            $out = array_merge($out, $src);
+    foreach ($src as $k => $v) {
+        if (is_array($v)) {
+            $out[$k] = ['options' => $v];
         }
     }
     return $out;
@@ -239,7 +247,9 @@ function sortedkeys(mixed ...$maps): array
 }
 
 /**
- * Merge the base profile ('default') with the selected overlay.
+ * Merge the base profile ('default') with the selected overlay, on
+ * plugin's option ladder: each `api` block is a definition default and
+ * each `sdk` block an instance, in the base and then in the overlay.
  *
  * Design 3.3's total order for the two block levels, lowest first:
  *
@@ -268,29 +278,47 @@ function resolve_profile(mixed $config, string $profile_name): array
 
     $providers = providers_of($overlay) ?? providers_of($base) ?? [['kind' => 'env']];
 
-    $base_api = is_array($base['api'] ?? null) ? $base['api'] : [];
-    $over_api = is_array($overlay['api'] ?? null) ? $overlay['api'] : [];
-    $base_sdk = is_array($base['sdk'] ?? null) ? $base['sdk'] : [];
-    $over_sdk = is_array($overlay['sdk'] ?? null) ? $overlay['sdk'] : [];
+    // Plugin raises its own error on a key outside the ref grammar, and a
+    // profile resolved without validation must still refuse it as station.
+    $faults = check_keys($config);
+    if ([] !== $faults) {
+        throw new StationError('station_instance_api', implode('; ', $faults));
+    }
+
+    plugin_load();
+    $pname = 'default' === $profile_name ? '' : $profile_name;
+    $ladder = function (string $ref, bool $instances) use ($base, $overlay, $pname): array {
+        try {
+            return \Voxgig\Plugin\resolve_options([
+                'ref' => $ref,
+                'shape' => BLOCK_SHAPE,
+                'profile' => $pname,
+                'doc' => [
+                    'default' => ladder_blocks($base['api'] ?? null),
+                    'instance' => $instances ? ladder_blocks($base['sdk'] ?? null) : null,
+                    'profile' => [$pname => [
+                        'default' => ladder_blocks($overlay['api'] ?? null),
+                        'instance' => $instances ? ladder_blocks($overlay['sdk'] ?? null) : null,
+                    ]],
+                ],
+            ]);
+        } catch (\Voxgig\Plugin\PluginError $e) {
+            throw new StationError('station_instance_api', $e->getMessage());
+        }
+    };
 
     // The api-level defaults in effect for this profile. A REPORT, not
     // an input to the instance merge below.
     $api = [];
-    foreach (sortedkeys($base_api, $over_api) as $slug) {
-        $api[$slug] = shallow($base_api[$slug] ?? null, $over_api[$slug] ?? null);
+    foreach (sortedkeys($base['api'] ?? null, $overlay['api'] ?? null) as $slug) {
+        $api[$slug] = $ladder($slug, false);
     }
 
     // An api block declares no instance of its own (3.1), so the ref set
     // comes from the two `sdk` maps alone.
     $sdk = [];
-    foreach (sortedkeys($base_sdk, $over_sdk) as $ref) {
-        $a = refapi($ref);
-        $merged = shallow(
-            $base_api[$a] ?? null,
-            $base_sdk[$ref] ?? null,
-            $over_api[$a] ?? null,
-            $over_sdk[$ref] ?? null
-        );
+    foreach (sortedkeys($base['sdk'] ?? null, $overlay['sdk'] ?? null) as $ref) {
+        $merged = $ladder($ref, true);
 
         // Defaults are applied ONCE, to the fully merged instance. Had
         // the overlay block carried a synthesized `active` into the

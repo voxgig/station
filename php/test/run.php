@@ -2882,5 +2882,180 @@ testcase('exposure_inverted_binding_the_activation_entry_holds_neither', functio
     $st->close();
 });
 
+// --- the three pieces station takes from voxgig/plugin ---
+
+class Greeter
+{
+    public function __construct(public string $name)
+    {
+    }
+
+    public function hello(): string
+    {
+        return 'hi ' . $this->name;
+    }
+}
+
+function order_names(array $rows): array
+{
+    return array_map(fn ($r) => $r['name'], $rows);
+}
+
+testcase('plugin_a_name_outside_the_ref_grammar_orders_like_any_other', function () {
+    eq(['Cache!', 'retry', 'two words'], order_names(resolve_order([
+        'two words' => ['order' => ['after' => 'Cache!']],
+        'Cache!' => [],
+        'retry' => ['order' => ['before' => 'two words']],
+    ])));
+
+    // A constraint names a feature, and plugin would match a ref's name
+    // part too.
+    eq(['cache$eu', 'log', 'cache'], order_names(resolve_order([
+        'cache$eu' => [],
+        'log' => ['order' => ['before' => 'cache']],
+        'cache' => [],
+    ])));
+
+    $err = raises(fn () => resolve_order([
+        'x y' => ['order' => ['after' => 'z!']],
+        'z!' => ['order' => ['after' => 'x y']],
+    ]), 'station_feature_order');
+    eq('station_feature_order: feature ordering constraints form a cycle among [x y, z!]',
+        $err->getMessage());
+});
+
+testcase('plugin_a_band_orders_by_its_value_and_keeps_it', function () {
+    $rows = resolve_order([
+        'far' => ['order' => ['band' => 1e12]],
+        'test' => [],
+        'station' => [],
+        'retry' => ['order' => ['band' => 0.5]],
+        'cache' => ['order' => ['band' => -3]],
+        'log' => [],
+        'flat' => ['order' => ['band' => 0.0]],
+        'trace' => [],
+    ]);
+    eq([['cache', -3], ['log', 0], ['flat', 0.0], ['trace', 0], ['retry', 0.5],
+        ['station', 100], ['test', 200], ['far', 1e12]],
+        array_map(fn ($r) => [$r['name'], $r['band']], $rows));
+});
+
+testcase('plugin_a_code_supplied_block_hands_the_sdk_its_values_as_given', function () {
+    Station::provide('solar', solarfactory());
+    $agent = new Greeter('live');
+    $calls = [];
+    $st = new Station(['profile' => 'live', 'config' => [
+        'station' => 1, 'profiles' => [
+            'default' => ['api' => ['solar' => ['options' => ['agent' => new Greeter('base')]]]],
+            'live' => ['sdk' => ['solar' => ['options' => [
+                'agent' => $agent,
+                'count' => function () use (&$calls): void {
+                    $calls[] = 1;
+                },
+                'nested' => ['agent' => $agent],
+            ]]]],
+        ],
+    ]]);
+    $options = $st->sdk('solar')->options;
+    ok($agent === $options['agent'], 'the object itself');
+    ok($agent === $options['nested']['agent'], 'the nested object itself');
+    ($options['count'])();
+    eq([1], $calls);
+    eq('hi live', $options['agent']->hello());
+    $st->close();
+});
+
+testcase('plugin_a_profile_resolved_without_validation_refuses_a_key_no_ref_can_be', function () {
+    foreach ([['sdk', 'bad key'], ['api', 'a b']] as [$kind, $key]) {
+        $err = raises(fn () => resolve_profile(['station' => 1, 'profiles' => [
+            'default' => [$kind => [$key => []]]]], 'default'), 'station_instance_api');
+        ok(str_starts_with($err->getMessage(),
+            'station_instance_api: profile "default" ' . $kind . ' "' . $key . '"'), $err->getMessage());
+    }
+});
+
+testcase('plugin_every_map_valued_block_key_replaces_and_only_those', function () {
+    $block = config_shape()['profiles']['`$CHILD`']['sdk']['`$CHILD`'];
+    $mapish = function (mixed $v) use (&$mapish): bool {
+        if (is_string($v)) {
+            return '`$MAP`' === $v;
+        }
+        if (!is_array($v)) {
+            return false;
+        }
+        if (!array_is_list($v)) {
+            return true;
+        }
+        return 2 < count($v) && '`$NOF`' === $v[0]
+            && [] !== array_filter(array_slice($v, 2), $mapish);
+    };
+    $maps = array_keys(array_filter($block, $mapish));
+    sort($maps);
+    $shape = array_keys(\Voxgig\Station\BLOCK_SHAPE);
+    sort($shape);
+    // Plugin merges a map deeply unless the shape says otherwise, so a
+    // map-valued key missing here would widen an overlay silently.
+    eq($maps, $shape);
+    foreach ($maps as $k) {
+        eq(['$MERGE' => 'replace'], \Voxgig\Station\BLOCK_SHAPE[$k], $k);
+    }
+});
+
+// A generated SDK's sekreto requires the plugin the SDK carries beside
+// it, at a path of its own, and loads first. station's order and ladder
+// run on that copy, and no second copy loads.
+testcase('plugin_station_takes_the_copy_an_sdk_carries', function () {
+    \Voxgig\Station\plugin_load();
+    $sekreto = dirname((string) (new \ReflectionClass(\Voxgig\Sekreto\Sekreto::class))->getFileName(), 2);
+    $plugin = dirname((string) (new \ReflectionFunction('Voxgig\Plugin\make_host'))->getFileName(), 2);
+    $env = getenv();
+    $env['PLUGIN_HOME'] = dirname($plugin);
+
+    $tmp = sys_get_temp_dir() . '/station-sdk-plugin-' . getmypid();
+    $carried = $tmp . '/feature/secrets';
+    @mkdir($carried . '/sekreto/src', 0777, true);
+    @mkdir($carried . '/plugin', 0777, true);
+    try {
+        foreach (glob($sekreto . '/src/*.php') ?: [] as $file) {
+            $text = (string) file_get_contents($file);
+            if ('Sekreto.php' === basename($file)) {
+                $text = str_replace("require_once __DIR__ . '/Plugin.php';\nrequireplugin();\n",
+                    "require_once __DIR__ . '/../../plugin/plugin.php';\n", $text, $n);
+                eq(1, $n, 'sekreto requires plugin as it did');
+            }
+            file_put_contents($carried . '/sekreto/src/' . basename($file), $text);
+        }
+        foreach (glob($plugin . '/src/*.php') ?: [] as $file) {
+            copy($file, $carried . '/plugin/' . basename($file));
+        }
+
+        $code = 'require ' . var_export($carried . '/sekreto/src/Sekreto.php', true) . ';'
+            . 'require ' . var_export(__DIR__ . '/../src/Station.php', true) . ';'
+            . '$st = new \Voxgig\Station\Station(["config" => ["station" => 1, "profiles" => ["default" => ['
+            . '  "sdk" => ["pad" => ["options" => ["base" => "http://127.0.0.1:9"]]]]]]]);'
+            . 'echo json_encode(array_map(fn ($r) => $r["name"], \Voxgig\Station\resolve_order(['
+            . '  "log" => ["order" => ["after" => "cache"]], "cache" => []]))), "\n";'
+            . 'echo json_encode(array_values(preg_grep("~/plugin/~", get_included_files())));';
+        $proc = proc_open([PHP_BINARY, '-r', $code],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, $env);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        eq(0, proc_close($proc), $out . $err);
+        [$order, $files] = explode("\n", $out, 2);
+        eq('["cache","log"]', $order);
+        $files = json_decode($files, true);
+        ok([] !== $files);
+        eq([], array_values(array_filter($files,
+            fn (string $f) => !str_starts_with($f, realpath($carried . '/plugin') . '/'))));
+    } finally {
+        array_map('unlink', array_merge(glob($carried . '/sekreto/src/*') ?: [], glob($carried . '/plugin/*') ?: []));
+        foreach ([$carried . '/sekreto/src', $carried . '/sekreto', $carried . '/plugin', $carried, $tmp . '/feature', $tmp] as $dir) {
+            @rmdir($dir);
+        }
+    }
+});
+
 echo "\npass: $pass, fail: $fail\n";
 exit(0 < $fail ? 1 : 0);
