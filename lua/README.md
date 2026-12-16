@@ -24,17 +24,39 @@ requires when a config arrives, else `voxgig.struct`. With a config and
 neither on `package.path`, `open()` raises, saying so. A station with no
 config needs no struct.
 
-## Env-only secrets, and it says so
+## Secrets
 
-There is no sekreto Lua port (design station.md §2.2), so this library
-resolves secrets from **the process environment only**, read directly
-under the envkey of the secret name -
-`voxgig_solardemo.apikey` → `VOXGIG_SOLARDEMO_APIKEY`, the same mapping
-sekreto's `envkey()` defines and the env var generated SDKs already
-document. A profile whose provider chain names any other store gets a
-warning event at `open()` (and `status().secrets == 'env-only'`), not a
-silent partial implementation. The permanent fix is a sekreto Lua port,
-contributed to sekreto.
+The profile's `secrets.providers` chain goes to sekreto, as in every
+other sekreto port, and `[{ "kind": "env" }]` is its default. The port
+declares no sekreto: a generated SDK carries sekreto's lua port as
+`feature.secrets.sekreto`, and voxgig/plugin's under it, for its own
+`secrets` feature, and station resolves through that copy wherever it
+is on `package.path`, else through `sekreto` from a checkout. The four
+built-in kinds - `env`, `memory`, `dotenv` and `file` - need nothing
+more. A plugin kind resolves only when the application hands its
+definition to `open`, which is sekreto's own rule, and the SDK's
+`config_plugins` lists the ones its model turned on:
+
+```lua
+local st = station.open({ plugins = require('config_plugins')('secrets') })
+```
+
+A chain naming a kind that was not handed in fails `open()` with
+`station_secret_error` and sekreto's refusal, which names the kind and
+the `plugins` option. A store that cannot answer - a wrong passphrase,
+a missing vault file - fails the lookup with `station_secret_error`,
+and never falls through to the store behind it. The mini vault's
+crypto is the SDK's `feature/secrets/native/sekretovault.so`, which its
+Makefile builds with the lua5.4 headers and libcrypto.
+
+Without sekreto, in an SDK whose `secrets` feature is off, the broker
+reads the process environment under the sekreto env key of the secret
+name (`voxgig_solardemo.apikey` → `VOXGIG_SOLARDEMO_APIKEY`), and says
+so: `status().secrets` is `'env-only'`, a chain naming any other store
+warns at `open()`, and a lookup that reaches one fails rather than
+falling through. A vault reaches that application through the proxy,
+with `resolve: proxy`: the proxy's sekreto runs the chain, and the
+value never enters the process.
 
 ## Use
 
@@ -167,13 +189,20 @@ port with a wire client does: `proxy` is `'auto'`, `'require'`,
 make test           # unit suite, front door, conformance corpus, attach
 lua5.4 test/station.lua
 lua5.4 test/declarative.lua
+STATION_SEKRETO=off lua5.4 test/declarative.lua  # env-only
 lua5.4 test/conform.lua       # needs a sibling omni checkout or OMNI_HOME
 lua5.4 test/attach.lua        # needs luasocket
 lua5.4 test/attach_daemon.lua # needs luasocket and the daemon
 ```
 
 Every suite needs a voxgig/struct checkout (`STRUCT_HOME`, or a
-sibling), which stands in for the generated SDK's copy. The conformance
+sibling), which stands in for the generated SDK's copy, and voxgig/sekreto
+and voxgig/plugin checkouts (`SEKRETO_HOME` and `PLUGIN_HOME`, or
+siblings), which stand in for its sekreto. `make test` runs the unit and
+declarative suites once more with `STATION_SEKRETO=off`, which leaves
+sekreto off the path. The mini vault cases build sekreto's
+`native/sekretovault.c` where the lua5.4 headers and libcrypto are, and
+skip, saying so, where they are not. The conformance
 suite runs all nineteen sections from a table of drivers; its
 `sections-covered` guard holds them against the corpus. The attach
 suite runs the link against a fake proxy, a child process of its own,

@@ -18,11 +18,14 @@ source was deleted. In a generated project, never edit this file
 at all - `add` is overwrite, and the next resync would silently revert
 the edit.
 
-The module is stdlib-only and TIER C by design (station design
-2.2/10.1): solo mode only, secrets env-only - there is no sekreto lua
-port, and the library says so at runtime. Alone among the four vendored
-payloads it needs no transform: it carries its own JSON handling, so
-the copy is byte-identical and it loads from a bare `require` with
-nothing else on the path. `open()` validates `station.json` with
-voxgig/struct's lua port, which the generated SDK already carries as
-`utility.struct.struct`, so nothing here adds a runtime dependency.
+The module needs nothing the generated SDK does not already carry.
+`open()` validates `station.json` with voxgig/struct's lua port, as
+`utility.struct.struct`. The link to the proxy speaks through
+luasocket, which the SDK's fetcher takes. In an SDK with the `secrets`
+feature the broker resolves through sekreto's lua port, as
+`feature.secrets.sekreto`. Without luasocket the station runs solo, and
+without sekreto it reads the environment alone, and in each case it
+says so at runtime. Alone among the four vendored payloads it needs no
+transform: it carries its own JSON handling, so the copy is
+byte-identical and it loads from a bare `require` with nothing else on
+the path.

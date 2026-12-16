@@ -10,6 +10,7 @@
 
 package.path = 'src/?.lua;' .. package.path
 dofile((arg[0]:match('^(.*)/') or '.') .. '/structhome.lua')
+local SEKRETO = dofile((arg[0]:match('^(.*)/') or '.') .. '/sekretohome.lua')
 
 local st = require('voxgig_station')
 
@@ -30,6 +31,15 @@ local function testcase(name, body)
     FAILCOUNT = FAILCOUNT + 1
     print('FAIL - ' .. name)
     print('       ' .. tostring(err))
+  end
+end
+
+-- A case for one broker: the suite runs once with sekreto, once without.
+local function modecase(mode, name, body)
+  if ('sekreto' == mode) == (SEKRETO ~= nil) then
+    testcase(name, body)
+  elseif ONLY == nil or ONLY == name then
+    print('skip - ' .. name .. ': runs ' .. ('sekreto' == mode and 'with' or 'without') .. ' sekreto')
   end
 end
 
@@ -379,6 +389,11 @@ testcase('broker', function()
   broker:refresh()
   checkeq(broker:value('taskpad', 'taskpad.apikey'), 'k',
     'hoisted overrides survive refresh')
+
+  -- A name sekreto's grammar refuses is an error even where no store is asked.
+  checkfails('station_secret_error', function()
+    st.SecretBroker.new({}):value('taskpad', 'Bad Name')
+  end)
 end)
 
 testcase('broker-scrub-forms', function()
@@ -1072,23 +1087,89 @@ testcase('legacy-config', function()
   checkeq(#plugin.warnings, 1)
 end)
 
-testcase('env-only-says-so', function()
-  local station = st.new({ proxy = 'off', config = {
-    station = 1,
-    profiles = { default = { secrets = { providers = {
-      { kind = 'env' }, { kind = 'hashicorp' }, { kind = 'dotenv' } } } } },
+local function chainstation(providers, plugins)
+  return st.new({ proxy = 'off', plugins = plugins, config = {
+    station = 1, profiles = { default = { secrets = { providers = providers } } },
   } })
-  local warned = false
+end
+
+local function envonlywarnings(station)
+  local out = {}
   for _, ev in ipairs(station:events()) do
     local warn = ev.meta ~= nil and ev.meta.warn or ''
     if string.find(warn, 'env%-only') ~= nil then
-      warned = true
-      check(string.find(warn, 'hashicorp', 1, true) ~= nil, warn)
-      check(string.find(warn, 'dotenv', 1, true) ~= nil, warn)
+      out[#out + 1] = warn
     end
   end
-  check(warned, 'an env-only port must say so when the chain names other stores')
+  return out
+end
+
+modecase('env-only', 'env-only-says-so', function()
+  local station = chainstation({ { kind = 'env' }, { kind = 'hashicorp' }, { kind = 'dotenv' } })
+  local warned = envonlywarnings(station)
+  checkeq(#warned, 1, 'an env-only station must say so when the chain names other stores')
+  check(string.find(warned[1], 'sekreto is not loaded', 1, true) ~= nil, warned[1])
+  check(string.find(warned[1], '[dotenv, hashicorp]', 1, true) ~= nil, warned[1])
   checkeq(station:status().secrets, 'env-only')
+  checkeq(#envonlywarnings(chainstation({ { kind = 'env' } })), 0, 'an env chain needs no sekreto')
+end)
+
+modecase('sekreto', 'sekreto resolves the chain, and nothing says env-only', function()
+  local station = chainstation({ { kind = 'env' }, { kind = 'dotenv', file = '/nonexistent/.env' } })
+  checkeq(#envonlywarnings(station), 0)
+  checkeq(station:status().secrets, nil)
+  checkfails('station_secret_no_value', function()
+    station.broker:value('taskpad', 'no_such_xyz_station_secret.apikey')
+  end)
+end)
+
+modecase('sekreto', 'a chain naming a kind not handed in is refused at open', function()
+  local ok, err = pcall(chainstation, { { kind = 'env' }, { kind = 'hashicorp' } })
+  check(not ok, 'expected a refusal')
+  checkeq(err.code, 'station_secret_error')
+  check(string.find(err.message, 'unknown provider kind: hashicorp', 1, true) ~= nil, err.message)
+  check(string.find(err.message, 'plugins option', 1, true) ~= nil, err.message)
+  check(st.current() == nil, 'a refused chain leaves no ambient station')
+end)
+
+-- The SDK's copy goes first: the plugin definitions its config lists were
+-- built against it.
+modecase('sekreto', 'the broker takes a generated SDK\'s sekreto before a checkout\'s', function()
+  local real = require('sekreto')
+  local built = 0
+  package.loaded['feature.secrets.sekreto'] = setmetatable({
+    sekreto = function(options)
+      built = built + 1
+      return real.sekreto(options)
+    end,
+  }, { __index = real })
+  local ok, err = pcall(function()
+    local broker = st.SecretBroker.new({ { kind = 'env' } })
+    checkeq(built, 1)
+    checkfails('station_secret_no_value', function()
+      broker:value('taskpad', 'no_such_xyz_station_secret.apikey')
+    end)
+  end)
+  package.loaded['feature.secrets.sekreto'] = nil
+  if not ok then
+    error(err, 0)
+  end
+end)
+
+-- Plugin definitions carry functions, so a second open compares them by name.
+testcase('open compares plugin definitions by name', function()
+  local function def(name)
+    return { name = name, define = function() end }
+  end
+  local config = st.parse_config('{ "station": 1 }')
+  local first = st.open({ config = config, proxy = 'off', plugins = { def('probe') } })
+  check(st.open({ config = config, proxy = 'off', plugins = { def('probe') } }) == first)
+  checkfails('station_open_conflict', function()
+    st.open({ config = config, proxy = 'off', plugins = { def('other') } })
+  end)
+  checkfails('station_open_conflict', function()
+    st.open({ config = config, proxy = 'off' })
+  end)
 end)
 
 testcase('close-unused', function()
