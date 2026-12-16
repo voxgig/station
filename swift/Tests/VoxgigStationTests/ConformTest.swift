@@ -535,6 +535,70 @@ func scrubOf(_ entry: OJson) throws -> OJson {
   return OJson.mapOf(shown)
 }
 
+// One request through a fake SDK's transport with no proxy to reach:
+// refused, with its error event, or sent, with its http event.
+func soloOf(_ entry: OJson) throws -> OJson {
+  let plugin = entry.get("plugin").asstr ?? ""
+  var sdk: [String: SJson] = [:]
+  if case .map = entry.get("block") {
+    sdk[plugin] = stationJson(entry.get("block"))
+  }
+  let st = try Station(
+    .map([
+      "proxy": .str(entry.get("proxy").asstr ?? ""),
+      "config": .map([
+        "station": .num(1), "profiles": .map(["default": .map(["sdk": .map(sdk)])]),
+      ]),
+    ]))
+  defer { st.close() }
+  var options: [String: SJson] = ["server": .map([:])]
+  if case .bool(true) = entry.get("auth") {
+    options["auth"] = .map(["prefix": .str("Bearer")])
+  }
+  let config: SJson = .map([
+    "main": .map([
+      "name": .str(plugin), "slug": .str(plugin), "version": .str("1.0.0"), "target": .str("swift"),
+    ]),
+    "options": .map(options),
+    "entity": .map([:]),
+  ])
+  guard let binding = try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]), "")?.binding
+  else {
+    return .null
+  }
+
+  var sent = 0
+  let send: Binding.Send<(Int64, Int64)> = { _, _, _ in
+    sent += 1
+    return (200, 0)
+  }
+  var shown: [(String, OJson)] = []
+  do {
+    _ = try binding.transport(
+      nil, "live" == entry.get("mode").asstr, entry.get("url").asstr ?? "", "GET", [:], send
+    ) { ($0.0, $0.1) }
+  } catch {
+    shown.append(("err", .str("\(error)")))
+  }
+
+  var events: [OJson] = []
+  for ev in st.events() {
+    let kind = ev.get("kind").asStr ?? ""
+    if "http" == kind {
+      events.append(OJson.mapOf([("kind", .str(kind)), ("status", omniJson(ev.get("http").get("status")))]))
+    } else if "error" == kind {
+      events.append(
+        OJson.mapOf([
+          ("kind", .str(kind)), ("code", omniJson(ev.get("err").get("code"))),
+          ("message", omniJson(ev.get("err").get("message"))),
+        ]))
+    }
+  }
+  shown.append(("sent", .num(Double(sent))))
+  shown.append(("events", .list(events)))
+  return OJson.mapOf(shown)
+}
+
 func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Bound? {
   let config: SJson = .map([
     "main": .map([
@@ -673,6 +737,7 @@ func drivers() -> [(String, Subject)] {
     ("inject", { args in try injectOf(denull(args[0])) }),
     ("order", { args in try orderOf(denull(args[0])) }),
     ("scrub", { args in try scrubOf(denull(args[0])) }),
+    ("solo", { args in try soloOf(denull(args[0])) }),
     ("degrade", { args in degrade(denull(args[0])) }),
     ("envelope", { args in try envelope(denull(args[0])) }),
     ("redact", { args in redact(args[0]) }),

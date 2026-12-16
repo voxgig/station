@@ -391,6 +391,52 @@ local function scrub_driver(vin)
   return toomni(out)
 end
 
+-- One request through a fake SDK's transport with no proxy to reach:
+-- refused, with its error event, or sent, with its http event.
+local function solo_driver(vin)
+  local d = tostation(vin, false)
+  local sdk = st.map({})
+  if d.block ~= nil then
+    sdk[d.plugin] = d.block
+  end
+  local station = st.new({ proxy = d.proxy,
+    config = { station = 1, profiles = { default = { sdk = sdk } } } })
+  local options = { apikey = '', feature = { station = { active = true } } }
+  local sent = 0
+  local utility = { fetcher = function()
+    sent = sent + 1
+    return { status = 200, headers = { ['content-length'] = '0' } }, nil
+  end }
+  local sdkopts = { server = {} }
+  if d.auth then
+    sdkopts.auth = { prefix = 'Bearer' }
+  end
+  local client = { mode = d.mode, features = {}, options = options }
+  local ctx = { client = client, utility = utility, options = options, config = {
+    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
+    feature = {}, options = sdkopts, entity = {},
+  } }
+  local adapter = st.adapter_feature(station)
+  client.features[1] = adapter
+  adapter:init(ctx, options.feature.station)
+
+  local _, err = utility.fetcher({ client = client }, d.url, { method = 'GET', headers = {} })
+  local events = st.list({})
+  for _, ev in ipairs(station:events()) do
+    if ev.kind == 'http' then
+      events[#events + 1] = st.map({ kind = 'http', status = ev.http.status })
+    elseif ev.kind == 'error' then
+      events[#events + 1] = st.map({ kind = 'error', code = ev.err.code, message = ev.err.message })
+    end
+  end
+  local out = st.map({ sent = sent, events = events })
+  if err ~= nil then
+    out.err = tostring(err)
+  end
+  station:close()
+  return toomni(out)
+end
+
 -- A fake SDK whose features init in the order given, each wrapping the
 -- transport the one before it left, then each request as one operation: what
 -- reached the wire, and the http and op events station saw.
@@ -557,6 +603,7 @@ local DRIVERS = {
   { 'inject', inject_driver },
   { 'order', order_driver },
   { 'scrub', scrub_driver },
+  { 'solo', solo_driver },
 
   { 'degrade', degrade_driver },
   { 'envelope', envelope_driver },

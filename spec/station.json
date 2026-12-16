@@ -8843,6 +8843,502 @@
      }
     ]
    },
+   "solo": {
+    "set": [
+     {
+      "doc": true,
+      "id": "solo#off-sends",
+      "in": {
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "solo#auto-without-a-proxy-sends",
+      "in": {
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "auto",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#require-refuses",
+      "in": {
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "require",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "match": {
+       "out": {
+        "err": "station_no_proxy: proxy: \"require\" is set and no proxy is attached",
+        "events": [
+         {
+          "code": "station_no_proxy",
+          "kind": "error",
+          "message": "station_no_proxy: proxy: \"require\" is set and no proxy is attached"
+         }
+        ],
+        "sent": 0
+       }
+      }
+     },
+     {
+      "id": "solo#require-refuses-in-test-mode",
+      "in": {
+       "mode": "test",
+       "plugin": "notes",
+       "proxy": "require",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "match": {
+       "out": {
+        "err": "station_no_proxy: proxy: \"require\" is set and no proxy is attached",
+        "events": [
+         {
+          "code": "station_no_proxy",
+          "kind": "error",
+          "message": "station_no_proxy: proxy: \"require\" is set and no proxy is attached"
+         }
+        ],
+        "sent": 0
+       }
+      }
+     },
+     {
+      "id": "solo#require-before-block",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "block"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "require",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "match": {
+       "out": {
+        "err": "station_no_proxy: proxy: \"require\" is set and no proxy is attached",
+        "events": [
+         {
+          "code": "station_no_proxy",
+          "kind": "error",
+          "message": "station_no_proxy: proxy: \"require\" is set and no proxy is attached"
+         }
+        ],
+        "sent": 0
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#resolve-proxy-refuses",
+      "in": {
+       "auth": true,
+       "block": {
+        "resolve": "proxy"
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_no_proxy: instance \"notes\" resolves its secret through the proxy (resolve: proxy), and no proxy is attached",
+       "events": [
+        {
+         "code": "station_no_proxy",
+         "kind": "error",
+         "message": "station_no_proxy: instance \"notes\" resolves its secret through the proxy (resolve: proxy), and no proxy is attached"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#resolve-proxy-refuses-with-auto",
+      "in": {
+       "auth": true,
+       "block": {
+        "resolve": "proxy"
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "auto",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "match": {
+       "out": {
+        "err": "station_no_proxy: instance \"notes\" resolves its secret through the proxy (resolve: proxy), and no proxy is attached",
+        "events": [
+         {
+          "code": "station_no_proxy",
+          "kind": "error",
+          "message": "station_no_proxy: instance \"notes\" resolves its secret through the proxy (resolve: proxy), and no proxy is attached"
+         }
+        ],
+        "sent": 0
+       }
+      }
+     },
+     {
+      "id": "solo#resolve-proxy-in-test-mode-sends",
+      "in": {
+       "auth": true,
+       "block": {
+        "resolve": "proxy"
+       },
+       "mode": "test",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#block-refuses",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "block"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_blocked: egress denied: plugin \"notes\" is policy mode \"block\", the kill switch (§16)",
+       "events": [
+        {
+         "code": "station_blocked",
+         "kind": "error",
+         "message": "station_blocked: egress denied: plugin \"notes\" is policy mode \"block\", the kill switch (§16)"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#block-in-test-mode-sends",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "block"
+        }
+       },
+       "mode": "test",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#record-needs-a-proxy",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "record"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_no_proxy: policy mode \"record\" for plugin \"notes\" needs an attached proxy, and none is attached",
+       "events": [
+        {
+         "code": "station_no_proxy",
+         "kind": "error",
+         "message": "station_no_proxy: policy mode \"record\" for plugin \"notes\" needs an attached proxy, and none is attached"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#replay-needs-a-proxy",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "replay"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_no_proxy: policy mode \"replay\" for plugin \"notes\" needs an attached proxy, and none is attached",
+       "events": [
+        {
+         "code": "station_no_proxy",
+         "kind": "error",
+         "message": "station_no_proxy: policy mode \"replay\" for plugin \"notes\" needs an attached proxy, and none is attached"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#mock-needs-a-proxy",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "mock"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_no_proxy: policy mode \"mock\" for plugin \"notes\" needs an attached proxy, and none is attached",
+       "events": [
+        {
+         "code": "station_no_proxy",
+         "kind": "error",
+         "message": "station_no_proxy: policy mode \"mock\" for plugin \"notes\" needs an attached proxy, and none is attached"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#live-mode-sends",
+      "in": {
+       "block": {
+        "policy": {
+         "mode": "live"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "solo#block-before-hosts",
+      "in": {
+       "block": {
+        "policy": {
+         "hosts": [
+          "other.example.com"
+         ],
+         "mode": "block"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_blocked: egress denied: plugin \"notes\" is policy mode \"block\", the kill switch (§16)",
+       "events": [
+        {
+         "code": "station_blocked",
+         "kind": "error",
+         "message": "station_blocked: egress denied: plugin \"notes\" is policy mode \"block\", the kill switch (§16)"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#block-before-resolve-proxy",
+      "in": {
+       "auth": true,
+       "block": {
+        "policy": {
+         "mode": "block"
+        },
+        "resolve": "proxy"
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_blocked: egress denied: plugin \"notes\" is policy mode \"block\", the kill switch (§16)",
+       "events": [
+        {
+         "code": "station_blocked",
+         "kind": "error",
+         "message": "station_blocked: egress denied: plugin \"notes\" is policy mode \"block\", the kill switch (§16)"
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#hosts-admit",
+      "in": {
+       "block": {
+        "policy": {
+         "hosts": [
+          "api.example.com"
+         ]
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#hosts-refuse",
+      "in": {
+       "block": {
+        "policy": {
+         "hosts": [
+          "other.example.com"
+         ]
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_host_allow: egress to \"api.example.com\" denied by the hosts policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_host_allow",
+         "kind": "error",
+         "message": "station_host_allow: egress to \"api.example.com\" denied by the hosts policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#hosts-in-test-mode-send",
+      "in": {
+       "block": {
+        "policy": {
+         "hosts": [
+          "other.example.com"
+         ]
+        }
+       },
+       "mode": "test",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "solo#hosts-before-resolve-proxy",
+      "in": {
+       "auth": true,
+       "block": {
+        "policy": {
+         "hosts": [
+          "other.example.com"
+         ]
+        },
+        "resolve": "proxy"
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_host_allow: egress to \"api.example.com\" denied by the hosts policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_host_allow",
+         "kind": "error",
+         "message": "station_host_allow: egress to \"api.example.com\" denied by the hosts policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     }
+    ]
+   },
    "substitute": {
     "set": [
      {

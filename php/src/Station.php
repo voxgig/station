@@ -501,7 +501,8 @@ class Station
             ?? secretname_default($this->declared_ref($name));
 
         $auth_active = true === $descriptor['auth']['active'];
-        $rung = $auth_active ? 'R1' : 'none';
+        $via_proxy = is_array($profile_plugin) && 'proxy' === ($profile_plugin['resolve'] ?? null);
+        $rung = $auth_active ? ($via_proxy ? 'R2' : 'R1') : 'none';
         $binding = [
             'plugin' => $name,
             'api' => $api,
@@ -643,6 +644,16 @@ class Station
                 $this->emit_err($name, $fctx, $err);
                 return [null, $err];
             }
+        }
+
+        // Design 14: a `resolve: proxy` instance never runs the chain in
+        // process, and with no proxy to resolve it nothing may.
+        if ($live && null !== $entry && 'R2' === $entry['rung']) {
+            $err = new StationError('station_no_proxy',
+                'instance "' . $name . '" resolves its secret through the proxy ' .
+                '(resolve: proxy), and no proxy is attached');
+            $this->emit_err($name, $fctx, $err);
+            return [null, $err];
         }
 
         $senddef = $fetchdef;
@@ -1412,6 +1423,13 @@ class Station
             $name = (string) $name;
             $entry = $this->registry[$name] ?? null;
             if (null === $entry && !isset($this->profile['sdk'][$name])) {
+                $missed[] = $name;
+                continue;
+            }
+            // R2 runs no chain here, and solo has no proxy to hold its grant.
+            $block = $this->block_for($name);
+            if ((null !== $entry && 'R2' === $entry['rung'])
+                || (is_array($block) && 'proxy' === ($block['resolve'] ?? null))) {
                 $missed[] = $name;
                 continue;
             }

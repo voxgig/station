@@ -134,6 +134,8 @@ const DRIVERS = {
 
   scrub: (vin) => scrubOf(denull(vin)),
 
+  solo: (vin) => soloOf(denull(vin)),
+
   // The wire's decisions (station-attach.md). One driver, one entry shape per
   // decision, each named by its key.
   degrade: (vin) => {
@@ -352,6 +354,42 @@ async function scrubOf(vin) {
   const clean = all === st.redact(all)
   st.close()
   return null == err ? { events, clean } : { err, events, clean }
+}
+
+// One request through a fake SDK's transport with no proxy anywhere, the
+// instance's block in the station's profile: how many requests reached the
+// wire, the error the SDK gets back, and the http and error events.
+async function soloOf(vin) {
+  const st = new Station({
+    proxy: vin.proxy,
+    config: { station: 1, profiles: { default: { sdk: { [vin.plugin]: vin.block ?? {} } } } },
+  })
+  const client = { _features: [{ name: 'station' }], _mode: vin.mode }
+  let sent = 0
+  const ctx = {
+    client,
+    utility: { fetcher: async () => { sent++; return { status: 200 } } },
+    options: { feature: {} },
+    config: {
+      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
+      options: vin.auth ? { server: {}, auth: { prefix: 'Bearer' } } : { server: {} },
+      entity: {},
+    },
+  }
+  featureBinding(ctx, { station: st })
+  let err = null
+  try {
+    const res = await ctx.utility.fetcher({ client }, vin.url, { method: 'GET', headers: {} })
+    if (res instanceof Error) { err = res.message }
+  } catch (e) {
+    err = e.message
+  }
+  const events = st.events().filter((e) => 'http' === e.kind || 'error' === e.kind)
+    .map((e) => 'http' === e.kind
+      ? { kind: e.kind, status: e.http.status }
+      : { kind: e.kind, code: e.err.code, message: e.err.message })
+  await st.close()
+  return null == err ? { sent, events } : { err, sent, events }
 }
 
 // The sections this port deliberately does NOT run, with the reason -

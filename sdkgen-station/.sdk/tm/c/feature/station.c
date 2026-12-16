@@ -201,51 +201,28 @@ static voxgig_value* station_fetch(Fetcher* self, Context* ctx, const char* url,
   }
 
   corr = op_corr(ctx, NULL);
-
-  // Fail-closed means traffic (station design 2.1): with the proxy
-  // deferred, `require` can never attach, so every operation fails here
-  // - the operation path, never the constructor.
-  if (vxstn_require_proxy(st)) {
-    const char* msg = "proxy: \"require\" is set and no proxy is attached";
-    vxstn_emit_err(st, sf->slug, corr, "station_no_proxy", msg);
-    *err = context_make_error(ctx, "station_no_proxy", msg);
-    return NULL;
-  }
-
   live = ctx->client && ctx->client->mode && 0 == strcmp(ctx->client->mode, "live");
 
-  // Policy mode (station design 16): `block` is the kill switch, and
-  // record, replay and mock need the proxy solo mode lacks, so each
-  // fails closed here as `require` does.
-  if (live) {
-    char* mmsg = NULL;
-    const char* mcode = vxstn_mode_refusal(st, sf->slug, &mmsg);
-    if (NULL != mcode) {
-      vxstn_emit_err(st, sf->slug, corr, mcode, mmsg);
-      *err = context_make_error(ctx, mcode, mmsg);
-      free(mmsg);
+  // Every solo refusal is the library's (station design 2.1, 14, 16):
+  // `require` fails the operation path, never the constructor, and a
+  // live request meets the policy mode, the hosts allowlist and a
+  // `resolve: proxy` instance, none of which solo can serve.
+  {
+    vxstn_error* refusal = vxstn_solo_refusal(st, sf->slug, live, url, &has_policy);
+    if (NULL != refusal) {
+      vxstn_emit_err(st, sf->slug, corr, refusal->code, refusal->message);
+      *err = context_make_error(ctx, refusal->code, refusal->message);
+      vxstn_error_free(refusal);
       return NULL;
     }
   }
 
-  // Egress policy (station design 16), solo half: the hosts allowlist
-  // is enforced at the seam every request crosses. When a policy is
-  // present the fetchdef asks for manual redirects - a 3xx is a
-  // response like any other, so a Location off the allowlist cannot
+  // Under a hosts policy the fetchdef asks for manual redirects - a 3xx
+  // is a response like any other, so a Location off the allowlist cannot
   // pull an automatic credentialed follow-up to an unapproved host
   // (design 8.2's rule at the library seam). NOTE the C SDK's live
   // transport is the app-supplied options.system.fetch; it should
   // honour the redirect slot.
-  if (live && !vxstn_host_allowed(st, sf->slug, url, &has_policy)) {
-    char msg[512];
-    snprintf(msg, sizeof(msg),
-             "egress denied by the hosts policy of plugin \"%s\" (URL was: \"%s\")",
-             sf->slug ? sf->slug : "", url);
-    vxstn_emit_err(st, sf->slug, corr, "station_host_allow", msg);
-    *err = context_make_error(ctx, "station_host_allow", msg);
-    return NULL;
-  }
-
   if (live && has_policy) {
     senddef = shallow_copy_map(senddef);
     setp(senddef, "redirect", v_str("manual"));

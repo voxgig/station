@@ -974,6 +974,55 @@ static void test_mode_refusal(void) {
   vxstn_station_free(st);
 }
 
+static void test_resolve_proxy(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_binding* binding;
+  vxstn_error* err = NULL;
+  vxstn_val* names;
+  vxstn_val* out;
+  char* planted;
+  int client = 0;
+
+  setenv("TASKPAD_APIKEY", "sk-env", 1);
+  setenv("SPARE_APIKEY", "sk-env", 1);
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json =
+      "{\"station\":1,\"profiles\":{\"default\":{\"sdk\":{"
+      "\"taskpad\":{\"resolve\":\"proxy\"},\"spare\":{\"resolve\":\"proxy\"}}}}}";
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, NULL, &err);
+  CHECK(NULL != binding);
+  CHECK_STR(binding->rung, "R2");
+  CHECK_STR(vxstn_rung(st, "taskpad"), "R2");
+  vxstn_binding_free(binding);
+
+  names = vxstn_list();
+  vxstn_list_push(names, vxstn_str("taskpad"));
+  vxstn_list_push(names, vxstn_str("spare"));
+  out = vxstn_warm(st, names);
+  CHECK(0 == vxstn_map_get(out, "warmed")->len);
+  CHECK(2 == vxstn_map_get(out, "missed")->len);
+  vxstn_val_free(out);
+  vxstn_val_free(names);
+
+  planted = vxstn_plant(st, "taskpad", "sk-resident");
+  CHECK_STR(planted, "[station:taskpad]");
+  free(planted);
+  CHECK(NULL == vxstn_inject(st, "taskpad", true, "https://api.example.com/x", NULL, NULL, &err));
+  CHECK(NULL == err);
+
+  err = vxstn_solo_refusal(st, "taskpad", true, "https://api.example.com/x", NULL);
+  CHECK(NULL != err && 0 == strcmp(err->code, "station_no_proxy"));
+  CHECK(NULL != err && NULL != strstr(err->message, "(resolve: proxy)"));
+  vxstn_error_free(err);
+  CHECK(NULL == vxstn_solo_refusal(st, "taskpad", false, "https://api.example.com/x", NULL));
+  vxstn_station_free(st);
+  unsetenv("TASKPAD_APIKEY");
+  unsetenv("SPARE_APIKEY");
+}
+
 static void test_config_text_with_an_unpaired_surrogate(void) {
   vxstn_open_opts opts;
   vxstn_error* err = NULL;
@@ -2324,6 +2373,7 @@ int main(void) {
   test_shape_mirror();
   test_normalize_config();
   test_mode_refusal();
+  test_resolve_proxy();
   test_config_text_with_an_unpaired_surrogate();
   test_validate_config();
   test_feature_merge();

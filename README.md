@@ -24,7 +24,7 @@ the Go module by tag. The others are consumed from this repository.
 The proxy (D2) is written, in [`proxy/`](./proxy/), with
 `voxgig-station testkit`, the same daemon in deterministic mode, for
 the libraries' tests. On `main`, TypeScript, JavaScript, Go, Python,
-Ruby, Java, Perl, Swift, Dart, C#, Elixir and Rust attach to it; 0.6.0 is the release planned
+Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua attach to it; 0.6.0 is the release planned
 to carry that. CI does not build it yet, so the suites that need the
 daemon skip there. Every other port runs in-process.
 
@@ -55,7 +55,7 @@ orientation; that directory is the authority.
 The declarative-config column is the status the design's §12 promises
 this table. All sixteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
-feature management) and run the fifteen sections of the conformance
+feature management) and run the sixteen sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
 Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua, which attach
 to the proxy, also run the wire's three; the other three pin them as
@@ -119,7 +119,7 @@ Swift, Dart, C#, Elixir, Rust and Lua attach to the proxy. Not built yet: attach
 - [`proxy/`](./proxy/) — the companion proxy daemon, `voxgig-station`
   (design D2, §8): the wire surface, proxy-side policy, capture, tap
   and the MCP tools. TypeScript, JavaScript, Go, Python, Ruby, Java, Perl,
-  Swift, Dart, C#, Elixir and Rust attach to it, and CI does not build it yet; [`docs/plan/status.md`](./docs/plan/status.md)
+  Swift, Dart, C#, Elixir, Rust and Lua attach to it, and CI does not build it yet; [`docs/plan/status.md`](./docs/plan/status.md)
   has its state.
 - [`spec/`](./spec/README.md) — the omni conformance corpus (the
   pure-contract sections; the SDK-machinery sections live in the

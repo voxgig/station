@@ -2325,7 +2325,7 @@ typedef struct {
   char* name; /* the instance ref: "stripe" or "stripe$test" */
   char* api;  /* the api slug - the descriptor's own, shared by siblings */
   vxstn_val* descriptor;
-  char* rung; /* "R1" | "none" */
+  char* rung; /* "R1" | "R2" | "none" */
   void* client;
   vxstn_val* warnings; /* list of strings */
   char* secretname;    /* effective (fopt > profile block > default) */
@@ -3116,7 +3116,11 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
   entry->api = vxstn_sdup(api);
   /* Borrowed: the per-api cache owns the descriptor and its warnings. */
   entry->descriptor = (vxstn_val*)descriptor;
-  entry->rung = vxstn_sdup(auth_active ? "R1" : "none");
+  {
+    const vxstn_val* resolve = vxstn_getk(block, "resolve");
+    bool via_proxy = vxstn_is_str(resolve) && 0 == strcmp(resolve->str, "proxy");
+    entry->rung = vxstn_sdup(auth_active ? (via_proxy ? "R2" : "R1") : "none");
+  }
   entry->client = client;
   entry->warnings = shared->warnings;
   /* STORED ON THE ENTRY and read from there at the transport seam, with
@@ -3257,6 +3261,65 @@ bool vxstn_host_allowed(vxstn_station* st, const char* name,
   return allowed;
 }
 
+static bool at_rung(vxstn_station* st, const char* name, const char* want) {
+  const char* rung = vxstn_rung(st, name);
+  return NULL != rung && 0 == strcmp(rung, want);
+}
+
+vxstn_error* vxstn_solo_refusal(vxstn_station* st, const char* name, bool live,
+                                const char* fullurl, bool* has_policy) {
+  const char* code;
+  char* msg = NULL;
+  vxstn_error* err;
+  vxstn_sb sb;
+
+  if (NULL != has_policy) {
+    *has_policy = false;
+  }
+  if (vxstn_require_proxy(st)) {
+    return vxstn_error_new("station_no_proxy",
+                           "proxy: \"require\" is set and no proxy is attached");
+  }
+  if (!live) {
+    return NULL;
+  }
+  code = vxstn_mode_refusal(st, name, &msg);
+  if (NULL != code) {
+    err = vxstn_error_new(code, msg);
+    free(msg);
+    return err;
+  }
+  if (!vxstn_host_allowed(st, name, fullurl, has_policy)) {
+    char* host;
+    char* hostname;
+    char* path;
+    parse_url(fullurl, &host, &hostname, &path);
+    vxstn_sb_init(&sb);
+    vxstn_sb_put(&sb, "egress to \"");
+    vxstn_sb_put(&sb, hostname);
+    vxstn_sb_put(&sb, "\" denied by the hosts policy of plugin \"");
+    vxstn_sb_put(&sb, NULL == name ? "" : name);
+    vxstn_sb_put(&sb, "\"");
+    err = vxstn_error_new("station_host_allow", sb.buf);
+    free(sb.buf);
+    free(host);
+    free(hostname);
+    free(path);
+    return err;
+  }
+  if (at_rung(st, name, "R2")) {
+    vxstn_sb_init(&sb);
+    vxstn_sb_put(&sb, "instance \"");
+    vxstn_sb_put(&sb, NULL == name ? "" : name);
+    vxstn_sb_put(&sb, "\" resolves its secret through the proxy (resolve: proxy), "
+                      "and no proxy is attached");
+    err = vxstn_error_new("station_no_proxy", sb.buf);
+    free(sb.buf);
+    return err;
+  }
+  return NULL;
+}
+
 const char* vxstn_rung(vxstn_station* st, const char* slug) {
   vxstn_plugin_entry* entry = NULL == st ? NULL : find_plugin(st, slug);
   return NULL == entry ? NULL : entry->rung;
@@ -3295,13 +3358,12 @@ void vxstn_hoist(vxstn_station* st, const char* name, const char* value) {
 }
 
 static bool at_r1(vxstn_station* st, const char* name) {
-  const char* rung = vxstn_rung(st, name);
-  return NULL != rung && 0 == strcmp(rung, "R1");
+  return at_rung(st, name, "R1");
 }
 
 char* vxstn_plant(vxstn_station* st, const char* name, const char* resident) {
   char* placeholder;
-  if (!at_r1(st, name)) {
+  if (!at_r1(st, name) && !at_rung(st, name, "R2")) {
     return NULL;
   }
   placeholder = vxstn_placeholder(name);
@@ -4673,6 +4735,15 @@ vxstn_val* vxstn_warm(vxstn_station* st, const vxstn_val* names) {
     if (NULL == live && NULL == block) {
       vxstn_list_push(missed, vxstn_str(name));
       continue;
+    }
+    /* R2 runs no chain here, and solo has no proxy to hold its grant. */
+    {
+      const vxstn_val* resolve = vxstn_getk(vxstn_block_for(st, name), "resolve");
+      if ((NULL != live && 0 == strcmp(live->rung, "R2")) ||
+          (vxstn_is_str(resolve) && 0 == strcmp(resolve->str, "proxy"))) {
+        vxstn_list_push(missed, vxstn_str(name));
+        continue;
+      }
     }
     /* A hoisted credential answers for its own instance alone, so it
        stays out of the lookup a secret name shares. */

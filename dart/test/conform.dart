@@ -515,6 +515,77 @@ Future<dynamic> scrubOf(Map vin) async {
   return out;
 }
 
+final Map<String, dynamic> SOLOS = {};
+
+Future<void> runSolos(dynamic section) async {
+  for (final entry in section['set'] as List) {
+    final vin = denull(entry['in']);
+    SOLOS[jsonEncode(vin)] = await soloOf(vin as Map);
+  }
+}
+
+dynamic SOLO(List<dynamic> args) => SOLOS[jsonEncode(denull(args[0]))];
+
+// One request through a fake SDK's transport with no proxy to reach:
+// refused, with its error event, or sent, with its http event.
+Future<dynamic> soloOf(Map vin) async {
+  final plugin = vin['plugin'];
+  final st = Station({
+    'proxy': vin['proxy'],
+    'config': {
+      'station': 1,
+      'profiles': {
+        'default': {
+          'sdk': {if (vin.containsKey('block')) plugin: vin['block']}
+        }
+      },
+    },
+  });
+  var sent = 0;
+  final ctx = makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
+    sent++;
+    return <String, dynamic>{
+      'status': 200,
+      'statusText': 'OK',
+      'headers': {'content-length': '0'},
+      'body': '',
+      'json': () => null,
+    };
+  });
+  ctx.config['main']['name'] = plugin;
+  ctx.config['main']['slug'] = plugin;
+  if (true != vin['auth']) {
+    (ctx.config['options'] as Map).remove('auth');
+  }
+  ctx.client.mode = vin['mode'];
+  bindCtx(st, ctx);
+
+  final out = <String, dynamic>{};
+  try {
+    final res = await ctx.utility.fetcher(FakeCtx(client: ctx.client), vin['url'],
+        <String, dynamic>{'method': 'GET', 'headers': <String, dynamic>{}});
+    if (res is Error || res is Exception) {
+      out['err'] = res.toString();
+    }
+  } catch (e) {
+    out['err'] = e.toString();
+  }
+  out['sent'] = sent;
+  out['events'] = [
+    for (final ev in st.events())
+      if ('http' == ev['kind'])
+        {'kind': 'http', 'status': ev['http']['status']}
+      else if ('error' == ev['kind'])
+        {
+          'kind': 'error',
+          'code': ev['err']['code'],
+          'message': ev['err']['message']
+        }
+  ];
+  st.close();
+  return out;
+}
+
 // One driver per section this port RUNS. `conform: sections covered` holds
 // the table, with the pending pins, to exactly the corpus's sections.
 final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
@@ -533,6 +604,7 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'inject': INJECT,
   'order': ORDER,
   'scrub': SCRUB,
+  'solo': SOLO,
   'degrade': DEGRADE,
   'envelope': ENVELOPE,
   'redact': REDACT,
@@ -558,6 +630,9 @@ void conformCases(void Function(String, FutureOr<void> Function()) testcase) {
       }
       if ('scrub' == name) {
         await runScrubs(R.set(name));
+      }
+      if ('solo' == name) {
+        await runSolos(R.set(name));
       }
       R.runset(R.set(name), driver);
     });

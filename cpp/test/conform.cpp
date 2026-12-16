@@ -494,6 +494,80 @@ const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
   return out;
 };
 
+// One request through the solo gate as the generated SDK's bridge makes
+// it: refused, with its error event, or sent, with its http event.
+const omni::Subject SOLO = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::string plugin = vin.get("plugin").strval;
+  std::string url = vin.get("url").strval;
+
+  vs::Jval main = vs::Jval::map();
+  main.set("name", vs::Jval::str(plugin));
+  main.set("slug", vs::Jval::str(plugin));
+  main.set("version", vs::Jval::str("1.0.0"));
+  vs::Jval options = vs::Jval::map();
+  options.set("server", vs::Jval::map());
+  if (vin.get("auth").isbool() && vin.get("auth").boolval) {
+    vs::Jval auth = vs::Jval::map();
+    auth.set("prefix", vs::Jval::str("Bearer"));
+    options.set("auth", auth);
+  }
+  vs::Jval config = vs::Jval::map();
+  config.set("main", main);
+  config.set("options", options);
+  config.set("entity", vs::Jval::map());
+
+  vs::Jval sdk = vs::Jval::map();
+  if (vin.has("block")) {
+    sdk.set(plugin, to_station(vin.get("block"), false));
+  }
+  vs::Jval profile = vs::Jval::map();
+  profile.set("sdk", sdk);
+  vs::Jval profiles = vs::Jval::map();
+  profiles.set("default", profile);
+  vs::StationOptions opts;
+  opts.has_config = true;
+  opts.config = vs::Jval::map();
+  opts.config.set("station", vs::Jval::num(1));
+  opts.config.set("profiles", profiles);
+  opts.proxy = vin.get("proxy").strval;
+  vs::Station st(opts);
+  int client = 0;
+  std::string name = st._register(&client, config, vs::Jval::map()).name;
+
+  omni::Json out = omni::Json::map();
+  int sent = 0;
+  bool hosts = false;
+  std::optional<vs::StationError> refusal =
+      st._solo_refusal(name, "live" == vin.get("mode").strval, url, hosts);
+  if (refusal) {
+    st.emit_err(name, "", refusal->code(), refusal->what());
+    out.set("err", omni::Json::str(refusal->what()));
+  } else {
+    sent++;
+    st.emit_http(name, "", url, "GET", 200, vs::now_ms(), 0);
+  }
+
+  omni::Json shown = omni::Json::list();
+  for (const auto& ev : st.events()) {
+    std::string kind = ev.get("kind").str_or("");
+    omni::Json row = omni::Json::map();
+    if ("http" == kind) {
+      row.set("status", to_omni(ev.get("http").get("status")));
+    } else if ("error" == kind) {
+      row.set("code", to_omni(ev.get("err").get("code")));
+      row.set("message", to_omni(ev.get("err").get("message")));
+    } else {
+      continue;
+    }
+    row.set("kind", omni::Json::str(kind));
+    shown.push(row);
+  }
+  out.set("sent", omni::Json::num(sent));
+  out.set("events", shown);
+  return out;
+};
+
 // Design 4.2's pipeline, and the whole of this port's config contract:
 // the entry is a RAW config in, and either the normalized output or the
 // expected error out. THE TWO STEPS ARE ONE PIPELINE - a port that split
@@ -585,6 +659,7 @@ const DriverRow DRIVERS[] = {
     {"inject", &INJECT},
     {"order", &ORDER},
     {"scrub", &SCRUB},
+    {"solo", &SOLO},
 };
 
 // The sections this port deliberately does NOT run, with the reason - a

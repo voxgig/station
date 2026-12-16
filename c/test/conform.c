@@ -830,6 +830,120 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   return out;
 }
 
+/* One request through the solo gate as the generated adapter makes it:
+   refused, with its error event, or sent, with its http event. */
+static omni_result subject_solo(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  omni_json *vin = 0 < nargs ? args[0] : NULL;
+  omni_json *authin = omni_map_get(vin, "auth");
+  omni_json *blockin = omni_map_get(vin, "block");
+  const char *plugin = omni_strval(omni_map_get(vin, "plugin"));
+  const char *url = omni_strval(omni_map_get(vin, "url"));
+  const char *mode = omni_strval(omni_map_get(vin, "mode"));
+  vxstn_val *config = vxstn_map();
+  vxstn_val *main_ = vxstn_map();
+  vxstn_val *options = vxstn_map();
+  vxstn_val *station = vxstn_map();
+  vxstn_val *profiles = vxstn_map();
+  vxstn_val *profile = vxstn_map();
+  vxstn_val *sdk = vxstn_map();
+  vxstn_val *events;
+  vxstn_open_opts opts;
+  vxstn_station *st;
+  vxstn_binding *binding;
+  vxstn_error *err = NULL;
+  vxstn_error *refusal;
+  omni_json *shown;
+  char *config_json;
+  char *station_json;
+  bool has_policy = false;
+  int sent = 0;
+  int client = 0;
+  size_t i;
+  (void)self;
+
+  vxstn_map_set(main_, "name", vxstn_str(plugin));
+  vxstn_map_set(main_, "slug", vxstn_str(plugin));
+  vxstn_map_set(main_, "version", vxstn_str("1.0.0"));
+  vxstn_map_set(config, "main", main_);
+  vxstn_map_set(options, "server", vxstn_map());
+  if (NULL != authin && OMNI_BOOL == authin->type && authin->boolval) {
+    vxstn_val *auth = vxstn_map();
+    vxstn_map_set(auth, "prefix", vxstn_str("Bearer"));
+    vxstn_map_set(options, "auth", auth);
+  }
+  vxstn_map_set(config, "options", options);
+  vxstn_map_set(config, "entity", vxstn_map());
+  config_json = vxstn_canonical(config);
+
+  if (NULL != blockin) {
+    vxstn_map_set(sdk, plugin, to_station(blockin));
+  }
+  vxstn_map_set(profile, "sdk", sdk);
+  vxstn_map_set(profiles, "default", profile);
+  vxstn_map_set(station, "station", vxstn_int(1));
+  vxstn_map_set(station, "profiles", profiles);
+  station_json = vxstn_canonical(station);
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = omni_strval(omni_map_get(vin, "proxy"));
+  opts.config_json = station_json;
+  st = vxstn_station_new(&opts, &err);
+  binding = NULL == st ? NULL : vxstn_register(st, &client, config_json, NULL, NULL, &err);
+  if (NULL == binding) {
+    out.err = omni_pool_strdup(POOL, NULL == err ? "register failed" : err->message);
+    vxstn_error_free(err);
+    vxstn_station_free(st);
+    free(station_json);
+    free(config_json);
+    vxstn_val_free(station);
+    vxstn_val_free(config);
+    return out;
+  }
+
+  out.val = omni_map(POOL);
+  refusal = vxstn_solo_refusal(st, binding->plugin, NULL != mode && 0 == strcmp(mode, "live"),
+                               url, &has_policy);
+  if (NULL != refusal) {
+    vxstn_emit_err(st, binding->plugin, NULL, refusal->code, refusal->message);
+    omni_map_set(out.val, "err", omni_str(POOL, refusal->message));
+    vxstn_error_free(refusal);
+  } else {
+    int64_t started = vxstn_now_ms();
+    sent++;
+    vxstn_emit_http(st, binding->plugin, NULL, "GET", url, 200, started, 0);
+  }
+
+  events = vxstn_events(st);
+  shown = omni_list(POOL);
+  for (i = 0; i < events->len; i++) {
+    const vxstn_val *e = events->items[i];
+    const char *kind = vxstn_strval(vxstn_map_get(e, "kind"));
+    omni_json *row = omni_map(POOL);
+    if (NULL != kind && 0 == strcmp(kind, "http")) {
+      omni_map_set(row, "status", to_omni(vxstn_map_get(vxstn_map_get(e, "http"), "status")));
+    } else if (NULL != kind && 0 == strcmp(kind, "error")) {
+      omni_map_set(row, "code", to_omni(vxstn_map_get(vxstn_map_get(e, "err"), "code")));
+      omni_map_set(row, "message", to_omni(vxstn_map_get(vxstn_map_get(e, "err"), "message")));
+    } else {
+      continue;
+    }
+    omni_map_set(row, "kind", omni_str(POOL, kind));
+    omni_list_push(shown, row);
+  }
+  omni_map_set(out.val, "sent", omni_num(POOL, (double)sent));
+  omni_map_set(out.val, "events", shown);
+
+  vxstn_val_free(events);
+  vxstn_binding_free(binding);
+  vxstn_station_free(st);
+  free(station_json);
+  free(config_json);
+  vxstn_val_free(station);
+  vxstn_val_free(config);
+  return out;
+}
+
 static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json **, size_t)) {
   omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
   subject->call = call;
@@ -870,6 +984,7 @@ static const driver_row DRIVERS[] = {
     {"inject", subject_inject},
     {"order", subject_order},
     {"scrub", subject_scrub},
+    {"solo", subject_solo},
 };
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))

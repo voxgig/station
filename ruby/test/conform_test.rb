@@ -284,6 +284,51 @@ def scrub_of(vin)
   out
 end
 
+# One request through a fake SDK's transport with no proxy anywhere, the
+# instance's block in the station's profile: how many requests reached the
+# wire, the error the SDK gets back, and the http and error events.
+def solo_of(vin)
+  station = VoxgigStation::Station.new(
+    'proxy' => vin['proxy'],
+    'config' => { 'station' => 1,
+                  'profiles' => { 'default' => { 'sdk' => { vin['plugin'] => vin['block'] || {} } } } }
+  )
+  options = { 'feature' => { 'station' => { 'active' => true } } }
+  client = EventClient.new(vin['mode'], [], options)
+  sent = 0
+  utility = EventUtility.new(lambda { |_c, _url, _fetchdef|
+    sent += 1
+    [{ 'status' => 200 }, nil]
+  })
+  auth = vin['auth'] ? { 'server' => {}, 'auth' => { 'prefix' => 'Bearer' } } : { 'server' => {} }
+  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                         'version' => '1.0.0', 'target' => 'rb' },
+             'feature' => {}, 'options' => auth, 'entity' => {} }
+  ctx = EventCtx.new(client, utility, options, config)
+  feature = VoxgigStation.adapter_feature(station, {})
+  client.features << feature
+  feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
+
+  err = nil
+  begin
+    _res, failure = utility.fetcher.call(ctx, vin['url'], { 'method' => 'GET', 'headers' => {} })
+    err = failure.message unless failure.nil?
+  rescue StandardError => e
+    err = e.message
+  end
+  events = station.events.select { |e| %w[http error].include?(e['kind']) }.map do |e|
+    if 'http' == e['kind']
+      { 'kind' => 'http', 'status' => e['http']['status'] }
+    else
+      { 'kind' => 'error', 'code' => e['err']['code'], 'message' => e['err']['message'] }
+    end
+  end
+  out = { 'sent' => sent, 'events' => events }
+  out['err'] = err unless err.nil?
+  station.close
+  out
+end
+
 # One driver per section this port RUNS, keyed by the corpus section
 # name - the tests below are REGISTERED from this table, so a section
 # listed here cannot silently not run, and `sections-covered` closes the
@@ -367,6 +412,7 @@ DRIVERS = {
   'inject' => ->(vin) { inject_of(denull(vin)) },
   'order' => ->(vin) { order_of(denull(vin)) },
   'scrub' => ->(vin) { scrub_of(denull(vin)) },
+  'solo' => ->(vin) { solo_of(denull(vin)) },
 
   'degrade' => ->(vin) { degrade(denull(vin)) },
 

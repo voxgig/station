@@ -175,7 +175,7 @@ this port runs, and `@pending`, the sections it deliberately does not,
 each with its reason. `conform: sections covered` reads
 `spec/station.json` and asserts that the two together cover exactly the
 sections the corpus carries, so a section added to the corpus and not
-picked up here fails, and so does a stale driver or pin. All eighteen
+picked up here fails, and so does a stale driver or pin. All nineteen
 sections run, and `@pending` is empty: the wire's three, `degrade`,
 `envelope` and `redact`, run with the rest, since this port attaches to
 the proxy.

@@ -17,7 +17,7 @@ use voxgig_station::{
     feature_sources, instance_options, instance_ref, is_known_code, jget, jlist, jmap, jstr, jtext,
     merge_features, normalize_config, normalize_descriptor, parse_config, placeholder_for,
     resolve_order, resolve_profile, secretname_default, validate_config, BindSpec, Body, Call,
-    Json, Station, StationOptions, Way,
+    ConfigSource, Failure, Json, Station, StationOptions, Way,
 };
 
 // Find the shared spec by walking up from this crate (the station repo
@@ -470,6 +470,106 @@ fn scrub_of(vin: &Json) -> Json {
     voxgig_station::jobj(out)
 }
 
+// One request through a fake SDK's transport with no proxy anywhere, the
+// instance's block in the station's profile, as the generated feature sends
+// it: how many requests reached the wire, the error the SDK gets back, and
+// the http and error events.
+fn solo_of(vin: &Json) -> Json {
+    Station::reset();
+    let plugin = jstr(vin, "plugin");
+    let block = jget(vin, "block")
+        .cloned()
+        .unwrap_or_else(|| voxgig_station::jobj(vec![]));
+    let sdk = voxgig_station::jobj(vec![(plugin.as_str(), block)]);
+    let profiles = voxgig_station::jobj(vec![(
+        "default",
+        voxgig_station::jobj(vec![("sdk", sdk)]),
+    )]);
+    let station = Station::open(StationOptions {
+        proxy: Some(jstr(vin, "proxy")),
+        config: ConfigSource::Value(voxgig_station::jobj(vec![
+            ("station", Json::Num(1.0)),
+            ("profiles", profiles),
+        ])),
+        ..Default::default()
+    });
+
+    let main = voxgig_station::jobj(vec![
+        ("name", jtext(plugin.as_str())),
+        ("slug", jtext(plugin.as_str())),
+        ("version", jtext("1.0.0")),
+        ("target", jtext("rust")),
+    ]);
+    let mut options = vec![("server", voxgig_station::jobj(vec![]))];
+    if Some(true) == voxgig_station::jbool(vin, "auth") {
+        options.push((
+            "auth",
+            voxgig_station::jobj(vec![("prefix", jtext("Bearer"))]),
+        ));
+    }
+    let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
+    let binding = bind(BindSpec {
+        client: Rc::new(()),
+        config: voxgig_station::jobj(vec![
+            ("main", main),
+            ("options", voxgig_station::jobj(options)),
+        ]),
+        feature_names: vec!["station".to_string()],
+        active_features: voxgig_station::jobj(vec![("station", active.clone())]),
+        feature_opts: active,
+        options_base: String::new(),
+        config_base: String::new(),
+        resident_apikey: String::new(),
+    })
+    .expect("bound")
+    .binding;
+
+    let fullurl = jstr(vin, "url");
+    let headers = BTreeMap::new();
+    let call = Call {
+        live: "live" == jstr(vin, "mode"),
+        fullurl: &fullurl,
+        method: "GET",
+        headers: &headers,
+        body: Body::None,
+    };
+    let corr = binding.corr_of("op");
+    let mut sent = 0;
+    let mut out = vec![];
+    match binding.send(corr.clone(), &call) {
+        Way::Direct(_) => {
+            sent += 1;
+            binding.done_ok(corr, "GET", &fullurl, voxgig_station::now_ms(), 200, 0);
+        }
+        Way::Failed(Failure::Station(err)) => out.push(("err", jtext(err.message()))),
+        Way::Failed(Failure::Transport(msg)) | Way::Failed(Failure::Body(msg)) => {
+            out.push(("err", jtext(msg)))
+        }
+        Way::Relayed(_) => panic!("a solo station relays nothing"),
+    }
+
+    let events = station
+        .events()
+        .iter()
+        .filter_map(|ev| match (&ev.http, &ev.err) {
+            (Some(http), _) => Some(voxgig_station::jobj(vec![
+                ("kind", jtext("http")),
+                ("status", Json::Num(http.status as f64)),
+            ])),
+            (_, Some(err)) => Some(voxgig_station::jobj(vec![
+                ("kind", jtext("error")),
+                ("code", jtext(err.code.clone().unwrap_or_default())),
+                ("message", jtext(err.message.clone())),
+            ])),
+            _ => None,
+        })
+        .collect();
+    out.push(("sent", Json::Num(sent as f64)));
+    out.push(("events", Json::List(events)));
+    station.close();
+    voxgig_station::jobj(out)
+}
+
 fn bind_resident(name: &str, apikey: &str) -> voxgig_station::Bound {
     let main = voxgig_station::jobj(vec![
         ("name", jtext(name)),
@@ -879,6 +979,7 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("inject", Rc::new(|args: &[OJson]| Ok(s2o(&inject_of(&o2s(&args[0])))))),
         ("order", Rc::new(|args: &[OJson]| order_of(&o2s(&args[0])).map(|out| s2o(&out)))),
         ("scrub", Rc::new(|args: &[OJson]| Ok(s2o(&scrub_of(&o2s(&args[0])))))),
+        ("solo", Rc::new(|args: &[OJson]| Ok(s2o(&solo_of(&o2s(&args[0])))))),
         ("degrade", degrade),
         ("envelope", envelope),
         ("redact", redact),

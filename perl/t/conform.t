@@ -458,6 +458,55 @@ sub scrub_of {
     return $out;
 }
 
+# One request through a fake SDK's transport with no proxy anywhere, the
+# instance's block in the station's profile: how many requests reached the
+# wire, the error the SDK gets back, and the http and error events.
+sub solo_of {
+    my ($vin) = @_;
+    my $station = Voxgig::Station->new(
+        {
+            proxy  => $vin->{proxy},
+            config => {
+                station  => 1,
+                profiles => { default => { sdk => { $vin->{plugin} => $vin->{block} // {} } } },
+            },
+        }
+    );
+    my $options = { feature => { station => { active => 1 } } };
+    my $client  = { mode => $vin->{mode}, features => [], options => $options };
+    my $sent    = 0;
+    my $utility = { fetcher => sub { $sent++; return ( { status => 200 }, undef ) } };
+    my $config  = {
+        main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
+        feature => {},
+        options => $vin->{auth} ? { server => {}, auth => { prefix => 'Bearer' } } : { server => {} },
+        entity  => {},
+    };
+    my $ctx =
+      { client => $client, utility => $utility, options => $options, config => $config };
+    my $feature = adapter_feature( $station, {} );
+    push @{ $client->{features} }, $feature;
+    $feature->init( $ctx, { active => 1 } );
+
+    my $err;
+    my $ok = eval {
+        my ( undef, $failure ) =
+          $utility->{fetcher}->( $ctx, $vin->{url}, { method => 'GET', headers => {} } );
+        $err = "$failure" if defined $failure;
+        1;
+    };
+    $err = "$@" unless $ok;
+    my @events = map {
+        'http' eq $_->{kind}
+          ? { kind => 'http', status => $_->{http}{status} }
+          : { kind => 'error', code => $_->{err}{code}, message => $_->{err}{message} }
+    } grep { 'http' eq $_->{kind} || 'error' eq $_->{kind} } @{ $station->events };
+    my $out = { sent => $sent, events => \@events };
+    $out->{err} = $err if defined $err;
+    $station->close;
+    return $out;
+}
+
 my @DRIVERS = (
     [
         secretname => sub {
@@ -569,6 +618,7 @@ my @DRIVERS = (
     [ inject => sub { return inject_of( denull( $_[0] ) ) } ],
     [ order  => sub { return order_of( denull( $_[0] ) ) } ],
     [ scrub  => sub { return scrub_of( denull( $_[0] ) ) } ],
+    [ solo   => sub { return solo_of( denull( $_[0] ) ) } ],
 
     [ degrade  => sub { return degrade( denull( $_[0] ) ) } ],
     [ envelope => sub { return envelope( denull( $_[0] ) ) } ],

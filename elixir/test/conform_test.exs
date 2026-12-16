@@ -97,6 +97,7 @@ defmodule Voxgig.Station.ConformTest do
     "inject",
     "order",
     "scrub",
+    "solo",
     "degrade",
     "envelope",
     "redact"
@@ -295,6 +296,66 @@ defmodule Voxgig.Station.ConformTest do
     if nil == err, do: out, else: Map.put(out, "err", Exception.message(err))
   end
 
+  # One request through a fake SDK's transport with no proxy to reach:
+  # refused, with its error event, or sent, with its http event.
+  defp solo_of(vin) do
+    slug = vin["plugin"]
+    sdk = if Map.has_key?(vin, "block"), do: %{slug => vin["block"]}, else: %{}
+
+    st =
+      Voxgig.Station.new(%{
+        "proxy" => vin["proxy"],
+        "config" => %{"station" => 1, "profiles" => %{"default" => %{"sdk" => sdk}}}
+      })
+
+    {:ok, sent} = Agent.start_link(fn -> 0 end)
+
+    try do
+      solo_run(vin, st, sent)
+    after
+      Agent.stop(sent)
+      Voxgig.Station.close(st)
+    end
+  end
+
+  defp solo_run(vin, st, sent) do
+    jm = &Voxgig.Struct.jm/1
+    getprop = &Voxgig.Struct.getprop/2
+    slug = vin["plugin"]
+
+    inner = fn _fctx, _url, _fetchdef ->
+      Agent.update(sent, &(&1 + 1))
+      {jm.(["status", 200, "body", "", "headers", jm.(["content-length", "0"])]), nil}
+    end
+
+    options = if true == vin["auth"], do: %{"server" => %{}, "auth" => %{"prefix" => "Bearer"}}, else: %{"server" => %{}}
+
+    config =
+      Adapter.to_node(%{
+        "main" => %{"slug" => slug, "name" => slug, "version" => "1.0.0"},
+        "options" => options,
+        "entity" => %{}
+      })
+
+    client = jm.(["mode", vin["mode"], "features", [jm.(["name", "station"])]])
+    utility = jm.(["fetcher", inner])
+    ctx = jm.(["client", client, "utility", utility, "options", jm.(["feature", jm.([])]), "config", config])
+    Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
+
+    fetchdef = jm.(["method", "GET", "headers", jm.([])])
+    {_res, err} = getprop.(utility, "fetcher").(jm.(["client", client]), vin["url"], fetchdef)
+
+    events =
+      for ev <- Voxgig.Station.events(st), ev["kind"] in ["http", "error"] do
+        if "http" == ev["kind"],
+          do: %{"kind" => "http", "status" => ev["http"]["status"]},
+          else: %{"kind" => "error", "code" => ev["err"]["code"], "message" => ev["err"]["message"]}
+      end
+
+    out = %{"sent" => Agent.get(sent, & &1), "events" => events}
+    if nil == err, do: out, else: Map.put(out, "err", Exception.message(err))
+  end
+
   # A fake SDK whose features init in the order given, each wrapping the
   # transport the one before it left, then each request as one operation:
   # what reached the wire, and the http and op events station saw.
@@ -480,6 +541,7 @@ defmodule Voxgig.Station.ConformTest do
   defp driver("inject", [vin | _]), do: inject_of(denull(vin))
   defp driver("order", [vin | _]), do: order_of(denull(vin))
   defp driver("scrub", [vin | _]), do: scrub_of(denull(vin))
+  defp driver("solo", [vin | _]), do: solo_of(denull(vin))
 
   # The wire's decisions (station-attach.md). One driver, one entry shape per
   # decision, each named by its key. omni reads every number as a float.

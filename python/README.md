@@ -92,7 +92,7 @@ under test. sekreto and struct are the two this port declares.
 | `voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as package data; `make sync-shape` writes it |
 | `voxgig_station/events.py` | the bounded ring + tap |
 | `voxgig_station/error.py` | the pinned error-code catalog |
-| `tests/test_conform.py` | the corpus (`spec/station.json`), all eighteen sections, through the Python voxgig/omni runner |
+| `tests/test_conform.py` | the corpus (`spec/station.json`), all nineteen sections, through the Python voxgig/omni runner |
 | `tests/test_attach.py` | attaching, against a fake proxy that speaks the wire (`tests/attachkit.py`) |
 | `tests/test_attach_daemon.py` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
 | `tests/test_bytes.py` | the bytes an `http` event counts |
@@ -171,7 +171,7 @@ The suite carries a **completeness guard**: `test_sections_covered`
 asserts that the sections it runs (the `DRIVERS` table, from which the
 per-section tests are registered) plus its explicit `PENDING` list
 exactly cover the sections in the spec file, read as raw JSON. A corpus
-section silently not running is a failure, not a gap. All eighteen
+section silently not running is a failure, not a gap. All nineteen
 sections run, the wire's three, `degrade`, `envelope` and `redact`,
 among them, since this port attaches to the proxy, so `PENDING` is
 empty.
