@@ -280,12 +280,14 @@ forwarding to it — a supported topology.
 
 **Secrets coverage is its own cut, and it is mostly good news.**
 The station libraries for ts, js, py, rb, php, perl, go, rust, java,
-csharp and c take sekreto — nine of tier A outright, rust in tier B and
-c in tier C; the JVM targets (kotlin, scala, clojure) reach the Java
-port through ordinary interop. That leaves swift, dart and elixir in
-tier A, lua, haskell and ocaml in tier B, and the rest of tier C
-without it today, although sekreto itself now ships a port for each of
-those languages. For the tier A and B members of that list, being port-less is
+csharp, elixir and c take sekreto — nine of tier A outright, rust in
+tier B and c in tier C, while elixir's resolves through the sekreto a
+generated SDK carries for its own `secrets` feature, and is env-only in
+an SDK without one; the JVM targets (kotlin, scala, clojure) reach the
+Java port through ordinary interop. That leaves swift and dart in tier
+A, lua, haskell and ocaml in tier B, and the rest of tier C without it
+today, although sekreto itself now ships a port for each of those
+languages. For the tier A and B members of that list, being port-less is
 not being cut off from vaults, because **the resolution that matters
 can happen proxy-side**: attached, with `resolve: proxy`, the proxy's
 Go sekreto runs the chain and the application language resolves
@@ -2194,14 +2196,14 @@ and never blocks the core.
 - **Multi-credential plugins.** Blocked on the model growing
   multi-scheme auth; the `Binding` reserves a keyed name map, and
   sekreto's `all(names)` already fetches a set at once when it lands.
-- **sekreto ports for the gap languages** (swift, dart, elixir, lua,
-  haskell, ocaml, and tier C). Contributed to sekreto, not worked
-  around in station — but who writes them, and in what order,
-  is a sekreto roadmap question this design should not pre-empt.
-  Until then the tier A/B ones are env-only in solo mode and fully
-  covered attached; tier C, having no wire client either, is env-only
-  outright wherever its library takes no sekreto port, which c now
-  does (§2.2).
+- **sekreto ports for the gap languages** (swift, dart, lua, haskell,
+  ocaml, and tier C). Contributed to sekreto, not worked around in
+  station — but who writes them, and in what order, is a sekreto
+  roadmap question this design should not pre-empt. Until then the
+  tier A/B ones are env-only in solo mode and fully covered attached;
+  tier C, having no wire client either, is env-only outright wherever
+  its library takes no sekreto port, which c now does (§2.2). elixir
+  resolves through the sekreto a generated SDK carries (§2.2).
 - **An OS-keychain provider**, wanted by the original draft and absent
   from sekreto today. It belongs in sekreto if it is wanted.
 - **Whether the publish-time `aql` vault and sekreto's `boru`
