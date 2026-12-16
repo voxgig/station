@@ -14,7 +14,11 @@
 -- left unanswered. api(req) answers as the API behind a proxy would,
 -- with { pairs, body }, and a length to declare in place of the body's,
 -- which closes short of it. raw = { bytes, hold } is a server written by hand.
--- GET /__seen answers what was recorded, as a Lua chunk.
+-- policy(instance, version, n) answers the nth long-poll with { version },
+-- { status }, { cut }, or nil, which holds it until the client hangs up;
+-- awaits(name, ms) holds one until the test signals name.
+-- GET /__seen answers what was recorded, as a Lua chunk; GET /__signal?name
+-- signals name.
 
 local here = arg[0]:match('^(.*)/') or '.'
 package.path = here .. '/../src/?.lua;' .. package.path
@@ -71,7 +75,7 @@ local function process(parent)
   return tonumber(string.match(line, '%) %S+ (%d+)'))
 end
 
-local seen, cut, counts = {}, {}, {}
+local seen, cut, counts, signals = {}, {}, {}, {}
 
 local function count(name)
   counts[name] = (counts[name] or 0) + 1
@@ -96,9 +100,22 @@ local function header(pairs_, name)
   return nil
 end
 
+-- Whether the test signalled `name` within `ms`.
+local function awaits(name, ms)
+  local due = now() + ms
+  while not signals[name] do
+    if now() >= due then
+      return false
+    end
+    coroutine.yield('t', nil, math.min(due, now() + 10))
+  end
+  return true
+end
+
 local helpers = setmetatable({
   st = st, granted = granted, wire_failure = wire_failure,
   carries_binding = carries_binding, encode = encode, header = header, TOKEN = TOKEN,
+  awaits = awaits,
 }, { __index = _G })
 local opt = assert(loadfile(arg[1], 't', helpers))()
 
@@ -258,7 +275,12 @@ local function serve(conn)
     respond(conn, path, 200, {}, 'return ' .. quoted({ seen = seen, cut = cut }))
     return
   end
-  seen[#seen + 1] = { method = req.method, path = path, pairs = req.pairs, body = req.body }
+  if path == '/__signal' then
+    signals[query] = true
+    respond(conn, path, 200, {}, '')
+    return
+  end
+  seen[#seen + 1] = { method = req.method, path = path, query = query, pairs = req.pairs, body = req.body }
 
   if opt.delay ~= nil then
     local ms = opt.delay(path, req.body, count('path' .. path))
@@ -321,6 +343,26 @@ local function serve(conn)
   end
   if path == '/v1/session' then
     return answer(conn, path, 200, { ok = true, removed = true })
+  end
+  local segment = string.match(path, '^/v1/policy/(.*)$')
+  if segment ~= nil then
+    local instance = string.gsub(segment, '%%(%x%x)', function(hex)
+      return string.char(tonumber(hex, 16))
+    end)
+    local version = tonumber(string.match('&' .. query, '&version=(%d+)'))
+    local got = opt.policy ~= nil and opt.policy(instance, version, count('policy')) or nil
+    if got == nil then
+      gone(conn)
+      cut[#cut + 1] = path
+      return
+    end
+    if got.cut then
+      return
+    end
+    if got.status ~= nil then
+      return answer(conn, path, got.status, wire_failure('station_no_route', 'no'))
+    end
+    return answer(conn, path, 200, { ref = instance, version = got.version, state = 'approved' })
   end
   if path == '/v1/forward' then
     local n = count('forward')

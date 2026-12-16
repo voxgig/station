@@ -2885,6 +2885,8 @@ A.QUEUE_MAX = 1000
 A.CLOSE_WAIT = 1000
 A.BACKOFF_MIN = 1000
 A.BACKOFF_MAX = 30000
+-- The proxy holds a long-poll for 25s by default.
+A.POLL_TIMEOUT = 35000
 
 local EMPTY_STATUS = { [204] = true, [205] = true, [304] = true }
 local RENEWS = { station_no_session = true, station_grant_expired = true }
@@ -3178,6 +3180,12 @@ end
 function A.probe_request(token, nonce)
   local path = '/v1/health?nonce=' .. tostring(nonce)
   return M.map({ method = 'GET', path = path, headers = A.wire_headers(token, path, {}) })
+end
+
+-- station-attach.md 2: the long-poll on an instance's policy, from the
+-- version its binding was made at.
+function A.policy_path(instance, version)
+  return '/v1/policy/' .. M.encode_query_value(tostring(instance)) .. '?version=' .. tostring(version)
 end
 
 function A.wire_error(body)
@@ -3983,6 +3991,7 @@ local function binding_of(raw)
     grantTtlSeconds = number(fields.grantTtlSeconds),
     grant = textual_field(fields.grant) and fields.grant or nil,
     carries = fields.carries,
+    version = number(fields.version),
   }
 end
 
@@ -4392,11 +4401,7 @@ end
 
 -- A fresh session and grant: a grant renews only by re-registering.
 function ProxyLink:renew(ref)
-  local old = self.sessions[ref]
-  self.sessions[ref] = nil
-  if old ~= nil then
-    self:_end_session(old.id)
-  end
+  self:_retire(ref)
   return self:session(ref)
 end
 
@@ -4547,6 +4552,9 @@ function ProxyLink:_lose(cause)
   if 'attached' ~= self.state then
     return
   end
+  for _, sess in pairs(self.sessions) do
+    self:_unfollow(sess)
+  end
   self.sessions = {}
   self.registering = {}
   self:_solo(cause)
@@ -4693,6 +4701,7 @@ function ProxyLink:_registered(ex, ref, epoch, instance)
   end
   self:_start_beat()
   self:_schedule_flush()
+  self:_follow(self.sessions[ref])
 end
 
 -- The close ends this session next, so what waited for it goes now.
@@ -4713,6 +4722,62 @@ end
 
 function ProxyLink:_end_session(sid)
   return self:_start('DELETE', '/v1/session', { ['station-session'] = sid }, nil, A.CLOSE_WAIT)
+end
+
+function ProxyLink:_retire(ref)
+  local old = self.sessions[ref]
+  if old == nil then
+    return
+  end
+  self.sessions[ref] = nil
+  self:_unfollow(old)
+  self:_end_session(old.id)
+end
+
+-- Held open while the session lives: a version that moves registers the
+-- instance again, and a poll that fails waits for the next heartbeat.
+function ProxyLink:_follow(sess)
+  local version = sess.binding.version
+  if self.closing or 'attached' ~= self.state or sess.poll ~= nil or version == nil
+      or self.sessions[sess.ref] ~= sess then
+    return
+  end
+  local poll
+  poll = self:_start('GET', A.policy_path(sess.instance, version), {}, nil, A.POLL_TIMEOUT,
+    function(done)
+      self:_polled(done, sess)
+    end)
+  poll.held = true
+  sess.poll = poll
+end
+
+function ProxyLink:_polled(ex, sess)
+  if sess.poll == ex then
+    sess.poll = nil
+  end
+  if ex.error ~= nil or 200 ~= ex.status then
+    return
+  end
+  local ok, parsed = pcall(json_parse, as_text(ex:body()))
+  local answered = ok and M.ismap(parsed) and parsed.version or nil
+  if type(answered) ~= 'number' or self.closing or 'attached' ~= self.state
+      or self.sessions[sess.ref] ~= sess then
+    return
+  end
+  if answered == sess.binding.version then
+    return self:_follow(sess)
+  end
+  self:_retire(sess.ref)
+  self:_session_start(sess.ref)
+end
+
+function ProxyLink:_unfollow(sess)
+  local poll = sess.poll
+  if poll == nil then
+    return
+  end
+  sess.poll = nil
+  poll:abandon()
 end
 
 function ProxyLink:_schedule_flush()
@@ -4781,6 +4846,7 @@ function ProxyLink:_posted(ex, sid, count)
     if 404 == ex.status then
       for _, ref in ipairs(sortedkeys(self.sessions)) do
         if self.sessions[ref].id == sid then
+          self:_unfollow(self.sessions[ref])
           self.sessions[ref] = nil
           self:_session_start(ref)
         end
@@ -4833,6 +4899,9 @@ function ProxyLink:_timers(now)
   end
   if self.beat_at ~= nil and now >= self.beat_at then
     self.beat_at = now + self.beat_every
+    for _, sess in ipairs(self:_ordered()) do
+      self:_follow(sess)
+    end
     self:_flush()
     for _, sess in ipairs(self:_ordered()) do
       self:_post(sess.id, {})
@@ -4922,7 +4991,8 @@ function ProxyLink:_pump_once(wait)
   self:_timers(now)
 end
 
--- Pumps until `done` holds, the bound passes, or nothing is left in flight.
+-- Pumps until `done` holds, the bound passes, or nothing but a poll is
+-- left in flight.
 function ProxyLink:_until(deadline, done)
   if self.depth > 0 then
     return
@@ -4932,7 +5002,11 @@ function ProxyLink:_until(deadline, done)
     if deadline ~= nil and now >= deadline then
       break
     end
-    if #self.exchanges == 0 then
+    local waiting = false
+    for _, item in ipairs(self.exchanges) do
+      waiting = waiting or not item[1].held
+    end
+    if not waiting then
       break
     end
     self:_pump(deadline ~= nil and deadline - now or 1000)

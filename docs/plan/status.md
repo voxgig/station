@@ -1,7 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is the repair of
-the review of W7.2's third part: a swift link let go without
+Snapshot, **2026-12-16**. `main`'s last code change is W7.2's fourth
+part: the perl and lua links hold the policy long-poll, as the other
+eleven do, so an approval or a revocation reaches a running
+application in every port with a wire client. perl and lua move a
+poll on as they move their heartbeat, at the calls the application
+makes into the station. `station_call`'s write scopes wait on the
+owner (below). Before it came the repair of the review of W7.2's
+third part (voxgig/station#200): a swift link let go without
 `close()` ends its policy polls. Each poll's worker held the link and
 started the next poll before it let go, so a link let go went on
 polling while the proxy answered, and its heartbeat kept its sessions
@@ -11,12 +17,10 @@ stands, and ends each tap stream, as its stop begins, where the stop
 waited out its 5-second grace period for them. Before it came W7.2's
 third part (voxgig/station#198): the swift, dart, csharp, elixir and
 rust links hold the policy long-poll, as the typescript, javascript,
-go, python, ruby and java links do. So an approval or a revocation
-reaches a running application in any of them at once. perl and lua
-follow, and `station_call`'s write scopes wait on the owner (below).
-Before it came the repair of the two findings of the review of
-W7.2's second part (voxgig/station#197): in go, python, ruby and java a
-registration is settled once it publishes its session, so a poll
+go, python, ruby and java links do. Before it came the repair of the
+two findings of the review of W7.2's second part
+(voxgig/station#197): in go, python, ruby and java a registration is
+settled once it publishes its session, so a poll
 answered at another version before the registration has returned
 registers the instance afresh rather than joining it, and five daemon
 cases wait for an old session to end before they count. Before that
@@ -396,6 +400,21 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.2's fourth part, run here on its branch.** perl's and lua's
+  whole suites pass. Against the fake proxy each adds five cases: a
+  poll held from its binding's version and answered once the version
+  moves, polls answered at the same version and then refused or cut
+  short, the heartbeat that starts a refused poll again, and a lost
+  proxy that ends a held one. Three cases are extended: a binding
+  without a version starts no poll, a renewal ends the old session's
+  poll, and a session the proxy has forgotten ends its own. A further
+  check pins the instance's percent-encoding. Against the daemon in
+  testkit mode each adds the case the other eleven ports run: an
+  approval and a revocation reach a running station through its poll.
+  Ten mutations in each port, each taking out one part of the poll,
+  all fail their suite. `make comments comments-test version-check
+  omni-isolation vendor-check` pass, and every pending patch still
+  applies.
 - **The repair of W7.2's third part, run here on its branch.**
   swift's whole suite passes, 133 tests. A new case lets a station go
   while its poll is held, and waits for the link to go and the poll to
@@ -1060,8 +1079,7 @@ one, and on a struct from before the change each refuses it.
 ## In flight
 
 **W7.2 is under way**: every port with a wire client follows the
-policy long-poll but perl and lua, which follow in a part of their
-own. Its write scopes wait on the owner (below).
+policy long-poll. Its write scopes wait on the owner (below).
 
 **W6.1 is half done**: replay of one capture landed, and the record,
 replay and mock modes wait on the owner (below).
@@ -1101,8 +1119,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W7.2's perl and lua; then the rows still `NOT STARTED` in
-   `progress.md`: W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W7.4, W8.4 and
+   W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
    the Swift manifest lives, how php attaches between requests, what
@@ -1200,7 +1218,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **The repair of W7.2's third part** (2026-12-16). A swift link let
+- **W7.2's fourth part: perl and lua follow the policy too**
+  (2026-12-16). Their links hold the long-poll for each session as the
+  other eleven do. Each runs one thread, so a poll moves on as the
+  heartbeat does, at the calls the application makes into the station:
+  an answer read as an operation begins registers the instance before
+  the operation goes.
+- **The repair of W7.2's third part** (2026-12-16,
+  voxgig/station#200). A swift link let
   go without `close()` stayed alive while the proxy answered its poll,
   as each poll's worker held the link and started the next poll before
   it let go, so the link went on polling and its heartbeat kept its

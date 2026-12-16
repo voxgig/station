@@ -357,6 +357,7 @@ sub new {
 
 sub method { return $_[0]{method} }
 sub path   { return $_[0]{path} }
+sub query  { return $_[0]{query} }
 sub body   { return $_[0]{body} }
 
 sub all_of {
@@ -375,6 +376,9 @@ sub get {
 # nth registration, events($n) the nth batch with its status, and forward($env,
 # $req, $n) the nth forward with [status, pairs, body]. delay($path, $body, $n)
 # gives the milliseconds to wait before answering the nth request on a path.
+# policy($instance, $version, $n, $fake) answers the nth long-poll with a
+# version, a status, a cut, or undef, which holds it until the client hangs
+# up; a test lets one go on with signal($name), which it awaits.
 # Each connection is served by a process of its own, which records the request
 # before it answers.
 package StationAttachKit::Fake;
@@ -467,6 +471,32 @@ sub posted_paths {
         grep { ref($_) eq 'HASH' && 'http' eq ( $_->{kind} // '' ) }
         map { my $line = $_; eval { $READ->decode($line) } } @lines
     ];
+}
+
+sub signal {
+    my ( $self, $name ) = @_;
+    $self->_append( 'signal-' . $name, '' );
+    return;
+}
+
+sub awaits {
+    my ( $self, $name, $ms ) = @_;
+    my $stop = StationAttachKit::mono() + $ms;
+    while ( !-e File::Spec->catfile( $self->{dir}, 'signal-' . $name ) ) {
+        return 0 if StationAttachKit::mono() > $stop;
+        Time::HiRes::sleep(0.01);
+    }
+    return 1;
+}
+
+sub cuts {
+    my ($self) = @_;
+    open( my $fh, '<', File::Spec->catfile( $self->{dir}, 'cut' ) ) or return ();
+    flock( $fh, LOCK_SH );
+    my @lines = <$fh>;
+    close $fh;
+    chomp @lines;
+    return @lines;
 }
 
 sub was_cut {
@@ -572,6 +602,7 @@ sub _serve {
     if ( '/v1/session' eq $path ) {
         return $self->_answer( $conn, $path, 200, { ok => JSON::PP::true, removed => JSON::PP::true } );
     }
+    return $self->_policy( $conn, $path, $1, $query ) if $path =~ m{\A/v1/policy/(.*)\z};
     if ( '/v1/forward' eq $path ) {
         my $n   = $self->_count('forward');
         my $env = eval { JSON::PP->new->utf8->decode( $req->{body} ) };
@@ -592,11 +623,38 @@ sub _serve {
     return $self->_answer( $conn, $path, 404, StationAttachKit::wire_failure( 'station_no_route', $path ) );
 }
 
+sub _policy {
+    my ( $self, $conn, $path, $segment, $query ) = @_;
+    ( my $instance = $segment ) =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
+    utf8::decode($instance);
+    my ($version) = ( defined $query ? $query : '' ) =~ /(?:\A|&)version=(\d+)/;
+    $version += 0 if defined $version;
+    my $n   = $self->_count('policy');
+    my $got = $self->{policy} ? $self->{policy}->( $instance, $version, $n, $self ) : undef;
+    if ( !$got ) {
+        _gone($conn);
+        return $self->_append( 'cut', $path );
+    }
+    return CORE::close($conn) if $got->{cut};
+    return $self->_answer( $conn, $path, $got->{status},
+        StationAttachKit::wire_failure( 'station_no_route', 'no' ) )
+      if $got->{status};
+    return $self->_answer( $conn, $path, 200,
+        { ref => $instance, version => $got->{version}, state => 'approved' } );
+}
+
 sub _record {
     my ( $self, $req, $path ) = @_;
+    my ( undef, $query ) = split /\?/, $req->{target}, 2;
     $self->_append( 'seen',
         $RECORD->encode(
-            { method => $req->{method}, path => $path, pairs => $req->{pairs}, body => $req->{body} }
+            {
+                method => $req->{method},
+                path   => $path,
+                query  => $query,
+                pairs  => $req->{pairs},
+                body   => $req->{body}
+            }
         ) );
     return;
 }

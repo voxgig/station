@@ -14,7 +14,8 @@ waited for its instance before it ends that session, in all thirteen.
 W2.24 has each link try the addresses of the proxy's name in turn.
 W7.2 has a session follow its instance's policy through the proxy's
 long-poll, in typescript and javascript first, then in go, python,
-ruby and java, then in swift, dart, csharp, elixir and rust (§2).
+ruby and java, then in swift, dart, csharp, elixir and rust, then in
+perl and lua (§2).
 The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
@@ -187,8 +188,9 @@ approval then. A poll holds no program open, as the heartbeat does
 not. `close()` and losing the proxy end every poll, and none starts
 once `close()` has begun. A poll does not keep its link: in swift and
 rust, whose links can be let go without `close()`, one let go ends its
-polls. Every port with a wire client holds the poll but perl and lua,
-which do not yet.
+polls. perl and lua read a poll's answer as they send their heartbeat,
+at the first call to the station after it comes, so an answer read as
+an operation begins registers the instance before the operation goes.
 
 `close()` flushes the events still queued, those queued behind a
 batch in flight included, and ends every session, one that registers
@@ -503,19 +505,18 @@ Each is recorded, and each fails safe rather than leaking.
   - the response mapping;
   - the error mapping;
   - losing and reattaching the proxy;
-  - the policy poll, in every port with a wire client but perl and
-    lua: its version, an answer that moves it, one that does not, one
-    refused or cut short, the heartbeat that starts it again, and that
-    it ends with `close()`, a renewal and a lost proxy, and holds no
+  - the policy poll: its version, an answer that moves it, one that does
+    not, one refused or cut short, the heartbeat that starts it again,
+    and that it ends with `close()`, a renewal and a lost proxy, and, in
+    perl and lua, with a session the proxy has forgotten, and holds no
     program open, which go's goroutines, ruby's, swift's and rust's
-    threads and elixir's processes cannot; in
-    python and ruby, whose suites can hold a registering worker, an
-    answer at another version that comes before the registration has
-    returned. go's
-    fake cuts a poll short after its headers, as Go's transport sends
-    a request again when a reused connection closes before any answer,
-    and csharp's resets the connection, as .NET's sends a request with
-    no body again when one closes cleanly before any answer. dart holds
+    threads and elixir's processes cannot; in python and ruby, whose
+    suites can hold a registering worker, an answer at another version
+    that comes before the registration has returned. go's fake cuts a
+    poll short after its headers, as Go's transport sends a request
+    again when a reused connection closes before any answer, and
+    csharp's resets the connection, as .NET's sends a request with no
+    body again when one closes cleanly before any answer. dart holds
     each poll in an isolate of its own, which a stop asks to close its
     socket, as a killed isolate keeps its sockets open. A station's
     `close()` in rust lets its link go, which ends its polls too, so
@@ -539,11 +540,11 @@ Each is recorded, and each fails safe rather than leaking.
   lifetime; the next send meets `station_grant_expired`, the library
   registers again, and the operation goes once more. Both exchanges
   are used, nothing goes unmatched, and no capture holds the secret.
-  In every port with a wire client but perl and lua, an R2
-  instance registers while pending, and the approval reaches the
-  running station through its poll: it registers again before any operation, and the operation
-  goes with the grant that registration brought. A revocation then
-  registers it again under the approval that stays.
+  An R2 instance registers while pending, and the approval reaches the
+  running station through its poll: it registers again before any
+  operation, and the operation goes with the grant that registration
+  brought. A revocation then registers it again under the approval
+  that stays.
 - **The corpus.** The `degrade`, `envelope` and `redact` sections pin
   the decisions above as data, so every port that attaches runs the
   same cases (`spec/README.md`). A port that does not attach yet pins

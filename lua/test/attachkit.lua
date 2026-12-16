@@ -281,6 +281,19 @@ function Fake:nth(path, n)
   return self:calls(path)[n + 1]
 end
 
+function Fake:signal(name)
+  local conn = assert(socket.tcp())
+  conn:settimeout(5)
+  assert(conn:connect('127.0.0.1', self.port))
+  conn:send('GET /__signal?' .. name .. ' HTTP/1.1\r\nHost: fake\r\nConnection: close\r\n\r\n')
+  conn:receive('*a')
+  conn:close()
+end
+
+function Fake:cuts()
+  return self:records().cut
+end
+
 function Fake:was_cut(path)
   for _, p in ipairs(self:records().cut) do
     if p == path then
@@ -334,6 +347,12 @@ function K.sdk_config(slug)
   }
 end
 
+-- A station each wait calls into.
+function K.watch(station)
+  stations[#stations + 1] = station
+  return station
+end
+
 -- A station of the case's own: ACME_APIKEY is the value the env chain finds.
 function K.attach_station(a)
   a = a or {}
@@ -344,8 +363,7 @@ function K.attach_station(a)
   end
   local opts = { config = { station = 1, profiles = { default = profile } } }
   opts.proxy = a.proxy
-  local station = st.new(opts)
-  stations[#stations + 1] = station
+  local station = K.watch(st.new(opts))
   K.cleanup(function()
     station:close()
   end)

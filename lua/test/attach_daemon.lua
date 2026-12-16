@@ -152,7 +152,7 @@ local function with_testkit(config, transcript)
 end
 
 local function daemon_station(proxy, config)
-  local station = st.new({ proxy = proxy, config = config or st.NULL })
+  local station = K.watch(st.new({ proxy = proxy, config = config or st.NULL }))
   K.cleanup(function()
     station:close()
   end)
@@ -326,6 +326,61 @@ case('renews a grant the testkit clock expires, and sends once more', function()
   local traffic = daemon:call('GET', '/v1/traffic?plugin=acme')
   eq(#traffic.captures, 2, 'two captures')
   holds_none('the traffic', traffic)
+end)
+
+case('an approval and a revocation reach a running station through its policy poll', function()
+  local daemon = with_testkit({
+    station = 1,
+    profiles = { default = {
+      secrets = { providers = st.list({
+        { kind = 'memory', values = { ACME_APIKEY = DAEMON_VALUE } },
+      }) },
+      sdk = { acme = {
+        resolve = 'proxy', capture = 'full', policy = { hosts = st.list({ 'api.acme.test' }) },
+      } },
+    } },
+  }, { transcript = 1, exchanges = st.list({ {
+    name = 'item',
+    request = {
+      method = 'GET', url = 'https://api.acme.test/item',
+      headers = { authorization = 'Bearer ' .. DAEMON_VALUE },
+    },
+    response = { headers = { ['content-type'] = 'text/plain' }, body = 'item' },
+  } }) })
+  local station = daemon_station(daemon.url,
+    { station = 1, profiles = { default = { sdk = { acme = { resolve = 'proxy' } } } } })
+  local h = bound_to_daemon(station)
+  local function state()
+    local out = {}
+    for _, sess in ipairs(station:status().proxy.sessions) do
+      out[#out + 1] = sess.state
+    end
+    return table.concat(out, ',')
+  end
+  K.wait_until('pending', 5000, function() return state() == 'pending' end)
+  local pending = {}
+  for _, id in ipairs(session_ids(daemon)) do
+    pending[id] = true
+  end
+
+  daemon:call('POST', '/v1/approve/acme')
+  K.wait_until('approved', 5000, function() return state() == 'approved' end)
+  K.wait_until('the session the pending policy bound is ended', 5000, function()
+    return #session_ids(daemon) == 1
+  end)
+  local approved = session_ids(daemon)
+  check(not pending[approved[1]], 'the approval registered the instance again, before any call')
+
+  eq(must(h, 'https://api.acme.test/item').body, 'item', 'the call answers')
+  same(session_ids(daemon), approved, 'the call went with the grant that registration brought')
+
+  daemon:call('DELETE', '/v1/grants/acme')
+  K.wait_until('registered again', 5000, function()
+    local now = session_ids(daemon)
+    return #now == 1 and now[1] ~= approved[1]
+  end)
+  eq(state(), 'approved',
+    'a revocation ends the grant, and the instance registers again under its approval')
 end)
 
 K.finish()
