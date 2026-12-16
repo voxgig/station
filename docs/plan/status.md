@@ -1,6 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W6.1's first
+Snapshot, **2026-12-16**. `main`'s last code change is W6.2: the
+daemon's captures can outlive a restart. `--capture-file` keeps the
+capture store in a SQLite file as well as in memory, and a restart
+reads it back under the bounds the daemon runs with, ids going on;
+`--capture-age` bounds a capture's age beside the store's count and
+size. The driver runs SQLite built to WebAssembly and raises the
+daemon's floor to go 1.22, which the owner is asked to sign off
+(D-2026-12-16-1, below). Before it came W6.1's first
 half: the daemon replays a capture. `station_replay`, and
 `voxgig-station replay`, re-issue one through the data plane's policy
 and credential path, under §6's rules for each class of header: the
@@ -353,6 +360,21 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W6.2's capture file, run here on its branch.** The daemon's module
+  passes `go vet` and its whole suite, with the workspace and without
+  it, and builds with `CGO_ENABLED=0` for netbsd, linux/mips64le,
+  dragonfly, solaris, illumos and aix, as it did before it took a
+  driver. Each of twenty mutations of the store fails a test: no
+  write-through, an eviction not written, a restore that ignores the
+  bounds or ages a capture from the restart, ids that start again, the
+  next id not recorded or not read, no age bound on a read, an expiry
+  not dropped from the file, no sweep, a refused write not counted, a
+  file left open, no exclusive lock, no write-ahead log, a directory
+  or a file not private, a log not given the file's mode, a path not
+  escaped, the schema not checked, and a capture that does not decode
+  skipped. `make e2e-test` passes, and `make comments comments-test
+  version-check omni-isolation` pass. Every pending patch still
+  applies.
 - **W6.1's replay, run here on its branch.** The daemon's module
   passes `go vet` and its whole suite, with the workspace and without
   it, and each of twenty-seven mutations of replay fails a test: the
@@ -909,14 +931,15 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W6.2 to W6.4,
-   W7.2, W7.4, W8.4 and W8.5.
+1. The rows still `NOT STARTED` in `progress.md`: W6.3, W6.4, W7.2,
+   W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part and **W6.1**'s modes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, and what the record, replay and mock
    modes do (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12 and W4.6.
+   W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12, W4.6 and
+   W6.2.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -965,6 +988,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
+| Sign off the capture file's driver, or reverse it (D-2026-12-16-1) | W6.2 gave the daemon its first requirement beyond sekreto, `github.com/ncruces/go-sqlite3`, SQLite built to WebAssembly, and raised its floor from go 1.21 to 1.22. §15 asks the daemon for minimal dependencies, and the MCP SDK was declined for v1 on the same two counts, so the choice is recorded as proposed. The alternatives the record weighs: the driver transpiled to Go, which keeps go 1.21 but brings ten modules and drops six platforms; a cgo driver; a file format of the daemon's own. | W6.2 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |
@@ -1001,6 +1025,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W6.2: the daemon's captures outlive a restart** (2026-12-16).
+  `--capture-file` keeps the capture store in a SQLite file as well as
+  in memory, written through on every capture and eviction, and read
+  back at start under the bounds the daemon runs with; `--capture-age`
+  adds an age bound, in memory and in the file. The file is the user's
+  alone, held by one daemon at a time, and a write it refuses costs the
+  capture's persistence, never the exchange. The driver is SQLite
+  built to WebAssembly, chosen over the one transpiled to Go, which
+  would have stopped the daemon building on six platforms; its wazero
+  needs go 1.22 (D-2026-12-16-1, proposed).
 - **W4.6: the corpus holds what each port pinned alone** (2026-12-16).
   Five sections joined the corpus, each in its own pull request:
   `event`, an instance's traffic and operations as events; `inject`,

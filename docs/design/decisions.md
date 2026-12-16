@@ -777,3 +777,50 @@ Consequences:
 
 Revisit when: an item on the plan needs the owner's choice between two
 ways of doing it.
+
+## D-2026-12-16-1 — The daemon's capture file takes SQLite built to WebAssembly
+
+**Status: proposed 2026-12-16 by the session that landed W6.2, and
+awaits the owner's sign-off. Gates: W6.2, `proxy/go.mod`.**
+
+§8.5 gives the capture store an optional SQLite file, and §15 asks the
+daemon, which holds secrets, for minimal dependencies. The file needs a
+SQLite driver, the daemon's first requirement beyond sekreto, and
+`proxy/README.md` had declined the official MCP SDK for v1 on both of
+the counts a driver raises: a third-party tree in the daemon, and a go
+version above the module's floor, then go 1.21. **The daemon takes
+`github.com/ncruces/go-sqlite3` v0.23.3, on wazero v1.9.0, and its
+floor rises to go 1.22.**
+
+Why:
+- It runs SQLite compiled to WebAssembly, in linear memory of its own:
+  a fault in SQLite's C cannot read or write the memory that holds the
+  credentials.
+- It brings three modules, wazero, julianday and x/sys, where the
+  driver transpiled to Go brings ten, and none of them needs cgo.
+- It builds wherever the daemon does. The transpiled driver does not
+  build for netbsd, linux/mips64le, dragonfly, solaris, illumos or
+  aix, where the daemon builds today, so `go install` would fail there
+  for a user who never turns the file on.
+- wazero 1.8, the last at go 1.21, faults in SQLite's write-ahead log
+  index under an exclusive lock, the mode that keeps a second daemon
+  off the file. 1.9 does not, and needs go 1.22. Go 1.21 has been out
+  of support since August 2024, and by default it fetches a newer
+  toolchain to build the daemon.
+
+What it costs: opening the file compiles SQLite, about 1.2s and 70MB
+of memory at the daemon's start, once; a capture then takes about
+140µs to write, against 0.4µs in memory alone. Both fall only on a
+daemon given `--capture-file`. The driver sits behind `database/sql`
+in `proxy/internal/daemon/capturedb.go` alone, so a reversal is cheap.
+
+Not chosen: `modernc.org/sqlite` v1.36.1, the last at go 1.21, for the
+platforms it drops and its ten modules; `mattn/go-sqlite3`, which needs
+cgo, and so a C toolchain wherever `go install` runs; this driver at go
+1.21, on wazero 1.8, for its fault; a file format of the daemon's own,
+JSON lines say, which needs no dependency but is not the SQLite §8.5
+names.
+
+Revisit when: the owner rules; the module's floor moves, when a newer
+release of the driver comes with it; or encryption at rest (§18) wants
+a driver that offers it.

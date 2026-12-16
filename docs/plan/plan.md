@@ -47,7 +47,7 @@ requests of W1:
 | design phase | in-process library | proxy and agent surface |
 |---|---|---|
 | **Phase 1**, prove the loop | Done. Stages 1–3b in the canonical. | Written and tested, but stranded: it does not compile against the sekreto CI pins, has no CI lane, and no library speaks its wire protocol. Phase 1's exit is not met. |
-| **Phase 2**, breadth and depth | Sixteen ports in CI, all green. All sixteen carry the declarative front door. Thirteen run all nineteen corpus sections, and three the sixteen that need no wire client. | Started: replay of one capture is done; the record, replay and mock modes, OTLP and persistence are not. |
+| **Phase 2**, breadth and depth | Sixteen ports in CI, all green. All sixteen carry the declarative front door. Thirteen run all nineteen corpus sections, and three the sixteen that need no wire client. | Started: replay of one capture and the capture file are done; the record, replay and mock modes and OTLP are not. |
 | **Phase 3**, long tail and remote | rust, lua, c and cpp exist. Six targets have no adapter. | Not started. |
 
 Released at 0.2.0: `@voxgig/station` and `@voxgig/station-js` on npm,

@@ -109,6 +109,9 @@ Run flags:
   --capture-entries n    capture store entry bound (default %d)
   --capture-bytes n      capture store byte bound (default %d)
   --capture-body n       capture body truncation point (default %d)
+  --capture-file path    keep captures in this SQLite file too, so they
+                         outlive a restart (default: memory only)
+  --capture-age dur      evict captures older than this (default: no age bound)
   --forward-body n       /v1/forward request-body limit (default %d)
   --events-body n        /v1/events batch limit (default %d)
   --register-body n      /v1/register body limit (default %d)
@@ -183,6 +186,8 @@ type daemonFlags struct {
 	captureEntries  *int
 	captureBytes    *int64
 	captureBody     *int
+	captureFile     *string
+	captureAge      *time.Duration
 	forwardBody     *int64
 	eventsBody      *int64
 	upstreamTimeout *time.Duration
@@ -209,6 +214,8 @@ func newDaemonFlags(name string, defaultListen string, stateHelp string) *daemon
 		captureEntries:  fs.Int("capture-entries", daemon.DefaultCaptureMaxEntries, "capture store entry bound"),
 		captureBytes:    fs.Int64("capture-bytes", daemon.DefaultCaptureMaxBytes, "capture store byte bound"),
 		captureBody:     fs.Int("capture-body", daemon.DefaultCaptureBodyLimit, "capture body truncation point (bytes)"),
+		captureFile:     fs.String("capture-file", "", "keep captures in this SQLite file too, so they outlive a restart (default: memory only)"),
+		captureAge:      fs.Duration("capture-age", 0, "evict captures older than this (default 0: no age bound)"),
 		forwardBody:     fs.Int64("forward-body", daemon.DefaultForwardBodyLimit, "/v1/forward request-body limit (bytes)"),
 		eventsBody:      fs.Int64("events-body", daemon.DefaultEventsBodyLimit, "/v1/events batch limit (bytes)"),
 		upstreamTimeout: fs.Duration("upstream-timeout", daemon.DefaultUpstreamTimeout, "upstream exchange timeout"),
@@ -266,6 +273,8 @@ func (f *daemonFlags) config(listen string, tokenPath string, statePath string) 
 		CaptureMaxEntries: *f.captureEntries,
 		CaptureMaxBytes:   *f.captureBytes,
 		CaptureBodyLimit:  *f.captureBody,
+		CaptureFile:       *f.captureFile,
+		CaptureMaxAge:     *f.captureAge,
 		ForwardBodyLimit:  *f.forwardBody,
 		EventsBodyLimit:   *f.eventsBody,
 		UpstreamTimeout:   *f.upstreamTimeout,
@@ -323,6 +332,7 @@ func serve(addr string, tokenPath string, config func(listen string) daemon.Conf
 		ln.Close()
 		return err
 	}
+	defer srv.Close()
 
 	httpSrv := &http.Server{
 		Handler:           srv,

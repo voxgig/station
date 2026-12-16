@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // redactHeaderList is the header redaction list seeded from the debug
@@ -55,6 +57,7 @@ type CaptureEntry struct {
 	Reason     string `json:"reason,omitempty"`
 
 	size int64
+	at   time.Time
 }
 
 func (e *CaptureEntry) accounting() int64 {
@@ -87,22 +90,41 @@ type CaptureStats struct {
 	Evicted    uint64 `json:"evicted"`
 	Total      uint64 `json:"total"`
 	Degraded   uint64 `json:"degraded"`
+
+	// Store is memory, or sqlite when File keeps the captures as well.
+	Store           string `json:"store"`
+	File            string `json:"file,omitempty"`
+	MaxAgeSeconds   int64  `json:"maxAgeSeconds,omitempty"`
+	Expired         uint64 `json:"expired,omitempty"`
+	Restored        uint64 `json:"restored,omitempty"`
+	FileFailures    uint64 `json:"fileFailures,omitempty"`
+	LastFileFailure string `json:"lastFileFailure,omitempty"`
 }
 
 // CaptureStore holds entries in insertion order and evicts oldest-first
-// when either bound is exceeded (inserts are the only accesses in this
-// phase, so LRU order IS insertion order; the query surface that
-// re-touches entries arrives with traffic/replay).
+// when either bound is exceeded, or when an entry outlives maxAge (no read
+// re-touches an entry, so LRU order IS insertion order). With a file,
+// every change is written through to it as well.
 type CaptureStore struct {
 	mu         sync.Mutex
 	entries    []*CaptureEntry
 	bytes      int64
 	maxEntries int
 	maxBytes   int64
+	maxAge     time.Duration
+	now        func() time.Time
 	nextID     uint64
 	evicted    uint64
+	expired    uint64
 	total      uint64
 	degraded   uint64
+	restored   uint64
+
+	file         *captureDB
+	filePath     string
+	fileFailures uint64
+	fileFailure  string
+	stopSweep    chan struct{}
 }
 
 func NewCaptureStore(maxEntries int, maxBytes int64) *CaptureStore {
@@ -112,7 +134,106 @@ func NewCaptureStore(maxEntries int, maxBytes int64) *CaptureStore {
 	if maxBytes <= 0 {
 		maxBytes = 1
 	}
-	return &CaptureStore{maxEntries: maxEntries, maxBytes: maxBytes}
+	return &CaptureStore{maxEntries: maxEntries, maxBytes: maxBytes, now: time.Now}
+}
+
+// openCaptureStore builds the daemon's store from its config: in memory
+// alone, or kept in a SQLite file too, whose captures it starts with.
+func openCaptureStore(cfg Config) (*CaptureStore, error) {
+	cs := NewCaptureStore(cfg.CaptureMaxEntries, cfg.CaptureMaxBytes)
+	cs.maxAge = cfg.CaptureMaxAge
+	if cfg.Now != nil {
+		cs.now = cfg.Now
+	}
+	if cfg.CaptureFile != "" {
+		file, err := openCaptureDB(cfg.CaptureFile)
+		if err != nil {
+			return nil, err
+		}
+		if err := cs.restore(file); err != nil {
+			file.close()
+			return nil, fmt.Errorf("capture store %s: %w", cfg.CaptureFile, err)
+		}
+	}
+	if cs.maxAge > 0 {
+		cs.stopSweep = make(chan struct{})
+		go cs.sweep(sweepInterval(cs.maxAge), cs.stopSweep)
+	}
+	return cs, nil
+}
+
+// sweepInterval keeps an idle store from holding an expired capture, in
+// memory or on disk, much past its age.
+func sweepInterval(maxAge time.Duration) time.Duration {
+	interval := maxAge / 4
+	if interval < time.Second {
+		interval = time.Second
+	}
+	if interval > time.Minute {
+		interval = time.Minute
+	}
+	return interval
+}
+
+func (cs *CaptureStore) sweep(interval time.Duration, stop chan struct{}) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			cs.mu.Lock()
+			cs.expireLocked()
+			cs.mu.Unlock()
+		}
+	}
+}
+
+func (cs *CaptureStore) restore(file *captureDB) error {
+	entries, next, err := file.load()
+	if err != nil {
+		return err
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.file, cs.filePath = file, file.path
+	for _, e := range entries {
+		e.size = e.accounting()
+		e.at = captureTime(e, cs.now)
+		cs.entries = append(cs.entries, e)
+		cs.bytes += e.size
+	}
+	cs.nextID = next
+	cs.restored = uint64(len(entries))
+	if gone := cs.trimLocked(); gone > 0 {
+		return file.drop(gone)
+	}
+	return nil
+}
+
+func captureTime(e *CaptureEntry, now func() time.Time) time.Time {
+	if at, err := time.Parse(time.RFC3339, e.T); err == nil {
+		return at
+	}
+	return now()
+}
+
+// Close stops the sweep and releases the file; the store stays readable
+// in memory.
+func (cs *CaptureStore) Close() error {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.stopSweep != nil {
+		close(cs.stopSweep)
+		cs.stopSweep = nil
+	}
+	if cs.file == nil {
+		return nil
+	}
+	err := cs.file.close()
+	cs.file = nil
+	return err
 }
 
 func (cs *CaptureStore) Add(e *CaptureEntry) uint64 {
@@ -121,34 +242,93 @@ func (cs *CaptureStore) Add(e *CaptureEntry) uint64 {
 	cs.nextID++
 	e.ID = cs.nextID
 	e.size = e.accounting()
+	e.at = captureTime(e, cs.now)
 	cs.entries = append(cs.entries, e)
 	cs.bytes += e.size
 	cs.total++
 	if e.Degraded {
 		cs.degraded++
 	}
-	for len(cs.entries) > 0 &&
-		(len(cs.entries) > cs.maxEntries || cs.bytes > cs.maxBytes) {
-		old := cs.entries[0]
-		cs.entries = cs.entries[1:]
-		cs.bytes -= old.size
-		cs.evicted++
+	gone := cs.trimLocked()
+	if cs.file != nil {
+		cs.fileFailed(cs.file.add(e, cs.nextID, gone))
 	}
 	return e.ID
+}
+
+// trimLocked evicts what has outlived maxAge, then what exceeds the
+// bounds, and returns the newest id evicted, or 0.
+func (cs *CaptureStore) trimLocked() uint64 {
+	gone := cs.ageLocked()
+	for len(cs.entries) > 0 &&
+		(len(cs.entries) > cs.maxEntries || cs.bytes > cs.maxBytes) {
+		gone = cs.dropOldestLocked()
+		cs.evicted++
+	}
+	return gone
+}
+
+func (cs *CaptureStore) ageLocked() uint64 {
+	var gone uint64
+	if cs.maxAge <= 0 {
+		return gone
+	}
+	cutoff := cs.now().Add(-cs.maxAge)
+	for len(cs.entries) > 0 && cs.entries[0].at.Before(cutoff) {
+		gone = cs.dropOldestLocked()
+		cs.expired++
+	}
+	return gone
+}
+
+func (cs *CaptureStore) dropOldestLocked() uint64 {
+	old := cs.entries[0]
+	cs.entries[0] = nil
+	cs.entries = cs.entries[1:]
+	cs.bytes -= old.size
+	return old.ID
+}
+
+// expireLocked is the age bound for a read: no read sees an expired
+// capture, and the file drops it too.
+func (cs *CaptureStore) expireLocked() {
+	if gone := cs.ageLocked(); gone > 0 && cs.file != nil {
+		cs.fileFailed(cs.file.drop(gone))
+	}
+}
+
+// fileFailed counts a write the file refused. The capture stays in
+// memory: a full disk degrades persistence, never the exchange.
+func (cs *CaptureStore) fileFailed(err error) {
+	if err != nil {
+		cs.fileFailures++
+		cs.fileFailure = err.Error()
+	}
 }
 
 func (cs *CaptureStore) Stats() CaptureStats {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	return CaptureStats{
-		Entries:    len(cs.entries),
-		Bytes:      cs.bytes,
-		MaxEntries: cs.maxEntries,
-		MaxBytes:   cs.maxBytes,
-		Evicted:    cs.evicted,
-		Total:      cs.total,
-		Degraded:   cs.degraded,
+	cs.expireLocked()
+	st := CaptureStats{
+		Entries:         len(cs.entries),
+		Bytes:           cs.bytes,
+		MaxEntries:      cs.maxEntries,
+		MaxBytes:        cs.maxBytes,
+		Evicted:         cs.evicted,
+		Total:           cs.total,
+		Degraded:        cs.degraded,
+		Store:           "memory",
+		MaxAgeSeconds:   int64(cs.maxAge / time.Second),
+		Expired:         cs.expired,
+		Restored:        cs.restored,
+		FileFailures:    cs.fileFailures,
+		LastFileFailure: cs.fileFailure,
 	}
+	if cs.filePath != "" {
+		st.Store, st.File = "sqlite", cs.filePath
+	}
+	return st
 }
 
 // Snapshot returns the stored entries, oldest first - the seam the
@@ -157,6 +337,7 @@ func (cs *CaptureStore) Stats() CaptureStats {
 func (cs *CaptureStore) Snapshot() []*CaptureEntry {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	cs.expireLocked()
 	return append([]*CaptureEntry(nil), cs.entries...)
 }
 
@@ -167,6 +348,7 @@ func (cs *CaptureStore) Snapshot() []*CaptureEntry {
 func (cs *CaptureStore) Query(cursor uint64, limit int, plugin string, corr string) (entries []*CaptureEntry, more bool) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	cs.expireLocked()
 	for _, e := range cs.entries {
 		if e.ID <= cursor {
 			continue
@@ -190,6 +372,7 @@ func (cs *CaptureStore) Query(cursor uint64, limit int, plugin string, corr stri
 func (cs *CaptureStore) Before(before uint64, limit int, plugin string) (entries []*CaptureEntry, more bool) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	cs.expireLocked()
 	for i := len(cs.entries) - 1; i >= 0; i-- {
 		e := cs.entries[i]
 		if before != 0 && e.ID >= before {
@@ -209,6 +392,7 @@ func (cs *CaptureStore) Before(before uint64, limit int, plugin string) (entries
 func (cs *CaptureStore) Find(id uint64) *CaptureEntry {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	cs.expireLocked()
 	for _, e := range cs.entries {
 		if e.ID == id {
 			return e
@@ -222,6 +406,7 @@ func (cs *CaptureStore) Find(id uint64) *CaptureEntry {
 func (cs *CaptureStore) DumpForScan() string {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
+	cs.expireLocked()
 	var b strings.Builder
 	for _, e := range cs.entries {
 		b.WriteString(e.T)
