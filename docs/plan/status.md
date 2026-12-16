@@ -1,11 +1,17 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's fourth
-part: java takes voxgig/plugin directly, for its ref grammar, its
-feature order and its option ladder, as python, ruby and php do.
-`java/pom.xml` names it at the version sekreto's pom names, so Maven
-resolves one jar for both. The part also found java reading a band as
-an `int`, and made it a number ordered by value, as the canonical's is.
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's fifth
+part: perl takes voxgig/plugin directly, for its ref grammar, its
+feature order and its option ladder, as python, ruby, php and java do.
+perl has no manifest: its bootstrap loads `Voxgig::Plugin` as it
+already did for sekreto, and now needs it in its own name. plugin's
+perl port reads a number by its scalar's flags, so station hands it
+each name as a string, and each position and band as a number made for
+the call. Before it came W8.4's fourth part (voxgig/station#212), which
+did the same in java: `java/pom.xml` names it at the version sekreto's
+pom names, so Maven resolves one jar for both. That part also found
+java reading a band as an `int`, and made it a number ordered by value,
+as the canonical's is.
 Before it came W8.4's third part (voxgig/station#210), which did the
 same in php: `php/composer.json` declares it, and station takes the
 copy sekreto loaded, so that beside a generated SDK it shares the
@@ -473,6 +479,22 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's perl part, run here on its branch.** perl's whole suite
+  passes with the daemon built, 201 tests where `main` passes 193, the
+  corpus's `config`, `instance`, `feature`, `instanceref` and `order`
+  sections among them, on plugin's perl port at its 0.3.0 release.
+  Sixteen deliberate breaks each fail it. On `main`, the same suite's
+  eight new tests pass but two: a profile resolved without validation
+  took a key no ref can be, and there was no block shape to hold to the
+  grammar. With a feature's order read from the resolved block, the
+  front-door test passes on `main` and fails here, since plugin's copy
+  of a block's `feature` keeps no order. `perl/t/payload.t` takes a
+  feature order and a ladder from a copy of the payload with no
+  checkout in reach. The quickstart's 13 tests
+  and the retrofit's 3 pass against the perl SDKs `make fixtures`
+  generated with that payload. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W8.4's java part, run here on its branch.** java's whole suite
   passes with the daemon built, 178 tests where `main` passes 173, the
   corpus's `config`, `instance`, `feature`, `instanceref` and `order`
@@ -1278,10 +1300,11 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php and java take voxgig/plugin
-for their ref grammar, feature order and option ladder. perl, rust and
-c follow, then csharp, cpp, and swift, dart, elixir and lua. "What
-each part of W8.4 does", below, holds what the first four settled.
+**W8.4 is under way**: python, ruby, php, java and perl take
+voxgig/plugin for their ref grammar, feature order and option ladder.
+rust and c follow, then csharp, cpp, and swift, dart, elixir and lua.
+"What each part of W8.4 does", below, holds what the first five
+settled.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1334,7 +1357,7 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: perl, rust and c,
+1. **W8.4**'s other ports, in its row's order: rust and c,
    then csharp, cpp, and swift, dart, elixir and lua; then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
@@ -1355,8 +1378,8 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Four parts have landed: python, ruby, php and java. These hold for
-every port still to go, in the adoption note's §5 order
+Five parts have landed: python, ruby, php, java and perl. These hold
+for every port still to go, in the adoption note's §5 order
 (`docs/design/station-plugin-adoption.md`).
 
 - **Features go to plugin as positions, not names.** Each is `f<i>`,
@@ -1369,11 +1392,21 @@ every port still to go, in the adoption note's §5 order
   `[cache$eu, log, cache]`.
 - **Bands go as ranks.** Each of plugin's ports reads a band only in
   its own integer type, and any other number as 0: an `int` in python,
-  an `Integer` in ruby, an int in php, and in java a `Double` with no
-  fraction, so that a Java `Integer` is 0 too (`plugin-15`). Count the
-  rank by value. A rank keyed by the band breaks: a Ruby hash tells `0`
-  from `0.0`, a PHP array key truncates a float, and a Java map tells
-  `0.0` from `-0.0`. Each feature keeps its own band in the result.
+  an `Integer` in ruby, an int in php, in java a `Double` with no
+  fraction, so that a Java `Integer` is 0 too, and in perl a scalar
+  whose flags say number, so that an integer once used as text is 0
+  (`plugin-15`). Count the rank by value. A rank keyed by the band
+  breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
+  float, a Java map tells `0.0` from `-0.0`, and a Perl hash key is the
+  band's text, which is one text for `0.3` and for `0.1 + 0.2`. Each
+  feature keeps its own band in the result.
+- **Mind how the language tells a number from a string.** plugin's
+  perl port reads the scalar's flags, and perl flags an integer as a
+  string once it has been used as text. So perl sends each name and
+  tag as a string, and each position and band as a number made for the
+  call. A position taken from the scalar its ref was built from is
+  text to plugin, and text orders the eleventh feature ahead of the
+  third: test an order of more than ten features.
 - **Read the band as the canonical does: any number.** java read it as
   an `int` until its part, and the corpus, which pins integer bands
   alone, never showed it. The band test orders `cache` (-3), `log` (0),
@@ -1399,7 +1432,11 @@ every port still to go, in the adoption note's §5 order
   code-supplied block must hand the SDK its objects and functions as
   given, so plugin's copy has to pass them through. plugin's java
   returns each map as a `TreeMap`, its keys sorted, so the port must
-  not read a resolved block's key order; java's did not.
+  not read a resolved block's key order; java's did not. plugin's perl
+  returns each as a plain hash, which keeps no order, where the block's
+  own maps were ordered: perl reads its features from the config as
+  written, and a test holds a parsed config's order through the front
+  door.
 - **Five tests, as go's**:
   - a name outside the ref grammar orders, and a cycle is reported in
     station's terms;
@@ -1423,7 +1460,10 @@ every port still to go, in the adoption note's §5 order
   - and the port's own. php's was station loading a copy of its own;
     java's were a band boxed as an `Integer`, a band read as its
     integer part, the api report given the instance blocks, and the
-    overlay laid under the base.
+    overlay laid under the base; perl's were a position sent as the
+    scalar its ref was built from, a band sent as text, the grammar
+    asked of the scalar as given, and a feature's order read from the
+    resolved block.
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`.
@@ -1433,7 +1473,10 @@ every port still to go, in the adoption note's §5 order
   it, and the application's Gemfile already takes it by path. php's
   `composer.json` names it, and station loads it through sekreto
   (`php/src/Plugin.php`). java's pom names `plugin-java` at the
-  version sekreto's pom names, and Maven resolves one jar.
+  version sekreto's pom names, and Maven resolves one jar. perl has no
+  manifest: its bootstrap loads plugin before sekreto, from the
+  payload's copy, `@INC`, `PLUGIN_HOME` or a sibling, and now fails in
+  station's own name without it.
 - **Each part's documents**:
   - the W8.4 row in `progress.md`, which gains a paragraph for the
     port and marks the part before it merged: its "is done, in the
@@ -1449,6 +1492,9 @@ every port still to go, in the adoption note's §5 order
   - the port's whole suite, and the same on `main` for the count;
   - the breaks;
   - the port's install check, where it has one;
+  - where sdkgen-station carries the port as a payload (c, cpp, lua and
+    perl), `make vendor-refresh` after the last edit to its source, and
+    the payload's own test;
   - `make comments comments-test version-check omni-isolation
     vendor-check`;
   - `for p in docs/plan/patch/*.patch; do git apply --check "$p";
@@ -1500,6 +1546,15 @@ habits beside them:
   that answers each of those URLs with `git archive` from a clone at
   the same commit, which asks for no access. Say which was used: with
   the stand-in, GitHub serves nothing.
+- **`make fixtures` needs the typescript and javascript ports
+  installed and built**, which a fresh container has not done. Do as
+  `build.yml`'s typescript and javascript lanes do, then `npx tsc` in
+  `typescript/`; generating then took two minutes here. CI runs no
+  suite against a generated SDK, so a change to a payload meets one
+  only when a session runs it by hand.
+- **`AGENTS.md` gained its client-work sections on 2026-12-16**
+  (voxgig/station#211). Read "Before and after a product pull request"
+  there before opening one.
 - **The breaks and the version and omni gates edit the tree while
   they run**, so edit nothing until they finish. The omni gate's
   self-test briefly adds `"voxgig/omni"` to `php/composer.json`.
@@ -1560,7 +1615,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's fourth part: java takes voxgig/plugin** (2026-12-16), as
+- **W8.4's fifth part: perl takes voxgig/plugin** (2026-12-16), as
+  python, ruby, php and java do. It has no manifest: the bootstrap
+  that found plugin for sekreto now needs it for station. plugin's
+  perl port reads a number by its scalar's flags, so each name goes as
+  a string and each position and band as a number made for the call,
+  and its copy of a block's maps keeps no order, so the features are
+  read from the config as written.
+- **W8.4's fourth part: java takes voxgig/plugin** (2026-12-16,
+  voxgig/station#212), as
   python, ruby and php do. `java/pom.xml` names `plugin-java` at the
   version sekreto's pom names, so Maven resolves one jar. Each band
   goes to plugin as its rank, a `Double`, since plugin's java reads no
@@ -2706,7 +2769,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its java part, is
+  row" of a part that has since merged. W8.4's, of its perl part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.

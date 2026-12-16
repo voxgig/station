@@ -5,8 +5,8 @@
 grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
-plugin-js. W8.4 put python, ruby, php and then java on all three on
-2026-12-16, the first four of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+plugin-js. W8.4 put python, ruby, php, java and then perl on all three
+on 2026-12-16, the first five of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.

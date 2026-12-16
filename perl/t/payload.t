@@ -52,8 +52,24 @@ sub load_station {
         require '$station/lib/Voxgig/Station.pm';
         \$ENV{PAYLOAD_TOKEN} = 'payload-token-value';
         my \$broker = Voxgig::Station::SecretBroker->new( [ { kind => 'env' } ] );
+        my \$order = Voxgig::Station::Feature::resolveorder(
+            { cache => {}, log => { order => { before => 'cache' } } } );
+        my \$profile = Voxgig::Station::Profile::resolve_profile(
+            {
+                station  => 1,
+                profiles => {
+                    default => {
+                        api => { pad => { options => { a => 1 } } },
+                        sdk => { pad => { options => { b => 2 } } },
+                    }
+                }
+            },
+            'default'
+        );
         print join( "\\n", \$INC{'Voxgig/Plugin.pm'}, \$INC{'Voxgig/Sekreto.pm'},
-            \$broker->value( 'payload', 'payload.token' ) ), "\\n";
+            \$broker->value( 'payload', 'payload.token' ),
+            join( ' ', map { \$_->{name} } \@\$order ),
+            join( ' ', sort keys %{ \$profile->{sdk}{pad}{options} } ) ), "\\n";
     });
 }
 
@@ -69,10 +85,12 @@ subtest 'the payload loads with no checkout in reach' => sub {
     my ( $top, $station ) = copy_payload();
     my ( $exit, $said ) = load_station($station);
     is( $exit, 0, 'it loads' ) or diag $said;
-    my ( $plugin, $sekreto, $value ) = split /\n/, $said;
+    my ( $plugin, $sekreto, $value, $order, $options ) = split /\n/, $said;
     is( $plugin,  "$station/lib/Voxgig/Plugin.pm",  'plugin is the copy beside it' );
     is( $sekreto, "$station/lib/Voxgig/Sekreto.pm", 'sekreto is the copy beside it' );
     is( $value, 'payload-token-value', 'a secret resolves through them' );
+    is( $order,   'log cache', 'a feature order runs on that plugin' );
+    is( $options, 'b',         'and so does the option ladder' );
 };
 
 SKIP: {
@@ -85,7 +103,7 @@ SKIP: {
         remove_tree("$station/lib/Voxgig/Plugin");
         my ( $exit, $said ) = load_station($station);
         isnt( $exit, 0, 'it does not load' );
-        like( $said, qr/^Voxgig::Station: Voxgig::Plugin not found - Voxgig::Sekreto needs it/m,
+        like( $said, qr/^Voxgig::Station: Voxgig::Plugin not found - vendor it beside/m,
             'the message names plugin' );
         unlike( $said, qr/Voxgig::Sekreto not found/, 'and not sekreto' );
     };

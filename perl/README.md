@@ -84,13 +84,19 @@ batch-resolves credentials.
 ## Resolution
 
 Core modules only (`JSON::PP`, `HTTP::Tiny` transitively via sekreto,
-`Time::HiRes`, `Hash::Util::FieldHash`) plus the two Voxgig
-dependencies the modem principle allows (design station.md 10, 9):
+`Time::HiRes`, `Hash::Util::FieldHash`) plus the three Voxgig
+dependencies a station port may take (design station.md 10, 9, and
+[`station-plugin-adoption.md`](../docs/design/station-plugin-adoption.md)):
 
+- **[voxgig/plugin](https://github.com/voxgig/plugin)**
+  (`Voxgig::Plugin`) gives the ref grammar, the feature order and the
+  option ladder. `lib/Voxgig/Station.pm` locates it vendored beside this
+  library, on `@INC`, via `PLUGIN_HOME`, or as a sibling checkout, and
+  before sekreto, which is built on it. No Voxgig distribution is on
+  CPAN, so there is nowhere to declare it.
 - **[voxgig/sekreto](https://github.com/voxgig/sekreto)**
   (`Voxgig::Sekreto`) resolves secrets. `lib/Voxgig/Station.pm` locates
-  it vendored beside this library, on `@INC`, via `SEKRETO_HOME`, or as
-  a sibling checkout.
+  it the same way, via `SEKRETO_HOME`.
 - **[voxgig/struct](https://github.com/voxgig/struct)**
   (`Voxgig::Struct`) backs `validate_config`, and it is a **runtime**
   dependency: the validator runs at `open()`, not only under test.
@@ -114,17 +120,17 @@ Vendoring.
 | `lib/Voxgig/Station.pm` | the core: ambient instance, ref canonicalization, instance-keyed registry, broker, transport middleware, the declarative front door, each operation's route, directly or through the proxy, and the bytes an `http` event counts |
 | `lib/Voxgig/Station/Attach.pm` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `lib/Voxgig/Station/ProxyLink.pm` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, each an exchange on a socket that never blocks |
-| `lib/Voxgig/Station/Ref.pm` | the ref grammar, and the wording of its two rules |
+| `lib/Voxgig/Station/Ref.pm` | the ref grammar, which is plugin's, and the wording of its two rules |
 | `lib/Voxgig/Station/Adapter.pm` | `feature_binding` (both entry paths) + the carried adapter |
 | `lib/Voxgig/Station/Descriptor.pm` | normalizer + canonical serializer + `envtoken`/`secretname_default` |
 | `lib/Voxgig/Station/Shape.pm` | `normalize_config`, `validate_config`, the defaults tables, and each `api` and `sdk` key held to what its map is keyed by |
-| `lib/Voxgig/Station/Feature.pm` | the feature merge, the order resolver, the descriptor-derived checker |
+| `lib/Voxgig/Station/Feature.pm` | the feature merge, the feature order, on plugin's sort, the descriptor-derived checker |
 | `lib/Voxgig/Station/Factory.pm` | the process-global factory table and `provide` |
 | `lib/Voxgig/Station/Loader.pm` | `package` checking and the require-by-name loader |
 | `lib/Voxgig/Station/Struct.pm` | voxgig/struct discovery, and the ordered map 8.4 needs |
 | `lib/Voxgig/Station/Error.pm` | `StationError` + the pinned code catalog |
 | `lib/Voxgig/Station/Events.pm` | the bounded ring buffer + tap |
-| `lib/Voxgig/Station/Profile.pm` | `station.json` lookup, config scope, profile resolution |
+| `lib/Voxgig/Station/Profile.pm` | `station.json` lookup, config scope, profile resolution, on plugin's option ladder |
 | `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto` |
 | `t/conform.t` | the shared conformance corpus, via voxgig/omni |
 | `t/station.t` | focused unit tests (binding, injection, policy, events, the declarative surface) |
@@ -138,7 +144,7 @@ Vendoring.
 
 The canonical source lives HERE. The `sdkgen-station` package carries a
 vendored copy (plus a vendored `Voxgig::Sekreto`, and the
-`Voxgig::Plugin` sekreto loads first) inside its perl template overlay
+`Voxgig::Plugin` station and sekreto both load) inside its perl template overlay
 at `.sdk/tm/perl/feature/station/lib/`, because generated Perl SDKs load
 everything by file path — the vendored `Voxgig::Struct` precedent — and
 no Voxgig distribution exists on CPAN to name in `PREREQ_PM`. Edit here
@@ -165,8 +171,8 @@ no sibling checkout present.
 `t/conform.t` runs [`spec/station.json`](../spec/station.json) — the same
 file every port runs — through the Perl
 [voxgig/omni](https://github.com/voxgig/omni) runner. Set `OMNI_HOME`
-(and `SEKRETO_HOME`, `STRUCT_HOME`) if the checkouts are not siblings of
-this repository.
+(and `PLUGIN_HOME`, `SEKRETO_HOME`, `STRUCT_HOME`) if the checkouts are
+not siblings of this repository.
 
 The suite runs all nineteen of the corpus's sections, and WHICH ones is
 not a matter of what happens to be written out by hand: `t/conform.t`
@@ -221,6 +227,16 @@ something rather than the design:
   for those instances the tie-break falls back to sorted keys.
   Constraints and bands are unaffected; only a tie no constraint and no
   band decides is.
+- **Plugin reads a number by the scalar's flags**, and perl sets the
+  string flag on an integer the first time it is used as text. So station
+  hands plugin each name and tag as a string, since `as => 1` is the tag
+  `1` to a perl caller, and each feature's position and band as a number
+  made for the call. A band goes as its rank among the bands present,
+  counted by value: plugin's band is an integer, and station's is any
+  number.
+- **Plugin returns a merged block's maps as plain hashes**, so a resolved
+  block carries no declared order. `features_of` reads the features from
+  the config as written, and never from the resolved block.
 - **One module system, so one loader.** ts/js need
   `await station->load()` because an ESM-only package cannot be required
   from a synchronous `sdk()`; perl has no such split, so `load()` is a

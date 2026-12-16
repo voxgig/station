@@ -49,7 +49,7 @@ use Voxgig::Station::Struct qw(mapkeys ordered_map struct_clone struct_parse);
 use Exporter 'import';
 our @EXPORT_OK = qw(
   BLOCK_DEFAULTS MERGE_SENSITIVE PROFILE_DEFAULTS
-  config_shape normalize_config validate_config
+  check_keys config_shape normalize_config validate_config
 );
 
 sub _ismap  { return ref( $_[0] ) eq 'HASH' ? 1 : 0 }
@@ -269,7 +269,7 @@ sub validate_config {
         Voxgig::Station::Error::fail( 'station_config_invalid',
             join( '; ', @errs, @$invalid ) . _renamehint($normalized) );
     }
-    my $keys = _check_keys($normalized);
+    my $keys = check_keys($normalized);
     if (@$keys) {
         Voxgig::Station::Error::fail( 'station_instance_api',
             join( '; ', @$keys ) );
@@ -308,7 +308,7 @@ sub _structify {
 # `api` key a name (3.1). A key that is neither could never be reached by
 # the ref an SDK binds under. Sorted, so every port reports the same
 # faults in the same order.
-sub _check_keys {
+sub check_keys {
     my ($cfg) = @_;
     my @faults;
     my $profiles =
