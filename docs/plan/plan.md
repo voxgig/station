@@ -569,7 +569,7 @@ No decision is open.
 | **0.6.0** | Attach in typescript and javascript, with the proxy binary released beside them. Phase 1's exit. It was to be 0.4.0, until D-2026-11-17-1 gave that release to the flag day, and then 0.5.0, until D-2026-11-28-1 gave that one to W10 (D-2026-12-04-1). | W5 items 1–7 |
 
 Every release moves every port (`make version-set`), and one dispatch
-of `release.yml` on that commit ships all three.
+of `release.yml` on that commit ships every one with a release route.
 0.3.0 changes behaviour that 0.2.0 shipped: [#60] checks feature options
 as the SDK does, [#48] changes message text, and [#58] makes the C port
 refuse a provider kind it used to warn about. Its release notes say so,
