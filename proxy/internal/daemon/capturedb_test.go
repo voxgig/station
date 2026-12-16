@@ -171,7 +171,7 @@ func TestCaptureFileRetention(t *testing.T) {
 		return cs
 	}
 	add := func(cs *CaptureStore) uint64 {
-		return cs.Add(&CaptureEntry{T: clock.Now().UTC().Format(time.RFC3339), Plugin: "p",
+		return cs.Add(&CaptureEntry{Plugin: "p",
 			ReqMethod: "GET", ReqURL: "http://127.0.0.1/planet", Replayable: true})
 	}
 	same := func(t *testing.T, cs *CaptureStore, want ...uint64) {
@@ -231,6 +231,9 @@ func TestCaptureFileRetention(t *testing.T) {
 		cs.Close()
 		clock.Advance(2 * time.Hour)
 		cs = open(t, 10, time.Hour)
+		if n := held(cs); n != 0 {
+			t.Errorf("restore holds %d captures, want none: it holds what its bounds keep", n)
+		}
 		same(t, cs)
 		if st := cs.Stats(); st.Restored != 1 || st.Expired != 1 {
 			t.Errorf("restored %d, expired %d, want 1 and 1", st.Restored, st.Expired)
@@ -260,6 +263,73 @@ func TestCaptureFileRetention(t *testing.T) {
 		same(t, cs)
 		if id := add(cs); id != 10 {
 			t.Errorf("next id = %d, want 10: an id never names two captures", id)
+		}
+	})
+
+	t.Run("a smaller size bound at restart keeps the newest that fit, and nothing older", func(t *testing.T) {
+		add(cs)
+		cs.Add(&CaptureEntry{Plugin: "p", ReqMethod: "GET", ReqURL: "http://127.0.0.1/planet",
+			ReqBody: strings.Repeat("b", 1000)})
+		newest := add(cs)
+		size := cs.Snapshot()[0].size
+		cs.Close()
+		var err error
+		cs, err = openCaptureStore(Config{CaptureFile: file, CaptureMaxEntries: 10,
+			CaptureMaxBytes: 3 * size, Now: clock.Now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		top.Cleanup(func() { cs.Close() })
+		if n := held(cs); n != 1 {
+			t.Errorf("restore holds %d captures, want 1", n)
+		}
+		same(t, cs, newest)
+		if st := cs.Stats(); st.Restored != 4 || st.Evicted != 3 || st.Bytes != size {
+			t.Errorf("restored %d, evicted %d, bytes %d, want 4, 3 and %d: the captures older than one evicted go too",
+				st.Restored, st.Evicted, st.Bytes, size)
+		}
+	})
+}
+
+func held(cs *CaptureStore) int {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return len(cs.entries)
+}
+
+func TestCaptureTime(t *testing.T) {
+	top := t
+	clock := &fakeClock{t: time.Date(2026, 12, 16, 9, 0, 0, int(900*time.Millisecond), time.UTC)}
+	file := filepath.Join(t.TempDir(), "captures.db")
+	open := func(t *testing.T) *CaptureStore {
+		t.Helper()
+		cs, err := openCaptureStore(Config{CaptureFile: file, CaptureMaxEntries: 10,
+			CaptureMaxBytes: 1 << 30, CaptureMaxAge: 500 * time.Millisecond, Now: clock.Now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		top.Cleanup(func() { cs.Close() })
+		return cs
+	}
+	cs := open(t)
+	id := cs.Add(&CaptureEntry{T: "2026-12-16T07:00:00Z", Plugin: "p", ReqMethod: "GET", ReqURL: "http://h/x"})
+
+	t.Run("a capture takes the store's time as it is added", func(t *testing.T) {
+		if got := cs.Snapshot(); len(got) != 1 || got[0].T != "2026-12-16T09:00:00.900Z" {
+			t.Errorf("held = %+v, want capture %d at the clock's time, to the millisecond", got, id)
+		}
+	})
+
+	t.Run("the age bound counts milliseconds, across a restart", func(t *testing.T) {
+		clock.Advance(400 * time.Millisecond)
+		cs.Close()
+		cs = open(t)
+		if got := entryIDs(cs.Snapshot()); !reflect.DeepEqual(got, []uint64{id}) {
+			t.Errorf("held = %v at 400ms old, under a 500ms bound, want [%d]", got, id)
+		}
+		clock.Advance(200 * time.Millisecond)
+		if got := entryIDs(cs.Snapshot()); len(got) != 0 {
+			t.Errorf("held = %v at 600ms old, want none", got)
 		}
 	})
 }
@@ -330,7 +400,7 @@ func TestCaptureFileRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cs.Add(&CaptureEntry{T: time.Now().UTC().Format(time.RFC3339), ReqMethod: "GET", ReqURL: "http://h/x"})
+		cs.Add(&CaptureEntry{ReqMethod: "GET", ReqURL: "http://h/x"})
 		cs.Close()
 		names, err := os.ReadDir(sub)
 		if err != nil {
@@ -360,7 +430,7 @@ func TestCaptureFileRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer cs.Close()
-		cs.Add(&CaptureEntry{T: time.Now().UTC().Format(time.RFC3339), ReqMethod: "GET", ReqURL: "http://h/x"})
+		cs.Add(&CaptureEntry{ReqMethod: "GET", ReqURL: "http://h/x"})
 		for name, want := range map[string]os.FileMode{
 			filepath.Dir(file): 0o700, file: 0o600, file + "-wal": 0o600,
 		} {
@@ -386,7 +456,7 @@ func TestCaptureFileOutlivesACrash(t *testing.T) {
 	}
 	defer cs.Close()
 	for i := 0; i < 3; i++ {
-		cs.Add(&CaptureEntry{T: time.Now().UTC().Format(time.RFC3339), ReqMethod: "GET",
+		cs.Add(&CaptureEntry{ReqMethod: "GET",
 			ReqURL: fmt.Sprintf("http://h/planet/p%d", i)})
 	}
 	crashed := filepath.Join(dir, "crashed.db")
@@ -421,7 +491,7 @@ func TestCaptureFileFailureKeepsTheExchange(t *testing.T) {
 	}
 	defer cs.Close()
 	cs.file.conn.Close()
-	id := cs.Add(&CaptureEntry{T: time.Now().UTC().Format(time.RFC3339), ReqMethod: "GET", ReqURL: "http://h/x"})
+	id := cs.Add(&CaptureEntry{ReqMethod: "GET", ReqURL: "http://h/x"})
 	if cs.Find(id) == nil {
 		t.Fatal("a failed write lost the capture from memory")
 	}

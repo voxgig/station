@@ -266,9 +266,11 @@ func TestCaptureStoreEntryBound(t *testing.T) {
 	}
 }
 
+const stampLen = len("2026-01-01T00:00:00.000Z")
+
 func TestCaptureStoreByteBound(t *testing.T) {
 	entry := func() *CaptureEntry {
-		return &CaptureEntry{ReqBody: strings.Repeat("b", 172)}
+		return &CaptureEntry{ReqBody: strings.Repeat("b", 172-stampLen)}
 	}
 	cs := NewCaptureStore(100, 700)
 	cs.Add(entry())
@@ -299,7 +301,7 @@ func TestCaptureAccountingCountsMetadata(t *testing.T) {
 	})
 
 	t.Run("a large corr is bounded like a body", func(t *testing.T) {
-		entry := func() *CaptureEntry { return &CaptureEntry{Corr: strings.Repeat("c", 172)} }
+		entry := func() *CaptureEntry { return &CaptureEntry{Corr: strings.Repeat("c", 172-stampLen)} }
 		cs := NewCaptureStore(100, 700)
 		cs.Add(entry())
 		cs.Add(entry())
