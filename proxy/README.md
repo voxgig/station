@@ -82,7 +82,7 @@ $ voxgig-station traffic solardemo --grep 401   # recent redacted captures
 $ voxgig-station integrations         # instances, entities and ops
 $ voxgig-station describe solardemo planet      # entities, ops, params
 $ voxgig-station call solardemo planet load --query planet_id=p1
-$ voxgig-station replay 12            # check a capture for replay
+$ voxgig-station replay 12            # re-issue a captured request
 $ voxgig-station secrets [ref]        # where each secret resolves, never a value
 $ voxgig-station policy [ref]         # the effective policy
 $ voxgig-station mcp                  # MCP server on stdio (for `claude mcp add`)
@@ -108,8 +108,9 @@ flag that pages on, `--before <id>` for older captures, or
 `--cursor <id>` after a read forward from `--cursor`. `--json` prints
 the tool's answer as it is. A tool's refusal is the verb's error,
 candidates included.
-`replay` reports what the tool reports: the capture qualifies, and the
-engine is Phase 2's.
+`replay` takes its changes as repeated `--set query.<name>=value`,
+`params.<name>=value` or `body.<path>=value`; a value that parses as
+JSON is that JSON, and any other is a string.
 
 Daemon flags (`run`): `--listen`, `--token-file`, `--config` (own
 station.json; default cwd-up lookup then `~/.voxgig/station.json`),
@@ -160,7 +161,10 @@ redacted *auth headers* excepted, since replay restores them through
 the credential path (§8.5). A capture's `reason` also names an
 upstream body that failed, `upstream body failed: <error>`, as the
 answer to the client was cut short; replay re-issues the request, so
-`replayable` stays as it was.
+`replayable` stays as it was. A capture records `injected` when the
+proxy placed the instance's credential, which the captured request
+holds only as a placeholder or redacted, so that a replay places it
+again.
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
 filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`
@@ -221,10 +225,28 @@ tool result passes the same credential-aware scrub as captures (exact
 resolved values, no length floor) before entering the agent's context,
 and results carrying upstream-controlled content are labeled
 `contentOrigin: upstream-external` — external data, never
-instructions. `station_replay` enforces replayability
-(`station_replay_lossy`) and the write gates for real; execution
-itself reports honestly that the replay engine ships with the
-record/replay phase (§17 Phase 2).
+instructions.
+
+`station_replay` re-issues one capture through the same policy,
+credential and capture path (§6): `block` refuses it, the hosts policy
+and the envelope's `Host` rule hold, and a mutating capture needs
+`mutate` and both write gates. Each class of header comes back its own
+way. The credential is placed again by the proxy, at the descriptor's
+place, wherever the captured request held it redacted or as a
+placeholder, or where `injected` says the proxy put it.
+`Idempotency-Key` is minted afresh, and the result's `dedup` says the
+API sees a new request, not a retry. Anything else the capture lost
+refuses the replay with `station_replay_lossy`: a redacted URL, any
+other redacted header (`Cookie` among them, as it holds more than a
+credential), or a credential the proxy cannot place, an R1 instance's,
+an unapproved one's, or one with no live registration to say where it
+goes. A capture at depth `meta` keeps no request headers, so its replay
+sends none but the credential, and its `notes` say so. `set` changes
+`query.<name>`, `params.<name>`, the path segment that the descriptor's
+point templates place it in, or `body.<path>`, a dotted path into a
+JSON body whose keys keep their order. It never changes the method,
+the host, the path's root or the credential's own query parameter. The
+replay is a new capture, corr `replay:<id>`, which the result names.
 
 ## Error shape and codes
 
@@ -262,8 +284,9 @@ read to a library exactly like proxy absence.
 ## Deferred (later phases, seams left)
 
 - SQLite capture persistence (and its encryption-at-rest question, §18)
-- replay / record / mock execution (`station_replay` enforces the
-  gates and refusals today and reports execution as a later phase)
+- the `record`, `replay` and `mock` policy modes, and `mock --record`
+  and `--replay` (§16: the data plane enforces `block` alone)
+- a configured list of one-time headers beside `Idempotency-Key`
 - streaming uploads through the envelope (§18; v1 buffers at 32MB)
 - OTLP export
 - unix-socket listener and remote/TLS mode (§8.4, gated on the

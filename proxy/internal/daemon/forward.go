@@ -589,7 +589,7 @@ func hasUnscrubbableBodyCredential(body string, values []string) bool {
 	return false
 }
 
-func (s *Server) recordCapture(x *exchange) {
+func (s *Server) recordCapture(x *exchange) uint64 {
 	depth := x.eff.Capture
 	if depth != "meta" && depth != "headers" && depth != "full" {
 		depth = "meta"
@@ -641,6 +641,7 @@ func (s *Server) recordCapture(x *exchange) {
 	entry.ReqURL, _ = scrubText(x.env.URL, values)
 	entry.ReqBodyBytes = int64(len(x.env.Body.bytes))
 	entry.ReqBinary = x.env.Body.binary
+	entry.Injected = x.injected
 	entry.Status = x.status
 	entry.DurationMs = x.duration.Milliseconds()
 	if x.resBody != nil {
@@ -702,5 +703,5 @@ func (s *Server) recordCapture(x *exchange) {
 		entry.Reason = msg
 	}
 
-	s.captures.Add(entry)
+	return s.captures.Add(entry)
 }

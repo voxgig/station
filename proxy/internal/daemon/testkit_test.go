@@ -366,6 +366,35 @@ func TestTestkitAnswersStationCall(t *testing.T) {
 	}
 }
 
+func TestTestkitAnswersStationReplay(t *testing.T) {
+	cfgPath := stationJSONFor(t, `"api.acme.test"`, "proxy", "full")
+	exchange := func(name string, body string) string {
+		return `{"name":"` + name + `","request":{"method":"GET","url":"https://api.acme.test/planet",
+		    "headers":{"authorization":"Bearer ` + testSecret + `"}},"response":{"body":"` + body + `"}}`
+	}
+	ts, srv, _ := newTestkitProxy(t, `{"transcript":1,"exchanges":[`+
+		exchange("call", "first")+`,`+exchange("replay", "second")+`]}`,
+		func(c *Config) { c.StationConfigPath = cfgPath })
+	if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve: %d", resp.StatusCode)
+	}
+	registerDescriptor(t, ts, "voxgig-solardemo", fullDescriptor("https://api.acme.test"))
+	if payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+		"plugin": "voxgig-solardemo", "entity": "planet", "op": "list",
+	}); isErr {
+		t.Fatalf("station_call errored: %v", payload)
+	}
+	captured := srv.captures.Snapshot()[0]
+
+	payload, isErr := agentTool(t, ts, "station_replay", map[string]any{"id": captured.ID})
+	if isErr || payload["body"] != "second" {
+		t.Fatalf("replay = %v, want the transcript's second answer", payload)
+	}
+	if used := usedFlags(t, testkitStateOf(t, ts)); len(used) != 2 || !used[1] {
+		t.Errorf("used = %v", used)
+	}
+}
+
 func TestTestkitRoutes(t *testing.T) {
 	t.Run("absent outside testkit mode", func(t *testing.T) {
 		ts := newTestProxy(t, nil)

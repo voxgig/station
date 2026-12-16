@@ -83,10 +83,12 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "station_replay",
-			"description": "Replay a capture. v1 checks replayability and the write gates and reports honestly; the replay engine ships with the record/replay phase.",
+			"description": "Replay a capture through the same policy and credential path: the proxy places the credential again, mints one-time headers such as Idempotency-Key afresh, and records the replay as a new capture. Refuses a capture it cannot rebuild.",
 			"inputSchema": obj(map[string]any{
 				"id":     map[string]any{"type": "number", "description": "capture id"},
 				"mutate": map[string]any{"type": "boolean", "description": "required true to replay a mutating capture (plus both write gates)"},
+				"set": map[string]any{"type": "object", "description": "changes to make, keyed query.<name>, params.<name> or body.<path> (a dotted path into a JSON body); the method, host and path root never change",
+					"additionalProperties": true},
 			}, "id"),
 		},
 		{
@@ -829,52 +831,6 @@ scan:
 // set, not the scan: the loop keeps reading until the limit is filled
 // or the store is exhausted.
 const trafficScanBatch = 500
-
-// toolReplay enforces §7's gates and §8.5's replayability refusal for
-// real, and reports the v1 truth about execution: the replay engine
-// ships with the record/replay phase (§17 Phase 2).
-func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
-	if s.cfg.AgentReadDisabled {
-		return nil, &toolError{Code: CodeAgentAllow, Message: "agent.read is disabled on this daemon"}
-	}
-	args := toolArgs(raw)
-	id := argUint(args, "id")
-	capture := s.captures.Find(id)
-	if capture == nil {
-		return nil, &toolError{Code: CodeNoCapture,
-			Message: fmt.Sprintf("no capture %d (evicted or never recorded)", id)}
-	}
-	// §8.5: a lossy capture is not a replayable one.
-	if !capture.Replayable {
-		return nil, &toolError{Code: CodeReplayLossy,
-			Message: fmt.Sprintf("capture %d cannot be reconstructed byte-for-byte: %s", id, capture.Reason)}
-	}
-	// §7: replay of a mutating capture sits behind the same write gate
-	// as mutating station_call.
-	if mutatingMethod(capture.ReqMethod) {
-		if !argBool(args, "mutate") {
-			return nil, &toolError{Code: CodeAgentAllow,
-				Message: fmt.Sprintf("capture %d is a mutating %s; pass mutate:true (and both write gates must be open)", id, capture.ReqMethod)}
-		}
-		if !s.cfg.AgentWrite {
-			return nil, &toolError{Code: CodeAgentAllow,
-				Message: "this daemon was started without --agent-write"}
-		}
-		if !s.policy.EffectiveFor(capture.Plugin).AgentWrite {
-			return nil, &toolError{Code: CodeAgentAllow,
-				Message: fmt.Sprintf("instance %q has no agent.write policy opt-in (§16)", capture.Plugin)}
-		}
-	}
-	return map[string]any{
-		"replay": "unavailable",
-		"reason": "the replay engine ships with the record/replay phase (design §17 Phase 2); " +
-			"replayability and the write gates were checked and this capture qualifies",
-		"capture": map[string]any{
-			"id": capture.ID, "method": capture.ReqMethod,
-			"url": capture.ReqURL, "replayable": capture.Replayable,
-		},
-	}, nil
-}
 
 // toolSecrets reports NAMES and PLACEMENT only (§7): which store
 // answers, straight from sekreto's Sources/Stores/Has - never Get, so

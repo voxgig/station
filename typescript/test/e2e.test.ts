@@ -368,7 +368,9 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
 
     const read = caps.find((c: any) => 'GET' === c.reqMethod)
     const replay = await m.tool('station_replay', { id: read.id })
-    equal(replay.data.replay, 'unavailable', 'v1 checks the capture and says the engine is Phase 2\'s')
+    equal(replay.data.status, 200, JSON.stringify(replay.data))
+    equal(replay.data.replayOf, read.id)
+    ok(read.id < replay.data.capture, 'the replay is a new capture')
     const write = caps.find((c: any) => 'POST' === c.reqMethod)
     const replayWrite = await m.tool('station_replay', { id: write.id })
     equal(replayWrite.data.error.code, 'station_agent_allow', 'a mutating replay needs mutate:true')
@@ -408,9 +410,14 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
     equal(policy.code, 0, policy.err)
     equal(JSON.parse(policy.out).agentWrite, true)
 
-    const replayed = await cli(dev, ['replay', '1'])
+    const loads = (await dev.wire('/v1/traffic?plugin=solardemo&limit=500')).captures
+      .filter((c: any) => 'GET' === c.reqMethod && c.reqUrl.endsWith('/api/planet/p2'))
+    const replayed = await cli(dev,
+      ['replay', String(loads[loads.length - 1].id), '--set', 'params.planet_id=p3'])
     equal(replayed.code, 0, replayed.err)
-    equal(JSON.parse(replayed.out).replay, 'unavailable')
+    const again = JSON.parse(replayed.out)
+    equal(again.status, 200)
+    equal(JSON.parse(again.body).name, 'Earth', 'set moved the path parameter')
 
     for (const run of [described, called, traffic, integrations, secrets, policy, replayed]) {
       ok(!run.out.includes(KEY))
@@ -432,9 +439,15 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
     const secrets = await cli(dev, ['secrets', 'taskpad'])
     ok(secrets.out.includes('taskpad.apikey'), 'the name the app resolved')
 
-    const stored = JSON.stringify(await dev.wire('/v1/traffic?plugin=taskpad'))
-    ok(!stored.includes('wrong-key-e2e'), 'the wrong key is a resolved value, and redacted too')
+    const stored = await dev.wire('/v1/traffic?plugin=taskpad&limit=500')
+    ok(!JSON.stringify(stored).includes('wrong-key-e2e'), 'the wrong key is a resolved value, and redacted too')
     ok(!traffic.out.includes('wrong-key-e2e'))
+
+    const failed = stored.captures.find((c: any) => 401 === c.status)
+    const replayed = await cli(dev, ['replay', String(failed.id)])
+    equal(replayed.code, 1)
+    match(replayed.err, /station_replay_lossy: .*the application resolves it \(R1\)/,
+      'an R1 key is the application\'s, so the proxy has none to replay with')
   })
 
   test('closing an application ends its session', async () => {
@@ -504,6 +517,13 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
     equal(called.code, 0, called.err)
     equal(JSON.parse(called.out).status, 200, 'the proxy injected the key as the SDK writes it')
     ok(!called.out.includes(KEY))
+
+    const replayed = await cli(prod, ['replay', String(traffic.captures[0].id)])
+    equal(replayed.code, 0, replayed.err)
+    const green = JSON.parse(replayed.out)
+    equal(green.status, 200, 'the proxy places the key again, so the replay goes green')
+    match(green.credential, /^sent/)
+    ok(!replayed.out.includes(KEY))
 
     a.child.stdin!.end()
     await a.step('closed')

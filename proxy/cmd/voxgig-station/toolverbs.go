@@ -310,10 +310,31 @@ func integrationsCmd(args []string) error {
 	return printPayload(payload)
 }
 
+// setFlag collects repeated --set where=value changes. A value that
+// parses as JSON is that JSON; any other is a string.
+type setFlag map[string]any
+
+func (f setFlag) String() string { return "" }
+
+func (f setFlag) Set(pair string) error {
+	name, value, ok := strings.Cut(pair, "=")
+	if !ok || name == "" {
+		return fmt.Errorf("want query.<name>=value, params.<name>=value or body.<path>=value, got %q", pair)
+	}
+	if json.Valid([]byte(value)) {
+		f[name] = json.RawMessage(value)
+	} else {
+		f[name] = value
+	}
+	return nil
+}
+
 func replayCmd(args []string) error {
 	fs := flag.NewFlagSet("replay", flag.ExitOnError)
 	urlF, tokenF, tokenFileF := clientFlags(fs)
 	mutateF := fs.Bool("mutate", false, "replay a mutating capture; both write gates must be open")
+	set := setFlag{}
+	fs.Var(set, "set", "change the query, a path parameter or the JSON body, as query.<name>=value, params.<name>=value or body.<path>=value (repeatable)")
 	positionals, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -328,6 +349,9 @@ func replayCmd(args []string) error {
 	toolArgs := map[string]any{"id": id}
 	if *mutateF {
 		toolArgs["mutate"] = true
+	}
+	if len(set) > 0 {
+		toolArgs["set"] = map[string]any(set)
 	}
 	c, err := connect(urlF, tokenF, tokenFileF)
 	if err != nil {

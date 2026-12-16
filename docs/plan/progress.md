@@ -192,7 +192,7 @@ What is published where is in [`upstream.md`](upstream.md), under
 
 | Item | Status | Notes |
 |---|---|---|
-| W6.1 Replay, record and mock | NOT STARTED | `station_replay` enforces its gates and refusals today and reports execution as a later phase (`proxy/README.md`). |
+| W6.1 Replay, record and mock | IN PROGRESS | Replay is done, in the pull request that carries this row: `station_replay` and `voxgig-station replay` re-issue one capture through the data plane's policy and credential path, under §6's rules for each class of header (`proxy/README.md`). The proxy places its credential again wherever the captured request held it, and where the capture's new `injected` says the proxy put it; `Idempotency-Key` is minted afresh, and the result says the API sees a new request; whatever else a capture lost refuses the replay, `station_replay_lossy`. `set` changes `query.<name>`, `params.<name>` or `body.<path>`, and the replay is a new capture. The `record`, `replay` and `mock` modes, with `mock --record` and `--replay`, wait on the owner (`status.md`), and a configured list of one-time headers beside `Idempotency-Key` needs a key in the config shape. |
 | W6.2 SQLite capture persistence | NOT STARTED | With retention config. Encryption at rest is an open question (`station.md` §18). |
 | W6.3 OTLP export | NOT STARTED | Proxy-only, by design (§10). |
 | W6.4 Grants hardening, the revocation experience, config reload, a unix-socket listener | NOT STARTED | Each is listed as deferred in `proxy/README.md`. |

@@ -379,7 +379,7 @@ func TestAgentTranscript(t *testing.T) {
 		}
 	})
 
-	t.Run("station_replay: gates real, execution honest", func(t *testing.T) {
+	t.Run("station_replay re-issues the capture", func(t *testing.T) {
 		// Find the read capture of the agent's list call.
 		traffic, _ := agentTool(t, ts, "station_traffic", map[string]any{"limit": 100})
 		var readID float64
@@ -392,15 +392,19 @@ func TestAgentTranscript(t *testing.T) {
 		if readID == 0 {
 			t.Fatal("no replayable GET capture found")
 		}
+		sent := up.count()
 		payload, isErr := agentTool(t, ts, "station_replay", map[string]any{"id": readID})
 		if isErr {
 			t.Fatalf("replay of a read capture errored: %v", payload)
 		}
-		if payload["replay"] != "unavailable" {
-			t.Errorf("v1 replay = %v, want the honest unavailable report", payload["replay"])
+		if up.count() != sent+1 || up.last(t).Headers.Get("Authorization") != "Bearer "+testSecret {
+			t.Errorf("the replay did not reach the upstream with the credential placed again")
 		}
-		if reason, _ := payload["reason"].(string); !strings.Contains(reason, "Phase 2") {
-			t.Errorf("reason = %q, want the §17 phase named", reason)
+		if payload["status"] != float64(200) || payload["replayOf"] != readID {
+			t.Errorf("status=%v replayOf=%v", payload["status"], payload["replayOf"])
+		}
+		if body, _ := payload["body"].(string); !strings.Contains(body, "mercury") || strings.Contains(body, testSecret) {
+			t.Errorf("body = %q, want the answer with the echoed credential scrubbed", body)
 		}
 
 		// An unknown capture id.
@@ -418,9 +422,6 @@ func TestAgentTranscript(t *testing.T) {
 	})
 
 	// Named skips: what the transcript needs from later phases.
-	t.Run("station_replay executes the request", func(t *testing.T) {
-		t.Skip("replay engine ships with the record/replay phase (design §17 Phase 2)")
-	})
 	t.Run("station_call action routes", func(t *testing.T) {
 		t.Skip("multi-point $action ops are an open question (design §18); v1 targets the canonical point")
 	})

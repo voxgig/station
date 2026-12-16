@@ -199,6 +199,9 @@ func TestEachVerbSendsItsTool(t *testing.T) {
 		{policyCmd, []string{"taskpad"}, toolCall{"station_policy", map[string]any{"plugin": "taskpad"}}},
 		{replayCmd, []string{"7", "--mutate"}, toolCall{"station_replay", map[string]any{"id": float64(7), "mutate": true}}},
 		{replayCmd, []string{"8"}, toolCall{"station_replay", map[string]any{"id": float64(8)}}},
+		{replayCmd, []string{"9", "--set", "query.id=42", "--set", "body.name=Mars", "--set", "body.tags=[1,\"a\"]"},
+			toolCall{"station_replay", map[string]any{"id": float64(9), "set": map[string]any{
+				"query.id": float64(42), "body.name": "Mars", "body.tags": []any{float64(1), "a"}}}}},
 	}
 	for _, run := range runs {
 		*calls = (*calls)[:0]
