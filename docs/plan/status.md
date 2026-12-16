@@ -1,12 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.2's first
-part: the proxy's registration carries the instance's policy version,
-and the typescript and javascript links hold the policy long-poll from
-it, so an approval or a revocation reaches a running application at
-once. The other eleven ports with a wire client follow, and
-`station_call`'s write scopes wait on the owner (below). Before it
-came the repair of the one finding of the review of W6.4's unix
+Snapshot, **2026-12-16**. `main`'s last code change is W7.2's second
+part: the go, python, ruby and java links hold the policy long-poll,
+as typescript's and javascript's have since its first part
+(voxgig/station#195), in which the proxy's registration began to carry
+the instance's policy version. So an approval or a revocation reaches
+a running application at once. The other seven ports with a wire
+client follow, and `station_call`'s write scopes wait on the owner
+(below). Before W7.2 came the repair of the one finding of the review of W6.4's unix
 socket (voxgig/station#194): a CLI verb given the daemon's address
 and its token needs no home directory again. Before that came the
 socket itself (voxgig/station#193): `voxgig-station run`
@@ -380,6 +381,25 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.2's second part, run here on its branch.** go's, python's,
+  ruby's and java's whole suites pass. Each port has four new cases
+  against the fake proxy and two extended ones, and one against the
+  daemon in testkit mode, which fails once the link holds no poll.
+  python and java add a fifth, a child process that ends with its poll
+  held, and python a sixth, a poll cancelled before its request is
+  out. Each of twelve mutations fails a test in all four ports: an
+  unmoved answer not polled again, a refusal or a failure polled again
+  at once, a heartbeat that starts no poll, `close()`, a renewal or a
+  lost proxy that leaves its poll, a moved answer that registers
+  nothing, a poll from the wrong version, a registration that starts
+  no poll, a poll without a version, and a poll that ignores its
+  cancellation. A thread that holds the program open fails one in
+  python and java, and a cancel before the request is out one in
+  python. No test in any port notices a poll left held on a session
+  the proxy has forgotten, nor an instance sent unescaped: every case
+  binds `acme`. The daemon is unchanged. `make comments comments-test
+  version-check omni-isolation` pass, and every pending patch still
+  applies.
 - **W7.2's first part, run here on its branch.** The daemon's module
   passes `go vet` and its whole suite, and a registration's binding
   carries the version the policy view gives, before an approval, after
@@ -968,10 +988,11 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W7.2 is under way**: typescript and javascript follow the policy
-long-poll, and the other eleven ports with a wire client follow in
-parts of their own, go, python, ruby and java next. Its write scopes
-wait on the owner (below).
+**W7.2 is under way**: typescript, javascript, go, python, ruby and
+java follow the policy long-poll, and the other seven ports with a
+wire client follow in parts of their own, swift, dart, csharp, elixir
+and rust next, then perl and lua. Its write scopes wait on the owner
+(below).
 
 **W6.1 is half done**: replay of one capture landed, and the record,
 replay and mock modes wait on the owner (below).
@@ -1011,7 +1032,7 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. W7.2's other eleven ports with a wire client, then the rows still
+1. W7.2's other seven ports with a wire client, then the rows still
    `NOT STARTED` in `progress.md`: W7.4, W8.4 and W8.5.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
@@ -1110,6 +1131,12 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W7.2's second part: go, python, ruby and java follow the policy
+  too** (2026-12-16). Their links hold the long-poll for each session
+  as typescript's and javascript's do, so an approval or a revocation
+  reaches a running go, python, ruby or java application before its
+  next operation. Each poll is a call of its own that the program does
+  not wait for, and a cancel cuts it short.
 - **W7.2's first part: a session follows its instance's policy**
   (2026-12-16). A registration's binding carries the instance's policy
   version, and the typescript and javascript links hold

@@ -13,7 +13,8 @@ W2.23 has a registration that settles while the link closes post what
 waited for its instance before it ends that session, in all thirteen.
 W2.24 has each link try the addresses of the proxy's name in turn.
 W7.2 has a session follow its instance's policy through the proxy's
-long-poll, in typescript and javascript first (§2).
+long-poll, in typescript and javascript first, then in go, python,
+ruby and java (§2).
 The wire is [`station.md`](./station.md) §8, and the
 daemon that serves it is [`proxy/`](../../proxy/README.md).
 This note records what the design leaves to each library: the
@@ -180,8 +181,9 @@ A binding without `version`, from a proxy before W7.2, starts no poll,
 and R2's renewal at an operation that finds no grant still brings an
 approval then. A poll holds no program open, as the heartbeat does
 not. `close()` and losing the proxy end every poll, and none starts
-once `close()` has begun. typescript and javascript hold the poll; the
-other eleven ports with a wire client do not yet.
+once `close()` has begun. typescript, javascript, go, python, ruby and
+java hold the poll; the other seven ports with a wire client do not
+yet.
 
 `close()` flushes the events still queued, those queued behind a
 batch in flight included, and ends every session, one that registers
@@ -496,10 +498,13 @@ Each is recorded, and each fails safe rather than leaking.
   - the response mapping;
   - the error mapping;
   - losing and reattaching the proxy;
-  - the policy poll, in typescript and javascript: its version, an
-    answer that moves it, one that does not, one refused or cut short,
-    the heartbeat that starts it again, and that it holds no program
-    open and ends with `close()`, a renewal and a lost proxy;
+  - the policy poll, in typescript, javascript, go, python, ruby and
+    java: its version, an answer that moves it, one that does not, one
+    refused or cut short, the heartbeat that starts it again, and that
+    it ends with `close()`, a renewal and a lost proxy, and holds no
+    program open, which go's goroutines and ruby's threads cannot. go's
+    fake cuts a poll short after its headers, as Go's transport sends
+    a request again when a reused connection closes before any answer;
   - a stalled answer, a caller's cancellation (not in dart, whose SDKs
     cannot cancel a request, nor in rust, whose SDKs cancel around the
     transport), an IPv6 address, the
@@ -518,9 +523,9 @@ Each is recorded, and each fails safe rather than leaking.
   lifetime; the next send meets `station_grant_expired`, the library
   registers again, and the operation goes once more. Both exchanges
   are used, nothing goes unmatched, and no capture holds the secret.
-  In typescript and javascript, an R2 instance registers while
-  pending, and the approval reaches the running station through its
-  poll: it registers again before any operation, and the operation
+  In typescript, javascript, go, python, ruby and java, an R2
+  instance registers while pending, and the approval reaches the
+  running station through its poll: it registers again before any operation, and the operation
   goes with the grant that registration brought. A revocation then
   registers it again under the approval that stays.
 - **The corpus.** The `degrade`, `envelope` and `redact` sections pin

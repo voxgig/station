@@ -32,6 +32,8 @@ QUEUE_MAX = 1000
 CLOSE_WAIT = 1000
 BACKOFF_MIN = 1000
 BACKOFF_MAX = 30000
+# The proxy holds a long-poll for 25s by default.
+POLL_TIMEOUT = 35000
 
 _PROOF = re.compile('[0-9a-f]{64}')
 _DIGITS = re.compile('[0-9]+')

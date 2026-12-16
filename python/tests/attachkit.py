@@ -18,7 +18,7 @@ import time
 import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import isolate  # noqa: F401
 
@@ -120,10 +120,13 @@ class FakeProxy:
     forwards counted from 1 that are never answered; closes, an answer that
     closes its connection; delay, the milliseconds to wait before answering
     a request, given its path, its body and its count on that path from 1,
-    a wait a stop cuts short."""
+    a wait a stop cuts short; policy, a long-poll's answer, given its
+    instance, the version it holds from and its count from 1: a version, a
+    status, a cut, or None, which holds it until it is cut."""
 
     def __init__(self, proof='good', binding=None, forward=None, stall=(),
-                 trickle=(), hold=(), closes=False, delay=None, port=0):
+                 trickle=(), hold=(), closes=False, delay=None, policy=None,
+                 port=0):
         self.proof = proof
         self.binding = binding
         self.forward = forward
@@ -132,6 +135,8 @@ class FakeProxy:
         self.hold = tuple(hold)
         self.closes = closes
         self.delay = delay
+        self.policy = policy
+        self._polls = 0
         self._counts = {}
         self._stopping = threading.Event()
         self._mu = threading.Lock()
@@ -189,6 +194,10 @@ class FakeProxy:
     def was_cut(self, path):
         with self._mu:
             return path in self._cut
+
+    def cuts(self):
+        with self._mu:
+            return list(self._cut)
 
     def open_connections(self):
         with self._mu:
@@ -307,8 +316,30 @@ class FakeProxy:
             answer(200, {'ok': True, 'removed': True})
         elif '/v1/forward' == path:
             self._forward(req, raw)
+        elif path.startswith('/v1/policy/'):
+            self._policy(req, path, parts.query, answer)
         else:
             answer(404, wire_failure('station_no_route', path))
+
+    def _policy(self, req, path, query, answer):
+        instance = unquote(path[len('/v1/policy/'):])
+        version = json.loads((parse_qs(query).get('version') or ['null'])[0])
+        with self._mu:
+            self._polls += 1
+            n = self._polls
+        got = None if self.policy is None else self.policy(instance, version, n)
+        if got is None:
+            self._gone(req)
+            with self._mu:
+                self._cut.append(path)
+        elif got.get('cut'):
+            _shut(req.connection)
+            req.close_connection = True
+        elif 'status' in got:
+            answer(got['status'], wire_failure('station_no_route', 'no'))
+        else:
+            answer(200, {'ref': instance, 'version': got['version'],
+                         'state': 'approved'})
 
     def _forward(self, req, raw):
         with self._mu:

@@ -295,7 +295,27 @@ module VoxgigStation
 
     class Broken < StandardError; end
 
-    Session = Struct.new(:id, :ref, :instance, :binding, :at)
+    Session = Struct.new(:id, :ref, :instance, :binding, :at, :poll) do
+      def unfollow
+        poll&.cancel
+        self.poll = nil
+      end
+    end
+
+    # A held long-poll: its exchange watches for a cancel, as for a caller's.
+    class Poll
+      def initialize
+        @cancelled = false
+      end
+
+      def cancel
+        @cancelled = true
+      end
+
+      def cancelled?
+        @cancelled
+      end
+    end
 
     # Refused before a byte left the process, so a direct send cannot repeat it.
     UNDELIVERED = [Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
@@ -745,7 +765,11 @@ module VoxgigStation
 
     # A fresh session and grant: a grant renews only by re-registering.
     def renew(ref)
-      old = locked { @sessions.delete(ref) }
+      old = locked do
+        gone = @sessions.delete(ref)
+        gone&.unfollow
+        gone
+      end
       spawn { end_session(old.id) } unless old.nil?
       session(ref)
     end
@@ -796,6 +820,7 @@ module VoxgigStation
 
         @closing = true
         stop_timers_locked
+        @sessions.each_value(&:unfollow)
         @state
       end
       return if was.nil?
@@ -913,6 +938,7 @@ module VoxgigStation
     def lose_locked(cause)
       return unless 'attached' == @state
 
+      @sessions.each_value(&:unfollow)
       @sessions = {}
       @registering = {}
       solo_locked(cause)
@@ -1049,6 +1075,7 @@ module VoxgigStation
         @sessions[ref] = sess
         start_beat_locked
         schedule_flush_locked
+        follow_locked(sess)
         sess
       end
       if made.nil?
@@ -1056,6 +1083,47 @@ module VoxgigStation
         end_session(sid)
       end
       made
+    end
+
+    # Held open while the session lives: a version that moves registers the
+    # instance again, and a poll that fails waits for the next heartbeat.
+    def follow_locked(sess)
+      version = sess.binding['version']
+      return if @closing || 'attached' != @state || !sess.poll.nil? || version.nil? ||
+                !@sessions[sess.ref].equal?(sess)
+
+      poll = Poll.new
+      sess.poll = poll
+      path = '/v1/policy/' + escaped(sess.instance) + '?version=' + version_text(version)
+      spawn do
+        answered = nil
+        begin
+          ex = start_exchange('GET', path, {}, nil, Attach::POLL_TIMEOUT, -> { poll.cancelled? })
+          status = ex.status
+          parsed = parse_json(ex.read_whole)
+          answered = parsed['version'] if 200 == status && parsed.is_a?(Hash) && parsed['version'].is_a?(Numeric)
+        rescue StandardError
+          nil
+        end
+        moved = locked do
+          sess.poll = nil if sess.poll.equal?(poll)
+          next false if answered.nil? || @closing || !@sessions[sess.ref].equal?(sess)
+          next true if answered != version
+
+          follow_locked(sess)
+          false
+        end
+        renew(sess.ref) if moved
+      end
+    end
+
+    def escaped(text)
+      text.b.gsub(/[^A-Za-z0-9_.~-]/) { |c| format('%%%02X', c.ord) }
+    end
+
+    # As the canonical writes a number into the path.
+    def version_text(version)
+      version.is_a?(Float) && version == version.floor ? version.to_i.to_s : version.to_s
     end
 
     # The events that waited for this instance's session, which a close ends at once.
@@ -1149,7 +1217,7 @@ module VoxgigStation
       locked do
         if 404 == status
           @sessions.select { |_ref, sess| sess.id == sid }.each_key do |ref|
-            @sessions.delete(ref)
+            @sessions.delete(ref).unfollow
             session_start_locked(ref)
           end
         end
@@ -1177,6 +1245,7 @@ module VoxgigStation
       @beat = stop
       spawn do
         until stop.within(every, false)
+          locked { @sessions.each_value { |sess| follow_locked(sess) } }
           flush
           each_session { |sid| post(sid, []) }
         end
@@ -1227,6 +1296,7 @@ module VoxgigStation
         'grantTtlSeconds' => fields['grantTtlSeconds'].is_a?(Numeric) ? fields['grantTtlSeconds'] : nil,
         'grant' => fields['grant'].is_a?(String) ? fields['grant'] : nil,
         'carries' => fields['carries'],
+        'version' => fields['version'].is_a?(Numeric) ? fields['version'] : nil,
       }
     end
 

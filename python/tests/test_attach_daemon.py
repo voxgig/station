@@ -354,6 +354,44 @@ class TestAttachDaemon(AttachCase):
         self.assertEqual(2, len(traffic['captures']))
         holds_none(self, 'the traffic', traffic)
 
+    def test_an_approval_and_a_revocation_reach_a_running_station_through_its_policy_poll(self):
+        wire = self.with_testkit({'station': 1, 'profiles': {'default': {
+            'secrets': {'providers': [
+                {'kind': 'memory', 'values': {'ACME_APIKEY': DAEMON_VALUE}}]},
+            'sdk': {'acme': {'resolve': 'proxy', 'capture': 'full',
+                             'policy': {'hosts': ['api.acme.test']}}},
+        }}}, {'transcript': 1, 'exchanges': [{
+            'name': 'item',
+            'request': {'method': 'GET', 'url': 'https://api.acme.test/item',
+                        'headers': {'authorization': 'Bearer ' + DAEMON_VALUE}},
+            'response': {'headers': {'content-type': 'text/plain'}, 'body': 'item'},
+        }]})
+        st = self.daemon_station(wire.url, {'station': 1, 'profiles': {'default': {
+            'sdk': {'acme': {'resolve': 'proxy'}}}}})
+        h = self.bound_to_daemon(st)
+
+        def state():
+            return ','.join(s['state'] for s in st.status()['proxy']['sessions'])
+        self.until('pending', 5000, lambda: 'pending' == state())
+        pending = self.session_ids(wire)
+
+        wire.call('POST', '/v1/approve/acme')
+        self.until('approved', 5000, lambda: 'approved' == state())
+        approved = self.session_ids(wire)
+        self.assertEqual(1, len(approved), 'the session the pending policy bound is ended')
+        self.assertNotIn(approved[0], pending,
+                         'the approval registered the instance again, before any call')
+
+        self.assertEqual('item', body_text(self.must(h, 'https://api.acme.test/item')))
+        self.assertEqual(approved, self.session_ids(wire),
+                         'the call went with the grant that registration brought')
+
+        wire.call('DELETE', '/v1/grants/acme')
+        self.until('registered again', 5000, lambda: (
+            lambda now: 1 == len(now) and now[0] not in approved)(self.session_ids(wire)))
+        self.assertEqual('approved', state(), 'a revocation ends the grant, and the '
+                         'instance registers again under its approval')
+
 
 if __name__ == '__main__':
     import unittest

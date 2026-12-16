@@ -300,6 +300,11 @@ final class AttachKit {
     int ms(String path, String body, int n);
   }
 
+  @FunctionalInterface
+  interface Policy {
+    Map<String, Object> answer(String instance, double version, int n);
+  }
+
   /**
    * proof is good (the default), none, wrong or latin1. stall names paths
    * answered with headers and a body that never ends; trickle, paths whose
@@ -307,8 +312,11 @@ final class AttachKit {
    * forwards counted from 1 that are never answered; closes, an answer that
    * closes its connection; delay, the milliseconds to wait before answering
    * a request, given its path, its body and its count on that path from 1,
-   * a wait a stop cuts short. Otherwise a connection stays open until the
-   * client ends it, so an open one is one the client still holds.
+   * a wait a stop cuts short; policy, a long-poll's answer, given its
+   * instance, the version it holds from and its count from 1: a version, a
+   * status, a cut, or null, which holds it until it is cut. Otherwise a
+   * connection stays open until the client ends it, so an open one is one
+   * the client still holds.
    */
   static final class FakeProxy {
     String proof = "good";
@@ -319,6 +327,7 @@ final class AttachKit {
     Set<Integer> hold = new HashSet<>();
     boolean closes;
     Delay delay;
+    Policy policy;
     int port;
     String url;
 
@@ -331,6 +340,7 @@ final class AttachKit {
     private final CountDownLatch stopping = new CountDownLatch(1);
     private int sessions;
     private int forwards;
+    private int polls;
     private boolean stopped;
     private ServerSocket server;
     private Thread acceptor;
@@ -410,6 +420,12 @@ final class AttachKit {
     boolean wasCut(String path) {
       synchronized (mu) {
         return cut.contains(path);
+      }
+    }
+
+    List<String> cuts() {
+      synchronized (mu) {
+        return new ArrayList<>(cut);
       }
     }
 
@@ -503,6 +519,9 @@ final class AttachKit {
         return send(conn, in, out, req.path, 401, jsonPairs(),
             wireFailure("station_token_allow", "no").getBytes(StandardCharsets.UTF_8));
       }
+      if (req.path.startsWith("/v1/policy/")) {
+        return polled(conn, in, out, req);
+      }
 
       switch (req.path) {
         case "/v1/register": {
@@ -567,6 +586,41 @@ final class AttachKit {
               "Station-Up-X-Rep", "a", "Station-Up-X-Rep", "b")
           : forward.answer(env, call, n);
       return send(conn, in, out, req.path, given.status, given.pairs, given.body);
+    }
+
+    private boolean polled(Socket conn, InputStream in, OutputStream out, Request req)
+        throws IOException {
+      String instance = URLDecoder.decode(req.path.substring("/v1/policy/".length()),
+          StandardCharsets.UTF_8);
+      double version;
+      try {
+        version = Double.parseDouble(queryValue(req.query, "version"));
+      } catch (NumberFormatException err) {
+        version = Double.NaN;
+      }
+      int n;
+      synchronized (mu) {
+        n = ++polls;
+      }
+      Map<String, Object> got = null == policy ? null : policy.answer(instance, version, n);
+      if (null == got) {
+        gone(conn, in);
+        synchronized (mu) {
+          cut.add(req.path);
+        }
+        return false;
+      }
+      if (Boolean.TRUE.equals(got.get("cut"))) {
+        shut(conn);
+        return false;
+      }
+      if (got.containsKey("status")) {
+        return send(conn, in, out, req.path, (Integer) got.get("status"), jsonPairs(),
+            wireFailure("station_no_route", "no").getBytes(StandardCharsets.UTF_8));
+      }
+      return answer(conn, in, out, req.path, 200,
+          map("ref", instance, "version", got.get("version"), "state", "approved"),
+          new ArrayList<>());
     }
 
     private List<String[]> jsonPairs() {

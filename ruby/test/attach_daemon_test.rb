@@ -309,4 +309,43 @@ class AttachDaemonTest < AttachCase
     assert_equal 2, traffic['captures'].length
     holds_none('the traffic', traffic)
   end
+
+  def test_an_approval_and_a_revocation_reach_a_running_station_through_its_policy_poll
+    wire = with_testkit({ 'station' => 1, 'profiles' => { 'default' => {
+                          'secrets' => { 'providers' => [
+                            { 'kind' => 'memory', 'values' => { 'ACME_APIKEY' => DAEMON_VALUE } },
+                          ] },
+                          'sdk' => { 'acme' => { 'resolve' => 'proxy', 'capture' => 'full',
+                                                 'policy' => { 'hosts' => ['api.acme.test'] } } },
+                        } } }, { 'transcript' => 1, 'exchanges' => [{
+                          'name' => 'item',
+                          'request' => { 'method' => 'GET', 'url' => 'https://api.acme.test/item',
+                                         'headers' => { 'authorization' => 'Bearer ' + DAEMON_VALUE } },
+                          'response' => { 'headers' => { 'content-type' => 'text/plain' }, 'body' => 'item' },
+                        }] })
+    st = daemon_station(wire.url, { 'station' => 1, 'profiles' => { 'default' => {
+                          'sdk' => { 'acme' => { 'resolve' => 'proxy' } },
+                        } } })
+    h = bound_to_daemon(st)
+    state = -> { st.status['proxy']['sessions'].map { |s| s['state'] }.join(',') }
+    wait_until('pending', 5000) { 'pending' == state.call }
+    pending = session_ids(wire)
+
+    wire.call('POST', '/v1/approve/acme')
+    wait_until('approved', 5000) { 'approved' == state.call }
+    approved = session_ids(wire)
+    assert_equal 1, approved.length, 'the session the pending policy bound is ended'
+    refute_includes pending, approved[0], 'the approval registered the instance again, before any call'
+
+    assert_equal 'item', body_text(must(h, 'https://api.acme.test/item'))
+    assert_equal approved, session_ids(wire), 'the call went with the grant that registration brought'
+
+    wire.call('DELETE', '/v1/grants/acme')
+    wait_until('registered again', 5000) do
+      now = session_ids(wire)
+      1 == now.length && !approved.include?(now[0])
+    end
+    assert_equal 'approved', state.call,
+                 'a revocation ends the grant, and the instance registers again under its approval'
+  end
 end

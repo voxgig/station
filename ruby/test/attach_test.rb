@@ -112,6 +112,8 @@ class AttachTest < AttachCase
       refute_includes call.body, ATTACH_VALUE,
                       'only the envelope carries the value, and Station-Redact names it: ' + call.path
     end
+    refute(fake.all.any? { |call| call.path.start_with?('/v1/policy/') },
+           'a binding without a version starts no poll')
   end
 
   def test_without_a_token_is_solo_at_once
@@ -243,14 +245,18 @@ class AttachTest < AttachCase
       [200, [%w[Station-Status 200]], 'ok']
     end
     fake = start_fake(binding: always({ 'state' => 'approved', 'resolve' => 'proxy', 'ttlSeconds' => 300,
-                                        'grant' => 'g', 'grantTtlSeconds' => 900 }), forward: forward)
+                                        'grant' => 'g', 'grantTtlSeconds' => 900, 'version' => 1 }),
+                      forward: forward, policy: ->(_instance, _version, _n) {})
     st = attach_station(proxy: fake.url, sdk: VIA_PROXY)
     h, = bound_acme(st)
+    wait_until('a poll', 3000) { 1 == fake.calls('/v1/policy/acme').length }
     assert_equal 'ok', body_text(must(h, 'http://api.test/x'))
     assert_equal %w[s1 s2], fake.calls('/v1/forward').map { |c| c.get('Station-Session') }
-    wait_until('the old session is ended', 3000) do
-      fake.calls('/v1/session').any? { |c| 'DELETE' == c.method && 's1' == c.get('Station-Session') }
+    wait_until('the old session is ended', 3000) { ended(fake, 's1') }
+    wait_until('and its poll, while the new one holds', 3000) do
+      2 == fake.calls('/v1/policy/acme').length && 1 == fake.cuts.length
     end
+    assert_equal ['/v1/policy/acme'], fake.cuts
   end
 
   def test_a_grant_two_thirds_through_its_life_is_renewed_before_the_next_forward
@@ -776,6 +782,91 @@ class AttachTest < AttachCase
     a_session(st)
     assert_equal 201, must(h, 'http://api.test/x')['status']
     assert_equal 'g2', fake.calls('/v1/forward')[0].get('Station-Grant')
+  end
+
+  def test_a_session_polls_its_policy_from_the_bindings_version_and_registers_again_once_it_moves
+    with_token(ATTACH_TOKEN)
+    polled = Queue.new
+    approved = Queue.new
+    policy = lambda do |instance, version, n|
+      polled << [instance, version]
+      next { 'version' => 2 } if 1 == n && !approved.pop(timeout: 5).nil?
+
+      nil
+    end
+    fake = start_fake(binding: lambda { |n|
+      { 'state' => 1 == n ? 'pending' : 'approved', 'resolve' => 'library', 'ttlSeconds' => 300, 'version' => n }
+    }, policy: policy)
+    st = attach_station(proxy: fake.url)
+    bound_acme(st)
+    wait_until('a poll', 3000) { 1 == polled.size }
+    assert_equal ['pending'], states(st)
+    approved << true
+    wait_until('a poll from the version that moved', 3000) { 2 == polled.size }
+    assert_equal [['acme', 1], ['acme', 2]], [polled.pop, polled.pop]
+    assert_equal ['approved'], states(st)
+    wait_until('the session the old policy bound is ended', 3000) { ended(fake, 's1') }
+    assert_empty fake.cuts
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    st.close
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1.0, 'close waits on no poll'
+    wait_until('close ended the held poll', 1000) { 1 == fake.cuts.length }
+    assert_equal ['/v1/policy/acme'], fake.cuts
+  end
+
+  def test_a_poll_answered_at_the_same_version_is_held_again_and_one_that_fails_waits_for_the_heartbeat
+    [['refused', { 'status' => 500 }], ['cut short', { 'cut' => true }]].each do |how, failed|
+      with_token(ATTACH_TOKEN)
+      polled = Queue.new
+      policy = lambda do |_instance, version, n|
+        polled << version
+        next { 'version' => version } if n < 3
+
+        3 == n ? failed : nil
+      end
+      fake = start_fake(binding: always({ 'state' => 'approved', 'resolve' => 'library', 'ttlSeconds' => 300,
+                                          'version' => 4 }), policy: policy)
+      st = attach_station(proxy: fake.url)
+      bound_acme(st)
+      wait_until('three polls, ' + how, 3000) { 3 == polled.size }
+      sleep(0.4)
+      assert_equal [4, 4, 4], Array.new(polled.size) { polled.pop }, 'nothing polls again before the heartbeat, ' + how
+      assert_equal 1, fake.calls('/v1/register').length, 'an unmoved version registers nothing, ' + how
+      assert_equal 'attached', st.status['mode'], 'a failed poll is not a lost proxy, ' + how
+      st.close
+    end
+  end
+
+  def test_the_heartbeat_starts_a_refused_poll_again
+    with_token(ATTACH_TOKEN)
+    fake = start_fake(binding: always({ 'state' => 'approved', 'resolve' => 'library', 'ttlSeconds' => 0.6,
+                                        'version' => 1 }),
+                      policy: ->(_instance, _version, _n) { { 'status' => 500 } })
+    st = attach_station(proxy: fake.url)
+    bound_acme(st)
+    wait_until('three polls', 2000) { fake.calls('/v1/policy/acme').length >= 3 }
+  end
+
+  def test_losing_the_proxy_ends_the_held_poll
+    with_token(ATTACH_TOKEN)
+    fake = start_fake(binding: always({ 'state' => 'approved', 'resolve' => 'library', 'ttlSeconds' => 300,
+                                        'version' => 1 }),
+                      forward: ->(_env, _req, _n) { [401, [], '{"error":{"code":"station_token_allow","message":"no"}}'] })
+    st = attach_station(proxy: fake.url)
+    h, = bound_acme(st)
+    wait_until('a poll', 3000) { 1 == fake.calls('/v1/policy/acme').length }
+    must(h, 'http://api.test/x')
+    assert_equal 'solo', st.status['mode']
+    wait_until('the poll is cut', 1000) { 1 == fake.cuts.length }
+    assert_equal ['/v1/policy/acme'], fake.cuts
+  end
+
+  def states(st)
+    st.status['proxy']['sessions'].map { |s| s['state'] }
+  end
+
+  def ended(fake, sid)
+    fake.calls('/v1/session').any? { |c| 'DELETE' == c.method && sid == c.get('Station-Session') }
   end
 
   def test_close_ends_a_session_and_bounds_its_wait

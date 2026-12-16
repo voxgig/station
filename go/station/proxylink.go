@@ -35,6 +35,9 @@ type proxyBinding struct {
 	grantTTLSeconds float64
 	grant           *string
 	carries         any
+	// What the long-poll holds from; an approval or a revocation moves it.
+	version   float64
+	versioned bool
 }
 
 func bindingOf(raw any) proxyBinding {
@@ -49,6 +52,7 @@ func bindingOf(raw any) proxyBinding {
 	if grant, is := fields["grant"].(string); is {
 		binding.grant = &grant
 	}
+	binding.version, binding.versioned = fields["version"].(float64)
 	return binding
 }
 
@@ -61,6 +65,18 @@ type proxySession struct {
 	binding  proxyBinding
 	at       time.Time
 	seq      uint64
+	poll     *policyPoll
+}
+
+type policyPoll struct {
+	cancel context.CancelFunc
+}
+
+func (s *proxySession) unfollow() {
+	if nil != s.poll {
+		s.poll.cancel()
+		s.poll = nil
+	}
 }
 
 type knownInstance struct {
@@ -285,6 +301,9 @@ func (link *proxyLink) renew(ref string) *proxySession {
 	link.mu.Lock()
 	old := link.sessions[ref]
 	delete(link.sessions, ref)
+	if nil != old {
+		old.unfollow()
+	}
 	link.unlock()
 	if nil != old {
 		go link.end(old.id)
@@ -307,6 +326,9 @@ func (link *proxyLink) lose(cause string) {
 func (link *proxyLink) loseLocked(cause string) {
 	if "attached" != link.state {
 		return
+	}
+	for _, s := range link.sessions {
+		s.unfollow()
 	}
 	link.sessions = map[string]*proxySession{}
 	link.registering = map[string]*pending[*proxySession]{}
@@ -361,6 +383,9 @@ func (link *proxyLink) close() {
 	was := link.state
 	link.closing = true
 	link.stopTimersLocked()
+	for _, s := range link.sessions {
+		s.unfollow()
+	}
 	link.unlock()
 
 	if "attached" == was {
@@ -635,7 +660,42 @@ func (link *proxyLink) register(ref string) *proxySession {
 	link.sessions[ref] = s
 	link.startBeatLocked()
 	link.scheduleFlushLocked()
+	link.followLocked(s)
 	return s
+}
+
+// Held open while the session lives: a version that moves registers the
+// instance again, and a poll that fails waits for the next heartbeat.
+func (link *proxyLink) followLocked(s *proxySession) {
+	if link.closing || "attached" != link.state || nil != s.poll || !s.binding.versioned ||
+		s != link.sessions[s.ref] {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	poll := &policyPoll{cancel: cancel}
+	s.poll = poll
+	version := s.binding.version
+	path := "/v1/policy/" + url.PathEscape(s.instance) + "?version=" + strconv.FormatFloat(version, 'f', -1, 64)
+	go func() {
+		status, _, text, err := link.callWithin(ctx, "GET", path, nil, nil, PollTimeout)
+		cancel()
+		link.mu.Lock()
+		defer link.unlock()
+		if poll == s.poll {
+			s.poll = nil
+		}
+		var parsed any
+		_ = json.Unmarshal(text, &parsed)
+		answered, is := asMap(parsed)["version"].(float64)
+		if nil != err || 200 != status || !is || link.closing || s != link.sessions[s.ref] {
+			return
+		}
+		if answered != version {
+			go link.renew(s.ref)
+			return
+		}
+		link.followLocked(s)
+	}()
 }
 
 // The events that waited for this instance's session, which a close ends at once.
@@ -764,6 +824,7 @@ func (link *proxyLink) post(id string, lines []string) {
 	if 404 == status {
 		for ref, s := range link.sessions {
 			if s.id == id {
+				s.unfollow()
 				delete(link.sessions, ref)
 				link.sessionStartLocked(ref)
 			}
@@ -803,6 +864,11 @@ func (link *proxyLink) startBeatLocked() {
 			case <-stop:
 				return
 			case <-ticker.C:
+				link.mu.Lock()
+				for _, s := range link.sessions {
+					link.followLocked(s)
+				}
+				link.unlock()
 				link.flush()
 				link.eachSession(func(id string) { link.post(id, nil) })
 			}
@@ -843,7 +909,13 @@ func (link *proxyLink) eachSession(fn func(id string)) {
 func (link *proxyLink) call(method string, path string, headers map[string]string,
 	body []byte, timeout int) (int, http.Header, []byte, error) {
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	return link.callWithin(context.Background(), method, path, headers, body, timeout)
+}
+
+func (link *proxyLink) callWithin(parent context.Context, method string, path string,
+	headers map[string]string, body []byte, timeout int) (int, http.Header, []byte, error) {
+
+	ctx, cancel := context.WithCancelCause(parent)
 	deadline := time.AfterFunc(millis(timeout), func() { cancel(errTimedOut) })
 	defer deadline.Stop()
 	defer cancel(nil)
