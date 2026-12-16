@@ -36,6 +36,14 @@ core and its mini vault plugin, which the C port compiles. It is read out
 of git at SEKRETO_C_COMMIT, never from a working tree, and every file
 carries a three-line provenance stamp naming that commit. Moving to a
 newer sekreto is a new SEKRETO_C_COMMIT and a `--write`.
+
+The dart library carries two more, under `dart/lib/src/vendor`: sekreto's
+dart port, read out of git at SEKRETO_DART_COMMIT and stamped the same
+way, and the voxgig/plugin library it imports. pub can fetch neither:
+sekreto's dart port has no `lib/`, and plugin's has no pubspec. One
+transform reaches the copy of plugin from the copy of sekreto. The plugin
+copy is compared with the plugin checkout as it stands, as the perl
+payload's is, because CI takes plugin unpinned.
 """
 
 import argparse
@@ -169,7 +177,7 @@ CSEK = os.path.join(HERE, 'c', 'vendor', 'sekreto')
 # a plugin kind only when the caller links it, so no other kind is here.
 SEKRETO_C_PLUGINS = ('sekretoplugins.h', 'support.h', 'encode.c', 'minivault.c')
 
-Pinned = collections.namedtuple('Pinned', 'home path')
+Pinned = collections.namedtuple('Pinned', 'home path commit')
 
 
 def git(home, *args):
@@ -182,23 +190,27 @@ def git(home, *args):
     return run.stdout.decode('utf-8')
 
 
-def sekreto_stamp(path):
+def sekreto_stamp(path, commit):
     return ('// VENDORED: voxgig/sekreto (%s)\n'
             '// Source: %s @ %s\n'
             '// License: MIT (c) voxgig - see repository LICENSE. '
             'Do not edit: run make vendor-refresh.\n'
-            % (path, SEKRETO_REPO, SEKRETO_C_COMMIT))
+            % (path, SEKRETO_REPO, commit))
 
 
-def sekreto_c(home):
+def has_commit(home, commit, what):
     probe = subprocess.run(['git', '-C', home, 'cat-file', '-e',
-                            SEKRETO_C_COMMIT + '^{commit}'],
+                            commit + '^{commit}'],
                            capture_output=True, check=False)
     if 0 != probe.returncode:
         raise SystemExit(
-            'vendor: %s has no commit %s, which c/vendor/sekreto is pinned '
+            'vendor: %s has no commit %s, which %s is pinned '
             'to. Fetch it:\n  git -C %s fetch origin %s'
-            % (home, SEKRETO_C_COMMIT, home, SEKRETO_C_COMMIT))
+            % (home, commit, what, home, commit))
+
+
+def sekreto_c(home):
+    has_commit(home, SEKRETO_C_COMMIT, 'c/vendor/sekreto')
     core = [name for name in git(home, 'ls-tree', '--name-only',
                                  SEKRETO_C_COMMIT, 'c/src/').split()
             if name.endswith('.c') or name.endswith('.h')]
@@ -208,8 +220,70 @@ def sekreto_c(home):
     out = []
     for path in sorted(core) + ['c/plugins/' + n for n in SEKRETO_C_PLUGINS]:
         dst = os.path.join(CSEK, *path.split('/')[1:])
-        out.append((Pinned(home, path), dst, identity))
+        out.append((Pinned(home, path, SEKRETO_C_COMMIT), dst, identity))
     return out
+
+
+# --- sekreto's dart port, pinned, and the plugin library it imports -
+
+# CI's sekreto checkout holds one commit, so this is the one it pins.
+SEKRETO_DART_COMMIT = '32b83acba90a8e4199be96f56d0cdd5f636c5dfb'
+PLUGIN_REPO = 'https://github.com/voxgig/plugin'
+DVENDOR = os.path.join(HERE, 'dart', 'lib', 'src', 'vendor')
+
+# sekreto's dart build maps `voxgig_plugin` to a plugin checkout with a
+# package map of its own; in the station package the copy of plugin sits
+# two directories up from every copied sekreto file.
+DART_PLUGIN_PACKAGE = "'package:voxgig_plugin/"
+DART_IMPORT_RE = re.compile(
+    r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""", re.M)
+
+
+def dart_relative(text, path):
+    text = text.replace(DART_PLUGIN_PACKAGE, "'../../plugin/")
+    for uri in DART_IMPORT_RE.findall(text):
+        if uri.startswith('package:'):
+            raise SystemExit('vendor: %s imports %s, which the station '
+                             'package cannot resolve' % (path, uri))
+    return text
+
+
+def plugin_dart_stamp(text, path):
+    rel = 'dart/lib/' + os.path.basename(path)
+    return dart_relative(
+        '// VENDORED: voxgig/plugin (%s)\n'
+        '// Source: %s, as the checkout vendor-check reads it\n'
+        '// License: MIT (c) voxgig - see repository LICENSE. '
+        'Do not edit: run make vendor-refresh.\n' % (rel, PLUGIN_REPO)
+        + text, path)
+
+
+def sekreto_dart(home):
+    has_commit(home, SEKRETO_DART_COMMIT, 'dart/lib/src/vendor/sekreto')
+    out = []
+    for tree in ('src', 'plugins'):
+        names = [name for name in git(home, 'ls-tree', '--name-only',
+                                      SEKRETO_DART_COMMIT,
+                                      'dart/%s/' % tree).split()
+                 if name.endswith('.dart')]
+        if not names:
+            raise SystemExit('vendor: sekreto %s has no dart/%s'
+                             % (SEKRETO_DART_COMMIT, tree))
+        for path in sorted(names):
+            dst = os.path.join(DVENDOR, 'sekreto', *path.split('/')[1:])
+            out.append((Pinned(home, path, SEKRETO_DART_COMMIT), dst,
+                        dart_relative))
+    return out
+
+
+def plugin_dart(home):
+    src = os.path.join(home, 'dart', 'lib')
+    if not os.path.isfile(os.path.join(src, 'plugin.dart')):
+        raise SystemExit('vendor: %s has no plugin.dart - the dart library '
+                         "carries plugin's dart/lib." % src)
+    return [(os.path.join(src, name), os.path.join(DVENDOR, 'plugin', name),
+             plugin_dart_stamp)
+            for name in sorted(os.listdir(src)) if name.endswith('.dart')]
 
 
 # --- what is vendored where -----------------------------------------
@@ -338,6 +412,15 @@ def pairs():
             out.append((os.path.join(luasrc, name),
                         os.path.join(luadst, name), identity))
 
+    # dart: not a payload, but the library itself carries sekreto's dart
+    # port and the plugin library that port imports.
+    home = sekreto_home()
+    if home:
+        out.extend(sekreto_dart(home))
+    home = plugin_home()
+    if home:
+        out.extend(plugin_dart(home))
+
     return out
 
 
@@ -371,7 +454,7 @@ def owned():
     """
     out = []
     roots = [os.path.join(TM, lang, 'feature', 'station')
-             for lang in MANAGED_ROOTS] + [CSEK]
+             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR]
     for root in roots:
         if not os.path.isdir(root):
             continue
@@ -385,15 +468,15 @@ def owned():
 
 def expected(src, transform):
     if isinstance(src, Pinned):
-        return transform(sekreto_stamp(src.path) + git(
-            src.home, 'show', '%s:%s' % (SEKRETO_C_COMMIT, src.path)), src.path)
+        return transform(sekreto_stamp(src.path, src.commit) + git(
+            src.home, 'show', '%s:%s' % (src.commit, src.path)), src.path)
     with open(src, 'r', encoding='utf-8') as handle:
         return transform(handle.read(), src)
 
 
 def source_label(src):
     if isinstance(src, Pinned):
-        return 'voxgig/sekreto@%s:%s' % (SEKRETO_C_COMMIT[:7], src.path)
+        return 'voxgig/sekreto@%s:%s' % (src.commit[:7], src.path)
     return os.path.relpath(src, HERE)
 
 
@@ -410,15 +493,16 @@ def main():
     if not sekreto_home():
         print('vendor: voxgig/sekreto not found - set SEKRETO_HOME.',
               file=sys.stderr)
-        print('vendor: the perl payload and c/vendor/sekreto carry sekreto, '
-              'so a check without it would pass by looking at less.',
-              file=sys.stderr)
+        print('vendor: the perl payload, c/vendor/sekreto and the dart '
+              'library carry sekreto, so a check without it would pass by '
+              'looking at less.', file=sys.stderr)
         return 1
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',
               file=sys.stderr)
-        print('vendor: the perl payload carries plugin, so a check without '
-              'it would pass by looking at less.', file=sys.stderr)
+        print('vendor: the perl payload and the dart library carry plugin, '
+              'so a check without it would pass by looking at less.',
+              file=sys.stderr)
         return 1
 
     drift = []

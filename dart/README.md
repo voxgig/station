@@ -4,7 +4,7 @@ Dart port of the canonical TypeScript implementation
 ([`../typescript`](../typescript)) of the station library core - solo
 mode ([design](../docs/design/station.md) D1): plugin registry,
 profiles, `station.json` validated against the config shape at
-`open()`, the env-only secret broker with placeholder injection, the
+`open()`, the secret broker over sekreto with placeholder injection, the
 descriptor normalizer + canonical serializer, the three-level feature
 merge and its order, the declarative front door, the bounded event
 ring + tap, and the transport middleware the generated station feature
@@ -30,12 +30,14 @@ make install-check  # resolve from git by the entries under Install, use with no
 
 ## Dependencies
 
-voxgig/struct is this port's one dependency (design §9, §10), and it is
-a **runtime** dependency, not a test one: `validateConfig` runs at
-`open()`. A station port may take three, sekreto, struct and plugin.
-This one takes struct alone: there is no Dart sekreto port (see the
-notes below), and plugin arrives in its own turn
-(`docs/design/station-plugin-adoption.md`), so this port carries
+voxgig/struct and voxgig/sekreto are this port's dependencies (design
+§9, §10), and each is a **runtime** dependency, not a test one:
+`validateConfig` runs at `open()`, and the secret broker resolves
+through sekreto. A station port may take three, sekreto, struct and
+plugin. pub fetches struct, but cannot fetch sekreto's Dart port, so
+the package carries a copy, with the plugin library that copy imports
+(see below). Station's own use of plugin arrives in its own turn
+(`docs/design/station-plugin-adoption.md`), so this port still carries
 plugin's ref grammar and feature order itself.
 
 The `voxgig_struct` on pub.dev does not know the `$NOF` validator the
@@ -52,6 +54,24 @@ omni drives only the conformance suite, which imports its Dart runner
 from the sibling checkout by relative path. Nothing under `lib/` reaches
 it, and `make omni-isolation`, at the repository root, checks that
 `pubspec.yaml` never names it.
+
+### sekreto is carried, not fetched
+
+sekreto's Dart port keeps its code in `src/` and `plugins/`, with no
+`lib/`, and imports voxgig/plugin's Dart library through a package
+config only sekreto's own Makefile writes; plugin's Dart port has no
+pubspec. So pub can fetch neither, from git or by path, and this
+package carries both under `lib/src/vendor/`. `sekreto/` holds
+sekreto's `src/` and `plugins/`, read out of git at the commit
+`tools/vendor.py` pins as `SEKRETO_DART_COMMIT`, the one CI checks out,
+and `plugin/` holds plugin's `dart/lib/`, read from the checkout, as
+the perl payload's copy is. Each file is stamped with its source, and
+plugin's package imports become relative ones; any other package
+import is refused. `make vendor-check`, at the repository root,
+compares both with their sources, and `make vendor-refresh` rewrites
+them. Only `lib/src/secrets.dart` imports from there, and the package
+exports neither. [`lib/src/vendor/VENDORED.md`](lib/src/vendor/VENDORED.md)
+says the rest.
 
 ### The config shape is a mirror
 
@@ -106,7 +126,8 @@ must refuse the second without the override. It then uses station from
 a directory with no checkout in reach: a station.json that is not JSON
 is refused, and so is one outside the config shape, by struct's
 validate; the adapter binds through the ambient station, an environment
-secret is placed in the request and redacted, and station and struct
+secret is resolved through the sekreto station carries, placed in the
+request and redacted, and station and struct
 both load from pub's cache. It resolves the committed tree, so commit
 first. It needs GitHub, from which pub fetches struct at the pinned
 commit, but no package server, and is not part of `make test`.
@@ -197,9 +218,9 @@ each row to it.
 The front door is synchronous but for `warm()` and `close()`, which
 return a `Future`: `warm()` asks the proxy whether it holds an R2
 instance's grant, and `close()` flushes the events still queued and
-ends every session. Secrets here come from the process environment, a
-synchronous read, and instances that share one secret name cost one
-read between them.
+ends every session. Secrets come from sekreto's chain, the environment
+unless the profile names other stores, and instances that share one
+secret name cost one lookup between them.
 
 A config's feature maps keep the order they were written in, as Dart's
 maps keep insertion order, so §8.4's last tie-break, the declared order,
@@ -235,7 +256,8 @@ section pins every code for every port) and is never raised.
 | `lib/src/adapter.dart` | featureBinding, wrap-position guard, the callable-class transport wrap, hook bridge, carried adapter |
 | `lib/src/descriptor.dart` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
 | `lib/src/profile.dart` | station.json lookup, profile resolution, the design-3.3 instance merge |
-| `lib/src/secrets.dart` | the env-only broker (no Dart sekreto port - it says so) |
+| `lib/src/secrets.dart` | the broker, over the copy of sekreto in `lib/src/vendor/` |
+| `lib/src/vendor/` | sekreto's Dart port and plugin's Dart library, as `make vendor-refresh` copies them (`VENDORED.md`) |
 | `lib/src/events.dart` | bounded ring + taps |
 | `lib/src/error.dart` | the station.md 14 error catalog |
 | `test/conform.dart` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
@@ -272,14 +294,18 @@ suite runs without them.
 
 ## Notes
 
-- **Secrets are env-only, and the library says so** (design station.md
-  2.2): no Dart sekreto port exists, so the broker reads
-  `Platform.environment` directly under the sekreto env key of the
-  secret name (`gnarly_pets.apikey` -> `GNARLY_PETS_APIKEY`). A chain
-  naming any other store warns at construction and errors (never falls
-  through) when resolution reaches it. A vault reaches a Dart
-  application through the proxy, with `resolve: proxy`: the proxy's
-  sekreto runs the chain, and the value never enters the process.
+- **Secrets resolve through sekreto** (design station.md 2.2, 5): the
+  broker opens the copy of sekreto's Dart port this package carries
+  over the profile's chain, the environment when it names none, with
+  every kind that port has: env, memory, dotenv and file, and its ten
+  plugin kinds, a vault among them. The env store reads the sekreto
+  env key of the secret name (`gnarly_pets.apikey` ->
+  `GNARLY_PETS_APIKEY`). The mini vault, which sekreto's Dart port
+  lacks, is refused at `open()` in sekreto's words, as any kind the
+  port lacks is. A store that cannot answer fails the lookup with
+  `station_secret_error`, and never falls through to the next. With
+  `resolve: proxy` the proxy's sekreto runs the chain instead, and the
+  value never enters the process.
 - **The transport wrap is a callable class** (`StationTransport`), not a
   closure: Dart closures cannot carry the ts port's `__station__` marker
   property, so the wrap's concrete type IS the double-wrap/position

@@ -277,6 +277,15 @@ every language, and can ship in 0.3.x:
   in flight, and since W7.2 every attached session holds one (W2.25).
   A stop now answers each held poll with the policy as it stands, and
   ends each tap stream, as it begins.
+- Found by the review of W7.4's cpp part, with no issue: a refresh
+  that runs while a lookup is in flight leaves a stale value cached,
+  in the canonical and in each port whose lookup can overlap a
+  refresh, on another thread or across an await (W2.26). A broker
+  that drops its own cache and then sekreto's lets a lookup between
+  the two cache sekreto's old value again, and a lookup that read
+  before a refresh can cache its value after it. sekreto's cache is
+  to be dropped before the broker's, and a lookup that began before a
+  refresh is to return its value without caching it.
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
