@@ -146,6 +146,7 @@ class SecretBroker {
   // One resolved value per secret name, so instances that share a secret
   // share its value. A hoisted value stays the instance's own.
   final Map<String, String> _cache = {};
+  int _refreshes = 0;
 
   // Every value this broker ever held, for the exact-value scrub.
   final List<String> _held = [];
@@ -153,6 +154,8 @@ class SecretBroker {
   SecretBroker(List<dynamic>? providers) : _sekreto = _open(providers);
 
   // Every kind sekreto has: the profile, not the code, chooses the chain.
+  // The broker's cache is the only one, so refresh() reaches a lookup in
+  // flight.
   static sekreto.Sekreto _open(List<dynamic>? providers) {
     final chain = (null == providers || providers.isEmpty)
         ? <dynamic>[
@@ -162,7 +165,8 @@ class SecretBroker {
     try {
       return sekreto.Sekreto(
           providers: [for (final p in chain) specof(_options(p))],
-          plugins: allplugins);
+          plugins: allplugins,
+          cache: false);
     } catch (e) {
       throw StationError('station_secret_error', _message(e));
     }
@@ -189,6 +193,7 @@ class SecretBroker {
       return cached;
     }
 
+    final refreshes = _refreshes;
     String? found;
     try {
       found = await _sekreto.tryget(name);
@@ -200,7 +205,9 @@ class SecretBroker {
           'no store had "' + name + '" for plugin "' + slug + '"');
     }
 
-    _cache[name] = found;
+    if (refreshes == _refreshes) {
+      _cache[name] = found;
+    }
     _held.add(found);
     return found;
   }
@@ -252,11 +259,12 @@ class SecretBroker {
     return out.toString();
   }
 
-  // Drop both caches so the next resolve asks the stores again (rotation
-  // support, design station.md 5.3). Hoisted overrides survive, as in
-  // the canonical broker.
+  // Drop the cache so the next resolve asks the stores again, a lookup
+  // in flight included (rotation support, design station.md 5.3).
+  // Hoisted overrides survive, as in the canonical broker.
   void refresh() {
-    _cache.clear();
     _sekreto.refresh();
+    _refreshes++;
+    _cache.clear();
   }
 }

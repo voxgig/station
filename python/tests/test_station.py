@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 import types
 import unittest
@@ -225,6 +226,57 @@ class TestSecretBroker(unittest.TestCase):
             self.assertEqual('k=[redacted]', broker.scrub('k=abcd%21x'))
         finally:
             del os.environ['SCRUB_APIKEY']
+
+
+class TestSecretRefresh(unittest.TestCase):
+
+    @staticmethod
+    def heldstore(answers):
+        # A store whose first answer waits for release; later ones come at once.
+        entered = threading.Event()
+        released = threading.Event()
+        calls = []
+
+        class Held:
+            def describe(self):
+                return 'held'
+
+            def lookup(self, name):
+                calls.append(name)
+                answer = answers[min(len(calls), len(answers)) - 1]
+                if 1 == len(calls):
+                    entered.set()
+                    released.wait(5)
+                return answer
+        return Held(), entered, released, calls
+
+    def test_a_refresh_drops_what_the_broker_cached(self):
+        store, _, released, calls = self.heldstore(['one', 'two'])
+        released.set()
+        broker = SecretBroker([store])
+        self.assertEqual('one', broker.value('p', 'held.apikey'))
+        self.assertEqual('one', broker.value('p', 'held.apikey'))
+        self.assertEqual(1, len(calls))
+        broker.refresh()
+        self.assertEqual('two', broker.value('p', 'held.apikey'))
+        self.assertEqual(2, len(calls))
+
+    def test_a_lookup_a_refresh_overtook_answers_and_caches_nothing(self):
+        store, entered, released, calls = self.heldstore(['old', 'new'])
+        broker = SecretBroker([store])
+        got = []
+        worker = threading.Thread(
+            target=lambda: got.append(broker.value('p', 'held.apikey')))
+        worker.start()
+        self.assertTrue(entered.wait(5))
+        broker.refresh()
+        released.set()
+        worker.join(5)
+        self.assertEqual(['old'], got)
+        self.assertEqual('new', broker.value('p', 'held.apikey'))
+        self.assertEqual('new', broker.value('p', 'held.apikey'))
+        self.assertEqual(2, len(calls), 'the broker caches what it read after the refresh')
+        self.assertEqual('[redacted] [redacted]', broker.scrub('old new'))
 
 
 class TestEventBuffer(unittest.TestCase):

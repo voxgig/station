@@ -1,15 +1,21 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W2.26's first
-part: in typescript and javascript, a refresh reaches a lookup already
-under way, which answers its caller but caches nothing, so the next
-lookup reads the stores again. Each broker counts refreshes, and runs
-sekreto with its read cache off, as sekreto caches an awaited answer
-whether or not a refresh came meanwhile (`sekreto-14`). python, ruby,
-dart and cpp follow. The review of W7.4's fourth part found that
-dart's vault requests outlive their timeout, in sekreto's own code,
-which dart carries verbatim (`sekreto-15`). Before it came W7.4's
-fourth part (voxgig/station#205): the dart port resolves secrets
+Snapshot, **2026-12-16**. `main`'s last code change is W2.26's second
+part, which completes W2.26: in python, ruby, dart, cpp and elixir, a
+refresh reaches a lookup already under way, which answers its caller
+but caches nothing, so the next lookup reads the stores again. Each
+broker counts refreshes, and runs sekreto with its read cache off, as
+sekreto caches a value read across a refresh (`sekreto-14`). cpp's
+refresh no longer waits behind a lookup for sekreto's lock, and
+elixir's station no longer writes back the broker its lookup began
+from, which undid a refresh that came between. go's, csharp's, java's,
+rust's and swift's brokers cannot overlap a lookup with a refresh, and
+nor can c's, perl's, php's or lua's. Before it came W2.26's first part
+(voxgig/station#206), which did the same in typescript and javascript.
+The review of W7.4's fourth part found that dart's vault requests
+outlive their timeout, in sekreto's own code, which dart carries
+verbatim (`sekreto-15`). Before it came W7.4's fourth part
+(voxgig/station#205): the dart port resolves secrets
 through sekreto. sdkgen has no
 dart target, so no generated SDK carries sekreto into a dart
 application, and pub can fetch neither sekreto's Dart port, which has
@@ -452,6 +458,18 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.26's second part, run here on its branch.** python's, ruby's,
+  dart's, cpp's and elixir's whole suites pass, each with cases that
+  hold a lookup open across a refresh: it answers, is scrubbed, and
+  caches nothing, and the next lookup reads the store again. cpp's
+  pass built env-only and against the sekreto and plugin checkouts,
+  with the payload check, and elixir's with sekreto and again with
+  `STATION_SEKRETO=off`. Each port's deliberate breaks of the broker
+  fail its suite, but skipping sekreto's refresh, where the broker
+  still calls it, as there is nothing for it to drop: four of five in
+  python, ruby and dart, all four in cpp, and seven of eight in
+  elixir. `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
 - **W2.26's first part, run here on its branch.** typescript's and
   javascript's whole suites pass, each with two more inject cases: a
   refresh drops what the broker cached, and a lookup held open across
@@ -1197,10 +1215,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W2.26 is under way**: in typescript and javascript, a refresh
-reaches a lookup already under way. python, ruby, dart and cpp
-follow, and elixir, c, perl, php and lua are to be read for the same
-overlap.
+**W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
+and elixir, a lookup a refresh overtakes answers its caller but caches
+nothing. Every other port's broker cannot overlap a lookup with a
+refresh.
 
 **W7.4 is under way**: elixir, lua and cpp resolve through the
 sekreto a generated SDK carries, and dart through the copy of
@@ -1248,19 +1266,18 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W2.26**'s other ports, python, ruby, dart and cpp, and a reading
-   of elixir, c, perl, php and lua, and then the rows still `NOT
-   STARTED` in `progress.md`: W8.4 and W8.5. swift's part of W7.4
-   waits on `sekreto-4`.
+1. The rows still `NOT STARTED` in `progress.md`: W8.4 and W8.5.
+   swift's part of W7.4 waits on `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
-   **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes, once the owner chooses where
-   the Swift manifest lives, how php attaches between requests, what
-   the record, replay and mock modes do, what OTLP export sends and
-   how, what a reload covers and what starts it, and what a write
-   scope is (below). csharp's, elixir's and dart's parts of
-   W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
-   W2.20, W2.21, W2.22, W2.23, W2.24, W2.25, W8.7, W4.2, W3.12, W4.6,
-   W6.2 and all of W6.4 but its config reload.
+   **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
+   once the owner chooses where the Swift manifest lives, how php
+   attaches between requests, what the record, replay and mock modes
+   do, what OTLP export sends and how, what a reload covers and what
+   starts it, and what a write scope is (below). csharp's, elixir's
+   and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
+   W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
+   W2.26, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its config
+   reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -1349,11 +1366,21 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.26's second part: a refresh reaches a lookup in flight, in
+  python, ruby, dart, cpp and elixir** (2026-12-16). Each broker does
+  as the canonical's: a lookup that a refresh overtakes answers its
+  caller and is scrubbed, but caches nothing, so the next lookup reads
+  the stores again. cpp's refresh no longer waits behind a lookup for
+  sekreto's lock, and elixir's station no longer writes back the
+  broker its lookup began from, which undid a refresh. The other
+  ports' brokers cannot overlap a lookup with a refresh, so W2.26 is
+  done.
 - **W2.26's first part: a refresh reaches a lookup in flight, in
-  typescript and javascript** (2026-12-16). A lookup that a refresh
-  overtakes answers its caller and is scrubbed, but caches nothing,
-  in the broker or in sekreto, whose read cache each broker now keeps
-  off, so the next lookup reads the stores again.
+  typescript and javascript** (2026-12-16, voxgig/station#206). A
+  lookup that a refresh overtakes answers its caller and is scrubbed,
+  but caches nothing, in the broker or in sekreto, whose read cache
+  each broker now keeps off, so the next lookup reads the stores
+  again.
 - **W7.4's fourth part: dart resolves through sekreto** (2026-12-16,
   voxgig/station#205).
   The package carries sekreto's Dart port, which pub cannot fetch, and

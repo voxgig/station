@@ -121,12 +121,15 @@ class SecretBroker:
         # dotenv/env/file/memory built in, so without this a profile naming
         # `hashicorp` - or `minivault` - fails at open() with "unknown
         # provider kind". This is the case sekreto's own plugins package
-        # documents as its reason to exist.
-        self._sekreto = Sekreto({'plugins': SEKRETO_PLUGINS, 'providers': providers})
+        # documents as its reason to exist. The broker's cache is the only
+        # one, so refresh() reaches a lookup in flight.
+        self._sekreto = Sekreto({'plugins': SEKRETO_PLUGINS, 'providers': providers,
+                                 'cache': False})
         # Values hoisted by adopt() from resident options.apikey
         # (design station.md 3.1).
         self._overrides = {}
         self._cache = {}
+        self._refreshes = 0
         # Every value this broker ever held, for the exact-value scrub.
         self._held = []
         self._lock = threading.Lock()
@@ -164,6 +167,7 @@ class SecretBroker:
             cached = self._cache.get(name)
             if cached is not None:
                 return cached
+            refreshes = self._refreshes
 
         try:
             value = self._sekreto.get(name)
@@ -177,7 +181,8 @@ class SecretBroker:
             raise StationError('station_secret_error', str(e))
 
         with self._lock:
-            self._cache[name] = value
+            if refreshes == self._refreshes:
+                self._cache[name] = value
             self._held.append(value)
         return value
 
@@ -197,8 +202,9 @@ class SecretBroker:
     def refresh(self):
         """Drop caches so the next resolve asks the stores again (rotation
         support rides on sekreto's refresh, design station.md 5.3)."""
-        with self._lock:
-            self._cache.clear()
         refresh = getattr(self._sekreto, 'refresh', None)
         if callable(refresh):
             refresh()
+        with self._lock:
+            self._refreshes += 1
+            self._cache.clear()

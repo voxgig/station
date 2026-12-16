@@ -317,6 +317,31 @@ defmodule Voxgig.StationTest do
     System.delete_env("STATIONTEST_ONE_APIKEY")
   end
 
+  # Two lookups from one broker, joined to it in turn, as two callers'
+  # are; a refresh before the join keeps the value out of the cache.
+  @tag :eitherbroker
+  test "lookups joined to the broker each keep what they read" do
+    System.put_env("STATIONTEST_ONE_APIKEY", "v-one")
+    System.put_env("STATIONTEST_TWO_APIKEY", "v-two")
+
+    before = Secrets.broker([%{"kind" => "env"}])
+    {:ok, "v-one", one} = Secrets.value(before, "p", "stationtest_one.apikey")
+    {:ok, "v-two", two} = Secrets.value(before, "q", "stationtest_two.apikey")
+    both = before |> Secrets.join(before, one) |> Secrets.join(before, two)
+
+    System.put_env("STATIONTEST_ONE_APIKEY", "v-changed")
+    assert {:ok, "v-one", _} = Secrets.value(both, "p", "stationtest_one.apikey")
+    assert {:ok, "v-two", _} = Secrets.value(both, "q", "stationtest_two.apikey")
+    assert "[redacted] [redacted]" == Secrets.scrub(both, "v-one v-two")
+
+    overtaken = Secrets.join(Secrets.refresh(before), before, one)
+    assert {:ok, "v-changed", _} = Secrets.value(overtaken, "p", "stationtest_one.apikey")
+    assert "[redacted]" == Secrets.scrub(overtaken, "v-one")
+  after
+    System.delete_env("STATIONTEST_ONE_APIKEY")
+    System.delete_env("STATIONTEST_TWO_APIKEY")
+  end
+
   @tag :eitherbroker
   test "a miss is not an error: station_secret_no_value when every store missed" do
     System.delete_env("STATIONTEST_MISSING_APIKEY")

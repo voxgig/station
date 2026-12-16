@@ -463,7 +463,7 @@ defmodule Voxgig.Station do
 
     case Secrets.value(state.broker, name, secretname) do
       {:ok, value, broker} ->
-        update!(station, &%{&1 | broker: broker})
+        update!(station, &%{&1 | broker: Secrets.join(&1.broker, state.broker, broker)})
         {:ok, value}
 
       {:error, err} ->
@@ -826,7 +826,7 @@ defmodule Voxgig.Station do
 
     case Secrets.value(state.broker, name, secretname) do
       {:ok, _value, broker} ->
-        update!(station, &%{&1 | broker: broker})
+        update!(station, &%{&1 | broker: Secrets.join(&1.broker, state.broker, broker)})
         :ok
 
       {:error, _err} ->

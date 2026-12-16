@@ -3958,6 +3958,9 @@ class SecretBroker {
         }
         built.plugins.push_back(detail::plugin_definition(erased));
       }
+      // The broker's cache is the only one, so refresh() reaches a lookup
+      // in flight.
+      built.cache = false;
       sekreto_ = std::make_shared<sekreto::Sekreto>(built);
     } catch (const std::exception& err) {
       throw StationError("station_secret_error", err.what());
@@ -4020,6 +4023,7 @@ class SecretBroker {
   // than one each. At 26 instances over 20 apis, keying the cache by
   // instance turns one store round-trip into 26.
   std::string value(const std::string& instance, const std::string& name) {
+    uint64_t refreshes = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       auto ov = overrides_.find(instance);
@@ -4030,6 +4034,7 @@ class SecretBroker {
       if (cached != cache_.end()) {
         return cached->second;
       }
+      refreshes = refreshes_;
     }
 
     std::optional<std::string> found = lookup(name);
@@ -4040,7 +4045,9 @@ class SecretBroker {
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    cache_[name] = *found;
+    if (refreshes == refreshes_) {
+      cache_[name] = *found;
+    }
     held_.push_back(*found);
     return *found;
   }
@@ -4089,17 +4096,14 @@ class SecretBroker {
     return out;
   }
 
-  // Drop caches so the next resolve asks the stores again (rotation
-  // support, design station.md 5.3). Hoisted overrides survive.
+  // Drop the cache so the next resolve asks the stores again, a lookup in
+  // flight included (rotation support, design station.md 5.3). sekreto
+  // keeps no cache to drop, so a refresh never waits on a lookup for
+  // sekreto's lock. Hoisted overrides survive.
   void refresh() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      cache_.clear();
-    }
-#ifdef VXSTN_SEKRETO
-    std::lock_guard<std::mutex> lock(detail::sekreto_mutex());
-    sekreto_->refresh();
-#endif
+    std::lock_guard<std::mutex> lock(mutex_);
+    refreshes_++;
+    cache_.clear();
   }
 
  private:
@@ -4144,6 +4148,7 @@ class SecretBroker {
 #endif
   std::map<std::string, std::string> overrides_;
   std::map<std::string, std::string> cache_;
+  uint64_t refreshes_ = 0;
   std::vector<std::string> held_;
 };
 

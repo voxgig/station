@@ -1709,6 +1709,52 @@ class TestStation < Minitest::Test
     ENV.delete('SCRUB_APIKEY')
   end
 
+  # A store whose first answer waits for release; later ones come at once.
+  def heldstore(answers)
+    entered = Queue.new
+    released = Queue.new
+    calls = []
+    store = Object.new
+    store.define_singleton_method(:describe) { 'held' }
+    store.define_singleton_method(:lookup) do |_name|
+      calls << 1
+      answer = answers[[calls.size, answers.size].min - 1]
+      if 1 == calls.size
+        entered << true
+        released.pop(timeout: 5)
+      end
+      answer
+    end
+    [store, entered, released, calls]
+  end
+
+  def test_a_refresh_drops_what_the_broker_cached
+    store, _, released, calls = heldstore(%w[one two])
+    released << true
+    broker = VoxgigStation::SecretBroker.new([store])
+    assert_equal 'one', broker.value('p', 'held.apikey')
+    assert_equal 'one', broker.value('p', 'held.apikey')
+    assert_equal 1, calls.size
+    broker.refresh
+    assert_equal 'two', broker.value('p', 'held.apikey')
+    assert_equal 2, calls.size
+  end
+
+  def test_a_lookup_a_refresh_overtook_answers_and_caches_nothing
+    store, entered, released, calls = heldstore(%w[old new])
+    broker = VoxgigStation::SecretBroker.new([store])
+    worker = Thread.new { broker.value('p', 'held.apikey') }
+    assert entered.pop(timeout: 5)
+    broker.refresh
+    released << true
+    assert worker.join(5)
+    assert_equal 'old', worker.value
+    assert_equal 'new', broker.value('p', 'held.apikey')
+    assert_equal 'new', broker.value('p', 'held.apikey')
+    assert_equal 2, calls.size, 'the broker caches what it read after the refresh'
+    assert_equal '[redacted] [redacted]', broker.scrub('old new')
+  end
+
   # --- block_for, policy, options ---
 
   # An IMPERATIVE instance is named but never written into config, so

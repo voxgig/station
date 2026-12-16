@@ -850,6 +850,65 @@ defmodule Voxgig.Station.DeclarativeTest do
     assert "[redacted] [redacted]" == Station.redact(st, "v-vault v-rotated")
   end
 
+  # A store kind whose first answer waits for the test's release; later
+  # ones come at once. Each lookup takes the next of `answers`.
+  defp heldplugin(answers) do
+    test = self()
+    calls = :counters.new(1, [])
+
+    plugin =
+      Sekreto.providerplugin("held", fn _spec ->
+        %{
+          describe: fn -> "held" end,
+          lookup: fn _name ->
+            :counters.add(calls, 1, 1)
+            n = :counters.get(calls, 1)
+
+            if 1 == n do
+              send(test, {:entered, self()})
+
+              receive do
+                :release -> :ok
+              after
+                5000 -> :ok
+              end
+            end
+
+            Enum.at(answers, min(n, length(answers)) - 1)
+          end
+        }
+      end)
+
+    {plugin, calls}
+  end
+
+  # The first lookup, by `look`, is held open across a refresh.
+  defp overtaken(look) do
+    provide()
+    {plugin, calls} = heldplugin(["v-old", "v-new"])
+    st = chain_station([%{"kind" => "held"}], [plugin])
+
+    task = Task.async(fn -> look.(st) end)
+    assert_receive {:entered, looker}, 5000
+    Station.refresh_secrets(st)
+    send(looker, :release)
+    result = Task.await(task)
+
+    assert {:ok, "v-new"} == Station.secret_value(st, "taskpad")
+    assert {:ok, "v-new"} == Station.secret_value(st, "taskpad")
+    assert 2 == :counters.get(calls, 1), "the station caches what it read after the refresh"
+    assert "[redacted] [redacted]" == Station.redact(st, "v-old v-new")
+    result
+  end
+
+  test "a lookup a refresh overtook answers, and caches nothing" do
+    assert {:ok, "v-old"} == overtaken(&Station.secret_value(&1, "taskpad"))
+  end
+
+  test "a warm a refresh overtook caches nothing" do
+    assert %{"warmed" => ["taskpad"]} = overtaken(&Station.warm(&1, ["taskpad"]))
+  end
+
   # Without sekreto, as in an SDK whose `secrets` feature is off.
   @tag :envonly
   test "env-only: the chain's other kinds are said at open and refused at lookup" do
