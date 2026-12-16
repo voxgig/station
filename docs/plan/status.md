@@ -1,10 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W6.2: the
-daemon's captures can outlive a restart. `--capture-file` keeps the
-capture store in a SQLite file as well as in memory, and a restart
-reads it back under the bounds the daemon runs with, ids going on;
-`--capture-age` bounds a capture's age beside the store's count and
+Snapshot, **2026-12-16**. `main`'s last code change is W6.4's first
+part: an R2 grant lives no longer than the session it was issued to,
+nor than the policy it was issued under, so a library registers again
+under the policy in force, and `voxgig-station revoke` ends an
+instance's grants, saying that its approval stays and that policy mode
+`block` is what stops it. The unix socket is W6.4's next part. W6.3,
+OTLP export, and W6.4's config reload wait on the owner (below).
+Before it came W6.2, with the three repairs its review asked for
+(voxgig/station#191): the daemon's captures can outlive a restart.
+`--capture-file` keeps the capture store in a SQLite file as well as
+in memory, and a restart reads it back under the bounds the daemon
+runs with, ids going on; `--capture-age` bounds a capture's age
+beside the store's count and
 size. The driver runs SQLite built to WebAssembly and raises the
 daemon's floor to go 1.22, which the owner is asked to sign off
 (D-2026-12-16-1, below). Before it came W6.1's first
@@ -360,6 +368,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W6.4's first part, run here on its branch.** The daemon's module
+  passes `go vet` and its whole suite, with the workspace and without
+  it. Each of thirteen mutations fails a test: a grant kept past its
+  session's end or expiry, by the store or by its wiring; the policy
+  version not checked, not recorded, or fixed where a grant is issued
+  or spent; a refused grant left counted; a session counted live past
+  its lifetime; and a `revoke` that posts, leaves the ref unescaped,
+  skips the daemon's proof, takes two refs, or is not a verb.
+  `make e2e-test` passes, and `make comments comments-test
+  version-check omni-isolation` pass. Every pending patch still
+  applies.
 - **W6.2's capture file, run here on its branch.** The daemon's module
   passes `go vet` and its whole suite, with the workspace and without
   it, and builds with `CGO_ENABLED=0` for netbsd, linux/mips64le,
@@ -931,12 +950,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W6.3, W6.4, W7.2,
-   W7.4, W8.4 and W8.5.
-2. **W3.8**'s swift part, **W5.8**'s php part and **W6.1**'s modes,
-   once the owner chooses where the Swift manifest lives, how php
-   attaches between requests, and what the record, replay and mock
-   modes do (below). csharp's, elixir's and dart's parts of
+1. W6.4's unix-socket listener (§8.1); then the rows still
+   `NOT STARTED` in `progress.md`: W7.2, W7.4, W8.4 and W8.5.
+2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+   **W6.3** and **W6.4**'s config reload, once the owner chooses where
+   the Swift manifest lives, how php attaches between requests, what
+   the record, replay and mock modes do, what OTLP export sends and
+   how, and what a reload covers and what starts it (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
    W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12, W4.6 and
    W6.2.
@@ -988,6 +1008,8 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
+| Choose what OTLP export sends, and how | `station.md` says only that the proxy exports OTLP from one place (§6, §10). The choices: which signal an event becomes, a log record each, or a span for each `op` and `http` event, joined by `corr`; whether the daemon scrubs an event before it leaves, as it scrubs a capture, since it holds events as the libraries sent them and today sends them nowhere, so export is the first path that carries their text off the machine; the encoding, OTLP over HTTP as JSON or protobuf written by hand, or the OpenTelemetry SDK, which §15's minimal dependencies weigh against; and where the endpoint is configured, the standard `OTEL_EXPORTER_OTLP_*` variables or a key in `station.json`. The one that needs least: each event a log record, scrubbed of the broker's held values, over OTLP/HTTP as JSON written by hand, to the endpoint the standard variables name. | W6.3 |
+| Choose what a config reload covers, and what starts it | The daemon reads its `station.json` once, at start. A reload could re-read the policy alone, each instance's base, hosts, resolve, capture, mode and `agent.write`, bumping the version of each instance it changes, which since W6.4 refuses that instance's grants until it registers again; or the provider chain too, which rebuilds the broker and drops the secret values it caches for the daemon's life, while its scrub must still find them. What starts it: `SIGHUP`, which Windows lacks; a `voxgig-station reload` verb through the running daemon, as `approve` is; or a watch on the file. The one that needs least: the policy alone, on the verb and on `SIGHUP`, refusing a file that does not parse and keeping the one in force. | W6.4 |
 | Sign off the capture file's driver, or reverse it (D-2026-12-16-1) | W6.2 gave the daemon its first requirement beyond sekreto, `github.com/ncruces/go-sqlite3`, SQLite built to WebAssembly, and raised its floor from go 1.21 to 1.22. §15 asks the daemon for minimal dependencies, and the MCP SDK was declined for v1 on the same two counts, so the choice is recorded as proposed. The alternatives the record weighs: the driver transpiled to Go, which keeps go 1.21 but brings ten modules and drops six platforms; a cgo driver; a file format of the daemon's own. | W6.2 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
@@ -1025,6 +1047,13 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W6.4's first part: a grant outlives neither its session nor its
+  policy** (2026-12-16). A grant goes once the session it was issued
+  to ends or expires, and is refused, `station_grant_expired`, once its
+  instance's policy has changed since it was issued, so a library
+  registers again under the policy in force. `voxgig-station revoke`
+  ends an instance's grants; its approval stays, and policy mode
+  `block` is what stops it.
 - **W6.2: the daemon's captures outlive a restart** (2026-12-16).
   `--capture-file` keeps the capture store in a SQLite file as well as
   in memory, written through on every capture and eviction, and read
@@ -1034,7 +1063,10 @@ git push origin --delete chore/comment-policy \
   capture's persistence, never the exchange. The driver is SQLite
   built to WebAssembly, chosen over the one transpiled to Go, which
   would have stopped the daemon building on six platforms; its wazero
-  needs go 1.22 (D-2026-12-16-1, proposed).
+  needs go 1.22 (D-2026-12-16-1, proposed). Its review's three
+  repairs followed, in voxgig/station#191: a capture takes its time
+  with its id, so the age bound walks id order; its `t` holds
+  milliseconds; and a restart holds only what its bounds keep.
 - **W4.6: the corpus holds what each port pinned alone** (2026-12-16).
   Five sections joined the corpus, each in its own pull request:
   `event`, an instance's traffic and operations as events; `inject`,

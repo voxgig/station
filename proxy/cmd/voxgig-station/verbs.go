@@ -207,6 +207,46 @@ func approveCmd(args []string) error {
 	return nil
 }
 
+// revokeCmd ends one instance's grants through the running daemon
+// (DELETE /v1/grants/{ref}). Its approval stays, so a library that
+// registers again is granted again; mode block is what stops it.
+func revokeCmd(args []string) error {
+	fs := flag.NewFlagSet("revoke", flag.ExitOnError)
+	urlF, tokenF, tokenFileF := clientFlags(fs)
+	positionals, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(positionals) != 1 || positionals[0] == "" {
+		return fmt.Errorf("usage: voxgig-station revoke <instance-ref> [flags]")
+	}
+	ref := positionals[0]
+	c, err := resolveClient(*urlF, *tokenF, *tokenFileF)
+	if err != nil {
+		return err
+	}
+	if err := c.verifyProof(); err != nil {
+		return err
+	}
+	resp, err := c.do(http.MethodDelete, "/v1/grants/"+url.PathEscape(ref), nil)
+	if err != nil {
+		return err
+	}
+	body, err := decodeOrError(resp)
+	if err != nil {
+		return err
+	}
+	n, _ := body["revoked"].(float64)
+	noun := "grants"
+	if n == 1 {
+		noun = "grant"
+	}
+	fmt.Fprintf(stdout, "revoked %d %s of %s\n"+
+		"  a library that held one registers again, and is granted again while %s is approved;\n"+
+		"  policy mode block, in the daemon's station.json, stops its egress\n", int64(n), noun, ref, ref)
+	return nil
+}
+
 // tapCmd streams GET /v1/tap to stdout as NDJSON until interrupted.
 func tapCmd(args []string) error {
 	fs := flag.NewFlagSet("tap", flag.ExitOnError)

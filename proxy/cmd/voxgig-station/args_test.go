@@ -50,7 +50,7 @@ func TestParseArgsRefusesAnUnknownFlagAnywhere(t *testing.T) {
 func TestVerbsHonourFlagsAfterTheirPositional(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("VOXGIG_STATION_URL", "http://127.0.0.1:2")
-	verbs := map[string]func([]string) error{"approve": approveCmd, "tap": tapCmd}
+	verbs := map[string]func([]string) error{"approve": approveCmd, "revoke": revokeCmd, "tap": tapCmd}
 	for name, verb := range verbs {
 		err := verb([]string{"solardemo", "--url", "http://127.0.0.1:1", "--token", "t"})
 		if err == nil || !strings.Contains(err.Error(), "http://127.0.0.1:1") {

@@ -70,15 +70,16 @@ func NewServer(cfg Config, token string) (*Server, error) {
 		return nil, err
 	}
 
+	sessions := NewSessions(cfg.SessionTTL, cfg.Now)
 	s := &Server{
 		cfg:          cfg,
 		token:        token,
 		start:        cfg.Now(),
 		ring:         NewRing(cfg.RingCapacity),
 		hub:          NewHub(cfg.TapBuffer),
-		sessions:     NewSessions(cfg.SessionTTL, cfg.Now),
+		sessions:     sessions,
 		policy:       policy,
-		grants:       NewGrants(cfg.GrantTTL, cfg.Now),
+		grants:       NewGrants(cfg.GrantTTL, cfg.Now, sessions.Live),
 		broker:       brk,
 		captures:     captures,
 		upstream:     newUpstreamClient(cfg.UpstreamTimeout, transport),
@@ -359,7 +360,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		binding["hosts"] = narrowHosts(eff.Hosts, descriptorBase(req.Descriptor))
 		binding["secret"] = eff.Secret // the NAME (§4 Binding.secretname), never a value
 		if eff.Resolve == "proxy" {
-			grant := s.grants.Issue(ref, sess.ID, eff.Secret)
+			grant := s.grants.Issue(ref, sess.ID, eff.Secret, eff.Version)
 			binding["grant"] = grant.Token
 			binding["grantTtlSeconds"] = int(s.grants.TTL().Seconds())
 		}

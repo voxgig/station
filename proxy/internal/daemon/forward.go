@@ -386,7 +386,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	injected := false
 	sendURL := env.URL
 	if grantToken != "" {
-		grant, reason := s.grants.Validate(grantToken, ref, id)
+		grant, reason := s.grants.Validate(grantToken, ref, id, eff.Version)
 		if grant == nil {
 			writeError(w, http.StatusForbidden, CodeGrantExpired, reason)
 			return

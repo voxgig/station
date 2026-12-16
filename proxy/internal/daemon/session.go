@@ -103,6 +103,13 @@ func (s *Sessions) Touch(id string) bool {
 	return true
 }
 
+func (s *Sessions) Live(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[id]
+	return ok && !s.expiredLocked(sess, s.now())
+}
+
 func (s *Sessions) Get(id string) (Session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -504,6 +504,86 @@ func TestGrantSessionBinding(t *testing.T) {
 	}
 }
 
+// TestGrantHardening: a grant ends with the session it was granted to,
+// and with any approval or revocation of its instance.
+func TestGrantHardening(t *testing.T) {
+	up := newUpstream(t)
+	clk := newFakeClock()
+	cfgPath := stationJSONFor(t, `"127.0.0.1"`, "proxy", "meta")
+	ts, _ := newTestProxyServer(t, func(c *Config) {
+		c.StationConfigPath = cfgPath
+		c.Now = clk.Now
+		c.SessionTTL = time.Minute
+		c.GrantTTL = time.Hour
+	})
+	approve := func(t *testing.T) {
+		t.Helper()
+		if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+			t.Fatalf("approve: %d", resp.StatusCode)
+		}
+	}
+	approve(t)
+	active := func(t *testing.T) float64 {
+		t.Helper()
+		st := decode(t, call(t, ts, http.MethodGet, "/v1/status", "", nil, ""))
+		return st["grants"].(map[string]any)["active"].(float64)
+	}
+	authed := func() string {
+		return envelope(t, up.ts.URL+"/hardened", "GET", map[string]any{
+			"Authorization": "Bearer [station:voxgig-solardemo]",
+		}, "")
+	}
+
+	t.Run("a grant goes with the session that ended", func(t *testing.T) {
+		session, _ := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
+		if n := active(t); n != 1 {
+			t.Fatalf("active = %v after registering, want 1", n)
+		}
+		call(t, ts, http.MethodDelete, "/v1/session", "", map[string]string{"Station-Session": session}, "")
+		if n := active(t); n != 0 {
+			t.Errorf("active = %v once its session ended, want 0", n)
+		}
+	})
+
+	t.Run("a grant goes with the session that expired", func(t *testing.T) {
+		registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
+		if n := active(t); n != 1 {
+			t.Fatalf("active = %v after registering, want 1", n)
+		}
+		clk.Advance(2 * time.Minute)
+		if n := active(t); n != 0 {
+			t.Errorf("active = %v once its session expired, before its own hour, want 0", n)
+		}
+	})
+
+	t.Run("a grant is refused once its instance's policy changed", func(t *testing.T) {
+		session, binding := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
+		grant, _ := binding["grant"].(string)
+		approve(t)
+		before := up.count()
+		resp := forward(t, ts, session, map[string]string{"Station-Grant": grant}, authed())
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("forward under a changed policy = %d, want 403", resp.StatusCode)
+		}
+		body := decode(t, resp)
+		e, _ := body["error"].(map[string]any)
+		if e["code"] != CodeGrantExpired || !strings.Contains(fmt.Sprint(e["message"]), "policy changed") {
+			t.Errorf("error = %v, want %s naming the policy change", e, CodeGrantExpired)
+		}
+		if up.count() != before {
+			t.Error("a refused grant must not have reached the upstream")
+		}
+		if n := active(t); n != 0 {
+			t.Errorf("active = %v, want 0: the refused grant is gone", n)
+		}
+		s2, b2 := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
+		grant2, _ := b2["grant"].(string)
+		if resp := forward(t, ts, s2, map[string]string{"Station-Grant": grant2}, authed()); resp.StatusCode != http.StatusOK {
+			t.Fatalf("forward after re-registering = %d, want 200", resp.StatusCode)
+		}
+	})
+}
+
 // TestPolicyModeBlock: `block` is the per-plugin kill switch, and the
 // proxy loads the authoritative profile - so the proxy is the seam that
 // must enforce it. The library checks it too, but a client that
