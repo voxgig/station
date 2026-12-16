@@ -1,16 +1,21 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W2.26's second
-part, which completes W2.26: in python, ruby, dart, cpp and elixir, a
-refresh reaches a lookup already under way, which answers its caller
-but caches nothing, so the next lookup reads the stores again. Each
-broker counts refreshes, and runs sekreto with its read cache off, as
-sekreto caches a value read across a refresh (`sekreto-14`). cpp's
-refresh no longer waits behind a lookup for sekreto's lock, and
-elixir's station no longer writes back the broker its lookup began
-from, which undid a refresh that came between. go's, csharp's, java's,
-rust's and swift's brokers cannot overlap a lookup with a refresh, and
-nor can c's, perl's, php's or lua's. Before it came W2.26's first part
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's first
+part: python takes voxgig/plugin directly, for its ref grammar, its
+feature order and its option ladder, as typescript and go do.
+`python/pyproject.toml` names plugin as sekreto names it, unpinned,
+since pip refuses two different URLs for one package (`sekreto-2`).
+Before it came W2.26's second part (voxgig/station#207), which
+completes W2.26: in python, ruby, dart, cpp and elixir, a refresh
+reaches a lookup already under way, which answers its caller but
+caches nothing, so the next lookup reads the stores again. Each broker
+counts refreshes, and runs sekreto with its read cache off, as sekreto
+caches a value read across a refresh (`sekreto-14`). cpp's refresh no
+longer waits behind a lookup for sekreto's lock, and elixir's station
+no longer writes back the broker its lookup began from, which undid a
+refresh that came between. go's, csharp's, java's, rust's and swift's
+brokers cannot overlap a lookup with a refresh, and nor can c's,
+perl's, php's or lua's. Before it came W2.26's first part
 (voxgig/station#206), which did the same in typescript and javascript.
 The review of W7.4's fourth part found that dart's vault requests
 outlive their timeout, in sekreto's own code, which dart carries
@@ -458,6 +463,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's python part, run here on its branch.** python's whole suite
+  passes, 236 cases where `main` passes 231, with the same 16 skipped,
+  the corpus's `config`, `feature`, `instanceref` and `order` sections
+  among them, on plugin's python port at its 0.3.0 release. Eight
+  deliberate breaks of the adapters each fail it. `make
+  python-install-check` installs the commit with plugin 0.3.0 at
+  `f85d93d`, plugin's default branch that day, beside sekreto at CI's
+  pin, and a declaration pinned to a commit fails to resolve beside
+  sekreto's, tried offline with stand-in packages. `make comments
+  comments-test version-check omni-isolation vendor-check` pass, and
+  every pending patch still applies.
 - **W2.26's second part, run here on its branch.** python's, ruby's,
   dart's, cpp's and elixir's whole suites pass, each with cases that
   hold a lookup open across a refresh: it answers, is scrubbed, and
@@ -1215,6 +1231,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W8.4 is under way**: python takes voxgig/plugin for its ref grammar,
+feature order and option ladder. ruby, php, java, perl, rust and c
+follow, then csharp, cpp, and swift, dart, elixir and lua.
+
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
 nothing. Every other port's broker cannot overlap a lookup with a
@@ -1266,8 +1286,10 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W8.4 and W8.5.
-   swift's part of W7.4 waits on `sekreto-4`.
+1. **W8.4**'s other ports, in its row's order: ruby, php, java, perl,
+   rust and c, then csharp, cpp, and swift, dart, elixir and lua; then
+   W8.5, the documents, once the ports have moved. swift's part of
+   W7.4 waits on `sekreto-4`.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -1366,8 +1388,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.4's first part: python takes voxgig/plugin** (2026-12-16). Its
+  ref grammar is plugin's `check_name` and `check_tag`, its feature
+  order plugin's `resolve_order`, and its option ladder plugin's
+  `resolve_options`, over the canonical's block shape. Each feature
+  reaches plugin as its position and each band as its rank, and a
+  code-supplied block still hands the SDK its values as given.
 - **W2.26's second part: a refresh reaches a lookup in flight, in
-  python, ruby, dart, cpp and elixir** (2026-12-16). Each broker does
+  python, ruby, dart, cpp and elixir** (2026-12-16,
+  voxgig/station#207). Each broker does
   as the canonical's: a lookup that a refresh overtakes answers its
   caller and is scrubbed, but caches nothing, so the next lookup reads
   the stores again. cpp's refresh no longer waits behind a lookup for

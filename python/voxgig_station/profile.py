@@ -6,11 +6,12 @@
 import json
 import os
 
+from voxgig_plugin import PluginError, resolve_options
 from voxgig_sekreto import validname
 
 from .descriptor import secretname_default
 from .error import StationError
-from .shape import BLOCK_DEFAULTS
+from .shape import BLOCK_DEFAULTS, checkkeys
 
 
 def find_config_file(from_dir=None):
@@ -155,16 +156,21 @@ def refapi(ref):
     return ref if -1 == at else ref[:at]
 
 
-def _shallow(*sources):
-    """Shallow merge, per key, left to right - each source over the one
-    before it. An overlay's `policy` REPLACES the base's entirely rather
-    than merging `hosts` into it; an allowlist that widens because two
-    precedence levels merged is the failure this rule prevents."""
-    out = {}
-    for src in sources:
-        if isinstance(src, dict):
-            out.update(src)
-    return out
+# §3.3: a block merges shallow, one key at a time, and plugin merges
+# maps deeply unless the shape says otherwise. So every map-valued block
+# key replaces, and a test holds this list to the grammar.
+BLOCK_SHAPE = {
+    'options': {'$MERGE': 'replace'},
+    'policy': {'$MERGE': 'replace'},
+    'agent': {'$MERGE': 'replace'},
+    'feature': {'$MERGE': 'replace'},
+}
+
+
+def _blocks(src):
+    if not isinstance(src, dict):
+        return None
+    return {k: {'options': v} for k, v in src.items() if isinstance(v, dict)}
 
 
 def _sortedkeys(*maps):
@@ -176,7 +182,9 @@ def _sortedkeys(*maps):
 
 
 def resolve_profile(config, profile_name):
-    """Merge the base profile ('default') with the selected overlay.
+    """Merge the base profile ('default') with the selected overlay, on
+    plugin's option ladder: each `api` block is a definition default and
+    each `sdk` block an instance, in the base and then in the overlay.
 
     Design 3.3's total order for the two block levels, lowest first:
 
@@ -202,24 +210,43 @@ def resolve_profile(config, profile_name):
     if providers is None:
         providers = [{'kind': 'env'}]
 
-    base_api = base.get('api') or {}
-    over_api = overlay.get('api') or {}
-    base_sdk = base.get('sdk') or {}
-    over_sdk = overlay.get('sdk') or {}
+    # Plugin raises its own error on a key outside the ref grammar, and a
+    # profile resolved without validation must still refuse it as station.
+    faults = checkkeys(config)
+    if 0 < len(faults):
+        raise StationError('station_instance_api', '; '.join(faults))
+
+    pname = '' if 'default' == profile_name else profile_name
+
+    def ladder(ref, instances):
+        try:
+            return resolve_options({
+                'ref': ref,
+                'shape': BLOCK_SHAPE,
+                'profile': pname,
+                'doc': {
+                    'default': _blocks(base.get('api')),
+                    'instance': _blocks(base.get('sdk')) if instances else None,
+                    'profile': {pname: {
+                        'default': _blocks(overlay.get('api')),
+                        'instance': _blocks(overlay.get('sdk')) if instances else None,
+                    }},
+                },
+            })
+        except PluginError as err:
+            raise StationError('station_instance_api', str(err)) from None
 
     # The api-level defaults in effect for this profile. A REPORT, not an
     # input to the instance merge below.
     api = {}
-    for slug in _sortedkeys(base_api, over_api):
-        api[slug] = _shallow(base_api.get(slug), over_api.get(slug))
+    for slug in _sortedkeys(base.get('api'), overlay.get('api')):
+        api[slug] = ladder(slug, False)
 
     # An api block declares no instance of its own (3.1), so the ref set
     # comes from the two `sdk` maps alone.
     sdk = {}
-    for ref in _sortedkeys(base_sdk, over_sdk):
-        a = refapi(ref)
-        merged = _shallow(base_api.get(a), base_sdk.get(ref),
-                          over_api.get(a), over_sdk.get(ref))
+    for ref in _sortedkeys(base.get('sdk'), overlay.get('sdk')):
+        merged = ladder(ref, True)
 
         # Defaults are applied ONCE, to the fully merged instance. Had
         # the overlay block carried a synthesized `active: True` into the

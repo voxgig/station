@@ -49,7 +49,10 @@ and feature order, and since W8.7 for its option ladder. Since
 W8.3, go takes `v0.2.0` in the library `go.mod` for the grammar, the
 order and the option ladder. javascript takes `@voxgig/plugin-js` for
 the first two once CI's javascript lane links it
-(`docs/plan/patch/javascript-plugin-link.patch`). The other ports
+(`docs/plan/patch/javascript-plugin-link.patch`). Since W8.4, python
+takes `voxgig-plugin` in `python/pyproject.toml` for all three, from
+git as sekreto names it, unpinned, since pip refuses two different URLs
+for one package (`sekreto-2`). The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears

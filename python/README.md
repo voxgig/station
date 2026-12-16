@@ -22,13 +22,18 @@ commit:
 pip install "voxgig-station @ git+https://github.com/voxgig/station.git@<commit>#subdirectory=python"
 ```
 
-Its two dependencies come the same way, each pinned by git:
+Its three dependencies come the same way, from git:
 [voxgig/sekreto](https://github.com/voxgig/sekreto) at the commit
-station's CI checks out, and [voxgig/struct](https://github.com/voxgig/struct)
-at the checkpoint the generated SDKs vendor. PyPI's `voxgig-struct`
-predates the `$NOF` the config shape is written in, so it cannot stand
-in. voxgig/plugin arrives through sekreto. Python 3.10 or later, which
-struct asks for.
+station's CI checks out, [voxgig/struct](https://github.com/voxgig/struct)
+at the checkpoint the generated SDKs vendor, and
+[voxgig/plugin](https://github.com/voxgig/plugin), whose ref grammar,
+feature order and option ladder station uses, as that sekreto names
+it. PyPI's `voxgig-struct` predates the `$NOF` the config shape is
+written in, so it cannot stand in. sekreto names plugin's default
+branch with no commit, and pip refuses two different URLs for one
+package, so station cannot pin plugin either: an install takes
+plugin's default branch as it stands that day. Python 3.10 or later,
+which struct asks for.
 
 ```py
 from voxgig_station import Station
