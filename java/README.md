@@ -17,28 +17,33 @@ make sync-shape               # re-mirror spec/config-shape.json
 
 ## Dependencies
 
-Two, both by design and both RUNTIME:
+Three, all by design and all RUNTIME:
 [voxgig/sekreto](https://github.com/voxgig/sekreto) resolves secrets (the
-one dependency the modem principle allowed, design §10) and
+one dependency the modem principle allowed, design §10),
 [voxgig/struct](https://github.com/voxgig/struct) validates
 `station.json` against the shape (design §4, §9) — `validateConfig` runs
-at `open()`, not only under test. JSON parsing borrows sekreto's own
+at `open()`, not only under test — and
+[voxgig/plugin](https://github.com/voxgig/plugin) gives the ref grammar,
+the feature order and the option ladder
+([`station-plugin-adoption.md`](../docs/design/station-plugin-adoption.md)).
+JSON parsing borrows sekreto's own
 `Json.java`, which reads whatever it can, so `station.json` is first
 checked against RFC 8259 by a small strict reader in this port: a file
 that is not JSON is `station_config_invalid`, not a config. Nothing
 else is added.
 
-Neither is on Maven Central at a version this port can use, so `make`
+None is on Maven Central at a version this port can use, so `make`
 finds them the way this port already found voxgig/omni:
 `SEKRETO_HOME` / `STRUCT_HOME`, then `../../struct`, then two fixed
 fallbacks. struct's own build is Maven; this port needs
 one class and nothing else, so `make build` compiles
 `$(STRUCT)/java/src/Struct.java` straight into `build/struct` with the
 same `javac` — no network, no local repository. Only the test suite needs
-voxgig/omni, and only on its classpath. sekreto's core needs
-[voxgig/plugin](https://github.com/voxgig/plugin), which sekreto's own
-Makefile finds. `make install` puts all three in the local Maven
-repository with this port; see Install.
+voxgig/omni, and only on its classpath. sekreto's core needs plugin
+too, and sekreto's own Makefile finds it (`PLUGIN_HOME`, then a
+sibling) and compiles it beside sekreto's classes, so `make build`
+takes plugin from there and both use the one copy. `make install` puts
+all three in the local Maven repository with this port; see Install.
 
 `spec/config-shape.json` is the shape artifact every port reads, and this
 port carries a MIRROR of it (`src/com/voxgig/station/config-shape.json`,
@@ -184,10 +189,11 @@ does:
 Maven Central has `struct-java` `0.1.0`, from before the `$NOF`
 validator the config shape needs. sekreto and plugin have no build file
 of their own, so `deps/` holds one for each. plugin's java tree at that
-commit is its `java/v0.2.0` tag's. sekreto's java port declares no
-version, and its jar holds the core and the plugin kinds, all of which
-station hands to sekreto. Station's pom names sekreto and struct, and
-sekreto's names plugin.
+commit is its `java/v0.2.0` tag's, and its `java/v0.3.0` tag's too.
+sekreto's java port declares no version, and its jar holds the core and
+the plugin kinds, all of which station hands to sekreto. Station's pom
+names sekreto, struct and plugin, and sekreto's names plugin at the
+same version, so Maven resolves one plugin jar for both.
 
 From a checkout, `make -C java install` finds the three the way
 `make build` does: the `_HOME` variables, then sibling checkouts.
@@ -203,10 +209,12 @@ above with the tree the commit `HEAD` names (or `REV`) in station's
 place, into a fresh local repository. It then builds an application
 whose pom holds the dependency above, and runs it from a directory with
 no checkout in reach, on the classpath Maven resolved: the config shape
-loads, a misspelled key is refused, and an environment secret resolves
-and is redacted. It fails if that classpath holds anything but the four
-jars, or if station, sekreto, plugin or struct loads from anywhere but
-its own. It needs the network, and so is not part of `make test`.
+loads, a misspelled key is refused, an environment secret resolves and
+is redacted, and a feature order comes out of plugin's resolver. It
+fails if station's installed pom names anything but sekreto, plugin and
+struct, if that classpath holds anything but the four jars, or if
+station, sekreto, plugin or struct loads from anywhere but its own. It
+needs the network, and so is not part of `make test`.
 
 ## Layout
 
@@ -220,12 +228,12 @@ its own. It needs the network, and so is not part of `make test`.
 | `src/com/voxgig/station/StrictJson.java` | JSON read as `JSON.parse` reads it: `station.json` is refused where it would be, and the proxy's answers are read with it |
 | `src/com/voxgig/station/Shape.java` | `normalizeConfig` + `validateConfig`, over voxgig/struct (design §4.2–§4.4, §5.2) |
 | `src/com/voxgig/station/config-shape.json` | the classpath mirror of `spec/config-shape.json` |
-| `src/com/voxgig/station/Feature.java` | the three-level merge, the constraint-and-band order, the §8.5 checker |
+| `src/com/voxgig/station/Feature.java` | the three-level merge, the constraint-and-band order, which is plugin's, the §8.5 checker |
 | `src/com/voxgig/station/Factory.java` | the process-global factory table + the `ServiceLoader` bootstrap (design §6.2) |
 | `src/com/voxgig/station/Loader.java` | `checkPackage`, and why §6.3's loader is not here |
 | `src/com/voxgig/station/Descriptor.java` | `envtoken`, `secretnameDefault`, the descriptor normalizer + legacy sentinels, the canonical serializer |
 | `src/com/voxgig/station/SecretBroker.java` | sekreto chain, hoisting, miss-vs-error, the floor-less exact-value scrub |
-| `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge (wholesale `secrets.providers` replacement) |
+| `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge, on plugin's option ladder (wholesale `secrets.providers` replacement) |
 | `src/com/voxgig/station/EventBuffer.java` | the bounded ring, tap, drop counts |
 | `src/com/voxgig/station/StationError.java` | the §14 error-code catalog |
 | `test/StationTest.java` | the shared conformance suite, all nineteen sections, + focused unit cases |

@@ -26,6 +26,9 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 
+import voxgig.plugin.Plugin;
+import voxgig.plugin.PluginException;
+
 @SuppressWarnings({"unchecked"})
 public final class Profile {
 
@@ -228,19 +231,61 @@ public final class Profile {
     return -1 == at ? ref : ref.substring(0, at);
   }
 
-  /** Shallow merge, per key, left to right - each source over the one
-   * before it. An overlay's `policy` REPLACES the base's entirely rather
-   * than merging `hosts` into it; an allowlist that widens because two
-   * precedence levels merged is the failure this rule prevents. */
-  @SafeVarargs
-  private static Map<String, Object> shallow(Map<String, Object>... sources) {
+  // A block merges shallow, one key at a time (design 3.3), and plugin
+  // merges maps deeply unless the shape says otherwise. So every map-valued
+  // block key replaces, and StationTest holds this list to the grammar.
+  public static final Map<String, Object> BLOCK_SHAPE = Map.of(
+      "options", Map.of("$MERGE", "replace"),
+      "policy", Map.of("$MERGE", "replace"),
+      "agent", Map.of("$MERGE", "replace"),
+      "feature", Map.of("$MERGE", "replace"));
+
+  // Each block goes to plugin as its options. A value that is no map is no
+  // block, and contributes nothing.
+  private static Map<String, Object> blocks(Object src) {
+    if (!(src instanceof Map)) {
+      return null;
+    }
     Map<String, Object> out = new LinkedHashMap<>();
-    for (Map<String, Object> src : sources) {
-      if (null != src) {
-        out.putAll(src);
+    for (Map.Entry<String, Object> e : ((Map<String, Object>) src).entrySet()) {
+      if (e.getValue() instanceof Map) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("options", e.getValue());
+        out.put(e.getKey(), entry);
       }
     }
     return out;
+  }
+
+  // Plugin's document for one profile: `api` blocks are definition defaults,
+  // `sdk` blocks instances, and the selected profile the overlay.
+  private static Map<String, Object> ladderdoc(Map<String, Object> base,
+      Map<String, Object> overlay, String pname, boolean instances) {
+    Map<String, Object> over = new LinkedHashMap<>();
+    over.put("default", blocks(overlay.get("api")));
+    over.put("instance", instances ? blocks(overlay.get("sdk")) : null);
+    Map<String, Object> profile = new LinkedHashMap<>();
+    profile.put(pname, over);
+
+    Map<String, Object> doc = new LinkedHashMap<>();
+    doc.put("default", blocks(base.get("api")));
+    doc.put("instance", instances ? blocks(base.get("sdk")) : null);
+    doc.put("profile", profile);
+    return doc;
+  }
+
+  private static Map<String, Object> ladder(String ref, String pname,
+      Map<String, Object> doc) {
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("ref", ref);
+    input.put("shape", BLOCK_SHAPE);
+    input.put("profile", pname);
+    input.put("doc", doc);
+    try {
+      return Plugin.resolveOptions(input);
+    } catch (PluginException err) {
+      throw new StationError("station_instance_api", err.getMessage());
+    }
   }
 
   @SafeVarargs
@@ -254,7 +299,8 @@ public final class Profile {
     return new ArrayList<>(keys);
   }
 
-  /** Merge the base profile ('default') with the selected overlay.
+  /** Merge the base profile ('default') with the selected overlay, on
+   * plugin's option ladder.
    *
    * Design 3.3's total order for the two block levels, lowest first:
    *
@@ -284,27 +330,34 @@ public final class Profile {
       providers = List.of(env);
     }
 
+    // Plugin raises its own error on a key outside the ref grammar, and a
+    // profile resolved without validation must still refuse it as station.
+    List<String> faults = Shape.checkKeys(config);
+    if (!faults.isEmpty()) {
+      throw new StationError("station_instance_api", String.join("; ", faults));
+    }
+
     Map<String, Object> baseApi = Descriptor.asmap(base.get("api"));
     Map<String, Object> overApi = Descriptor.asmap(overlay.get("api"));
     Map<String, Object> baseSdk = Descriptor.asmap(base.get("sdk"));
     Map<String, Object> overSdk = Descriptor.asmap(overlay.get("sdk"));
 
+    String pname = "default".equals(profileName) ? "" : profileName;
+
     // The api-level defaults in effect for this profile. A REPORT, not
     // an input to the instance merge below.
     Map<String, Object> api = new LinkedHashMap<>();
+    Map<String, Object> apidoc = ladderdoc(base, overlay, pname, false);
     for (String slug : mergedKeys(baseApi, overApi)) {
-      api.put(slug, shallow(
-          Descriptor.asmap(baseApi.get(slug)), Descriptor.asmap(overApi.get(slug))));
+      api.put(slug, ladder(slug, pname, apidoc));
     }
 
     // An api block declares no instance of its own (3.1), so the ref set
     // comes from the two `sdk` maps alone.
     Map<String, Object> sdk = new LinkedHashMap<>();
+    Map<String, Object> sdkdoc = ladderdoc(base, overlay, pname, true);
     for (String ref : mergedKeys(baseSdk, overSdk)) {
-      String a = refapi(ref);
-      Map<String, Object> merged = shallow(
-          Descriptor.asmap(baseApi.get(a)), Descriptor.asmap(baseSdk.get(ref)),
-          Descriptor.asmap(overApi.get(a)), Descriptor.asmap(overSdk.get(ref)));
+      Map<String, Object> merged = ladder(ref, pname, sdkdoc);
 
       // Defaults are applied ONCE, to the fully merged instance. Had the
       // overlay block carried a synthesized `active` into the merge, a

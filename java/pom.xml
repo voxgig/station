@@ -27,13 +27,20 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
 
-  <!-- Neither is on Maven Central at these versions: `make install` puts
-       them in the local repository, with this port (README, Install). -->
+  <!-- None is on Maven Central at these versions: `make install` puts
+       them in the local repository, with this port (README, Install).
+       plugin-java is the version sekreto-java names, so one jar serves
+       both. -->
   <dependencies>
     <dependency>
       <groupId>com.voxgig</groupId>
       <artifactId>sekreto-java</artifactId>
       <version>0.0.0</version>
+    </dependency>
+    <dependency>
+      <groupId>com.voxgig</groupId>
+      <artifactId>plugin-java</artifactId>
+      <version>0.2.0</version>
     </dependency>
     <dependency>
       <groupId>com.voxgig</groupId>
