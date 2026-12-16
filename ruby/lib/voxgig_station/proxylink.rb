@@ -953,13 +953,17 @@ module VoxgigStation
       spawn do
         sess = nil
         begin
-          sess = register(ref)
+          sess = register(ref, registering)
         ensure
-          locked { @registering.delete(ref) if @registering[ref].equal?(registering) }
+          locked { settled_locked(ref, registering) }
           registering.settle(sess)
         end
       end
       registering
+    end
+
+    def settled_locked(ref, registering)
+      @registering.delete(ref) if @registering[ref].equal?(registering)
     end
 
     def solo_locked(cause)
@@ -1034,7 +1038,7 @@ module VoxgigStation
       false
     end
 
-    def register(ref)
+    def register(ref, registering)
       attached, probing = locked { ['attached' == @state, @probing] }
       return nil if !attached && (probing.nil? || true != probing.wait)
 
@@ -1073,6 +1077,9 @@ module VoxgigStation
 
         sess = Session.new(sid, ref, known['instance'], binding_of(parsed['binding']), ProxyLink.mono)
         @sessions[ref] = sess
+        # Settled with the session it publishes, so a renewal from here on
+        # registers afresh.
+        settled_locked(ref, registering)
         start_beat_locked
         schedule_flush_locked
         follow_locked(sess)

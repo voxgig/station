@@ -814,6 +814,33 @@ class AttachTest < AttachCase
     assert_equal ['/v1/policy/acme'], fake.cuts
   end
 
+  def test_a_policy_that_moves_while_its_instance_registers_registers_it_again
+    with_token(ATTACH_TOKEN)
+    polled = Queue.new
+    fake = start_fake(binding: lambda { |n|
+      { 'state' => 1 == n ? 'pending' : 'approved', 'resolve' => 'library', 'ttlSeconds' => 300, 'version' => n }
+    }, policy: lambda { |_instance, version, n|
+      polled << version
+      1 == n ? { 'version' => 2 } : nil
+    })
+    st = attach_station(proxy: fake.url)
+    # The registering worker lingers after publishing its session, while the
+    # poll that session started is answered.
+    st.instance_variable_get(:@link).singleton_class.prepend(Module.new do
+      def register(*args)
+        sess = super
+        sleep 0.3
+        sess
+      end
+    end)
+    bound_acme(st)
+    wait_until('a poll from the version that moved', 3000) { 2 == polled.size }
+    assert_equal [1, 2], [polled.pop, polled.pop]
+    assert_equal ['approved'], states(st)
+    assert_equal 2, fake.calls('/v1/register').length
+    wait_until('the session the old policy bound is ended', 3000) { ended(fake, 's1') }
+  end
+
   def test_a_poll_answered_at_the_same_version_is_held_again_and_one_that_fails_waits_for_the_heartbeat
     [['refused', { 'status' => 500 }], ['cut short', { 'cut' => true }]].each do |how, failed|
       with_token(ATTACH_TOKEN)

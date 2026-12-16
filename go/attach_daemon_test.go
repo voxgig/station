@@ -412,10 +412,10 @@ func TestAttachDaemonAnApprovalAndARevocationReachARunningStationThroughItsPolic
 
 	wire.call(t, "POST", "/v1/approve/acme", nil)
 	until(t, "approved", 5000, func() bool { return "approved" == sessionStates(st) })
+	until(t, "the session the pending policy bound is ended", 5000, func() bool { return 1 == len(sessionIDs(t, wire)) })
 	approved := sessionIDs(t, wire)
-	if 1 != len(approved) || contains(pending, approved[0]) {
-		t.Fatalf("the approval registered the instance again, before any call, and ended the pending session: %v then %v",
-			pending, approved)
+	if contains(pending, approved[0]) {
+		t.Fatalf("the approval registered the instance again, before any call: %v then %v", pending, approved)
 	}
 
 	if "item" != bodyText(t, mustSend(t, h, "https://api.acme.test/item", nil)) {

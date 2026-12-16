@@ -377,8 +377,9 @@ class TestAttachDaemon(AttachCase):
 
         wire.call('POST', '/v1/approve/acme')
         self.until('approved', 5000, lambda: 'approved' == state())
+        self.until('the session the pending policy bound is ended', 5000,
+                   lambda: 1 == len(self.session_ids(wire)))
         approved = self.session_ids(wire)
-        self.assertEqual(1, len(approved), 'the session the pending policy bound is ended')
         self.assertNotIn(approved[0], pending,
                          'the approval registered the instance again, before any call')
 

@@ -862,6 +862,34 @@ class TestAttach(AttachCase):
         self.until('close ended the held poll', 1000, lambda: 1 == len(fake.cuts()))
         self.assertEqual(['/v1/policy/acme'], fake.cuts())
 
+    def test_a_policy_that_moves_while_its_instance_registers_registers_it_again(self):
+        self.with_token(ATTACH_TOKEN)
+        polled = []
+
+        def policy(instance, version, n):
+            polled.append(version)
+            return {'version': 2} if 1 == n else None
+        fake = self.start_fake(binding=lambda n: {
+            'state': 'pending' if 1 == n else 'approved', 'resolve': 'library',
+            'ttlSeconds': 300, 'version': n}, policy=policy)
+        st = self.attach_station(proxy=fake.url)
+        link = st._link
+        register = link._register
+
+        # The registering worker lingers after publishing its session, while
+        # the poll that session started is answered.
+        def lingers(*args):
+            s = register(*args)
+            time.sleep(0.3)
+            return s
+        link._register = lingers
+        bound_acme(st)
+        self.until('a poll from the version that moved', 3000, lambda: 2 == len(polled))
+        self.assertEqual([1, 2], polled)
+        self.assertEqual(['approved'], states(st))
+        self.assertEqual(2, len(fake.calls('/v1/register')))
+        self.until('the session the old policy bound is ended', 3000, ended(fake, 's1'))
+
     def test_a_poll_answered_at_the_same_version_is_held_again_and_one_that_fails_waits_for_the_heartbeat(self):
         for how, failed in (('refused', {'status': 500}), ('cut short', {'cut': True})):
             with self.subTest(how):

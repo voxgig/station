@@ -333,8 +333,8 @@ class AttachDaemonTest < AttachCase
 
     wire.call('POST', '/v1/approve/acme')
     wait_until('approved', 5000) { 'approved' == state.call }
+    wait_until('the session the pending policy bound is ended', 5000) { 1 == session_ids(wire).length }
     approved = session_ids(wire)
-    assert_equal 1, approved.length, 'the session the pending policy bound is ended'
     refute_includes pending, approved[0], 'the approval registered the instance again, before any call'
 
     assert_equal 'item', body_text(must(h, 'https://api.acme.test/item'))

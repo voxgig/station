@@ -580,13 +580,11 @@ final class ProxyLink {
     spawn(() -> {
       Session s = null;
       try {
-        s = register(ref);
+        s = register(ref, pending);
       } finally {
         lock.lock();
         try {
-          if (registering.get(ref) == pending) {
-            registering.remove(ref);
-          }
+          settledLocked(ref, pending);
         } finally {
           unlock();
         }
@@ -594,6 +592,12 @@ final class ProxyLink {
       }
     });
     return pending;
+  }
+
+  private void settledLocked(String ref, CompletableFuture<Session> registration) {
+    if (registering.get(ref) == registration) {
+      registering.remove(ref);
+    }
   }
 
   private void soloLocked(String why) {
@@ -699,7 +703,7 @@ final class ProxyLink {
     return false;
   }
 
-  private Session register(String ref) {
+  private Session register(String ref, CompletableFuture<Session> registration) {
     boolean now;
     CompletableFuture<Boolean> pending;
     lock.lock();
@@ -757,6 +761,8 @@ final class ProxyLink {
         s = new Session((String) id, ref, one.instance,
             new Binding(Descriptor.getprop(parsed, "binding")), System.nanoTime(), ++seq);
         sessions.put(ref, s);
+        // Settled with the session it publishes, so a renewal from here on registers afresh.
+        settledLocked(ref, registration);
         startBeatLocked();
         scheduleFlushLocked();
         followLocked(s);

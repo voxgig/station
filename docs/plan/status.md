@@ -1,7 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W7.2's second
-part: the go, python, ruby and java links hold the policy long-poll,
+Snapshot, **2026-12-16**. `main`'s last code change is the repair of
+the two findings of the review of W7.2's second part
+(voxgig/station#196): in go, python, ruby and java a registration is
+settled once it publishes its session, so a poll answered at another
+version before the registration has returned registers the instance
+afresh rather than joining it, and five daemon cases wait for an old
+session to end before they count. Before it came that second part:
+the go, python, ruby and java links hold the policy long-poll,
 as typescript's and javascript's have since its first part
 (voxgig/station#195), in which the proxy's registration began to carry
 the instance's policy version. So an approval or a revocation reaches
@@ -381,6 +387,15 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **The repair of W7.2's second part, run here on its branch.** go's,
+  python's, ruby's and java's whole suites pass, and so do
+  typescript's and javascript's daemon cases. python and ruby each
+  have a new case that holds the registering worker after it publishes
+  its session while that session's poll is answered at another
+  version; each fails on its link before the repair. go's and java's
+  suites cannot hold that worker, so the same change there is pinned
+  by no test. `make comments comments-test version-check
+  omni-isolation` pass, and every pending patch still applies.
 - **W7.2's second part, run here on its branch.** go's, python's,
   ruby's and java's whole suites pass. Each port has four new cases
   against the fake proxy and two extended ones, and one against the
@@ -1131,8 +1146,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **The repair of W7.2's second part** (2026-12-16). In go, python,
+  ruby and java a poll answered at another version before its
+  session's registration had returned renewed into that same
+  registration, and left neither a session nor a poll. A registration
+  is now settled once it publishes its session. The daemon cases of
+  typescript, javascript, go, python and ruby counted sessions before
+  the old one's end, which runs on its own, was sure to have reached
+  the daemon; they wait for it, as java's does.
 - **W7.2's second part: go, python, ruby and java follow the policy
-  too** (2026-12-16). Their links hold the long-poll for each session
+  too** (2026-12-16, voxgig/station#196). Their links hold the long-poll for each session
   as typescript's and javascript's do, so an approval or a revocation
   reaches a running go, python, ruby or java application before its
   next operation. Each poll is a call of its own that the program does
