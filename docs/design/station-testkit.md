@@ -19,8 +19,8 @@ as they do there. Three things differ:
   times, durations, approval times, `uptime` and `station_traffic`'s
   `since`.
 - **The upstream.** Every request the daemon would send to an API, from
-  `/v1/forward` or from `station_call`, is answered from a transcript.
-  Nothing leaves the machine.
+  `/v1/forward`, `station_call` or `station_replay`, is answered from a
+  transcript. Nothing leaves the machine.
 - **The control routes.** `/v1/testkit` reads the clock and the
   transcript's state, advances the clock and replaces the transcript.
   No other mode serves them.
@@ -174,10 +174,10 @@ typescript's daemon suite, and javascript's port of it, do this:
 
 - `proxy/internal/daemon/testkit_test.go`: the transcript's strict
   reading; matching, field by field, and the first unused match; a
-  forward and a `station_call` answered from the transcript, a miss
-  counted, and a failure reported as `station_upstream`; a grant expired
-  by the clock; the control routes and their refusals; and every
-  duration read from the daemon's clock.
+  forward, a `station_call` and a `station_replay` answered from the
+  transcript, a miss counted, and a failure reported as
+  `station_upstream`; a grant expired by the clock; the control routes
+  and their refusals; and every duration read from the daemon's clock.
 - `proxy/cmd/voxgig-station/testkit_test.go`: the verb's stdout line, a
   port the kernel chose, `--clock`, and approvals kept in memory.
 - `typescript/test/attach-daemon.test.ts` and

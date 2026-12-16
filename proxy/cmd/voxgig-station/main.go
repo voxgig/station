@@ -90,7 +90,7 @@ Usage:
                                         show an instance's entities and ops
   voxgig-station call <ref> <entity> <op> [flags]
                                         run one op against the upstream
-  voxgig-station replay <id> [flags]    check a capture for replay (--mutate)
+  voxgig-station replay <id> [flags]    re-issue a captured request
   voxgig-station secrets [ref] [flags]  where each secret resolves; never a value
   voxgig-station policy [ref] [flags]   the effective policy per instance
   voxgig-station mcp [flags]            MCP server on stdio (bridges to the daemon)
@@ -148,6 +148,8 @@ call flags:
 
 replay flags:
   --mutate               replay a mutating capture (the write gates still apply)
+  --set where=value      change query.<name>, params.<name> or body.<path>
+                         (repeatable); a value that parses as JSON is that JSON
 
 traffic, integrations, describe, call, replay, secrets and policy are
 the CLI form of the station_* MCP tools of the same names, and meet the

@@ -1,11 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. W5.9's release route for the daemon is
-written, and waits for the maintainer as `proxy-release.patch`, since
-it changes `release.yml`: the daemon's module is tagged
-`proxy/v<version>`, which `go install` takes, from the first release
-after 0.5.0. `main`'s last code change is W4.6's fifth and last
-section, which completes it: the corpus's `solo` holds all
+Snapshot, **2026-12-16**. `main`'s last code change is W6.1's first
+half: the daemon replays a capture. `station_replay`, and
+`voxgig-station replay`, re-issue one through the data plane's policy
+and credential path, under §6's rules for each class of header: the
+proxy places its credential again, `Idempotency-Key` is minted afresh,
+and anything else the capture lost refuses the replay. `set` changes
+the query, a path parameter or the JSON body, and the replay is a new
+capture. W6.1's other half, the record, replay and mock modes, waits
+on the owner. W5.9's release route for the daemon is written, and
+waits for the maintainer as `proxy-release.patch`, since it changes
+`release.yml`: the daemon's module is tagged `proxy/v<version>`, which
+`go install` takes, from the first release after 0.5.0. Before W6.1
+came W4.6's fifth and last section, which completes it: the corpus's `solo` holds all
 sixteen ports to what a library decides with no proxy attached.
 `proxy: require` refuses first, in any mode; then, live only, the
 instance's policy mode, its hosts allowlist and `resolve: proxy`. A
@@ -346,6 +353,21 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W6.1's replay, run here on its branch.** The daemon's module
+  passes `go vet` and its whole suite, with the workspace and without
+  it, and each of twenty-seven mutations of replay fails a test: the
+  credential not placed again, or placed where the capture had none; a
+  key not minted, or one key for every replay; `block`, the hosts
+  policy or the `Host` rule skipped; a redacted URL sent, or a
+  redacted header taken for the credential; a query set that appends
+  or re-encodes; a body set that sorts keys or escapes HTML; the
+  capture's `injected` not recorded; and the new capture, its corr and
+  its scrub. Under the testkit a replay is answered from the
+  transcript. With `make fixtures`, `make e2e-test` passes, its replays
+  now real: the agent's read again over MCP, a CLI replay that moves a
+  path parameter, an R1 key refused, and under `prod`, where the proxy
+  holds the key, a replay that goes green. `make comments
+  comments-test version-check omni-isolation` pass.
 - **W5.9's patch, run here on its branch.** `git am` applies it to
   `main` at `2f68446`, and it applies with each of the other sixteen
   pending patches in both orders, and with all sixteen in three
@@ -849,6 +871,9 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W6.1 is half done**: replay of one capture landed, and the record,
+replay and mock modes wait on the owner (below).
+
 **W5.9 waits on the maintainer**: the daemon's release route is
 `proxy-release.patch` in [`patch/`](patch/README.md). Applied before
 0.6.0, it tags the daemon's module with the rest of that release.
@@ -884,11 +909,12 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. The rows still `NOT STARTED` in `progress.md`: W6.1 to W6.4,
+1. The rows still `NOT STARTED` in `progress.md`: W6.2 to W6.4,
    W7.2, W7.4, W8.4 and W8.5.
-2. **W3.8**'s swift part and **W5.8**'s php part, once the owner
-   chooses where the Swift manifest lives and how php attaches
-   between requests (below). csharp's, elixir's and dart's parts of
+2. **W3.8**'s swift part, **W5.8**'s php part and **W6.1**'s modes,
+   once the owner chooses where the Swift manifest lives, how php
+   attaches between requests, and what the record, replay and mock
+   modes do (below). csharp's, elixir's and dart's parts of
    W3.8 are done, and so are W3.9, W3.2, W4.8, W2.17, W2.18, W2.19,
    W2.20, W2.21, W2.22, W2.23, W2.24, W8.7, W4.2, W3.12 and W4.6.
 
@@ -938,6 +964,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Seventeen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 and W4.4 when theirs are written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
+| Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
 | Apply the CI patches in voxgig/station-view and voxgig/station-mcp | Each has a workflow patch on its `main`, in `patch/`, whose README names the apply command. Until applied, station-mcp has no CI, and station-view runs the comment gate alone. | W10.2 |

@@ -37,6 +37,9 @@ type CaptureEntry struct {
 	ReqTruncated bool                `json:"reqTruncated,omitempty"`
 	// ReqBinary: the request body was bytes, recorded by size alone.
 	ReqBinary bool `json:"reqBinary,omitempty"`
+	// Injected: the proxy placed the credential, which the request as
+	// captured holds only as a placeholder or redacted.
+	Injected bool `json:"injected,omitempty"`
 
 	Status       int                 `json:"status"`
 	ResHeaders   map[string][]string `json:"resHeaders,omitempty"`

@@ -1118,7 +1118,7 @@ registration would blow MCP hosts' tool budgets by the second SDK.
 | `station_describe {plugin, entity?}` | drill into a descriptor: entities, ops, params, field types and requiredness |
 | `station_call {plugin, entity, op, query?, data?}` | execute an operation (canonical point, §4); the result's `credential` says whether one was sent, and if not, why (R1, or not yet approved) |
 | `station_traffic {plugin?, since?, grep?, before?, cursor?}` | query recent redacted captures, newest first, paging back with `before`; `cursor` reads forward instead, to follow new traffic (the MCP skin of tap) |
-| `station_replay {id, mutate?}` | replay a capture, under §6's per-class semantics and §16's gates |
+| `station_replay {id, mutate?, set?}` | replay a capture, under §6's per-class semantics and §16's gates; `set` changes the query, a path parameter or the JSON body, and the replay is a new capture |
 | `station_secrets {plugin?}` | resolution *status* per plugin — which store answered, never values, straight from sekreto's `sources()`/`stores()`/`has` (`describe()` returns `env:<prefix>`, `dotenv:<file>`, `hashicorp`, … — safe by construction) — plus secret-free remediation for anything unresolved ("set env var `VOXGIG_SOLARDEMO_APIKEY`"; "`hashicorp` is in the chain but returned a miss") |
 | `station_policy {plugin?}` | effective policy view |
 
@@ -2151,8 +2151,10 @@ disagree:
   §9.1 adapter prerequisites). Each resolves over its own sekreto port
   where one exists, and is env-only in solo mode where it does not
   (swift, dart, elixir — §2.2). What
-  remains is proxy-flavoured: replay/mock/record with the §6 per-class
-  semantics; OTLP export; grants hardening + revocation UX.
+  remains is proxy-flavoured: the record, replay and mock modes and
+  `mock`'s transcripts, as `station_replay` re-issues one capture under
+  the §6 per-class semantics; OTLP export; grants hardening +
+  revocation UX.
   ReadmeStation, AgentGuide and `docs/how-to/use-station.md` have
   shipped in sdkgen. The
   `station.json` schema item is **satisfied by the struct shape**
