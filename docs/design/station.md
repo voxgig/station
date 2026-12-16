@@ -913,6 +913,18 @@ value the broker ever held, exact match, no length floor (§7). One
 sekreto instance serves the whole station, so a vault login and a
 provider cache are paid once per process rather than once per instance.
 
+A refresh reaches every lookup, including one already waiting on a
+store when `refreshSecrets()` comes: that lookup still answers its
+caller, and the scrub still holds its value, but nothing caches it,
+so the next lookup asks the stores again. A broker whose lookup can
+overlap a refresh, across an await or on another thread, therefore
+runs sekreto with its read cache off, as sekreto caches an answer
+when it arrives, refreshed or not. The broker's own cache is then the
+only one, and it caches a value only if no refresh came while the
+value was read. A broker that holds one lock across the lookup, which
+a refresh takes too, keeps both caches and drops them together under
+that lock.
+
 sekreto draws the same R1/R2 line from the other side, and says so in
 its own README: "an app calling `secrets.get()` necessarily *holds*
 the secret. If the caller is untrusted, boru's broker is the better
@@ -986,8 +998,9 @@ single-credential reality (one `apikey`, no OAuth flows, no rotation)
 keeps v1 honest: one secret name per plugin; the `Binding` reserves a
 keyed name map for when the model grows multi-scheme auth, where
 sekreto's `all(names)` fetches the set in one call (§18). Rotation,
-when it comes, has a mechanism waiting too — sekreto's `refresh()`
-drops the cache so the next resolve asks the stores again.
+when it comes, has a mechanism waiting too — `refreshSecrets()` drops
+what the broker and sekreto cache, so the next resolve asks the
+stores again, even for a lookup already under way (§5.3).
 
 
 ## 6. Observability and debugging
@@ -1349,8 +1362,9 @@ In-memory by default; the optional SQLite capture store (for
 replay/record across restarts) carries age/size retention config;
 secret values live in memory only — every sekreto provider is a
 *reader*, and station adds no store of its own, so there is no
-station-written copy of a credential anywhere on disk. sekreto's own
-cache is per-instance and in-memory, dropped by `refresh()`.
+station-written copy of a credential anywhere on disk. The broker's
+cache, and sekreto's where a broker keeps it (§5.3), are in memory
+only, and `refreshSecrets()` drops both.
 Encryption at rest for the SQLite store: §18.
 
 ### 8.6 Compatibility
