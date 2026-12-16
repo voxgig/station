@@ -59,8 +59,9 @@ which `java/deps/plugin/pom.xml` builds, a `[patch]` in
 `rust/Cargo.toml` supplies `voxgig_plugin` to sekreto's crates, the
 c port builds sekreto's core on plugin's C host, the elixir suites
 compile plugin's elixir port under sekreto's, the lua suites put
-plugin's lua port on the path beside sekreto's, and the perl payload
-carries plugin's modules beside sekreto's.
+plugin's lua port on the path beside sekreto's, the cpp suites compile
+plugin's C++ port under sekreto's, and the perl payload carries
+plugin's modules beside sekreto's.
 
 Attaching to the proxy adds no dependency, but in lua: its link speaks
 through luasocket, the one well-known dependency design §2.2 allows a
@@ -68,8 +69,8 @@ tier B port, which the lua SDK's own fetcher already takes. The lua
 port has no manifest to declare it in, and loads it only if it is
 there: without it a station runs solo, and says why.
 
-THIRTEEN of the sixteen ports take sekreto in shipped code, by eight different
-mechanisms — so a sekreto compatibility sweep has thirteen places to look, not
+FOURTEEN of the sixteen ports take sekreto in shipped code, by eight different
+mechanisms — so a sekreto compatibility sweep has fourteen places to look, not
 two:
 
 | port | how it takes sekreto |
@@ -87,13 +88,14 @@ two:
 | `elixir` | the `Sekreto` a generated SDK carries for its own `secrets` feature, called at run time, as struct is; the port declares neither, and is env-only, saying so, without it. Its suites compile sekreto's elixir core and mini vault from the checkout CI pins, and run once more with `STATION_SEKRETO=off` |
 | `lua` | the `feature.secrets.sekreto` a generated SDK carries for its own `secrets` feature, required at run time, as struct is, else `sekreto` from `package.path`; the port declares neither, and is env-only, saying so, without it. Its suites put sekreto's and plugin's lua ports on the path from the checkouts CI takes, build the mini vault's module where the lua5.4 headers are, and run once more with `STATION_SEKRETO=off` |
 | `c` | source vendored at `c/vendor/sekreto`, read out of git at `SEKRETO_C_COMMIT` (`tools/vendor.py`) and stamped with it; sekreto's core is built on voxgig/plugin's C host from a sibling checkout (`PLUGIN_HOME`). The sdkgen-station payload takes the sekreto a generated SDK compiles for its own `secrets` feature, and is built env-only without one |
+| `cpp` | the sekreto a generated SDK compiles for its own `secrets` feature, included from beside the header when the SDK carries that feature's `kinds.mk` and sekreto's header, as struct is; the port declares neither, and is env-only, saying so, without it. Its suites build twice, env-only and with `VXSTN_SEKRETO` against the sekreto and plugin checkouts CI takes, and `make -C cpp payload-check` lays the payload out as an SDK does, with and without the `secrets` build |
 
-The remaining three — `cpp`, `swift`, `dart` — do not load
+The remaining two — `swift` and `dart` — do not load
 sekreto at all; they mention it only in comments. (`perl`'s vendored SDK
 payload does carry sekreto's modules, and plugin's, which sekreto loads
 first — see `vendor-check` below.)
 
-The proxy daemon is a fourteenth place. `proxy/go.mod` requires sekreto's Go
+The proxy daemon is a fifteenth place. `proxy/go.mod` requires sekreto's Go
 module at the revision CI pins, and builds its broker the way `go/` does.
 It stopped compiling once when sekreto's API moved, and nothing noticed.
 Its one other direct requirement is `github.com/ncruces/go-sqlite3`, for
@@ -329,9 +331,9 @@ daemon or the SDKs.
 
 `make test` and the per-port suites need a **voxgig/omni checkout**
 (`OMNI_HOME`, or a sibling directory); the c port also needs a
-**voxgig/plugin checkout** (`PLUGIN_HOME`), as go, csharp, elixir and
-lua do, elixir and lua need the **voxgig/sekreto checkout**
-(`SEKRETO_HOME`) as well, and
+**voxgig/plugin checkout** (`PLUGIN_HOME`), as cpp, go, csharp,
+elixir and lua do, cpp, elixir and lua need the **voxgig/sekreto
+checkout** (`SEKRETO_HOME`) as well, and
 c, cpp, go, java, swift, dart, csharp, elixir and lua need a
 **voxgig/struct checkout** (`STRUCT_HOME`, or a sibling). `vendor-refresh` and `vendor-check` additionally need a **voxgig/sekreto
 checkout** (`SEKRETO_HOME`) that holds the commit `c/vendor/sekreto` is

@@ -280,10 +280,10 @@ forwarding to it — a supported topology.
 
 **Secrets coverage is its own cut, and it is mostly good news.**
 The station libraries for ts, js, py, rb, php, perl, go, rust, java,
-csharp, elixir, lua and c take sekreto — nine of tier A outright, rust
-in tier B and c in tier C, while elixir's and lua's resolve through the
-sekreto a generated SDK carries for its own `secrets` feature, and are
-env-only in an SDK without one; the JVM targets (kotlin, scala,
+csharp, elixir, lua, c and cpp take sekreto — nine of tier A outright,
+rust in tier B and c in tier C, while elixir's, lua's and cpp's resolve
+through the sekreto a generated SDK carries for its own `secrets`
+feature, and are env-only in an SDK without one; the JVM targets (kotlin, scala,
 clojure) reach the Java port through ordinary interop. That leaves swift
 and dart in tier A, haskell and ocaml in tier B, and the rest of tier C
 without it today, although sekreto itself now ships a port for each of those
@@ -307,8 +307,10 @@ covered. c has closed it in solo: its library resolves through
 sekreto's C port, vendored at a pinned commit, and reaches the mini
 vault as a plugin kind the application links (§10). Its copy in a
 generated SDK resolves through the sekreto that SDK compiles for its
-own `secrets` feature, and is env-only in an SDK without one. cpp's library is
-still env-only beside sekreto's C++ port, and zig and lean, whose
+own `secrets` feature, and is env-only in an SDK without one. cpp's
+library, which has no copy of its own, takes the same road: in a
+generated SDK it resolves through the sekreto that SDK compiles for its
+`secrets` feature, and it is env-only without one. zig and lean, whose
 libraries are deferred, have ports waiting for them. The permanent fix
 everywhere is a sekreto port, contributed to sekreto; the tier table
 records who has one.
@@ -2157,7 +2159,7 @@ disagree:
   sixteen that need no wire client, the wire's three pending
   (`spec/README.md`; scala and clojure wait for Phase 3 behind their
   §9.1 adapter prerequisites). Each resolves over its own sekreto port
-  where one exists, elixir and lua over the one a generated SDK
+  where one exists, elixir, lua and cpp over the one a generated SDK
   carries, and is env-only in solo mode where it does not (swift and
   dart — §2.2). What
   remains is proxy-flavoured: the record, replay and mock modes and
@@ -2203,8 +2205,9 @@ and never blocks the core.
   roadmap question this design should not pre-empt. Until then the
   tier A/B ones are env-only in solo mode and fully covered attached;
   tier C, having no wire client either, is env-only outright wherever
-  its library takes no sekreto port, which c now does (§2.2). elixir
-  and lua resolve through the sekreto a generated SDK carries (§2.2).
+  its library takes no sekreto port, which c and cpp now do (§2.2).
+  elixir, lua and cpp resolve through the sekreto a generated SDK
+  carries (§2.2).
 - **An OS-keychain provider**, wanted by the original draft and absent
   from sekreto today. It belongs in sekreto if it is wanted.
 - **Whether the publish-time `aql` vault and sekreto's `boru`

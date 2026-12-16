@@ -4,11 +4,11 @@
 // behaviour must match, case for case, through the shared conformance
 // corpus (spec/station.json, run via voxgig/omni).
 //
-// ONE RUNTIME DEPENDENCY: voxgig/struct, which validates the config
-// grammar at open() (design 4). It is header-only and VENDORED, like
-// this library - see the include below. The stdlib is everything else;
-// secrets are env-only because there is no sekreto C++ port to depend
-// on, and the library says so at runtime.
+// ONE DECLARED RUNTIME DEPENDENCY: voxgig/struct, which validates the
+// config grammar at open() (design 4). It is header-only and VENDORED,
+// like this library - see the include below. Secrets resolve through
+// the sekreto a generated SDK compiles for its own `secrets` feature,
+// and are env-only, said at runtime, where there is none.
 //
 // THE CONFIG SHAPE IS DATA, and `spec/config-shape.json` is the copy
 // every port reads. A vendored library inside a compiled SDK cannot see
@@ -23,15 +23,11 @@
 // operation path with station_no_proxy (design 2.1/14), and `auto`
 // degrades to solo with one warning event.
 //
-// ENV-ONLY SECRETS, AND IT SAYS SO (design station.md 2.2): there is no
-// sekreto C++ port, so this library resolves secrets from the process
-// environment only, read directly under the envkey of the secret name -
-// `taskpad.apikey` -> `TASKPAD_APIKEY`, the same mapping sekreto's
-// envkey() defines and the env var generated SDKs already document. A
-// profile whose provider chain names any other store gets a warning
-// event at open() (and status().secrets == "env-only"), never a silent
-// partial implementation. The permanent fix is a sekreto C++ port,
-// contributed to sekreto; this library must not grow a provider chain.
+// SECRETS (design station.md 2.2): resolved through sekreto where it is
+// compiled in (VXSTN_SEKRETO, below). Without it the chain's env stores
+// answer alone, under envkey(name), said by a warning at open() and by
+// status().secrets == "env-only"; a lookup reaching a store of another
+// kind fails rather than read a weaker one in its place.
 //
 // ONE HEADER, TWO HALVES. The first half is the self-contained core
 // (identity rules, canonical serializer, descriptor normalizer, profile
@@ -108,6 +104,24 @@
 // is a build that breaks on their next release.
 #include "../../utility/voxgigstruct/voxgig_struct.hpp"
 #include "../../utility/voxgigstruct/value_io.hpp"
+
+// A generated SDK compiles sekreto for its `secrets` feature where that
+// feature's kinds.mk is, beside this file's directory. Every translation
+// unit including this header sees the same files, whatever its flags;
+// VXSTN_SEKRETO takes a sekreto on the include path instead.
+#if defined(__has_include)
+#if __has_include("../secrets/kinds.mk") && __has_include("../secrets/sekreto/Sekreto.hpp")
+#define VXSTN_SDK_SEKRETO 1
+#endif
+#endif
+#if defined(VXSTN_SDK_SEKRETO)
+#include "../secrets/sekreto/Sekreto.hpp"
+#ifndef VXSTN_SEKRETO
+#define VXSTN_SEKRETO 1
+#endif
+#elif defined(VXSTN_SEKRETO)
+#include "Sekreto.hpp"
+#endif
 
 namespace vstation {
 
@@ -374,8 +388,8 @@ inline std::string legacy_slug(const std::string& name) {
 }
 
 // Is this a well-formed secret name? sekreto's grammar: dot-separated
-// segments of [a-z0-9_]+ (restated here because there is no sekreto C++
-// port to include it from; the grammar is sekreto's, pinned by its spec).
+// segments of [a-z0-9_]+ (restated for a station with no sekreto compiled
+// in; the grammar is sekreto's, pinned by its spec).
 inline bool validname(const std::string& name) {
   if (name.empty()) {
     return false;
@@ -3737,10 +3751,9 @@ class EventBuffer {
 };
 
 // ---------------------------------------------------------------------
-// Secrets (design station.md 5): sekreto resolves, station places - and
-// with no sekreto C++ port, "resolves" is the process environment only,
-// stated honestly (design 2.2). The broker holds resolved values
-// privately; the SDK sees only the placeholder.
+// Secrets (design station.md 5): sekreto resolves, station places. The
+// broker holds resolved values privately; the SDK sees only the
+// placeholder.
 // ---------------------------------------------------------------------
 
 inline std::string placeholder_for(const std::string& slug) {
@@ -3871,14 +3884,104 @@ inline Substituted substitute(const std::string& url, const Jval& headers,
   return out;
 }
 
+#ifdef VXSTN_SEKRETO
+namespace detail {
+
+// sekreto's C++ port builds and reads its chains unsynchronised.
+inline std::mutex& sekreto_mutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+// A provider entry as the plugin value sekreto::specof reads: nulls
+// dropped, and a memory store's values as strings.
+inline plugin::V plugin_value(const Jval& v, bool stringleaves = false) {
+  if (v.isstr()) {
+    return plugin::vstr(v.sval);
+  }
+  if (v.islist()) {
+    plugin::V out = plugin::vlist();
+    for (const auto& item : v.lval) {
+      plugin::push(out, plugin_value(item, stringleaves));
+    }
+    return out;
+  }
+  if (v.ismap()) {
+    plugin::V out = plugin::vmap();
+    for (const auto& entry : v.mval) {
+      if (!entry.second.isnone()) {
+        plugin::set(out, entry.first,
+                    plugin_value(entry.second, stringleaves || "values" == entry.first));
+      }
+    }
+    return out;
+  }
+  if (stringleaves) {
+    return plugin::vstr(canonical_serialize(v));
+  }
+  if (v.isbool()) {
+    return plugin::vbool(v.bval);
+  }
+  if (v.isnum()) {
+    return plugin::vnum(v.nval);
+  }
+  return plugin::vnull();
+}
+
+inline plugin::DefinitionPtr plugin_definition(const std::shared_ptr<void>& erased) {
+  return std::static_pointer_cast<plugin::Definition>(erased);
+}
+
+}  // namespace detail
+#endif
+
 class SecretBroker {
  public:
-  explicit SecretBroker(const Jval& providers) : providers_(providers) {}
+  // `plugins` are sekreto plugin definitions, type-erased as a generated
+  // SDK's featurePlugins("secrets") gives them. A chain sekreto cannot
+  // build fails here.
+  explicit SecretBroker(const Jval& providers,
+                        const std::vector<std::shared_ptr<void>>& plugins = {})
+      : providers_(providers) {
+#ifdef VXSTN_SEKRETO
+    std::lock_guard<std::mutex> lock(detail::sekreto_mutex());
+    try {
+      sekreto::SekretoOptions built;
+      if (providers.islist()) {
+        for (const auto& provider : providers.lval) {
+          built.providers.push_back(sekreto::specof(detail::plugin_value(provider)));
+        }
+      }
+      for (const auto& erased : plugins) {
+        if (nullptr == erased) {
+          throw std::invalid_argument("a plugin definition is null");
+        }
+        built.plugins.push_back(detail::plugin_definition(erased));
+      }
+      sekreto_ = std::make_shared<sekreto::Sekreto>(built);
+    } catch (const std::exception& err) {
+      throw StationError("station_secret_error", err.what());
+    }
+#else
+    (void)plugins;
+#endif
+  }
 
-  // The provider kinds this env-only broker cannot serve (everything
-  // but 'env'), for the one honest warning at open.
+  bool env_only() const {
+#ifdef VXSTN_SEKRETO
+    return false;
+#else
+    return true;
+#endif
+  }
+
+  // The provider kinds an env-only broker cannot serve, for the warning
+  // at open (design station.md 2.2); none when sekreto resolves.
   std::vector<std::string> unsupported_kinds() const {
     std::vector<std::string> out;
+    if (!env_only()) {
+      return out;
+    }
     if (providers_.islist()) {
       for (const auto& p : providers_.lval) {
         std::string kind = p.ismap() ? p.get("kind").str_or("?") : "?";
@@ -3904,12 +4007,10 @@ class SecretBroker {
     return 0 != overrides_.count(instance);
   }
 
-  // Resolve the value for an INSTANCE's secret name. Env-only, and the
-  // miss keeps sekreto's meaning (design station.md 5.2): an unset
-  // variable is station_secret_no_value; a set-but-empty variable is a
-  // present (empty) value, exactly as sekreto's env provider reads it.
-  // There is no store that can "fail to answer" here, so
-  // station_secret_error is reserved for malformed names.
+  // Resolve the value for an INSTANCE's secret name. A miss and a store
+  // that could not answer keep sekreto's distinction (design station.md
+  // 5.2): station_secret_no_value, and station_secret_error with no retry
+  // against a weaker store. A set-but-empty value is a hit.
   //
   // TWO KEYS, DELIBERATELY (design 5.3): the hoisted override by
   // INSTANCE, because a resident credential belongs to the one client
@@ -3931,18 +4032,17 @@ class SecretBroker {
       }
     }
 
-    const char* raw = std::getenv(envkey(name).c_str());
-    if (nullptr == raw) {
+    std::optional<std::string> found = lookup(name);
+    if (!found) {
       throw StationError("station_secret_no_value", "no store had \"" + name +
                                                         "\" for instance \"" +
                                                         instance + "\"");
     }
-    std::string value(raw);
 
     std::lock_guard<std::mutex> lock(mutex_);
-    cache_[name] = value;
-    held_.push_back(value);
-    return value;
+    cache_[name] = *found;
+    held_.push_back(*found);
+    return *found;
   }
 
   // Exact-value scrub, deliberately WITHOUT sekreto's four-character
@@ -3989,16 +4089,59 @@ class SecretBroker {
     return out;
   }
 
-  // Drop caches so the next resolve asks the environment again
-  // (rotation support, design station.md 5.3).
+  // Drop caches so the next resolve asks the stores again (rotation
+  // support, design station.md 5.3). Hoisted overrides survive.
   void refresh() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    cache_.clear();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      cache_.clear();
+    }
+#ifdef VXSTN_SEKRETO
+    std::lock_guard<std::mutex> lock(detail::sekreto_mutex());
+    sekreto_->refresh();
+#endif
   }
 
  private:
+  // envkey(name) refuses a malformed name before any store is asked.
+  std::optional<std::string> lookup(const std::string& name) const {
+#ifdef VXSTN_SEKRETO
+    envkey(name);
+    std::lock_guard<std::mutex> lock(detail::sekreto_mutex());
+    try {
+      return sekreto_->tryget(name);
+    } catch (const std::exception& err) {
+      throw StationError("station_secret_error", err.what());
+    }
+#else
+    std::string key = envkey(name);
+    // A store of another kind ends the walk as an error, so no weaker
+    // store answers in its place.
+    if (providers_.islist()) {
+      for (const auto& provider : providers_.lval) {
+        std::string kind = provider.ismap() ? provider.get("kind").str_or("?") : "?";
+        if ("env" != kind) {
+          throw StationError("station_secret_error",
+                             "provider kind \"" + kind +
+                                 "\" is unavailable: sekreto is not compiled in, so solo "
+                                 "mode is env-only (§2.2); the chain stops here rather than "
+                                 "falling through to a weaker store (§5.2)");
+        }
+        const char* raw = std::getenv((provider.get("prefix").str_or("") + key).c_str());
+        if (nullptr != raw) {
+          return std::string(raw);
+        }
+      }
+    }
+    return std::nullopt;
+#endif
+  }
+
   mutable std::mutex mutex_;
   Jval providers_;
+#ifdef VXSTN_SEKRETO
+  std::shared_ptr<sekreto::Sekreto> sekreto_;
+#endif
   std::map<std::string, std::string> overrides_;
   std::map<std::string, std::string> cache_;
   std::vector<std::string> held_;
@@ -4029,6 +4172,10 @@ struct StationOptions {
   // Accepted and INERT (the non-loader divergence, item 4): the preload
   // exists so one startup sequence serves a polyglot fleet.
   bool load = true;
+  // sekreto plugin definitions a chain may name beyond the four built-in
+  // kinds, as a generated SDK's featurePlugins("secrets") gives them;
+  // inert where no sekreto is compiled in.
+  std::vector<std::shared_ptr<void>> plugins;
 };
 
 class Station;
@@ -4056,6 +4203,14 @@ inline std::string opts_key(const StationOptions& opts) {
   k.set("has_repo_scoped", Jval::boolean(opts.has_repo_scoped));
   k.set("repo_scoped", Jval::boolean(opts.repo_scoped));
   k.set("load", Jval::boolean(opts.load));
+#ifdef VXSTN_SEKRETO
+  // Plugin definitions carry functions, so they are compared by name.
+  Jval plugins = Jval::list();
+  for (const auto& erased : opts.plugins) {
+    plugins.push(Jval::str(nullptr == erased ? "" : plugin_definition(erased)->name));
+  }
+  k.set("plugins", plugins);
+#endif
   return canonical_serialize(k);
 }
 inline long long next_corr() {
@@ -4227,7 +4382,7 @@ class Station {
         raw_(readconfig(opts)),
         repo_scoped_(readscope(opts)),
         profile_(resolve_profile(raw_, select_profile(opts.profile))),
-        broker_(profile_.providers),
+        broker_(profile_.providers, opts.plugins),
         require_proxy_("require" == opts.proxy) {
     if ("auto" == opts_.proxy) {
       // The probe is deferred with the proxy itself (tier C: no wire
@@ -4242,9 +4397,8 @@ class Station {
       emit(ev);
     }
 
-    // Env-only honesty (design station.md 2.2): a chain naming stores
-    // this port cannot reach gets said out loud, once, rather than
-    // silently resolving from a weaker store than the profile asked for.
+    // A chain naming a kind this station has no sekreto for is said at
+    // open, not discovered at the first request.
     std::vector<std::string> missing = broker_.unsupported_kinds();
     if (!missing.empty()) {
       std::string kinds;
@@ -4257,11 +4411,11 @@ class Station {
       ev.set("kind", Jval::str("station"));
       Jval meta = Jval::map();
       meta.set("warn",
-               Jval::str("c++ station is env-only (no sekreto c++ port): provider "
-                         "kind(s) [" +
-                         kinds +
-                         "] are not available; secrets are read from the process "
-                         "environment only (§2.2)"));
+               Jval::str("sekreto is not compiled in: provider kind(s) [" + kinds +
+                         "] are unavailable in solo mode - secrets are env-only (§2.2), "
+                         "and resolution reaching such a provider fails rather than "
+                         "falling through. A generated SDK compiles sekreto with its "
+                         "`secrets` feature"));
       ev.set("meta", meta);
       emit(ev);
     }
@@ -4623,7 +4777,9 @@ class Station {
     out.set("plugins", plugins_out);
     out.set("events", buffer_.status());
     // Env-only, stated where an operator will read it (design 2.2).
-    out.set("secrets", Jval::str("env-only"));
+    if (broker_.env_only()) {
+      out.set("secrets", Jval::str("env-only"));
+    }
     return out;
   }
 
@@ -5156,10 +5312,9 @@ class Station {
   // ONE RESOLUTION PER DISTINCT SECRET NAME. The broker's resolution
   // cache is keyed by secret name (design 5.3), so several instances
   // sharing one api-level `secret` cost one lookup. THE DEDUPLICATED
-  // SET IS RESOLVED SERIALLY HERE, and that is honest rather than a
-  // shortcut: this port is env-only (there is no sekreto C++ port), so
-  // a resolution is a getenv and there is no round-trip to overlap.
-  // README.md states it.
+  // SET IS RESOLVED SERIALLY HERE: sekreto's C++ port reads its chain
+  // unsynchronised, so lookups through it take turns anyway, and
+  // env-only a resolution is a getenv. README.md states it.
   WarmResult warm(const std::vector<std::string>& names,
                   bool all_active = false) {
     std::vector<std::string> wanted = names;
