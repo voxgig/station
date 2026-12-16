@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -40,6 +41,9 @@ type Server struct {
 	allowedHosts map[string]bool
 
 	invalidEvents atomic.Uint64
+
+	stopping chan struct{}
+	stopOnce sync.Once
 }
 
 func NewServer(cfg Config, token string) (*Server, error) {
@@ -85,6 +89,7 @@ func NewServer(cfg Config, token string) (*Server, error) {
 		captures:     captures,
 		upstream:     newUpstreamClient(cfg.UpstreamTimeout, transport),
 		allowedHosts: allowedHostSet(cfg.Listen),
+		stopping:     make(chan struct{}),
 	}
 	return s, nil
 }
@@ -96,13 +101,21 @@ func (s *Server) Close() error {
 }
 
 // HTTPServer serves the daemon on any number of listeners, and marks a
-// request that came over a unix socket, where no browser reaches.
+// request that came over a unix socket, where no browser reaches. Its
+// Shutdown answers each held long-poll and ends each tap stream at
+// once, as either would otherwise hold it for the whole grace period.
 func (s *Server) HTTPServer() *http.Server {
-	return &http.Server{
+	hs := &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
 		ConnContext:       markSocket,
 	}
+	hs.RegisterOnShutdown(s.stop)
+	return hs
+}
+
+func (s *Server) stop() {
+	s.stopOnce.Do(func() { close(s.stopping) })
 }
 
 type onSocketKey struct{}
@@ -533,6 +546,8 @@ func (s *Server) handleTap(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.stopping:
+			return
 		case line := <-ch:
 			out = append(out[:0], line...)
 			out = append(out, '\n')
@@ -599,6 +614,7 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request, ref string
 			select {
 			case <-ch:
 			case <-timer.C:
+			case <-s.stopping:
 			case <-r.Context().Done():
 				return
 			}

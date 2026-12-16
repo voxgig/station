@@ -165,7 +165,8 @@ when the binding was made. An approval moves it, and so does a
 revocation (`proxy/README.md`). While a session lives, the library
 holds `GET /v1/policy/<instance>?version=<version>` open for it, the
 instance percent-encoded. The proxy answers once the version moves,
-or after holding the poll 25 seconds with the version unchanged.
+after holding the poll 25 seconds with the version unchanged, or at
+once as it begins to stop.
 - **An answer at another version** registers the instance again,
   which ends the old session and brings the binding the policy now
   gives, with a grant where one is due. The new session polls from
