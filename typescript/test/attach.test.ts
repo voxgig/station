@@ -1,4 +1,5 @@
 
+import ChildProcess from 'node:child_process'
 import Crypto from 'node:crypto'
 import Dns from 'node:dns'
 import Fs from 'node:fs'
@@ -32,7 +33,12 @@ type FakeOpts = {
   // The milliseconds to wait before answering a request, given its path,
   // its body and its count on that path from 1. A stop cuts the wait short.
   delay?: (path: string, body: string, n: number) => number
+  // A long-poll's answer, given its instance, the version it holds from
+  // and its count from 1: nothing holds it until it is cut.
+  policy?: (instance: string, version: number, n: number) =>
+    Promise<PolicyAnswer> | PolicyAnswer | undefined
 }
+type PolicyAnswer = { version: number } | { status: number } | { cut: true }
 type Fake = { url: string, seen: Seen[], cut: string[], stop: () => Promise<void> }
 
 function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
@@ -40,6 +46,7 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
   const cut: string[] = []
   let sessions = 0
   let forwards = 0
+  let polls = 0
   const counts = new Map<string, number>()
   const waits = new Set<NodeJS.Timeout>()
   const server = Http.createServer((req, res) => {
@@ -94,6 +101,18 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
     }
     if ('/v1/session' === url.pathname) {
       return json(200, { ok: true, removed: true })
+    }
+    if (url.pathname.startsWith('/v1/policy/')) {
+      const instance = decodeURIComponent(url.pathname.slice('/v1/policy/'.length))
+      const a = opts.policy?.(instance, Number(url.searchParams.get('version')), ++polls)
+      res.on('close', () => { if (!res.writableEnded) { cut.push(url.pathname) } })
+      if (null == a) { return }
+      return void Promise.resolve(a).then((v) => {
+        if (res.destroyed) { return }
+        if ('cut' in v) { return void res.socket?.destroy() }
+        if ('status' in v) { return json(v.status, { error: { code: 'station_no_route', message: 'no' } }) }
+        json(200, { ref: instance, version: v.version, state: 'approved' })
+      })
     }
     if ('/v1/forward' === url.pathname) {
       forwards++
@@ -245,6 +264,7 @@ describe('attach', () => {
       const lines = fake.seen.filter((s) => '/v1/events' === s.path)
         .flatMap((s) => s.body.split('\n').filter((l) => '' !== l).map((l) => JSON.parse(l)))
       ok(lines.some((e) => 'http' === e.kind && 'acme' === e.plugin), 'the events reached the proxy')
+      ok(!fake.seen.some((s) => s.path.startsWith('/v1/policy/')), 'a binding without a version starts no poll')
       ok(!fake.seen.some((s) => s.body.includes(VALUE) && '/v1/forward' !== s.path),
         'only the envelope carries the value, and Station-Redact names it')
     }
@@ -410,8 +430,10 @@ describe('attach', () => {
 
   test('an expired grant re-registers once, and the operation goes through', async () => {
     withToken(TOKEN)
+    const polled: string[] = []
     const fake = await fakeProxy({
-      binding: { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g', grantTtlSeconds: 900 },
+      binding: { state: 'approved', resolve: 'proxy', ttlSeconds: 300, grant: 'g', grantTtlSeconds: 900, version: 1 },
+      policy: (instance) => { polled.push(instance); return undefined },
       forward: (_env, _h, n) => 1 === n
         ? { status: 403, body: JSON.stringify({ error: { code: 'station_grant_expired', message: 'expired' } }) }
         : { status: 200, headers: [['Station-Status', '200']], body: 'ok' },
@@ -428,6 +450,8 @@ describe('attach', () => {
       deepStrictEqual(fwd.map((s) => s.headers['station-session']), ['s1', 's2'])
       ok(fake.seen.some((s) => 'DELETE' === s.method && 's1' === s.headers['station-session']),
         'the old session is ended')
+      await until(() => 2 === polled.length && 1 === fake.cut.length)
+      deepStrictEqual(fake.cut, ['/v1/policy/acme'], 'and its poll, while the new one holds')
       await st.close()
     }
     finally { await fake.stop() }
@@ -1025,6 +1049,131 @@ describe('attach', () => {
       equal(env.body, 'a=1')
       equal(env.headers['content-type'], 'application/x-www-form-urlencoded;charset=UTF-8')
       await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a session polls its policy from the binding\'s version, and registers again once it moves', async () => {
+    withToken(TOKEN)
+    const polled: [string, number][] = []
+    let approve = () => {}
+    const approved = new Promise<void>((r) => { approve = r })
+    const fake = await fakeProxy({
+      binding: (n: number) => ({ state: 1 === n ? 'pending' : 'approved', resolve: 'library', ttlSeconds: 300, version: n }),
+      policy: (instance, version, n) => {
+        polled.push([instance, version])
+        return 1 === n ? approved.then(() => ({ version: 2 })) : undefined
+      },
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      bound(st, 'acme')
+      await until(() => 1 === polled.length)
+      deepStrictEqual(st.status().proxy.sessions.map((s: any) => s.state), ['pending'])
+      approve()
+      await until(() => 2 === polled.length)
+      deepStrictEqual(polled, [['acme', 1], ['acme', 2]])
+      deepStrictEqual(st.status().proxy.sessions.map((s: any) => s.state), ['approved'])
+      ok(fake.seen.some((s) => 'DELETE' === s.method && 's1' === s.headers['station-session']),
+        'the session the old policy bound is ended')
+      deepStrictEqual(fake.cut, [])
+      const started = Date.now()
+      await st.close()
+      ok(Date.now() - started < 1000, 'close took ' + (Date.now() - started) + 'ms')
+      await until(() => 1 === fake.cut.length, 1000)
+      deepStrictEqual(fake.cut, ['/v1/policy/acme'], 'close ended the held poll')
+    }
+    finally { await fake.stop() }
+  })
+
+  for (const [how, failed] of [['refused', { status: 500 }], ['cut short', { cut: true }]] as const) {
+    test('a poll answered at the same version is held again, and one ' + how + ' waits for the heartbeat', async () => {
+      withToken(TOKEN)
+      const polled: number[] = []
+      const fake = await fakeProxy({
+        binding: { state: 'approved', resolve: 'library', ttlSeconds: 300, version: 4 },
+        policy: (_instance, version, n) => {
+          polled.push(version)
+          return 3 > n ? { version } : 3 === n ? failed : undefined
+        },
+      })
+      try {
+        const st = new Station({ config: null, proxy: fake.url })
+        bound(st, 'acme')
+        await until(() => 3 === polled.length)
+        await new Promise((r) => setTimeout(r, 400))
+        deepStrictEqual(polled, [4, 4, 4], 'nothing polls again before the heartbeat')
+        equal(fake.seen.filter((s) => '/v1/register' === s.path).length, 1, 'an unmoved version registers nothing')
+        equal(st.status().mode, 'attached', 'a failed poll is not a lost proxy')
+        await st.close()
+      }
+      finally { await fake.stop() }
+    })
+  }
+
+  test('the heartbeat starts a refused poll again', async () => {
+    withToken(TOKEN)
+    let polls = 0
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'library', ttlSeconds: 0.6, version: 1 },
+      policy: () => { polls++; return { status: 500 } },
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      bound(st, 'acme')
+      await until(() => 3 <= polls, 2000)
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('losing the proxy ends the held poll', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'library', ttlSeconds: 300, version: 1 },
+      policy: () => undefined,
+      forward: () => ({ status: 401, body: JSON.stringify({ error: { code: 'station_token_allow', message: 'no' } }) }),
+    })
+    try {
+      const st = new Station({ config: null, proxy: fake.url })
+      const { send } = bound(st, 'acme')
+      await until(() => fake.seen.some((s) => '/v1/policy/acme' === s.path))
+      await send('http://api.test/x')
+      equal(st.status().mode, 'solo')
+      await until(() => 1 === fake.cut.length, 1000)
+      deepStrictEqual(fake.cut, ['/v1/policy/acme'])
+      await st.close()
+    }
+    finally { await fake.stop() }
+  })
+
+  test('a held poll keeps no program open', async () => {
+    withToken(TOKEN)
+    const fake = await fakeProxy({
+      binding: { state: 'approved', resolve: 'library', ttlSeconds: 300, version: 1 },
+      policy: () => undefined,
+    })
+    // Bound, and kept alive by its stdin alone until the test lets it go.
+    const program = `
+      const { Station } = require(process.argv[2] + '/Station')
+      const { featureBinding } = require(process.argv[2] + '/adapter')
+      const client = { _features: [{ name: 'station' }], _mode: 'live' }
+      featureBinding({ client, options: { feature: {} }, utility: { fetcher: () => {} },
+        config: { main: { slug: 'acme', name: 'acme', version: '1.0.0' },
+          options: { auth: { prefix: 'Bearer ' }, server: {} }, entity: {} } },
+        { station: new Station({ config: null, proxy: process.argv[1] }) })
+      process.stdin.resume()`
+    try {
+      const child = ChildProcess.spawn(process.execPath, ['-e', program, fake.url, Path.join(__dirname, '..', 'src')],
+        { env: { ...process.env, HOME: home }, stdio: ['pipe', 'ignore', 'inherit'] })
+      const exited = new Promise<number | null>((r) => child.on('exit', (code) => r(code)))
+      try {
+        await until(() => fake.seen.some((s) => '/v1/policy/acme' === s.path), 5000)
+        child.stdin.end()
+        const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('held'), 3000))])
+        equal(code, 0, 'the program ended with its poll held')
+      }
+      finally { child.kill() }
     }
     finally { await fake.stop() }
   })

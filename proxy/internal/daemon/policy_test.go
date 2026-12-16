@@ -393,11 +393,14 @@ func TestPolicyLongPoll(t *testing.T) {
 		c.StationConfigPath = cfgPath
 		c.PolicyPollTimeout = 250 * time.Millisecond
 	})
-	registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
+	_, binding := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
 
 	view := decode(t, call(t, ts, http.MethodGet, "/v1/policy/voxgig-solardemo", "", nil, ""))
 	if view["state"] != StatePending || view["version"] != float64(1) || view["covered"] != true {
 		t.Fatalf("initial view = %v", view)
+	}
+	if binding["version"] != view["version"] {
+		t.Errorf("binding version = %v, want the view's %v: a library polls from it", binding["version"], view["version"])
 	}
 
 	// Held to timeout when nothing changes, then answered with the
@@ -438,10 +441,17 @@ func TestPolicyLongPoll(t *testing.T) {
 		t.Fatal("long-poll never woke on approve")
 	}
 
+	if _, binding = registerInstance(t, ts, "voxgig-solardemo", up.ts.URL); binding["version"] != float64(2) {
+		t.Errorf("binding version after approve = %v, want 2", binding["version"])
+	}
+
 	call(t, ts, http.MethodDelete, "/v1/grants/voxgig-solardemo", "", nil, "")
 	view = decode(t, call(t, ts, http.MethodGet, "/v1/policy/voxgig-solardemo", "", nil, ""))
 	if view["version"] != float64(3) {
 		t.Errorf("post-revoke version = %v, want 3", view["version"])
+	}
+	if _, binding = registerInstance(t, ts, "voxgig-solardemo", up.ts.URL); binding["version"] != float64(3) {
+		t.Errorf("binding version after revoke = %v, want 3", binding["version"])
 	}
 }
 

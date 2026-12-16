@@ -48,7 +48,7 @@ requests of W1:
 |---|---|---|
 | **Phase 1**, prove the loop | Done. Stages 1–3b in the canonical. | Written and tested, but stranded: it does not compile against the sekreto CI pins, has no CI lane, and no library speaks its wire protocol. Phase 1's exit is not met. |
 | **Phase 2**, breadth and depth | Sixteen ports in CI, all green. All sixteen carry the declarative front door. Thirteen run all nineteen corpus sections, and three the sixteen that need no wire client. | Started: replay of one capture, the capture file, the grants' hardening and revocation, and the unix socket are done; the record, replay and mock modes, OTLP and config reload wait on the owner. |
-| **Phase 3**, long tail and remote | rust, lua, c and cpp exist. Six targets have no adapter. | Not started. |
+| **Phase 3**, long tail and remote | rust, lua, c and cpp exist. Six targets have no adapter. | Started: typescript and javascript follow the policy long-poll; `station_call`'s write scopes wait on the owner. |
 
 Released at 0.2.0: `@voxgig/station` and `@voxgig/station-js` on npm,
 and the Go module by its tag, `go/v0.2.0`. No other port has a package,

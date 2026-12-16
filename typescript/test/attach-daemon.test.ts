@@ -251,6 +251,55 @@ describe('attach-daemon', () => {
       ok(!JSON.stringify(traffic).includes(VALUE), 'no capture holds the value: ' + JSON.stringify(traffic))
       await st.close()
     }))
+  test('an approval and a revocation reach a running station through its policy poll', SKIP,
+    () => withTestkit({
+      station: 1,
+      profiles: {
+        default: {
+          secrets: { providers: [{ kind: 'memory', values: { ACME_APIKEY: VALUE } }] },
+          sdk: { acme: { resolve: 'proxy', capture: 'full', policy: { hosts: ['api.acme.test'] } } },
+        },
+      },
+    }, {
+      transcript: 1,
+      exchanges: [{
+        name: 'item',
+        request: {
+          method: 'GET', url: 'https://api.acme.test/item',
+          headers: { authorization: 'Bearer ' + VALUE },
+        },
+        response: { headers: { 'content-type': 'text/plain' }, body: 'item' },
+      }],
+    }, async ({ url, wire }) => {
+      const st = new Station({
+        config: { station: 1, profiles: { default: { sdk: { acme: { resolve: 'proxy' } } } } },
+        proxy: url,
+      })
+      await until(() => 'attached' === st.status().mode, 5000)
+      const { send } = boundTo(st)
+      const state = () => st.status().proxy.sessions.map((s: any) => s.state).join()
+      const live = async () => (await wire('/v1/status')).sessions.map((s: any) => s.session)
+      await until(() => 'pending' === state(), 5000)
+      const pending = await live()
+
+      await wire('/v1/approve/acme', 'POST')
+      await until(() => 'approved' === state(), 5000)
+      const approved = await live()
+      equal(approved.length, 1, 'the session the pending policy bound is ended')
+      ok(!pending.includes(approved[0]), 'the approval registered the instance again, before any call')
+
+      equal(await (await send('https://api.acme.test/item')).text(), 'item')
+      deepStrictEqual(await live(), approved, 'the call went with the grant that registration brought')
+
+      await wire('/v1/grants/acme', 'DELETE')
+      await until(async () => {
+        const now = await live()
+        return 1 === now.length && !approved.includes(now[0])
+      }, 5000)
+      equal(state(), 'approved', 'a revocation ends the grant, and the instance registers again under its approval')
+      await st.close()
+    }))
+
   test('a body the API cuts short fails its read, as it fails directly, and the station stays attached', SKIP,
     () => withDaemon({ acme: {} }, (req, res) => {
       if ('/gzip' === req.url) {

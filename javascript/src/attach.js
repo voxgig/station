@@ -22,6 +22,8 @@ const ATTACH_WAIT = 3000
 const CALL_TIMEOUT = 5000
 // The proxy's own upstream timeout is 30s; a relayed body may run past this.
 const FORWARD_TIMEOUT = 35000
+// The proxy holds a long-poll for 25s by default.
+const POLL_TIMEOUT = 35000
 const FLUSH_DELAY = 250
 const QUEUE_MAX = 1000
 const CLOSE_WAIT = 1000
@@ -371,7 +373,10 @@ class ProxyLink {
   async renew(ref) {
     const old = this.sessions.get(ref)
     this.sessions.delete(ref)
-    if (null != old) { void this.end(old.id) }
+    if (null != old) {
+      old.poll?.abort()
+      void this.end(old.id)
+    }
     return this.session(ref)
   }
 
@@ -417,6 +422,7 @@ class ProxyLink {
   // Lost after attaching (§14): solo now, and probe again with backoff.
   lose(cause) {
     if ('attached' !== this.state) { return }
+    for (const s of this.sessions.values()) { s.poll?.abort() }
     this.sessions.clear()
     this.registering.clear()
     this.solo(cause)
@@ -454,6 +460,7 @@ class ProxyLink {
     const was = this.state
     this.closing = true
     this.stopTimers()
+    for (const s of this.sessions.values()) { s.poll?.abort() }
     if ('attached' === was) {
       const work = (async () => {
         await this.flush()
@@ -575,7 +582,40 @@ class ProxyLink {
     this.sessions.set(ref, s)
     this.startBeat()
     this.scheduleFlush()
+    this.follow(s)
     return s
+  }
+
+  // Held open while the session lives: a version that moves registers the
+  // instance again, and a poll that fails waits for the next heartbeat.
+  follow(s) {
+    const version = s.binding.version
+    if (this.closing || 'attached' !== this.state || null != s.poll || 'number' !== typeof version ||
+      s !== this.sessions.get(s.ref)) {
+      return
+    }
+    const poll = new AbortController()
+    s.poll = poll
+    void (async () => {
+      let moved
+      try {
+        const res = await this.request('GET',
+          '/v1/policy/' + encodeURIComponent(s.instance) + '?version=' + version, {}, null,
+          POLL_TIMEOUT, poll.signal, undefined, true)
+        const text = (await collect(res)).toString('utf8')
+        const answered = 200 === res.statusCode ? JSON.parse(text)?.version : null
+        if ('number' !== typeof answered) { return }
+        moved = answered !== version
+      }
+      catch (_e) {
+        return
+      }
+      finally {
+        if (poll === s.poll) { s.poll = undefined }
+      }
+      if (this.closing || s !== this.sessions.get(s.ref)) { return }
+      if (moved) { void this.renew(s.ref) } else { this.follow(s) }
+    })()
   }
 
   async end(id) {
@@ -654,7 +694,11 @@ class ProxyLink {
       res.resume()
       if (404 === res.statusCode) {
         for (const [ref, s] of this.sessions) {
-          if (s.id === id) { this.sessions.delete(ref); void this.session(ref) }
+          if (s.id === id) {
+            this.sessions.delete(ref)
+            s.poll?.abort()
+            void this.session(ref)
+          }
         }
       }
       if (200 !== res.statusCode) { this.drops += lines.length }
@@ -678,6 +722,7 @@ class ProxyLink {
     }
     this.beatEvery = every
     this.beatTimer = setInterval(() => {
+      for (const s of this.sessions.values()) { this.follow(s) }
       void (async () => {
         await this.flush()
         await Promise.all(Array.from(this.sessions.values()).map((s) => this.post(s.id, [])))
@@ -691,7 +736,7 @@ class ProxyLink {
     if (null != this.beatTimer) { clearInterval(this.beatTimer); this.beatTimer = null }
   }
 
-  request(method, path, headers, body, timeout, signal, streams = () => false) {
+  request(method, path, headers, body, timeout, signal, streams = () => false, background = false) {
     const base = this.base
     const lib = 'https:' === base.protocol ? Https : Http
     const all = wireHeaders(this.token, path, headers)
@@ -717,6 +762,11 @@ class ProxyLink {
       })
       const timer = setTimeout(() => (got ?? req).destroy(new DOMException('timed out', 'TimeoutError')),
         timeout)
+      // Holds no program open.
+      if (background) {
+        timer.unref()
+        req.on('socket', (sock) => sock.unref())
+      }
       req.on('error', (e) => { clearTimeout(timer); reject(e) })
       req.end(data ?? undefined)
     })
@@ -781,6 +831,7 @@ module.exports = {
   DEFAULT_URL,
   FLUSH_DELAY,
   FORWARD_TIMEOUT,
+  POLL_TIMEOUT,
   PROBE_TIMEOUT,
   PROTOCOL,
   QUEUE_MAX,
