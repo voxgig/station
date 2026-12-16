@@ -47,8 +47,32 @@ A header here whose canonical source was deleted is an orphan, reported
 by `vendor-check` and removed by `vendor-refresh`.
 
 The library is TIER C by design (station design 2.2/10.1): solo mode
-only, secrets env-only - there is no sekreto C++ port, and the library
-says so at runtime. Apart from stdlib it depends only on the vendored
-`voxgig/struct` above, one of the exactly two dependencies a station
-library may take (design station.md 10). Both are header-only, so there
-is still nothing to link and no runtime dependency.
+only. It resolves secrets through sekreto's C++ port wherever the SDK
+compiles one. A generated C++ SDK compiles sekreto, and voxgig/plugin's
+C++ port under it, only while its own `secrets` feature is active: that
+feature's generated `feature/secrets/kinds.mk` names them, and the
+SDK's Makefile builds them into `libsdkfeature.a`. The header includes
+`../secrets/sekreto/Sekreto.hpp` when `__has_include` finds it and
+`../secrets/kinds.mk` beside this directory, so every translation unit
+that includes the header agrees, whatever its flags: no `-I` or `-D` is
+needed. Station then compiles against the SDK's copy of sekreto, at the
+commit the SDK's sdkgen vendors, and links the archive's one copy. A
+chain may name the four built-in kinds, and any plugin kind the SDK's
+model turned on once the application hands station the SDK's
+definitions: `sdk::featurePlugins("secrets")` as
+`StationOptions::plugins`.
+
+Without `secrets` the switch stays off, and the broker reads the
+process environment under the envkey of the secret name instead. It
+says so in `status()`, and with a warning event at open when a
+profile's chain names any other store. In voxgig/station,
+`make -C cpp payload-check` lays this directory out as an SDK does,
+with and without the `secrets` build, and fails unless the switch
+follows it.
+
+Apart from stdlib it depends only on the vendored `voxgig/struct`
+above, and, in an SDK with `secrets`, on the sekreto that feature
+compiles: two of the exactly three dependencies a station library may
+take (design station.md 10). struct is header-only, and sekreto is in
+the archive the SDK's `secrets` build already links, so nothing here
+adds a runtime dependency.

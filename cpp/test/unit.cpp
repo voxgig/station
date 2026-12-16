@@ -1,10 +1,10 @@
 // RUN: make test          (or: ./build/unit [testname])
 //
 // Focused unit tests for the parts of the C++ station library the
-// conformance corpus cannot reach standalone: the event ring, the
-// env-only secret broker, the ambient instance contract, registration,
-// and profile-file loading. The SDK seam (feature_binding, transport
-// middleware, injection) is exercised inside generated SDKs.
+// conformance corpus cannot reach standalone: the event ring, the secret
+// broker, the ambient instance contract, registration, and profile-file
+// loading. Built twice, env-only and with VXSTN_SEKRETO; a case for the
+// other build is skipped, its body never compiled.
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,13 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 #include "../src/voxgig_station.hpp"
+
+#ifdef VXSTN_SEKRETO
+#include "Minivault.hpp"
+#endif
 
 namespace {
 
@@ -57,6 +63,20 @@ void checkeq(const std::string& got, const std::string& want, const std::string&
   }
 }
 
+void skipcase(const std::string& name, const std::string& why) {
+  if (ONLY.empty() || name == ONLY) {
+    std::cout << "skip - " << name << ": " << why << "\n";
+  }
+}
+
+#ifdef VXSTN_SEKRETO
+#define SEKRETO_CASE(name, ...) testcase(name, __VA_ARGS__)
+#define ENVONLY_CASE(name, ...) skipcase(name, "runs without sekreto")
+#else
+#define SEKRETO_CASE(name, ...) skipcase(name, "runs with sekreto")
+#define ENVONLY_CASE(name, ...) testcase(name, __VA_ARGS__)
+#endif
+
 // The code of a StationError thrown by `body`, or '' when none thrown.
 std::string thrown_code(const std::function<void()>& body) {
   try {
@@ -66,6 +86,102 @@ std::string thrown_code(const std::function<void()>& body) {
   }
   return "";
 }
+
+std::string thrown_message(const std::function<void()>& body) {
+  try {
+    body();
+  } catch (const vs::StationError& e) {
+    return e.message();
+  }
+  return "";
+}
+
+bool has(const std::string& text, const std::string& part) {
+  return std::string::npos != text.find(part);
+}
+
+#ifdef VXSTN_SEKRETO
+std::filesystem::path scratchdir(const std::string& tag) {
+  static int seq = 0;
+  std::filesystem::path dir =
+      std::filesystem::temp_directory_path() /
+      ("station-cpp-" + std::to_string(::getpid()) + "-" + tag + "-" + std::to_string(++seq));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  return dir;
+}
+
+void writefile(const std::filesystem::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << text;
+}
+
+// Options whose default profile's provider chain is `providers`.
+vs::StationOptions chainopts(const std::string& providers) {
+  vs::StationOptions opts;
+  opts.has_config = true;
+  opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+    "secrets": { "providers": )" + providers + " } } } }");
+  return opts;
+}
+
+// A store kind that answers `answer`, or throws `raise` when it is set.
+struct Probe : sekreto::Provider {
+  std::string answer;
+  std::string raise;
+  std::optional<std::string> lookup(const std::string&) override {
+    if (!raise.empty()) {
+      throw sekreto::SekretoError(raise);
+    }
+    if (answer.empty()) {
+      return std::nullopt;
+    }
+    return answer;
+  }
+  std::string describe() const override { return "probe"; }
+};
+
+// A plugin definition of the probe kind, type-erased as an SDK hands it
+// in, recording into `seen` the spec it was built from.
+std::shared_ptr<void> probedef(const std::string& kind, sekreto::ProviderSpec* seen,
+                               const std::string& answer = "", const std::string& raise = "") {
+  return std::static_pointer_cast<void>(sekreto::providerplugin(
+      kind, [seen, answer, raise](const sekreto::ProviderSpec& spec) {
+        if (nullptr != seen) {
+          *seen = spec;
+        }
+        auto probe = std::make_shared<Probe>();
+        probe->answer = answer;
+        probe->raise = raise;
+        return std::static_pointer_cast<sekreto::Provider>(probe);
+      }));
+}
+
+const int ROUNDS = 1000;
+
+// A vault whose master holds two names, and whose `app` key reads one.
+std::shared_ptr<sekreto::MiniVault> makevault(const std::string& file) {
+  sekreto::VaultOptions options;
+  options.file = file;
+  options.passphrase = "master-pass";
+  options.iterations = ROUNDS;
+  options.create = true;
+  auto vault = sekreto::createvault(options);
+  vault->set("unit_vault.one", "v-one");
+  vault->set("unit_vault.two", "v-two");
+  sekreto::GrantSpec grant;
+  grant.key = "app";
+  grant.passphrase = "app-pass";
+  grant.names = {"unit_vault.one"};
+  grant.iterations = ROUNDS;
+  vault->grant(grant);
+  return vault;
+}
+
+std::vector<std::shared_ptr<void>> vaultplugins() {
+  return {std::static_pointer_cast<void>(sekreto::minivault())};
+}
+#endif
 
 // A minimal modern embedded config, as Jval.
 vs::Jval petconfig() {
@@ -348,7 +464,7 @@ int main(int argc, char** argv) {
           "no headers is an empty copy");
   });
 
-  testcase("broker-unsupported-kinds-env-only", [] {
+  ENVONLY_CASE("broker-unsupported-kinds-env-only", [] {
     vs::Jval providers = vs::parse_json(
         R"([{ "kind": "env" }, { "kind": "hashicorp", "addr": "https://v" },
             { "kind": "dotenv", "file": ".env" }])");
@@ -417,7 +533,7 @@ int main(int argc, char** argv) {
     checkeq(moved.get("feature").lval[2].get("instance").sval, "pad$eu", "and is kept");
   });
 
-  testcase("station-solo-warning-and-env-only-honesty", [] {
+  ENVONLY_CASE("station-solo-warning-and-env-only-honesty", [] {
     vs::StationOptions opts;
     opts.has_config = true;
     opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
@@ -431,7 +547,192 @@ int main(int argc, char** argv) {
     check(std::string::npos !=
               events[1].get("meta").get("warn").sval.find("env-only"),
           "env-only honesty warning");
+    check(has(events[1].get("meta").get("warn").sval, "sekreto is not compiled in") &&
+              has(events[1].get("meta").get("warn").sval, "[hashicorp]"),
+          "the warning names what is missing and the kinds it costs");
     checkeq(st.status().get("secrets").str_or(""), "env-only", "status says env-only");
+  });
+
+  ENVONLY_CASE("env-only: the chain's other kinds are refused at lookup", [] {
+    vs::Jval chain = vs::parse_json(R"([{ "kind": "env", "prefix": "UNIT_W_" },
+      { "kind": "dotenv", "file": ".env" }, { "kind": "env" }])");
+    setenv("UNIT_W_WALK_KEY", "from-env", 1);
+    setenv("WALK_OTHER", "plain-env", 1);
+    vs::SecretBroker broker(chain);
+    checkeq(broker.value("unit", "walk.key"), "from-env", "an env store ahead of it answers");
+    checkeq(thrown_code([&broker] { broker.value("unit", "walk.other"); }),
+            "station_secret_error", "the walk stops at the dotenv store");
+    check(has(thrown_message([&broker] { broker.value("unit", "walk.other"); }),
+              "provider kind \"dotenv\" is unavailable"),
+          "the refusal names the kind");
+    unsetenv("UNIT_W_WALK_KEY");
+    unsetenv("WALK_OTHER");
+  });
+
+  SEKRETO_CASE("sekreto resolves the chain, and nothing says env-only", [] {
+    auto dir = scratchdir("chain");
+    writefile(dir / ".env", "UNIT_CHAIN_DOTENV=from-dotenv\n");
+    std::filesystem::create_directories(dir / "files");
+    writefile(dir / "files" / "UNIT_CHAIN_FILE", "from-file");
+    std::string providers = R"([{ "kind": "dotenv", "file": ")" + (dir / ".env").string() +
+                            R"(" }, { "kind": "file", "dir": ")" + (dir / "files").string() +
+                            R"(" }, { "kind": "memory", "values": {
+                              "UNIT_CHAIN_MEMORY": "from-memory" } }])";
+    vs::Station st(chainopts(providers));
+    check(1 == st.events().size(), "the solo warning alone");
+    check(st.status().get("secrets").isabsent(), "status says nothing of env-only");
+    vs::SecretBroker broker(vs::parse_json(providers));
+    checkeq(broker.value("unit", "unit_chain.dotenv"), "from-dotenv", "dotenv");
+    checkeq(broker.value("unit", "unit_chain.file"), "from-file", "file");
+    checkeq(broker.value("unit", "unit_chain.memory"), "from-memory", "memory");
+    std::filesystem::remove_all(dir);
+  });
+
+  SEKRETO_CASE("a chain naming a kind not handed in is refused at open", [] {
+    vs::StationOptions opts = chainopts(R"([{ "kind": "hashicorp", "addr": "https://v" }])");
+    checkeq(thrown_code([&opts] { vs::Station::open(opts); }), "station_secret_error",
+            "refused at open");
+    std::string message = thrown_message([&opts] { vs::Station::open(opts); });
+    check(has(message, "unknown provider kind: hashicorp") && has(message, "plugins option"),
+          "in sekreto's words: " + message);
+    check(nullptr == vs::Station::current(), "no ambient station is left");
+  });
+
+  SEKRETO_CASE("a provider's keys reach sekreto as its spec, nested auth and memory values among them", [] {
+    sekreto::ProviderSpec seen;
+    vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "probe", "name": "p1",
+        "addr": "https://v", "kv": 1, "token": null,
+        "auth": { "method": "approle", "roleid": "r", "secretid": "s3cret" } },
+      { "kind": "memory", "values": { "UNIT_SPEC_N": 7, "UNIT_SPEC_S": "b",
+        "UNIT_SPEC_GONE": null } }])"),
+                            {probedef("probe", &seen)});
+    checkeq(seen.kind, "probe", "kind");
+    checkeq(seen.name, "p1", "name");
+    checkeq(seen.addr, "https://v", "addr");
+    check(seen.kv && 1 == *seen.kv, "kv is a number");
+    checkeq(seen.token, "", "a null key is dropped");
+    check(seen.auth && "approle" == seen.auth->method && "s3cret" == seen.auth->secretid,
+          "auth is an AuthSpec");
+    check(!has(seen.str(), "s3cret"), "the spec prints without its secret id");
+    checkeq(broker.value("unit", "unit_spec.n"), "7", "a number value is a string");
+    checkeq(broker.value("unit", "unit_spec.s"), "b", "a string value");
+    checkeq(thrown_code([&broker] { broker.value("unit", "unit_spec.gone"); }),
+            "station_secret_no_value", "a null value is dropped");
+  });
+
+  SEKRETO_CASE("a store that cannot answer fails the lookup and never falls through", [] {
+    setenv("UNIT_BROKEN_APIKEY", "from-env", 1);
+    vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "broken" }, { "kind": "env" }])"),
+                            {probedef("broken", nullptr, "", "broken: the store is down")});
+    checkeq(thrown_code([&broker] { broker.value("unit", "unit_broken.apikey"); }),
+            "station_secret_error", "a store error");
+    checkeq(thrown_message([&broker] { broker.value("unit", "unit_broken.apikey"); }),
+            "broken: the store is down", "in the store's words");
+    unsetenv("UNIT_BROKEN_APIKEY");
+  });
+
+  SEKRETO_CASE("a mini vault answers once its definition is handed in, and a key reads only its grant", [] {
+    auto dir = scratchdir("vault");
+    std::string file = (dir / "app.skmv").string();
+    makevault(file);
+    vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "minivault", "file": ")" + file +
+                                           R"(", "vaultkey": "app", "passphrase": "app-pass" }])"),
+                            vaultplugins());
+    checkeq(broker.value("unit", "unit_vault.one"), "v-one", "a granted name");
+    checkeq(thrown_code([&broker] { broker.value("unit", "unit_vault.two"); }),
+            "station_secret_no_value", "a name outside the grant is a miss");
+    std::filesystem::remove_all(dir);
+  });
+
+  SEKRETO_CASE("a vault that cannot answer fails the lookup and never falls through", [] {
+    auto dir = scratchdir("vaultbad");
+    std::string file = (dir / "app.skmv").string();
+    makevault(file);
+    setenv("UNIT_VAULT_ONE", "from-env", 1);
+    vs::SecretBroker wrong(vs::parse_json(R"([{ "kind": "minivault", "file": ")" + file +
+                                          R"(", "passphrase": "not-it" }, { "kind": "env" }])"),
+                           vaultplugins());
+    checkeq(thrown_code([&wrong] { wrong.value("unit", "unit_vault.one"); }),
+            "station_secret_error", "a wrong passphrase");
+    vs::SecretBroker missing(
+        vs::parse_json(R"([{ "kind": "minivault", "file": ")" + (dir / "none.skmv").string() +
+                       R"(", "passphrase": "master-pass" }, { "kind": "env" }])"),
+        vaultplugins());
+    checkeq(thrown_code([&missing] { missing.value("unit", "unit_vault.one"); }),
+            "station_secret_error", "a missing vault file");
+    unsetenv("UNIT_VAULT_ONE");
+    std::filesystem::remove_all(dir);
+  });
+
+  SEKRETO_CASE("a value rotated in a file store or the vault is read after refresh", [] {
+    auto dir = scratchdir("rotate");
+    writefile(dir / "UNIT_ROT_FILE", "file-one");
+    std::string file = (dir / "app.skmv").string();
+    auto vault = makevault(file);
+    vs::SecretBroker broker(
+        vs::parse_json(R"([{ "kind": "file", "dir": ")" + dir.string() +
+                       R"(" }, { "kind": "minivault", "file": ")" + file +
+                       R"(", "passphrase": "master-pass" }])"),
+        vaultplugins());
+    checkeq(broker.value("unit", "unit_rot.file"), "file-one", "file read");
+    checkeq(broker.value("unit", "unit_vault.two"), "v-two", "vault read");
+    writefile(dir / "UNIT_ROT_FILE", "file-two");
+    vault->set("unit_vault.two", "v-two-rotated");
+    checkeq(broker.value("unit", "unit_rot.file"), "file-one", "file cached");
+    checkeq(broker.value("unit", "unit_vault.two"), "v-two", "vault cached");
+    broker.refresh();
+    checkeq(broker.value("unit", "unit_rot.file"), "file-two", "file rotated");
+    checkeq(broker.value("unit", "unit_vault.two"), "v-two-rotated", "vault rotated");
+    std::filesystem::remove_all(dir);
+  });
+
+  SEKRETO_CASE("open compares plugin definitions by name", [] {
+    vs::StationOptions opts = chainopts(R"([{ "kind": "env" }])");
+    opts.plugins = {probedef("alpha", nullptr)};
+    auto a = vs::Station::open(opts);
+    vs::StationOptions same = opts;
+    same.plugins = {probedef("alpha", nullptr)};
+    check(a.get() == vs::Station::open(same).get(), "the same names reach the one station");
+    vs::StationOptions other = opts;
+    other.plugins = {probedef("beta", nullptr)};
+    checkeq(thrown_code([&other] { vs::Station::open(other); }), "station_open_conflict",
+            "other names conflict");
+    vs::StationOptions none = opts;
+    none.plugins.clear();
+    checkeq(thrown_code([&none] { vs::Station::open(none); }), "station_open_conflict",
+            "no plugins conflict");
+  });
+
+  SEKRETO_CASE("a null plugin definition is refused at open", [] {
+    vs::StationOptions opts = chainopts(R"([{ "kind": "env" }])");
+    opts.plugins = {probedef("alpha", nullptr), nullptr};
+    checkeq(thrown_code([&opts] { vs::Station::open(opts); }), "station_secret_error",
+            "refused at open");
+    checkeq(thrown_message([&opts] { vs::Station::open(opts); }), "a plugin definition is null",
+            "said as such");
+    check(nullptr == vs::Station::current(), "no ambient station is left");
+  });
+
+  testcase("env stores answer under their prefix, in chain order", [] {
+    vs::Jval chain = vs::parse_json(R"([{ "kind": "env", "prefix": "UNIT_A_" },
+      { "kind": "env", "prefix": "UNIT_B_" }])");
+    unsetenv("UNIT_A_ORDER_KEY");
+    setenv("UNIT_B_ORDER_KEY", "from-b", 1);
+    vs::SecretBroker first(chain);
+    checkeq(first.value("unit", "order.key"), "from-b", "a miss in the first store falls to the second");
+    setenv("UNIT_A_ORDER_KEY", "", 1);
+    vs::SecretBroker second(chain);
+    checkeq(second.value("unit", "order.key"), "", "an empty value is a hit");
+    unsetenv("UNIT_A_ORDER_KEY");
+    unsetenv("UNIT_B_ORDER_KEY");
+  });
+
+  testcase("a malformed name fails before any store is asked", [] {
+    vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "env" }])"));
+    checkeq(thrown_code([&broker] { broker.value("unit", "Bad Name"); }),
+            "station_secret_error", "a malformed name");
+    checkeq(thrown_message([&broker] { broker.value("unit", "Bad Name"); }),
+            "invalid secret name: Bad Name", "said as such");
   });
 
   testcase("register-descriptor-duplicate-and-canonical", [] {

@@ -1,7 +1,8 @@
 # station - C++ port. Header-only; zero-dependency tests (the omni cpp
 # harness pattern); the conformance suite needs a sibling voxgig/omni
-# checkout (or OMNI_HOME), and the library itself needs a sibling
-# voxgig/struct checkout (or STRUCT_HOME).
+# checkout (or OMNI_HOME), the library itself a sibling voxgig/struct
+# checkout (or STRUCT_HOME), and the suites' second build the sibling
+# voxgig/sekreto and voxgig/plugin checkouts (SEKRETO_HOME, PLUGIN_HOME).
 
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Werror -O2
@@ -34,7 +35,36 @@ STRUCT := $(shell \
 # port's Makefile records the same rule in the other direction.)
 STRUCT_INC = -isystem $(STRUCT)/cpp/src
 
-.PHONY: build test clean inspect struct-check sync-shape
+# A generated SDK with the `secrets` feature compiles sekreto's and
+# plugin's C++ ports, and the library resolves through that copy. The
+# suites are built twice: env-only, and against these checkouts.
+SEKRETO := $(shell \
+  for d in "$$SEKRETO_HOME" ../../sekreto ../../../sekreto /workspace/sekreto /home/user/sekreto; do \
+    if [ -n "$$d" ] && [ -f "$$d/cpp/src/Sekreto.hpp" ]; then \
+      (cd "$$d" && pwd); break; \
+    fi; \
+  done)
+PLUGIN := $(shell \
+  for d in "$$PLUGIN_HOME" ../../plugin ../../../plugin /workspace/plugin /home/user/plugin; do \
+    if [ -n "$$d" ] && [ -f "$$d/cpp/src/host.hpp" ]; then \
+      (cd "$$d" && pwd); break; \
+    fi; \
+  done)
+
+# plugin's directory comes before struct's: sekreto's headers name
+# plugin's value.hpp by its bare name, and struct has one too.
+SEKRETO_INC = -DVXSTN_SEKRETO -isystem $(PLUGIN)/cpp/src -isystem $(SEKRETO)/cpp/src \
+  -isystem $(SEKRETO)/cpp/plugins
+
+# Their sources build with their own flags, as struct's headers are
+# included without -Werror.
+DEPFLAGS = -std=c++17 -O2
+DEP_OBJ = $(patsubst $(SEKRETO)/cpp/src/%.cpp,build/dep/sekreto/%.o,$(wildcard $(SEKRETO)/cpp/src/*.cpp)) \
+  build/dep/sekreto/Minivault.o \
+  $(patsubst $(PLUGIN)/cpp/src/%.cpp,build/dep/plugin/%.o,$(wildcard $(PLUGIN)/cpp/src/*.cpp))
+DEP_LIBS = -lcrypto
+
+.PHONY: build test clean inspect struct-check sekreto-check payload-check sync-shape
 
 # Fail with the reason rather than a page of "voxgig_struct.hpp: No such
 # file or directory".
@@ -47,17 +77,47 @@ struct-check:
 	  exit 1; \
 	fi
 
-build: struct-check
+sekreto-check:
+	@if [ -z "$(SEKRETO)" ] || [ -z "$(PLUGIN)" ]; then \
+	  echo "station: voxgig/sekreto or voxgig/plugin checkout not found -"; \
+	  echo "  set SEKRETO_HOME and PLUGIN_HOME. A generated SDK with secrets"; \
+	  echo "  compiles their C++ ports, and the suites run against them too."; \
+	  exit 1; \
+	fi
+
+build/dep/sekreto/%.o: $(SEKRETO)/cpp/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(DEPFLAGS) -I$(SEKRETO)/cpp/src -I$(PLUGIN)/cpp/src -c -o $@ $<
+
+build/dep/sekreto/Minivault.o: $(SEKRETO)/cpp/plugins/Minivault.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(DEPFLAGS) -I$(SEKRETO)/cpp/plugins -I$(SEKRETO)/cpp/src -I$(PLUGIN)/cpp/src -c -o $@ $<
+
+build/dep/plugin/%.o: $(PLUGIN)/cpp/src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(DEPFLAGS) -I$(PLUGIN)/cpp/src -c -o $@ $<
+
+build: struct-check sekreto-check $(DEP_OBJ)
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) $(STRUCT_INC) -o build/unit test/unit.cpp
+	$(CXX) $(CXXFLAGS) $(SEKRETO_INC) $(STRUCT_INC) -o build/unit-sekreto test/unit.cpp \
+	  $(DEP_OBJ) $(DEP_LIBS)
 	@if [ -z "$(OMNI)" ]; then \
 	  echo "station: voxgig/omni not found - set OMNI_HOME"; exit 1; \
 	fi
 	$(CXX) $(CXXFLAGS) $(STRUCT_INC) -I$(OMNI)/cpp/src -o build/conform test/conform.cpp
+	$(CXX) $(CXXFLAGS) $(SEKRETO_INC) $(STRUCT_INC) -I$(OMNI)/cpp/src -o build/conform-sekreto \
+	  test/conform.cpp $(DEP_OBJ) $(DEP_LIBS)
 
-test: build
+payload-check: struct-check sekreto-check
+	@CXX="$(CXX)" ./test/payload.sh build ../sdkgen-station/.sdk/tm/cpp/feature/station \
+	  $(STRUCT) $(SEKRETO) $(PLUGIN)
+
+test: build payload-check
 	./build/unit
 	./build/conform
+	./build/unit-sekreto
+	./build/conform-sekreto
 
 # The shape artifact is DATA (design 4.3) and spec/config-shape.json is
 # the copy every port reads; this library is vendored into a compiled
@@ -72,5 +132,7 @@ clean:
 
 inspect:
 	@$(CXX) --version | head -1
-	@echo "omni:   $(OMNI)"
-	@echo "struct: $(STRUCT)"
+	@echo "omni:    $(OMNI)"
+	@echo "struct:  $(STRUCT)"
+	@echo "sekreto: $(SEKRETO)"
+	@echo "plugin:  $(PLUGIN)"

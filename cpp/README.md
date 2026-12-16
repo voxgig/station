@@ -22,7 +22,7 @@ would not resolve there.
 ## Dependencies
 
 **voxgig/struct is a RUNTIME dependency** (design station.md §4, §9),
-and the only one. `validate_config` runs at `open()`, not just under
+and the only one it cannot do without. `validate_config` runs at `open()`, not just under
 test, and validation is struct's - `validate` with an `errs` collection
 so it COLLECTS rather than throwing at the first problem, closed maps by
 default, and `` `$OPEN` `` where a foreign grammar passes through - not
@@ -39,8 +39,9 @@ the same reason the C port compiles struct with struct's own flags:
 `-Werror` over somebody else's warnings is a build that breaks on their
 next release.
 
-Secrets are **env-only** and it says so - see below. Nothing else is
-taken.
+Secrets resolve through the sekreto a generated SDK compiles for its
+own `secrets` feature, and are env-only, saying so, without it - see
+below. Nothing else is taken.
 
 ### One recorded workaround, in `pin_spec_names`
 
@@ -60,24 +61,61 @@ fails on the operation path with `station_no_proxy` (§2.1/§14); `auto`
 degrades to solo with one warning event. The proxy is a deferred
 amplifier, never a required dependency.
 
-## Env-only secrets, and it says so
+## Secrets
 
-There is no sekreto C++ port (design station.md §2.2), so this library
-resolves secrets from **the process environment only**, read directly
-under the envkey of the secret name - `taskpad.apikey` →
-`TASKPAD_APIKEY`, the same mapping sekreto's `envkey()` defines and the
-env var generated SDKs already document. A profile whose provider chain
-names any other store gets a warning event at `open()` (and
-`status().secrets == "env-only"`), not a silent partial implementation.
-The permanent fix is a sekreto C++ port, contributed to sekreto.
+The profile's `secrets.providers` chain goes to sekreto, as in every
+other sekreto port, and `[{ "kind": "env" }]` is its default. The port
+declares no sekreto: a generated C++ SDK compiles sekreto's C++ port,
+and voxgig/plugin's under it, from `feature/secrets/sekreto/` and
+`feature/secrets/plugin/` for its own `secrets` feature, and the header
+includes that copy when the SDK carries the feature's
+`feature/secrets/kinds.mk` and sekreto's header beside it. The test is
+`__has_include`, relative to the header's own directory, so every
+translation unit that includes the header agrees, whatever flags it was
+compiled with; `VXSTN_SEKRETO` takes a sekreto from the include path
+instead, as this checkout's suites do. The four built-in kinds -
+`env`, `memory`, `dotenv` and `file` - need nothing more. A plugin kind
+resolves only when the application hands its definition to `open`,
+which is sekreto's own rule, and the SDK's `featurePlugins("secrets")`
+gives the ones its model turned on:
+
+```cpp
+vstation::StationOptions opts;
+opts.plugins = sdk::featurePlugins("secrets");
+auto st = vstation::Station::open(opts);
+```
+
+A chain naming a kind that was not handed in fails `open()` with
+`station_secret_error` and sekreto's refusal, which names the kind and
+the `plugins` option. A store that cannot answer - a wrong passphrase,
+a missing vault file - fails the lookup with `station_secret_error`,
+and never falls through to the store behind it. A second `open()`
+compares its plugin definitions with the first's by name, as they carry
+functions. sekreto's C++ port builds and reads its chains
+unsynchronised, so the broker takes one process-wide lock around it.
+
+The mini vault's crypto is OpenSSL's libcrypto, which the SDK's
+`kinds.mk` links while a plugin group is active. As sdkgen vendors it
+up to 4.75.0, though, that group does not compile: `Minivault.hpp` and
+`Minivault.cpp` name sekreto's headers by bare names, which resolve in
+sekreto's own build and not in a generated SDK, where they sit in
+`../sekreto/`.
+
+Without sekreto, in an SDK whose `secrets` feature is off, the broker
+reads the process environment under the sekreto env key of the secret
+name (`taskpad.apikey` → `TASKPAD_APIKEY`), and says so:
+`status().secrets` is `"env-only"`, a chain naming any other store
+warns at `open()`, and a lookup that reaches one fails rather than
+falling through. Tier C has no wire client, so there is no proxy to
+resolve it instead.
 
 One consequence, stated rather than hidden: `warm()` resolves the
 **deduplicated** secret-name set **serially**. The canonical resolves
 one per distinct name concurrently because a provider round-trip
-dominates; here a resolution is a `getenv` and there is nothing to
-overlap. The deduplication itself is not optional - the broker's
-resolution cache is keyed by secret name, so several instances sharing
-one api-level `secret` cost one lookup.
+dominates; here lookups through sekreto take turns at its lock anyway,
+and env-only a resolution is a `getenv`. The deduplication itself is
+not optional - the broker's resolution cache is keyed by secret name,
+so several instances sharing one api-level `secret` cost one lookup.
 
 ## Design deltas, recorded
 
@@ -193,10 +231,11 @@ the self-contained core compiles alone.
 
 | File | Contents |
 |---|---|
-| `src/voxgig_station.hpp` | the whole library: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, **the config shape mirror + `normalize_config`/`validate_config`**, **feature merge/order/checker**, profile resolution, **the instance ref grammar and the factory table**, event ring/taps, env-only broker, **the Station hub and its declarative front door**, and the SDK seam |
+| `src/voxgig_station.hpp` | the whole library: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, **the config shape mirror + `normalize_config`/`validate_config`**, **feature merge/order/checker**, profile resolution, **the instance ref grammar and the factory table**, event ring/taps, the secret broker (sekreto where compiled in, env-only without), **the Station hub and its declarative front door**, and the SDK seam |
 | `tools/sync-shape.py` | regenerates the embedded `spec/config-shape.json` mirror (`make sync-shape`) |
-| `test/unit.cpp` | focused unit tests (ring, broker, ambient, register, shape mirror + invariants, factory table, declarative front door) |
-| `test/conform.cpp` | the shared corpus (`spec/station.json`) through the omni C++ runner |
+| `test/unit.cpp` | focused unit tests (ring, broker, ambient, register, shape mirror + invariants, factory table, declarative front door), built once env-only and once with sekreto |
+| `test/conform.cpp` | the shared corpus (`spec/station.json`) through the omni C++ runner, built the same two ways |
+| `test/payload.sh` | the sdkgen-station payload laid out as a generated SDK lays it out, with and without the `secrets` build (`make payload-check`) |
 
 ## The completeness guard
 
@@ -219,14 +258,20 @@ attaches to the proxy, and tier C has no wire client in v1 (design
 ## Test
 
 ```sh
-make test            # unit suite + conformance corpus
-./build/unit         # unit suite only
-./build/conform      # corpus only (12 sections + the guard)
+make test            # both builds of each suite, and the payload check
+./build/unit         # unit suite, env-only
+./build/unit-sekreto # unit suite, through sekreto
+./build/conform      # corpus only (16 sections + the guard)
+make payload-check   # the payload, env-only without the SDK's sekreto and through it with
 OMNI_HOME=/path/to/omni STRUCT_HOME=/path/to/struct make test
 make sync-shape      # after editing spec/config-shape.json
-make inspect         # which omni and struct checkouts were found
+make inspect         # which omni, struct, sekreto and plugin checkouts were found
 ```
 
 Builds with `-Wall -Wextra -Werror`. The conformance suite needs a
 sibling `voxgig/omni` checkout (or `OMNI_HOME`); the library needs a
-sibling `voxgig/struct` checkout (or `STRUCT_HOME`).
+sibling `voxgig/struct` checkout (or `STRUCT_HOME`); and the second
+build of each suite, and the payload check, the sibling
+`voxgig/sekreto` and `voxgig/plugin` checkouts (`SEKRETO_HOME`,
+`PLUGIN_HOME`), whose C++ ports it compiles with their own flags and
+links with OpenSSL's libcrypto, for the mini vault.
