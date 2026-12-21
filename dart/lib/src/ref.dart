@@ -1,36 +1,20 @@
-// The joint ref grammar (design 6.1), from typescript/src/ref.ts: dart
-// takes no plugin dependency, so carries plugin's checkname and checktag.
+// The joint ref grammar (design 6.1), from typescript/src/ref.ts. The
+// grammar itself is plugin's checkName and checkTag, from the copy of
+// plugin's Dart library the package carries (lib/src/vendor).
 
 import 'error.dart';
 import 'profile.dart';
+import 'vendor/plugin/plugin.dart' as plugin;
 
 const NAME_RULE =
     'a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024';
 
 const TAG_RULE = 'a tag uses `[a-zA-Z0-9.~_-]`, max 1024';
 
-const int _refMax = 1024;
-
-final RegExp _nameRe = RegExp(r'^[a-zA-Z@][a-zA-Z0-9.~_\-/]*$');
-final RegExp _tagRe = RegExp(r'^[a-zA-Z0-9.~_-]+$');
-
-bool checkInstanceName(dynamic name) {
-  if (name is! String || name.isEmpty || _refMax < name.length) {
-    return false;
-  }
-  return _nameRe.hasMatch(name);
-}
+bool checkInstanceName(dynamic name) => plugin.checkName(name);
 
 // The empty tag is an ordinary tag: the single-instance case writes none.
-bool checkInstanceTag(dynamic tag) {
-  if (tag is! String) {
-    return false;
-  }
-  if (tag.isEmpty) {
-    return true;
-  }
-  return tag.length <= _refMax && _tagRe.hasMatch(tag);
-}
+bool checkInstanceTag(dynamic tag) => plugin.checkTag(tag);
 
 String? _firstNonEmpty(dynamic v) => v is String && '' != v ? v : null;
 

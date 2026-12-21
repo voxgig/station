@@ -10,6 +10,8 @@ import 'dart:io';
 import 'descriptor.dart';
 import 'error.dart';
 import 'secrets.dart';
+import 'shape.dart' show checkkeys;
+import 'vendor/plugin/plugin.dart' as plugin;
 
 // station.json lookup: cwd upward to the repo root, then
 // ~/.voxgig/station.json (design station.md 3.5). A repo root is where
@@ -188,18 +190,56 @@ String refapi(dynamic ref) {
   return -1 == at ? s : s.substring(0, at);
 }
 
-// Shallow merge, per key, left to right - each source over the one
-// before it. An overlay's `policy` REPLACES the base's entirely rather
-// than merging `hosts` into it; an allowlist that widens because two
-// precedence levels merged is the failure this rule prevents.
-Map<String, dynamic> _shallow(List<dynamic> sources) {
-  final out = <String, dynamic>{};
-  for (final src in sources) {
-    if (src is Map) {
-      src.forEach((k, v) => out[k.toString()] = v);
-    }
+// §3.3: a block merges shallow, one key at a time, and plugin merges
+// maps deeply unless the shape says otherwise. So every map-valued block
+// key replaces: an overlay's `policy` takes the base's place rather than
+// widening its `hosts`. test/plugin.dart holds this list to the grammar.
+const Map<String, dynamic> BLOCK_SHAPE = {
+  'options': {r'$MERGE': 'replace'},
+  'policy': {r'$MERGE': 'replace'},
+  'agent': {r'$MERGE': 'replace'},
+  'feature': {r'$MERGE': 'replace'},
+};
+
+Map<String, dynamic>? _blocks(dynamic map) {
+  if (map is! Map) {
+    return null;
   }
+  final out = <String, dynamic>{};
+  map.forEach((k, v) {
+    if (v is Map) {
+      out[k.toString()] = <String, dynamic>{'options': v};
+    }
+  });
   return out;
+}
+
+// plugin's document: the base profile's blocks, and the selected
+// profile's as its overlay, `pname` ('' for the default profile).
+Map<String, dynamic> ladderDoc(
+        String pname, dynamic baseApi, dynamic baseSdk, dynamic overApi, dynamic overSdk) =>
+    <String, dynamic>{
+      'default': _blocks(baseApi),
+      'instance': _blocks(baseSdk),
+      'profile': <String, dynamic>{
+        pname: <String, dynamic>{
+          'default': _blocks(overApi),
+          'instance': _blocks(overSdk),
+        },
+      },
+    };
+
+Map<String, dynamic> ladder(String ref, String pname, Map<String, dynamic> doc) {
+  try {
+    return plugin.resolveOptions(<String, dynamic>{
+      'ref': ref,
+      'shape': BLOCK_SHAPE,
+      'profile': pname,
+      'doc': doc,
+    });
+  } on plugin.PluginError catch (err) {
+    throw StationError('station_instance_api', err.message);
+  }
 }
 
 // Sorted union of the keys of every map argument (non-maps skipped).
@@ -246,25 +286,33 @@ Map<String, dynamic> resolveProfile(dynamic config, String profileName) {
         {'kind': 'env'}
       ];
 
+  // plugin raises its own error on a key outside the ref grammar, and a
+  // profile resolved without validation must still refuse it as station.
+  final faults = checkkeys(config);
+  if (faults.isNotEmpty) {
+    throw StationError('station_instance_api', faults.join('; '));
+  }
+
   final baseApi = _mmap(base['api']);
   final overApi = _mmap(overlay['api']);
   final baseSdk = _mmap(base['sdk']);
   final overSdk = _mmap(overlay['sdk']);
+  final pname = 'default' == profileName ? '' : profileName;
 
   // The api-level defaults in effect for this profile. A REPORT, not an
   // input to the instance merge below.
+  final apiDoc = ladderDoc(pname, baseApi, null, overApi, null);
   final api = <String, dynamic>{};
   for (final slug in _mergedKeys([baseApi, overApi])) {
-    api[slug] = _shallow([baseApi[slug], overApi[slug]]);
+    api[slug] = ladder(slug, pname, apiDoc);
   }
 
   // An api block declares no instance of its own (3.1), so the ref set
   // comes from the two `sdk` maps alone.
+  final sdkDoc = ladderDoc(pname, baseApi, baseSdk, overApi, overSdk);
   final sdk = <String, dynamic>{};
   for (final ref in _mergedKeys([baseSdk, overSdk])) {
-    final a = refapi(ref);
-    final merged =
-        _shallow([baseApi[a], baseSdk[ref], overApi[a], overSdk[ref]]);
+    final merged = ladder(ref, pname, sdkDoc);
 
     // Defaults are applied ONCE, to the fully merged instance. Had the
     // overlay block carried a synthesized `active` into the merge, a

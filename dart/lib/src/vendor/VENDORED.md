@@ -2,7 +2,8 @@
 
 sekreto's Dart port, which the station Dart library resolves secrets
 through (design station.md §5, §10), and the voxgig/plugin library that
-port is built on. pub can fetch neither: sekreto's Dart port keeps its
+port is built on, which holds station's ref grammar, feature order and
+option ladder too (§3.3, §6.1, §8.4). pub can fetch neither: sekreto's Dart port keeps its
 code in `src/` and `plugins/`, with no `lib/` for a `package:` URI to
 name, and plugin's Dart port has no pubspec (`sekreto-13` and `plugin-14`
 in `docs/plan/upstream.md`). So the source is carried here, inside the
@@ -13,7 +14,7 @@ declares nothing more.
 |---|---|---|
 | `sekreto/src/` | sekreto's `dart/src/`, all of it | the core: the chain, the cache, redaction, and the four built-in kinds `env`, `memory`, `dotenv` and `file` |
 | `sekreto/plugins/` | sekreto's `dart/plugins/`, all of it | the ten plugin kinds, which the broker hands sekreto as `allplugins`, as the typescript, go and python brokers hand theirs |
-| `plugin/` | plugin's `dart/lib/`, all of it | the plugin host sekreto's core is built on |
+| `plugin/` | plugin's `dart/lib/`, all of it | the plugin host sekreto's core is built on, and station's ref grammar, feature order and option ladder |
 
 Every file opens with a three-line stamp. Below it, a sekreto file is
 sekreto's at `SEKRETO_DART_COMMIT` in `tools/vendor.py`, the commit CI's
@@ -31,7 +32,10 @@ checkout that holds the commit (`SEKRETO_HOME`) and a plugin checkout
 (`PLUGIN_HOME`). Never edit here: move the pin, or the plugin checkout,
 and refresh.
 
-Only `lib/src/secrets.dart` imports from here, and the package exports
-none of it: an application reaches sekreto only through the station.
+`lib/src/secrets.dart` imports sekreto from here, and
+`lib/src/ref.dart`, `lib/src/feature.dart` and `lib/src/profile.dart`
+import plugin, the copy sekreto's imports, so a build holds one plugin.
+The package exports none of it: an application reaches sekreto and
+plugin only through the station.
 sekreto's Dart port has no mini vault (`sekreto-4`), so a chain naming
 `minivault` is refused at `open()`, in sekreto's words.

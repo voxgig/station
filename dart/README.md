@@ -30,15 +30,14 @@ make install-check  # resolve from git by the entries under Install, use with no
 
 ## Dependencies
 
-voxgig/struct and voxgig/sekreto are this port's dependencies (design
-§9, §10), and each is a **runtime** dependency, not a test one:
-`validateConfig` runs at `open()`, and the secret broker resolves
-through sekreto. A station port may take three, sekreto, struct and
-plugin. pub fetches struct, but cannot fetch sekreto's Dart port, so
-the package carries a copy, with the plugin library that copy imports
-(see below). Station's own use of plugin arrives in its own turn
-(`docs/design/station-plugin-adoption.md`), so this port still carries
-plugin's ref grammar and feature order itself.
+voxgig/struct, voxgig/sekreto and voxgig/plugin are this port's three
+dependencies (design §9, §10), and each is a **runtime** dependency,
+not a test one: `validateConfig` runs at `open()`, the secret broker
+resolves through sekreto, and plugin holds the ref grammar, the
+feature order and the option ladder (design §3.3, §6.1, §8.4). A
+station port may take those three and no other. pub fetches struct,
+but can fetch neither sekreto's Dart port nor plugin's Dart library,
+so the package carries a copy of each (see below).
 
 The `voxgig_struct` on pub.dev does not know the `$NOF` validator the
 config shape uses, so `pubspec.yaml` takes struct by git: the `dart/`
@@ -55,7 +54,7 @@ from the sibling checkout by relative path. Nothing under `lib/` reaches
 it, and `make omni-isolation`, at the repository root, checks that
 `pubspec.yaml` never names it.
 
-### sekreto is carried, not fetched
+### sekreto and plugin are carried, not fetched
 
 sekreto's Dart port keeps its code in `src/` and `plugins/`, with no
 `lib/`, and imports voxgig/plugin's Dart library through a package
@@ -69,9 +68,35 @@ the perl payload's copy is. Each file is stamped with its source, and
 plugin's package imports become relative ones; any other package
 import is refused. `make vendor-check`, at the repository root,
 compares both with their sources, and `make vendor-refresh` rewrites
-them. Only `lib/src/secrets.dart` imports from there, and the package
-exports neither. [`lib/src/vendor/VENDORED.md`](lib/src/vendor/VENDORED.md)
+them. `lib/src/secrets.dart` imports sekreto's copy, and `ref.dart`,
+`feature.dart` and `profile.dart` import plugin's, the one sekreto's
+copy imports, so a build holds one plugin. The package exports
+neither. [`lib/src/vendor/VENDORED.md`](lib/src/vendor/VENDORED.md)
 says the rest.
+
+### plugin's three pieces
+
+`ref.dart`, `feature.dart` and `profile.dart` call plugin, one piece
+each:
+
+- **The ref grammar** is plugin's `checkName` and `checkTag`.
+- **The feature order** is plugin's `resolveOrder`. plugin orders
+  refs, and a feature's name need not be one, so each feature goes as
+  its position. Each band goes as its rank among the bands, counted by
+  value: plugin's Dart port reads a band as an `int`, so 0.5 is 0, and
+  turns a whole `double` into one, which Dart clamps past an `int`'s
+  range and refuses for an infinite one. A feature keeps the band it
+  declared. A cycle is still `station_feature_order`, with the names
+  sorted.
+- **The option ladder** is plugin's `resolveOptions`: each `api`
+  block is a definition default and each `sdk` block an instance, in
+  the base profile and then in the selected one. plugin merges maps
+  deeply unless the shape says otherwise, so the block shape marks
+  every map-valued block key `replace`, and `BLOCK_SHAPE` is held to
+  the grammar by a test. plugin copies the maps it merges and hands
+  every other value back as given, so an SDK receives a code-supplied
+  block's own objects. `resolveProfile` checks every block key first,
+  and refuses one no ref can be in station's own words.
 
 ### The config shape is a mirror
 
@@ -249,19 +274,20 @@ section pins every code for every port) and is never raised.
 | `lib/src/attach.dart` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `lib/src/proxylink.dart` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over `dart:io`'s `HttpClient` |
 | `lib/src/factory.dart` | `Factory`, and the process-global factory table behind `provide` (ports `factory.ts`) |
-| `lib/src/feature.dart` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
-| `lib/src/ref.dart` | the instance ref grammar, and the registry key an SDK binds as (ports `ref.ts`) |
+| `lib/src/feature.dart` | the three-level feature merge, the constraint-and-band order, on plugin's resolver, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `lib/src/ref.dart` | the instance ref grammar, plugin's, and the registry key an SDK binds as (ports `ref.ts`) |
 | `lib/src/shape.dart` | `normalizeConfig` + `validateConfig`, over struct's validate (ports `shape.ts`) |
 | `lib/src/config_shape.dart` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `lib/src/adapter.dart` | featureBinding, wrap-position guard, the callable-class transport wrap, hook bridge, carried adapter |
 | `lib/src/descriptor.dart` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
-| `lib/src/profile.dart` | station.json lookup, profile resolution, the design-3.3 instance merge |
+| `lib/src/profile.dart` | station.json lookup, profile resolution, the design-3.3 instance merge, on plugin's option ladder |
 | `lib/src/secrets.dart` | the broker, over the copy of sekreto in `lib/src/vendor/` |
 | `lib/src/vendor/` | sekreto's Dart port and plugin's Dart library, as `make vendor-refresh` copies them (`VENDORED.md`) |
 | `lib/src/events.dart` | bounded ring + taps |
 | `lib/src/error.dart` | the station.md 14 error catalog |
 | `test/conform.dart` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
 | `test/declarative.dart` | the front door, against a stand-in SDK |
+| `test/plugin.dart` | station's side of each call into voxgig/plugin: the grammar, the order and the ladder |
 | `test/station.dart` | unit cases the corpus cannot reach without an SDK |
 | `test/attach.dart` | attaching: an in-process fake proxy, an `http` event's bytes, and the daemon in `proxy/`, run plainly and as the testkit, when it is built |
 

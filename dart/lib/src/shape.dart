@@ -158,7 +158,7 @@ dynamic validateConfig(dynamic normalized) {
         [...errs.map((e) => e.toString()), ...found.invalid].join('; ') +
             _renamehint(normalized));
   }
-  final keys = _checkkeys(normalized);
+  final keys = checkkeys(normalized);
   if (keys.isNotEmpty) {
     throw StationError('station_instance_api', keys.join('; '));
   }
@@ -181,7 +181,7 @@ List<String> _sortedKeys(Map m) => m.keys.map((k) => k.toString()).toList()..sor
 // An `sdk` key is a canonical ref and an `api` key a name (design 3.1);
 // any other key could never be reached by the ref an SDK binds under.
 // Sorted, so every port reports the same faults in the same order.
-List<String> _checkkeys(dynamic cfg) {
+List<String> checkkeys(dynamic cfg) {
   final faults = <String>[];
   final profiles = _profilesOf(cfg);
   for (final pname in _sortedKeys(profiles)) {

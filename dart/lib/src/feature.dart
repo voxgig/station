@@ -1,11 +1,11 @@
 // SDK features in station.json (design 8): the merge across the config's
 // levels (8.3), activation and order (8.4), and the checker derived from
 // the SDK's own declaration (8.5). A port of typescript/src/feature.ts;
-// the order is plugin's resolveorder, carried here as dart takes no
-// plugin dependency.
+// the order is plugin's resolveOrder.
 
 import 'descriptor.dart';
 import 'error.dart';
+import 'vendor/plugin/plugin.dart' as plugin;
 
 const List<String> RESERVED_KEYS = ['active', 'order'];
 
@@ -80,6 +80,26 @@ bool _active(dynamic entry) {
 
 String _text(dynamic v) => v is String ? v : canonicalSerialize(v);
 
+// Each feature goes to plugin as its position, never its name: plugin
+// matches a constraint by a ref's name part too, so `cache` would catch
+// `cache$eu`.
+String _orderRef(int at) => 'f' + at.toString();
+
+int _orderAt(dynamic ref) => int.parse(ref.toString().substring(1));
+
+// plugin reads a band as an int: a fraction is 0, a whole double past an
+// int's range clamps, and an infinite one throws. So each goes as its
+// rank, counted by value: `0` and `0.0` are one band.
+int _rank(List<num> bands, num band) {
+  final below = <num>[];
+  for (final other in bands) {
+    if (other < band && !below.any((seen) => seen == other)) {
+      below.add(other);
+    }
+  }
+  return below.length;
+}
+
 // Outermost first. Constraints are edges between present features (one
 // naming an absent feature holds vacuously); among the ready, the lower
 // band goes first, then the earlier declared.
@@ -99,72 +119,46 @@ List<Ordered> resolveorder(Map<String, dynamic> merged) {
   for (var i = 0; i < names.length; i++) {
     pos[names[i]] = i;
   }
-  List<int> targets(dynamic v) {
-    final hit = <int>[];
+  List<String> places(dynamic v) {
+    final hit = <String>[];
     for (final one in null == v ? const [] : (v is List ? v : [v])) {
       final at = pos[_text(one)];
-      if (null != at && !hit.contains(at)) {
-        hit.add(at);
+      if (null != at) {
+        hit.add(_orderRef(at));
       }
     }
     return hit;
   }
 
-  final count = names.length;
-  final edges = List.generate(count, (_) => <int>[]);
-  for (var i = 0; i < count; i++) {
-    final order = orderof(names[i]);
-    for (final t in targets(order['after'])) {
-      edges[t].add(i);
-    }
-    for (final t in targets(order['before'])) {
-      edges[i].add(t);
-    }
-  }
-
-  final indeg = List<int>.filled(count, 0);
-  for (final from in edges) {
-    for (final to in from) {
-      indeg[to] += 1;
-    }
-  }
-
-  int rank(int a, int b) {
-    final ab = band(names[a]);
-    final bb = band(names[b]);
-    if (ab != bb) {
-      return ab < bb ? -1 : 1;
-    }
-    return a - b;
-  }
-
-  final out = <int>[];
-  final ready = <int>[
-    for (var i = 0; i < count; i++)
-      if (0 == indeg[i]) i
+  final bands = names.map(band).toList();
+  final nodes = <plugin.OrderNode>[
+    for (var at = 0; at < names.length; at++)
+      plugin.OrderNode(_orderRef(at), at, <String, dynamic>{
+        'band': _rank(bands, bands[at]),
+        'after': places(orderof(names[at])['after']),
+        'before': places(orderof(names[at])['before']),
+      })
   ];
-  while (ready.isNotEmpty) {
-    ready.sort(rank);
-    final next = ready.removeAt(0);
-    out.add(next);
-    for (final to in edges[next]) {
-      indeg[to] -= 1;
-      if (0 == indeg[to]) {
-        ready.add(to);
-      }
-    }
-  }
 
-  if (out.length != count) {
+  final List<String> placed;
+  try {
+    placed = plugin.resolveOrder(nodes);
+  } on plugin.PluginError catch (err) {
+    if ('plugin_order_cycle' != err.code) {
+      rethrow;
+    }
+    final cycle = err.details['cycle'];
     final stuck = <String>[
-      for (var i = 0; i < count; i++)
-        if (!out.contains(i)) names[i]
+      for (final ref in cycle is List ? cycle : const []) names[_orderAt(ref)]
     ]..sort();
     throw StationError('station_feature_order',
         'feature ordering constraints form a cycle among [' + stuck.join(', ') + ']');
   }
 
-  return out.map((i) => Ordered(names[i], band(names[i]), merged[names[i]])).toList();
+  return placed.map((ref) {
+    final at = _orderAt(ref);
+    return Ordered(names[at], bands[at], merged[names[at]]);
+  }).toList();
 }
 
 // station is the innermost wrapper: last, or immediately outside the
