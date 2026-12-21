@@ -155,8 +155,12 @@ MANIFEST = [
     # target names a dependency, and unmatchable after a `[^(]` guard was
     # added to stop one `.target(` running into the next.
     ('swift', 'swift/Package.swift',
-     'dependencies: [.product(name: "VoxgigStruct", package: "VoxgigStruct")],',
-     'dependencies: [.product(name: "VoxgigStruct", package: "VoxgigStruct"), .product(name: "Omni", package: "VoxgigOmni")],'),
+     '.product(name: "VoxgigStruct", package: "VoxgigStruct"),\n        "VoxgigStationPlugin",',
+     '.product(name: "VoxgigStruct", package: "VoxgigStruct"), .product(name: "Omni", package: "VoxgigOmni"),\n        "VoxgigStationPlugin",'),
+    # plugin's sources are a target of the package itself, at a vendor
+    # link, so a target built from omni's sources is the same slip.
+    ('swift', 'swift/Package.swift', 'path: "vendor/plugin/src")',
+     'path: "vendor/omni/Sources/Omni")'),
     # The standard Mix idiom: `deps: deps()` with the list in a function.
     ('elixir', 'elixir/mix.exs', 'deps: [],',
      'deps: deps(),\n      x: 1\n    ]\n  end\n\n  defp deps do\n    [{:voxgig_omni, path: "../vendor/omni/elixir"}]'),

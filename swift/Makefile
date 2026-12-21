@@ -1,11 +1,19 @@
-.PHONY: build build-clean test clean inspect vendor vendor-struct sync-shape
+.PHONY: build build-clean test beside-sdk clean inspect vendor vendor-struct vendor-plugin sync-shape
 
-# voxgig/struct (validates station.json, design 4) and voxgig/omni (tests
+# voxgig/struct (validates station.json, design 4), voxgig/plugin (the ref
+# grammar, the feature order and the option ladder) and voxgig/omni (tests
 # only) are checkouts that may sit anywhere, linked under vendor/ so that
-# Package.swift names fixed paths. No Swift sekreto port exists to link.
+# Package.swift names fixed paths. The port loads no sekreto.
 STRUCT := $(shell \
   for d in "$$STRUCT_HOME" ../../struct ../../../struct /workspace/struct /home/user/struct; do \
     if [ -n "$$d" ] && [ -f "$$d/swift/Package.swift" ]; then \
+      (cd "$$d" && pwd); break; \
+    fi; \
+  done)
+
+PLUGIN := $(shell \
+  for d in "$$PLUGIN_HOME" ../../plugin ../../../plugin /workspace/plugin /home/user/plugin; do \
+    if [ -n "$$d" ] && [ -f "$$d/swift/src/Config.swift" ]; then \
       (cd "$$d" && pwd); break; \
     fi; \
   done)
@@ -30,7 +38,19 @@ vendor-struct:
 	mkdir -p vendor
 	ln -sfn $(STRUCT)/swift vendor/struct
 
-vendor: vendor-struct
+vendor-plugin:
+	@if [ -z "$(PLUGIN)" ]; then \
+	  echo "station: voxgig/plugin checkout not found - set PLUGIN_HOME."; \
+	  echo "  plugin holds the ref grammar, the feature order and the option"; \
+	  echo "  ladder (design 3.3, 6.1, 8.4), so the library does not build"; \
+	  echo "  without it."; \
+	  echo "  git clone https://github.com/voxgig/plugin ../../plugin"; \
+	  exit 1; \
+	fi
+	mkdir -p vendor
+	ln -sfn $(PLUGIN)/swift vendor/plugin
+
+vendor: vendor-struct vendor-plugin
 	@test -n "$(OMNI)" || { echo "station: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
 	ln -sfn $(OMNI)/swift vendor/omni
 
@@ -40,13 +60,19 @@ build: vendor
 # The library alone, with no omni link, so Package.swift declares no omni
 # (register 4.13). A stale Package.resolved, or a manifest SwiftPM cached
 # while the link existed, would bring omni back into resolution. The
-# struct link stays: the library needs it.
-build-clean: vendor-struct
+# struct and plugin links stay: the library needs both.
+build-clean: vendor-struct vendor-plugin
 	rm -rf vendor/omni Package.resolved
 	swift build --manifest-cache none
 
 test: vendor
 	swift test
+	$(MAKE) beside-sdk
+
+# A generated SDK with `secrets` builds a `VoxgigPlugin` target of its
+# own, which the port's copy of plugin must not be named as.
+beside-sdk: vendor-struct vendor-plugin
+	@./Tests/beside-sdk.sh $(CURDIR)/.build $(CURDIR) $(PLUGIN)
 
 # The config shape is compiled in as a raw string literal, which carries
 # every character but a backslash or a triple quote verbatim.
@@ -67,4 +93,5 @@ clean:
 inspect:
 	@swift --version | head -1
 	@echo "struct: $(STRUCT)"
+	@echo "plugin: $(PLUGIN)"
 	@echo "omni: $(OMNI)"

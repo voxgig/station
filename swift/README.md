@@ -18,34 +18,82 @@ a POSIX socket itself, on threads of its own, so attaching adds no
 dependency.
 
 ```sh
-make test         # links vendor/struct and vendor/omni to their checkouts, then `swift test`
+make test         # links vendor/struct, vendor/plugin and vendor/omni to their checkouts, then
+                  # `swift test` and `make beside-sdk`
 make build-clean  # removes the omni link and builds the LIBRARY alone - the proof
                   # that nothing shipped names omni (register 4.13)
+make beside-sdk   # builds a stand-in for a generated SDK with `secrets` beside the port, and runs it
 make sync-shape   # rewrites the config shape's mirror from spec/config-shape.json
 ```
 
 ## Dependencies
 
-voxgig/struct is this port's one dependency (design §9, §10), and it is
-a **runtime** dependency, not a test one: `Shape.validateConfig` runs at
-`open()`. A station port may take three, sekreto, struct and plugin.
-This one takes struct alone: there is no Swift sekreto port (see
-"Secrets are env-only" below), and plugin arrives in its own turn
-(`docs/design/station-plugin-adoption.md`).
+voxgig/struct and voxgig/plugin are this port's two dependencies
+(design §9, §10), and both are **runtime** dependencies, not test ones.
+`Shape.validateConfig` runs at `open()`, and plugin holds the ref
+grammar, the feature order and the option ladder (design §3.3, §6.1,
+§8.4). A station port may take three, sekreto, struct and plugin. This
+one takes no sekreto: there is no Swift port of it (see "Secrets are
+env-only" below).
 
 struct has no Swift package registry entry, so `Package.swift` names
 `vendor/struct`, a link `make vendor-struct` makes to the `swift/`
 directory of a struct checkout, found by `$STRUCT_HOME`, then a sibling
-directory, then two fixed fallbacks. Every target that builds makes the
-link first, and nothing builds without it. An application that takes
-this package by path needs the same link in this checkout, as the
-manifest names it relative to itself.
+directory, then two fixed fallbacks.
+
+plugin's Swift port is sources with no manifest: `swiftc` is its whole
+build. So `Package.swift` builds them as a target of this package, from
+`vendor/plugin/src`. `vendor/plugin` is a link `make vendor-plugin`
+makes to the `swift/` directory of a plugin checkout, found by
+`$PLUGIN_HOME` the same way.
+
+The target is `VoxgigStationPlugin`, and not `VoxgigPlugin`, the name
+plugin's own Makefile gives the module. A generated SDK with the
+`secrets` feature builds the plugin it vendors as a `VoxgigPlugin`
+target of its own, and names this package as a dependency. SwiftPM
+takes one target of a name in a build, so under plugin's name that SDK
+does not resolve. Under station's, the SDK and this port each run their
+own copy, and the two exchange no value. `make beside-sdk` lays out a
+stand-in for such an SDK, builds it beside the port, and runs both
+copies.
+
+Every target that builds makes both links first, and nothing builds
+without them: with no plugin link SwiftPM stops at `invalid custom path
+'vendor/plugin/src' for target 'VoxgigStationPlugin'`. An application
+that takes this package by path needs the same two links in this
+checkout (`make vendor-struct vendor-plugin`), as the manifest names
+them relative to itself.
+
+`Station.swift`, `Feature.swift` and `Profile.swift` call plugin, one
+piece each:
+
+- **The ref grammar** is plugin's `Refs.checkName` and `Refs.checkTag`.
+- **The feature order** is plugin's `Order.resolveOrder`. plugin orders
+  refs, and a feature's name need not be one, so each feature goes as
+  its position. Each band goes as its rank among the bands, counted by
+  value: plugin's Swift port turns a whole band into an `Int`, which
+  stops the process past an `Int`'s range, and reads a band with a
+  fraction as 0. A feature keeps the band it declared. A cycle is still
+  `station_feature_order`, with the names sorted.
+- **The option ladder** is plugin's `Config.resolveOptions`: each `api`
+  block is a definition default and each `sdk` block an instance, in
+  the base profile and then in the selected one. plugin merges maps
+  deeply unless the shape says otherwise, so the block shape marks
+  every map-valued block key `replace`, and `Profile.BLOCK_REPLACES` is
+  held to the grammar by a test. plugin's `Value` is an enum as
+  station's `Json` is, with a number a `Double` in both, so a block
+  crosses whole and comes back as it was given. `resolveProfile` checks
+  every block key first, and refuses one no ref can be in station's own
+  words.
+
+plugin's module names a `Json` and a `Binding` of its own. Inside this
+package those names are station's.
 
 omni drives only the conformance suite. `Package.swift` declares it
 only when `vendor/omni` is there, so a checkout with no omni beside it
 still builds the library, which `make build-clean` proves. `make
 vendor` links it, finding the checkout by `$OMNI_HOME` the same way.
-Neither link is committed, and `make clean` removes both.
+No link is committed, and `make clean` removes all three.
 
 ### The config shape is a mirror
 
@@ -201,14 +249,14 @@ sekreto (design 18).
 | `Sources/VoxgigStation/Station.swift` | ambient instance, options(), featureBinding, registry, status/close, and each operation's route, directly or through the proxy |
 | `Sources/VoxgigStation/Declarative.swift` | the declarative front door: `sdk`, `create`, `instances`, `features`, `featuresOf`, `check`, `warm` (ports the front door in `Station.ts`) |
 | `Sources/VoxgigStation/Factory.swift` | `Factory`, and the process-global factory table behind `provide` (ports `factory.ts`) |
-| `Sources/VoxgigStation/Feature.swift` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `Sources/VoxgigStation/Feature.swift` | the three-level feature merge, the constraint-and-band order, on plugin's resolver, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `Sources/VoxgigStation/Shape.swift` | `normalizeConfig` + `validateConfig`, and the one seam between station's `Json` and struct's `Value` (ports `shape.ts`) |
 | `Sources/VoxgigStation/ConfigShape.swift` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `Sources/VoxgigStation/Binding.swift` | per-plugin hook bridge + transport middleware decisions, and an operation sent through the proxy |
 | `Sources/VoxgigStation/Attach.swift` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `Sources/VoxgigStation/ProxyLink.swift` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over an HTTP/1.1 client of its own |
 | `Sources/VoxgigStation/Descriptor.swift` | descriptor v1 normalizer, envToken, canonical serializer |
-| `Sources/VoxgigStation/Profile.swift` | station.json lookup, the design-3.3 api/sdk instance merge (wholesale providers replacement) |
+| `Sources/VoxgigStation/Profile.swift` | station.json lookup, the design-3.3 api/sdk instance merge, on plugin's option ladder (wholesale providers replacement) |
 | `Sources/VoxgigStation/Secrets.swift` | env-only broker: placeholder, hoist, miss-vs-error, floor-less scrub |
 | `Sources/VoxgigStation/Events.swift` | bounded ring + serialized tap |
 | `Sources/VoxgigStation/Error.swift` | the design-14 error-code catalog |
@@ -216,8 +264,10 @@ sekreto (design 18).
 | `Tests/VoxgigStationTests/ConformTest.swift` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
 | `Tests/VoxgigStationTests/DeclarativeTest.swift` | the front door, against a stand-in SDK |
 | `Tests/VoxgigStationTests/StationTest.swift` | unit cases the corpus cannot reach without an SDK |
+| `Tests/VoxgigStationTests/PluginTest.swift` | station's side of each call into voxgig/plugin: the grammar, the order and the ladder |
 | `Tests/VoxgigStationTests/AttachTest.swift` | attaching, against a fake proxy that speaks the wire (`AttachKit.swift`), and the wire's framing, against a server written by hand |
 | `Tests/VoxgigStationTests/AttachDaemonTest.swift` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
+| `Tests/beside-sdk.sh` | a stand-in for a generated SDK with `secrets`, which has a `VoxgigPlugin` target of its own, built beside the port and run |
 
 ## Corpus completeness
 

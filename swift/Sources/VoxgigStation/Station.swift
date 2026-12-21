@@ -30,6 +30,7 @@
 // refusal semantics.
 
 import Foundation
+import VoxgigStationPlugin
 
 public final class Station {
 
@@ -198,40 +199,23 @@ public final class Station {
 
   // --- instance refs (design 6.1) ---
 
-  private static let refMax = 1024
-
   static let nameRule =
     "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024"
 
   static let tagRule = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024"
 
-  private static func refScalar(_ scalar: Unicode.Scalar, _ marks: String) -> Bool {
-    let code = scalar.value
-    return (0x30...0x39).contains(code) || (0x41...0x5A).contains(code)
-      || (0x61...0x7A).contains(code) || marks.unicodeScalars.contains(scalar)
-  }
-
   public static func checkInstanceName(_ name: String?) -> Bool {
-    guard let name = name, let first = name.unicodeScalars.first,
-      name.utf16.count <= refMax
-    else {
+    guard let name = name else {
       return false
     }
-    let code = first.value
-    if !((0x41...0x5A).contains(code) || (0x61...0x7A).contains(code) || 0x40 == code) {
-      return false
-    }
-    return name.unicodeScalars.allSatisfy { refScalar($0, ".~_-/") }
+    return VoxgigStationPlugin.Refs.checkName(.str(name))
   }
 
   public static func checkInstanceTag(_ tag: String?) -> Bool {
     guard let tag = tag else {
       return false
     }
-    if tag.isEmpty {
-      return true
-    }
-    return tag.utf16.count <= refMax && tag.unicodeScalars.allSatisfy { refScalar($0, ".~_-") }
+    return VoxgigStationPlugin.Refs.checkTag(.str(tag))
   }
 
   /// Validate a ref against the joint grammar and return its canonical
