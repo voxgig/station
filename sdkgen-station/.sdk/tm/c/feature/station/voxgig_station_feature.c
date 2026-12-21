@@ -21,6 +21,9 @@
 
 #include "voxgig_station_int.h"
 
+#include "order.h"
+
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -185,41 +188,244 @@ static void listof(const vxstn_val* v, void (*apply)(const char*, void*), void* 
   }
 }
 
+/* The places one `after` or `before` names, among the features asked
+ * about. */
+typedef struct {
+  size_t* at;
+  size_t n;
+} places;
+
 typedef struct {
   const char** names;
   size_t n;
-  unsigned char* inner; /* n*n: inner[a*n+b] means b is further IN than a */
-  size_t self;
-  bool reverse; /* `before`: the named one is further in than self */
-} orderctx;
+  places* found;
+} placectx;
 
-static void addedge(const char* other, void* ud) {
-  orderctx* ctx = (orderctx*)ud;
+/* A constraint naming an ABSENT feature is SATISFIED VACUOUSLY, never an
+ * error - sdkgen's `__after__` behaviour kept rather than reinvented.
+ * That is this loop finding no match and recording nothing. */
+static void addplace(const char* other, void* ud) {
+  placectx* ctx = (placectx*)ud;
+  places* found = ctx->found;
   size_t i;
   for (i = 0; i < ctx->n; i++) {
-    if (0 != strcmp(ctx->names[i], other)) {
-      continue;
+    if (0 == strcmp(ctx->names[i], other)) {
+      found->at = (size_t*)realloc(found->at, (found->n + 1) * sizeof(size_t));
+      found->at[found->n++] = i;
+      return;
     }
-    /* A constraint naming an ABSENT feature is SATISFIED VACUOUSLY,
-     * never an error - sdkgen's `__after__` behaviour kept rather than
-     * reinvented. That is this loop finding no match and doing
-     * nothing. */
-    if (ctx->reverse) {
-      ctx->inner[ctx->self * ctx->n + i] = 1;
-    } else {
-      ctx->inner[i * ctx->n + ctx->self] = 1;
-    }
-    return;
   }
+}
+
+static places placesof(const vxstn_val* named, const char** names, size_t n) {
+  places found = {NULL, 0};
+  placectx ctx;
+  ctx.names = names;
+  ctx.n = n;
+  ctx.found = &found;
+  listof(named, addplace, &ctx);
+  return found;
+}
+
+/* Plugin's band is an integer and station's is any number, so each band
+ * goes as its place among the distinct bands, counted by value. */
+static size_t rankof(const double* band, size_t n, size_t at) {
+  size_t below = 0, i, j;
+  for (i = 0; i < n; i++) {
+    bool first = true;
+    for (j = 0; j < i; j++) {
+      if (band[j] == band[i]) {
+        first = false;
+        break;
+      }
+    }
+    if (first && band[i] < band[at]) {
+      below++;
+    }
+  }
+  return below;
+}
+
+/* What plugin's sort is asked: each feature's rank, and the places it
+ * goes after and before. No name is in it, so features named otherwise
+ * and ordered alike ask the same question. */
+typedef struct {
+  size_t* rank;
+  places* after;
+  places* before;
+  size_t n;
+} question;
+
+static void putplaces(vxstn_sb* sb, char mark, const places* named) {
+  size_t i;
+  vxstn_sb_putc(sb, mark);
+  for (i = 0; i < named->n; i++) {
+    vxstn_sb_putf(sb, "%lu,", (unsigned long)named->at[i]);
+  }
+}
+
+static char* textof(const question* q) {
+  vxstn_sb sb;
+  size_t i;
+  vxstn_sb_init(&sb);
+  for (i = 0; i < q->n; i++) {
+    vxstn_sb_putf(&sb, "%lu", (unsigned long)q->rank[i]);
+    putplaces(&sb, 'a', &q->after[i]);
+    putplaces(&sb, 'b', &q->before[i]);
+  }
+  return sb.buf;
+}
+
+/* What plugin answered: the order, the features a cycle holds, or any
+ * other refusal in its own words. */
+typedef struct {
+  char* asked;
+  size_t* at;
+  size_t n;
+  bool cycle;
+  char* fault;
+} answer;
+
+/* Plugin's C host holds what a call allocates until the process ends,
+ * so each question is asked once and its answer is kept as long. A
+ * client built for each request then costs nothing after the first. */
+static answer* ANSWERS = NULL;
+static size_t NANSWERS = 0;
+static size_t ASKED = 0;
+
+size_t vxstn_order_asks(void) { return ASKED; }
+
+void vxstn_order_forget(void) {
+  size_t i;
+  for (i = 0; i < NANSWERS; i++) {
+    free(ANSWERS[i].asked);
+    free(ANSWERS[i].at);
+    free(ANSWERS[i].fault);
+  }
+  free(ANSWERS);
+  ANSWERS = NULL;
+  NANSWERS = 0;
+}
+
+static const answer* recall(const char* asked) {
+  size_t i;
+  for (i = 0; i < NANSWERS; i++) {
+    if (0 == strcmp(ANSWERS[i].asked, asked)) {
+      return &ANSWERS[i];
+    }
+  }
+  return NULL;
+}
+
+/* Plugin raises with a longjmp, so the frame holds nothing of station's:
+ * NULL is a raise, and plugin_caught() says which. */
+static Value* tryorder(Value* bindings) {
+  CatchFrame frame;
+  if (0 == PLUGIN_TRY(&frame)) {
+    Value* refs = resolveorder(bindings, vnull());
+    PLUGIN_END(&frame);
+    return refs;
+  }
+  return NULL;
+}
+
+static Value* refof(size_t at) {
+  char ref[32];
+  snprintf(ref, sizeof(ref), "f%lu", (unsigned long)at);
+  return vstr(ref);
+}
+
+static size_t position(const Value* ref) {
+  return (size_t)strtoul(vasstr(ref) + 1, NULL, 10);
+}
+
+static Value* refsof(const places* named) {
+  Value* refs = vlist();
+  size_t i;
+  for (i = 0; i < named->n; i++) {
+    vpush(refs, refof(named->at[i]));
+  }
+  return refs;
+}
+
+/* Asks plugin, and keeps what it says under `asked`, which it takes.
+ * The sort orders refs, and a feature name need not be one, so each
+ * feature goes as its position. */
+static const answer* ask(char* asked, const question* q) {
+  Value* bindings = vlist();
+  Value* refs;
+  answer* kept;
+  size_t i;
+
+  for (i = 0; i < q->n; i++) {
+    Value* binding = vmap();
+    Value* sent = vmap();
+    vset(binding, "ref", refof(i));
+    vset(binding, "pos", vnum((double)i));
+    vset(sent, "band", vnum((double)q->rank[i]));
+    vset(sent, "after", refsof(&q->after[i]));
+    vset(sent, "before", refsof(&q->before[i]));
+    vset(binding, "order", sent);
+    vpush(bindings, binding);
+  }
+  refs = tryorder(bindings);
+  ASKED++;
+
+  ANSWERS = (answer*)realloc(ANSWERS, (NANSWERS + 1) * sizeof(answer));
+  kept = &ANSWERS[NANSWERS++];
+  memset(kept, 0, sizeof(*kept));
+  kept->asked = asked;
+  if (NULL == refs) {
+    const PluginError* caught = plugin_caught();
+    if (0 != strcmp("plugin_order_cycle", caught->code)) {
+      kept->fault = vxstn_sdup(caught->message);
+      return kept;
+    }
+    kept->cycle = true;
+    refs = vget(caught->details, "cycle");
+  }
+  kept->n = vlen(refs);
+  kept->at = (size_t*)malloc((0 == kept->n ? 1 : kept->n) * sizeof(size_t));
+  for (i = 0; i < kept->n; i++) {
+    kept->at[i] = position(vat(refs, i));
+  }
+  return kept;
+}
+
+static int cmpname(const void* a, const void* b) {
+  return strcmp(*(const char* const*)a, *(const char* const*)b);
+}
+
+static void cycleerror(const char** names, const answer* said, vxstn_error** err) {
+  const char** stuck = (const char**)malloc((0 == said->n ? 1 : said->n) * sizeof(char*));
+  vxstn_sb sb;
+  size_t i;
+
+  for (i = 0; i < said->n; i++) {
+    stuck[i] = names[said->at[i]];
+  }
+  qsort((void*)stuck, said->n, sizeof(char*), cmpname);
+  vxstn_sb_init(&sb);
+  vxstn_sb_put(&sb, "feature ordering constraints form a cycle among [");
+  for (i = 0; i < said->n; i++) {
+    if (0 < i) {
+      vxstn_sb_put(&sb, ", ");
+    }
+    vxstn_sb_put(&sb, stuck[i]);
+  }
+  vxstn_sb_put(&sb, "]");
+  vxstn_seterr(err, "station_feature_order", sb.buf);
+  free(sb.buf);
+  free((void*)stuck);
 }
 
 /* Resolve the activation order: constraints, then bands, then the
  * feature's position in the merged map.
  *
- * Constraints beat bands; bands break ties no constraint decides;
- * remaining ties break by DECLARATION POSITION, so the result is a
- * stable topological sort with no alphabetical accident in it - and it
- * breaks the same way in every port.
+ * The sort is voxgig/plugin's: constraints beat bands; bands break ties
+ * no constraint decides; remaining ties break by DECLARATION POSITION,
+ * so the result is a stable topological sort with no alphabetical
+ * accident in it - and it breaks the same way in every port.
  *
  * Returns OUTERMOST FIRST, which is the array form the constructor
  * takes and the direction plugin's chain composes in: a list of
@@ -228,11 +434,10 @@ static void addedge(const char* other, void* ud) {
 vxstn_val* vxstn_resolve_order(const vxstn_val* merged, vxstn_error** err) {
   const char** names = NULL;
   double* band = NULL;
-  unsigned char* inner = NULL;
-  size_t* indeg = NULL;
-  size_t* ready = NULL;
-  unsigned char* done = NULL;
-  size_t n = 0, i, j, nready = 0, nout = 0;
+  question q;
+  const answer* said;
+  char* asked;
+  size_t n = 0, i;
   vxstn_val* out;
 
   if (NULL != err) {
@@ -255,11 +460,6 @@ vxstn_val* vxstn_resolve_order(const vxstn_val* merged, vxstn_error** err) {
   }
 
   band = (double*)malloc(n * sizeof(double));
-  inner = (unsigned char*)calloc(n * n, 1);
-  indeg = (size_t*)calloc(n, sizeof(size_t));
-  ready = (size_t*)malloc(n * sizeof(size_t));
-  done = (unsigned char*)calloc(n, 1);
-
   for (i = 0; i < n; i++) {
     const vxstn_val* entry = vxstn_map_get(merged, names[i]);
     const vxstn_val* order = vxstn_is_map(entry) ? vxstn_getk(entry, "order") : NULL;
@@ -269,114 +469,57 @@ vxstn_val* vxstn_resolve_order(const vxstn_val* merged, vxstn_error** err) {
                   : (double)vxstn_default_band(names[i]);
   }
 
-  /* edges: from OUTER to INNER. `after: X` means "further in than X". */
+  q.n = n;
+  q.rank = (size_t*)malloc(n * sizeof(size_t));
+  q.after = (places*)malloc(n * sizeof(places));
+  q.before = (places*)malloc(n * sizeof(places));
   for (i = 0; i < n; i++) {
     const vxstn_val* entry = vxstn_map_get(merged, names[i]);
     const vxstn_val* order = vxstn_is_map(entry) ? vxstn_getk(entry, "order") : NULL;
-    orderctx ctx;
     if (!vxstn_is_map(order)) {
-      continue;
+      order = NULL;
     }
-    ctx.names = names;
-    ctx.n = n;
-    ctx.inner = inner;
-    ctx.self = i;
-    ctx.reverse = false;
-    listof(vxstn_getk(order, "after"), addedge, &ctx);
-    ctx.reverse = true;
-    listof(vxstn_getk(order, "before"), addedge, &ctx);
+    q.rank[i] = rankof(band, n, i);
+    q.after[i] = placesof(vxstn_getk(order, "after"), names, n);
+    q.before[i] = placesof(vxstn_getk(order, "before"), names, n);
   }
 
-  for (i = 0; i < n; i++) {
-    for (j = 0; j < n; j++) {
-      if (inner[i * n + j]) {
-        indeg[j]++;
-      }
-    }
+  asked = textof(&q);
+  said = recall(asked);
+  if (NULL == said) {
+    said = ask(asked, &q);
+  } else {
+    free(asked);
   }
 
-  for (i = 0; i < n; i++) {
-    if (0 == indeg[i]) {
-      ready[nready++] = i;
-    }
-  }
-
-  /* Kahn, picking the LOWEST BAND first (outermost), then declaration
-   * position. */
-  while (0 < nready) {
-    size_t pick = 0;
-    size_t chosen;
-    vxstn_val* row;
-    for (i = 1; i < nready; i++) {
-      if (band[ready[i]] < band[ready[pick]] ||
-          (band[ready[i]] == band[ready[pick]] && ready[i] < ready[pick])) {
-        pick = i;
-      }
-    }
-    chosen = ready[pick];
-    for (i = pick + 1; i < nready; i++) {
-      ready[i - 1] = ready[i];
-    }
-    nready--;
-
-    row = vxstn_map();
-    vxstn_map_set(row, "name", vxstn_str(names[chosen]));
-    vxstn_map_set(row, "band", vxstn_num(band[chosen]));
-    vxstn_map_set(row, "entry", vxstn_clone(vxstn_map_get(merged, names[chosen])));
-    vxstn_list_push(out, row);
-    done[chosen] = 1;
-    nout++;
-
-    for (i = 0; i < n; i++) {
-      if (inner[chosen * n + i] && 0 == --indeg[i]) {
-        ready[nready++] = i;
-      }
-    }
-  }
-
-  if (nout != n) {
-    /* The remainder form a cycle. */
-    vxstn_sb sb;
-    const char** stuck = (const char**)malloc(n * sizeof(char*));
-    size_t nstuck = 0;
-    bool any = false;
-    for (i = 0; i < n; i++) {
-      if (!done[i]) {
-        stuck[nstuck++] = names[i];
-      }
-    }
-    for (i = 1; i < nstuck; i++) {
-      const char* cur = stuck[i];
-      size_t k = i;
-      while (0 < k && 0 < strcmp(stuck[k - 1], cur)) {
-        stuck[k] = stuck[k - 1];
-        k--;
-      }
-      stuck[k] = cur;
-    }
-    vxstn_sb_init(&sb);
-    vxstn_sb_put(&sb, "feature ordering constraints form a cycle among [");
-    for (i = 0; i < nstuck; i++) {
-      if (any) {
-        vxstn_sb_put(&sb, ", ");
-      }
-      vxstn_sb_put(&sb, stuck[i]);
-      any = true;
-    }
-    vxstn_sb_put(&sb, "]");
-    vxstn_seterr(err, "station_feature_order", sb.buf);
-    free(sb.buf);
-    free((void*)stuck);
+  if (NULL != said->fault) {
+    vxstn_seterr(err, "station_feature_order", said->fault);
     vxstn_val_free(out);
     out = NULL;
+  } else if (said->cycle) {
+    cycleerror(names, said, err);
+    vxstn_val_free(out);
+    out = NULL;
+  } else {
+    for (i = 0; i < said->n; i++) {
+      size_t at = said->at[i];
+      vxstn_val* row = vxstn_map();
+      vxstn_map_set(row, "name", vxstn_str(names[at]));
+      vxstn_map_set(row, "band", vxstn_num(band[at]));
+      vxstn_map_set(row, "entry", vxstn_clone(vxstn_map_get(merged, names[at])));
+      vxstn_list_push(out, row);
+    }
   }
 
+  for (i = 0; i < n; i++) {
+    free(q.after[i].at);
+    free(q.before[i].at);
+  }
+  free(q.rank);
+  free(q.after);
+  free(q.before);
   free((void*)names);
   free(band);
-  free(inner);
-  free(indeg);
-  free(ready);
-  free(done);
   return out;
 }
 

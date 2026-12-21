@@ -121,12 +121,26 @@ gets a warning event at open. `make test` runs the unit suite in both
 builds, and `make payload-check` lays the payload out as an SDK does,
 with and without the `secrets` build.
 
+The env-only build still takes voxgig/plugin, for the ref grammar, the
+feature order and the option ladder. Those are five files of plugin's C
+host (`value`, `types`, `ref`, `order` and `config`), and the payload
+carries a copy of them in `plugin/`. An SDK whose `secrets` build
+compiles the host has them already, so the payload's `kinds.mk` compiles
+the five only where it does not: out of the SDK's own copy while its
+tree carries one, as that copy's headers come first on the include path,
+else out of the payload's. Either way an SDK links one plugin.
+`make payload-check` builds the payload in each of those layouts, and
+runs station's three calls into plugin in the ones with no `secrets`
+build.
+
 ## Dependencies
 
-Two, and both are stated in the design (§4, §9, §10): **voxgig/sekreto**,
-which resolves secrets, and **voxgig/struct**, which validates the config
-grammar. Both are RUNTIME dependencies, not test ones, and C has no
-registry, so both are VENDORED:
+Three, the three a station port may take (design §4, §9, §10, and
+`docs/design/station-plugin-adoption.md`): **voxgig/sekreto**, which
+resolves secrets, **voxgig/struct**, which validates the config grammar,
+and **voxgig/plugin**, which reads the ref grammar, orders the features
+and resolves a block's options. All are RUNTIME dependencies, not test
+ones, and C has no registry, so each is carried or borrowed:
 
 - sekreto's C core and its mini vault are carried in `vendor/sekreto`,
   read out of git at one sekreto commit and stamped with it by
@@ -140,6 +154,40 @@ registry, so both are VENDORED:
   precedent sdkgen-station's `.sdk/tm/c/feature/station/VENDORED.md`
   names), and this checkout borrows the sibling: `$STRUCT_HOME`, then
   `../../struct`, then two fixed fallbacks.
+- plugin is that same sibling checkout, taken directly since W8.4:
+  `vxstn_check_instance_name` and `vxstn_check_instance_tag` are its
+  `checkname` and `checktag`, `vxstn_resolve_order` runs its
+  `resolveorder`, and `vxstn_resolve_profile` its `resolveoptions`. The
+  library calls five of its files, and the sdkgen-station payload
+  carries a copy of those (see `VXSTN_ENV_ONLY` above), which
+  `make vendor-check` compares with the checkout.
+
+**Plugin's arena is the cost.** Plugin's C host allocates every value
+from one arena for the whole process, and frees it only all at once, in
+`arena_reset`. Station cannot call that: sekreto's chain lives in the
+same arena. So what a call into plugin allocates stays until the process
+ends, where the native code these calls replaced freed everything.
+Station keeps that off every path a request takes:
+
+- The grammar checks allocate nothing, as they hand plugin a value of
+  station's own.
+- The feature order asks plugin each question once in the life of the
+  process, and keeps the answer. A question is each feature's rank and
+  the places it goes after and before, with no name in it, so every
+  client of one instance asks the same one. The first ask holds about
+  4 KB for four features and about 18 KB for twelve, and the answer
+  kept beside it is a place for each feature. After it, a client made
+  for each request with `vxstn_create` holds nothing: 0 bytes a call
+  over 2,000 calls, where asking each time held about 9 KB a call.
+- The option ladder runs once for each station built, and what it
+  allocates is held: about 23 KB for three instances, and about 580 KB
+  for 26 instances over 20 apis, as plugin reads every key of the
+  document for each ref it resolves. A program opens one station, so
+  that is a start-up cost. One that builds stations without end grows by
+  it each time.
+
+What would lift the rest is a way for plugin's C host to release what
+one call took (`docs/plan/upstream.md`, `plugin-16`).
 
 Each dependency is compiled on ITS OWN include path and with its own
 flags - struct ships `src/regex.h` and omni's `util.c` wants POSIX's
@@ -152,20 +200,20 @@ No other dependency is added, here or anywhere else in this port.
 | File | Contents |
 |---|---|
 | `src/voxgig_station.h` | the public API and the scope statement |
-| `src/voxgig_station_int.h` | internal helpers shared by the five sources (string builder, map reads, sorted keys) and the secret store's interface - not public API |
-| `src/voxgig_station.c` | the core: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, profile resolution, event ring/taps, the secret broker, the instance registry, and the declarative front door |
+| `src/voxgig_station_int.h` | internal helpers shared by the five sources (string builder, map reads, sorted keys), the secret store's interface, the block shape plugin's ladder is told, and the count of asks a test reads off the feature order - not public API |
+| `src/voxgig_station.c` | the core: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, profile resolution on plugin's option ladder, event ring/taps, the secret broker, the instance registry, and the declarative front door |
 | `src/voxgig_station_secrets.c` | design §5: the store the broker asks - sekreto's chain, or the environment when built with `VXSTN_ENV_ONLY` |
 | `src/voxgig_station_shape.c` | design §4: `vxstn_normalize_config` (the defaults materializer) and `vxstn_validate_config` (the shape run through voxgig/struct, plus the §4.4 and §5.2 scans) |
-| `src/voxgig_station_feature.c` | design §8: the three-level feature merge, the constraint-and-band order, the station pin, and the descriptor-derived option checker |
-| `src/voxgig_station_factory.c` | design §6.1/§6.2: the instance ref grammar and the process-global factory table |
+| `src/voxgig_station_feature.c` | design §8: the three-level feature merge, the constraint-and-band order on plugin's sort, which it asks each question once, the station pin, and the descriptor-derived option checker |
+| `src/voxgig_station_factory.c` | design §6.1/§6.2: the instance ref grammar, which is plugin's, and the process-global factory table |
 | `src/config_shape.h` | GENERATED - a verbatim mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `tools/sync-shape.py` | regenerates that mirror |
 | `vendor/sekreto/` | VENDORED - sekreto's C core and the mini vault plugin, at the commit their stamps name (`VENDORED.md` there) |
 | `test/unit.c` | focused unit tests (ring, broker, ambient, register, wrap order, policy, and the whole Stage 5 surface) plus the shape drift guard |
 | `test/conform.c` | the shared corpus (`spec/station.json`) through the omni C runner |
 | `test/secrets.c` | the secret-store suite: a real mini vault written to a scratch directory and read with its passphrase in memory, plus the file-backed built-in kinds; links libcrypto |
-| `test/checkcore.sh` | the link discipline, read off the built artifacts (`make check-core`) |
-| `test/payload.sh` | the sdkgen-station payload in an SDK's layout: env-only without the SDK's sekreto, and through it with (`make payload-check`) |
+| `test/checkcore.sh` | the link discipline, read off the built artifacts: no crypto in the core, and in the env-only build no sekreto and only the five files of plugin (`make check-core`) |
+| `test/payload.sh` | the sdkgen-station payload in an SDK's layout: env-only without the SDK's sekreto, and through it with; on one plugin, the SDK's where it has one (`make payload-check`) |
 | `test/leaks.supp`, `test/valgrind.supp` | the one leak the sanitizer and Valgrind runs of the secret-store suite accept: struct's validator, at open |
 
 ## The shape mirror

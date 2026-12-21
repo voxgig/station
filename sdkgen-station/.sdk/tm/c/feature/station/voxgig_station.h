@@ -27,15 +27,18 @@
  * The library is C99 + POSIX (getenv/clock): it carries its own tiny
  * JSON value model (vxstn_val) because the canonical serializer needs one
  * anyway and the C SDKs' voxgig_value machinery ships inside each
- * generated SDK, not as a reusable library (design station.md 10.1). TWO
- * DEPENDENCIES, both the design's (4, 9, 10): voxgig/struct validates the
- * config grammar at open() - a generated C SDK already carries it at
- * utility/struct/ - and voxgig/sekreto resolves secrets, its C core built
- * on voxgig/plugin's C host. The generated station feature (sdkgen-station's
- * tm/c/feature/station.c) is the bridge: it serializes the SDK's
- * embedded config to JSON, registers here, and delegates transport
- * middleware decisions (require-proxy, host policy, secret value,
- * events) to this library, keeping every rule in one place.
+ * generated SDK, not as a reusable library (design station.md 10.1). THREE
+ * DEPENDENCIES, the three a station port may take (design 4, 9, 10, and
+ * station-plugin-adoption.md): voxgig/struct validates the config grammar
+ * at open() - a generated C SDK already carries it at utility/struct/ -
+ * voxgig/sekreto resolves secrets, its C core built on voxgig/plugin's C
+ * host, and voxgig/plugin itself reads the ref grammar, orders the
+ * features and resolves a block's options. The generated station
+ * feature (sdkgen-station's tm/c/feature/station.c) is the bridge: it
+ * serializes the SDK's embedded config to JSON, registers here, and
+ * delegates transport middleware decisions (require-proxy, host policy,
+ * secret value, events) to this library, keeping every rule in one
+ * place.
  *
  * THREADING: the generated C SDKs are single-threaded by design (the
  * whole pipeline is synchronous), and this library matches that scope -
@@ -46,7 +49,11 @@
  * vxstn_error* return OWNED allocations unless documented as borrowed;
  * vxstn_val_free / vxstn_error_free release trees. Inside a generated C
  * SDK (a retain-heavy, never-free host) leaking these short-lived
- * values is acceptable, matching the host's own discipline.
+ * values is acceptable, matching the host's own discipline. What
+ * voxgig/plugin's C host allocates is NOT this library's to free: it is
+ * one arena for the process, which sekreto's chain lives in too. So the
+ * feature order asks plugin each question once and keeps the answer, and
+ * the option ladder runs once for each station built.
  *
  * NOTE ON COPIES: the canonical source of this library lives in the
  * voxgig/station repo at c/src/. The sdkgen-station package carries a
@@ -57,7 +64,8 @@
  * voxgig_station_{shape,feature,factory,secrets}.c and the generated
  * config_shape.h. Edit HERE first, then refresh the vendored copy - the
  * files must stay byte-identical, apart from the VXSTN_ENV_ONLY switch
- * the copy of voxgig_station_int.h carries.
+ * the copy of voxgig_station_int.h carries. The copy also holds five
+ * files of plugin's C host, in plugin/, for an SDK that compiles none.
  */
 
 #ifndef VOXGIG_STATION_H

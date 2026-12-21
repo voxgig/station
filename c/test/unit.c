@@ -1205,6 +1205,397 @@ static void test_feature_order(void) {
   free(names);
 }
 
+/* W8.4: the ref grammar, the feature order and the option ladder are
+   voxgig/plugin's. These hold station's side of each call. */
+
+static void test_plugin_orders_a_name_outside_the_ref_grammar(void) {
+  vxstn_error* err = NULL;
+  char* names;
+
+  vxstn_order_forget();
+  names = ordernames("{\"two words\":{\"order\":{\"after\":\"Cache!\"}},\"Cache!\":{},"
+                     "\"retry\":{\"order\":{\"before\":\"two words\"}}}",
+                     NULL);
+  CHECK_STR(names, "Cache!,retry,two words");
+  free(names);
+
+  /* A constraint names one feature, and not every ref that shares its
+     name. */
+  names = ordernames("{\"cache$eu\":{},\"log\":{\"order\":{\"before\":\"cache\"}},"
+                     "\"cache\":{}}",
+                     NULL);
+  CHECK_STR(names, "cache$eu,log,cache");
+  free(names);
+
+  names = ordernames("{\"x y\":{\"order\":{\"after\":\"z!\"}},"
+                     "\"z!\":{\"order\":{\"after\":\"x y\"}}}",
+                     &err);
+  CHECK(NULL == names);
+  CHECK(NULL != err);
+  if (NULL != err) {
+    CHECK_STR(err->code, "station_feature_order");
+    CHECK_STR(err->message, "station_feature_order: feature ordering constraints "
+                            "form a cycle among [x y, z!]");
+    vxstn_error_free(err);
+  }
+  free(names);
+}
+
+static void banded(vxstn_val* merged, const char* name, double band) {
+  vxstn_val* entry = vxstn_map();
+  vxstn_val* order = vxstn_map();
+  vxstn_map_set(order, "band", vxstn_num(band));
+  vxstn_map_set(entry, "order", order);
+  vxstn_map_set(merged, name, entry);
+}
+
+static void test_plugin_orders_a_band_by_its_value_and_keeps_it(void) {
+  static const char* const WANT[] = {"cache", "trace", "minus", "flat", "log", "soon",
+                                     "late",  "retry", "station", "test", "far"};
+  static const double BAND[] = {-3.0, 0.0, 0.0, 0.0, 0.0, 0.3,
+                                0.1 + 0.2, 0.5, 100.0, 200.0, 1e12};
+  vxstn_val* merged = vxstn_map();
+  vxstn_val* ordered;
+  size_t i;
+
+  vxstn_order_forget();
+  banded(merged, "far", 1e12);
+  vxstn_map_set(merged, "test", vxstn_map());
+  vxstn_map_set(merged, "station", vxstn_map());
+  banded(merged, "retry", 0.5);
+  banded(merged, "late", 0.1 + 0.2);
+  banded(merged, "soon", 0.3);
+  banded(merged, "trace", 0.0);
+  banded(merged, "minus", -0.0);
+  banded(merged, "flat", 0.0);
+  vxstn_map_set(merged, "log", vxstn_map());
+  banded(merged, "cache", -3.0);
+
+  ordered = vxstn_resolve_order(merged, NULL);
+  CHECK(NULL != ordered && 11 == ordered->len);
+  for (i = 0; NULL != ordered && i < ordered->len && i < 11; i++) {
+    const vxstn_val* row = ordered->items[i];
+    const vxstn_val* band = vxstn_map_get(row, "band");
+    CHECK_STR(vxstn_strval(vxstn_map_get(row, "name")), WANT[i]);
+    CHECK(NULL != band && VXSTN_NUM == band->kind && BAND[i] == band->num);
+  }
+  CHECK(0.3 < 0.1 + 0.2);
+  vxstn_val_free(ordered);
+  vxstn_val_free(merged);
+}
+
+static void test_plugin_orders_a_feature_freed_late_by_its_place(void) {
+  vxstn_sb text;
+  vxstn_sb want;
+  char* names;
+  int i;
+
+  vxstn_order_forget();
+  /* `first` waits for `early`, then goes ahead of `second`, declared
+     after it. */
+  names = ordernames("{\"first\":{\"order\":{\"after\":\"early\"}},\"second\":{},"
+                     "\"early\":{\"order\":{\"band\":-1}}}",
+                     NULL);
+  CHECK_STR(names, "early,first,second");
+  free(names);
+
+  /* Past nine features a position is two digits long. */
+  vxstn_sb_init(&text);
+  vxstn_sb_init(&want);
+  vxstn_sb_put(&text, "{");
+  for (i = 0; i < 12; i++) {
+    vxstn_sb_putf(&text, "%s\"n%d\":{}", 0 == i ? "" : ",", i);
+    vxstn_sb_putf(&want, "%sn%d", 0 == i ? "" : ",", i);
+  }
+  vxstn_sb_put(&text, "}");
+  names = ordernames(text.buf, NULL);
+  CHECK_STR(names, want.buf);
+  free(names);
+  free(text.buf);
+  free(want.buf);
+}
+
+/* How many times plugin's sort is asked for `mergedtext`, and the order
+   it gives, into `names`, which the caller frees. */
+static size_t asksfor(const char* mergedtext, char** names) {
+  size_t before = vxstn_order_asks();
+  *names = ordernames(mergedtext, NULL);
+  return vxstn_order_asks() - before;
+}
+
+static void test_plugin_is_asked_an_order_once(void) {
+  char* names;
+
+  vxstn_order_forget();
+  CHECK(1 == asksfor("{\"late\":{\"order\":{\"after\":\"soon\"}},\"soon\":{},\"last\":{}}",
+                     &names));
+  CHECK_STR(names, "soon,late,last");
+  free(names);
+  CHECK(0 == asksfor("{\"late\":{\"order\":{\"after\":\"soon\"}},\"soon\":{},\"last\":{}}",
+                     &names));
+  CHECK_STR(names, "soon,late,last");
+  free(names);
+
+  /* Forgotten, it is asked again. */
+  vxstn_order_forget();
+  CHECK(1 == asksfor("{\"late\":{\"order\":{\"after\":\"soon\"}},\"soon\":{},\"last\":{}}",
+                     &names));
+  CHECK_STR(names, "soon,late,last");
+  free(names);
+}
+
+static void test_plugin_order_kept_is_a_question_and_no_name(void) {
+  vxstn_val* merged;
+  vxstn_val* ordered;
+  size_t asks;
+  char* names;
+
+  vxstn_order_forget();
+  CHECK(1 == asksfor("{\"late\":{\"order\":{\"band\":5}},\"soon\":{\"order\":{\"band\":1}},"
+                     "\"last\":{\"order\":{\"after\":\"late\"}}}",
+                     &names));
+  CHECK_STR(names, "soon,late,last");
+  free(names);
+
+  /* Other names, other bands in the same order, other entries: the
+     same question, and each row is this call's own. */
+  merged = vxstn_parse_json(
+      "{\"x y\":{\"order\":{\"band\":70.5},\"kept\":1},"
+      "\"z!\":{\"order\":{\"band\":1.5},\"kept\":2},"
+      "\"w\":{\"order\":{\"after\":[\"x y\",\"gone\"]},\"kept\":3}}",
+      NULL);
+  asks = vxstn_order_asks();
+  ordered = vxstn_resolve_order(merged, NULL);
+  CHECK(asks == vxstn_order_asks());
+  CHECK(NULL != ordered && 3 == ordered->len);
+  if (NULL != ordered && 3 == ordered->len) {
+    CHECK_STR(vxstn_strval(vxstn_map_get(ordered->items[0], "name")), "z!");
+    CHECK_STR(vxstn_strval(vxstn_map_get(ordered->items[1], "name")), "x y");
+    CHECK_STR(vxstn_strval(vxstn_map_get(ordered->items[2], "name")), "w");
+    CHECK(1.5 == vxstn_map_get(ordered->items[0], "band")->num);
+    CHECK(70.5 == vxstn_map_get(ordered->items[1], "band")->num);
+    CHECK(0 == vxstn_map_get(ordered->items[2], "band")->i);
+    CHECK(2 == vxstn_map_get(vxstn_map_get(ordered->items[0], "entry"), "kept")->i);
+    CHECK(1 == vxstn_map_get(vxstn_map_get(ordered->items[1], "entry"), "kept")->i);
+    CHECK(3 == vxstn_map_get(vxstn_map_get(ordered->items[2], "entry"), "kept")->i);
+  }
+  vxstn_val_free(ordered);
+  vxstn_val_free(merged);
+}
+
+static void test_plugin_order_asks_again_for_each_part_of_a_question(void) {
+  /* No two are one question: a feature more, a band, an `after`, a
+     `before`, the feature that holds it, the one it names. */
+  static const char* const asked[][2] = {
+      {"{\"a\":{},\"b\":{}}", "a,b"},
+      {"{\"a\":{},\"b\":{},\"c\":{}}", "a,b,c"},
+      {"{\"a\":{\"order\":{\"band\":9}},\"b\":{},\"c\":{}}", "b,c,a"},
+      {"{\"a\":{\"order\":{\"band\":9}},\"b\":{\"order\":{\"band\":9}},\"c\":{}}", "c,a,b"},
+      {"{\"a\":{\"order\":{\"after\":\"c\"}},\"b\":{},\"c\":{}}", "b,c,a"},
+      {"{\"a\":{\"order\":{\"before\":\"c\"}},\"b\":{},\"c\":{}}", "a,b,c"},
+      {"{\"a\":{},\"b\":{\"order\":{\"before\":\"c\"}},\"c\":{}}", "a,b,c"},
+      {"{\"a\":{},\"b\":{\"order\":{\"after\":\"c\"}},\"c\":{}}", "a,c,b"},
+      {"{\"a\":{},\"b\":{\"order\":{\"after\":\"a\"}},\"c\":{}}", "a,b,c"},
+      {"{\"a\":{},\"b\":{\"order\":{\"after\":[\"a\",\"c\"]}},\"c\":{}}", "a,c,b"},
+      {"{\"a\":{},\"b\":{\"order\":{\"after\":\"a\",\"before\":\"c\"}},\"c\":{}}", "a,b,c"},
+      {"{\"a\":{},\"b\":{},\"c\":{\"order\":{\"before\":[\"a\",\"b\"]}}}", "c,a,b"},
+      {"{\"a\":{},\"b\":{},\"c\":{\"order\":{\"before\":\"b\"}}}", "a,c,b"}};
+  size_t count = sizeof(asked) / sizeof(asked[0]);
+  size_t i;
+  char* names;
+
+  vxstn_order_forget();
+  for (i = 0; i < count; i++) {
+    CHECK(1 == asksfor(asked[i][0], &names));
+    CHECK_STR(names, asked[i][1]);
+    free(names);
+  }
+  /* ...and each is still its own answer once all are kept. */
+  for (i = 0; i < count; i++) {
+    CHECK(0 == asksfor(asked[i][0], &names));
+    CHECK_STR(names, asked[i][1]);
+    free(names);
+  }
+}
+
+static void test_plugin_order_keeps_a_cycle_and_names_this_call(void) {
+  vxstn_error* err = NULL;
+  size_t asks;
+  char* names;
+
+  vxstn_order_forget();
+  asks = vxstn_order_asks();
+  names = ordernames("{\"b\":{\"order\":{\"after\":\"a\"}},\"a\":{\"order\":{\"after\":\"b\"}},"
+                     "\"free\":{}}",
+                     &err);
+  CHECK(NULL == names && NULL != err);
+  CHECK(asks + 1 == vxstn_order_asks());
+  if (NULL != err) {
+    CHECK_STR(err->message,
+              "station_feature_order: feature ordering constraints form a cycle among [a, b]");
+  }
+  vxstn_error_free(err);
+  err = NULL;
+
+  names = ordernames("{\"y\":{\"order\":{\"after\":\"x\"}},\"x\":{\"order\":{\"after\":\"y\"}},"
+                     "\"loose\":{}}",
+                     &err);
+  CHECK(NULL == names && NULL != err);
+  CHECK(asks + 1 == vxstn_order_asks());
+  if (NULL != err) {
+    CHECK_STR(err->message,
+              "station_feature_order: feature ordering constraints form a cycle among [x, y]");
+  }
+  vxstn_error_free(err);
+}
+
+/* 2^53 + 1, the first integer a double cannot hold. */
+#define BEYOND_A_DOUBLE "9007199254740993"
+
+static void test_plugin_ladder_hands_a_value_back_as_given(void) {
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(
+      "{\"station\":1,\"profiles\":{"
+      "\"default\":{\"api\":{\"taskpad\":{\"base\":\"https://base.example\","
+      "\"options\":{\"big\":1,\"kept\":\"base\"}}}},"
+      "\"live\":{\"sdk\":{\"taskpad\":{\"options\":{\"big\":" BEYOND_A_DOUBLE ","
+      "\"nested\":{\"big\":-" BEYOND_A_DOUBLE ",\"none\":null,"
+      "\"list\":[" BEYOND_A_DOUBLE ",null,{\"half\":1.5}]}}}}}}}",
+      NULL);
+  vxstn_val* profile = vxstn_resolve_profile(config, "live", &err);
+  const vxstn_val* block = vxstn_map_get(vxstn_map_get(profile, "sdk"), "taskpad");
+  const vxstn_val* options = vxstn_map_get(block, "options");
+  const vxstn_val* big = vxstn_map_get(options, "big");
+  char* json = vxstn_canonical(options);
+
+  CHECK(NULL == err);
+  CHECK(NULL != big && VXSTN_NUM == big->kind && big->isint &&
+        INT64_C(9007199254740993) == big->i);
+  /* The overlay's options take the place of the base's, whole. */
+  CHECK_STR(json, "{\"big\":" BEYOND_A_DOUBLE ",\"nested\":{\"big\":-" BEYOND_A_DOUBLE
+                  ",\"list\":[" BEYOND_A_DOUBLE ",null,{\"half\":1.5}],\"none\":null}}");
+  CHECK_STR(vxstn_strval(vxstn_map_get(block, "base")), "https://base.example");
+  free(json);
+
+  /* The api level is a report of its own, and holds no instance's block. */
+  json = vxstn_canonical(vxstn_map_get(vxstn_map_get(profile, "api"), "taskpad"));
+  CHECK_STR(json, "{\"base\":\"https://base.example\","
+                  "\"options\":{\"big\":1,\"kept\":\"base\"}}");
+  free(json);
+
+  vxstn_error_free(err);
+  vxstn_val_free(profile);
+  vxstn_val_free(config);
+}
+
+static void test_plugin_ladder_refuses_a_key_no_ref_can_be(void) {
+  static const char* const KIND[] = {"sdk", "api"};
+  static const char* const KEY[] = {"bad key", "a b"};
+  size_t i;
+
+  for (i = 0; i < 2; i++) {
+    vxstn_error* err = NULL;
+    vxstn_sb text;
+    vxstn_sb want;
+    vxstn_val* config;
+    vxstn_val* profile;
+
+    vxstn_sb_init(&text);
+    vxstn_sb_init(&want);
+    vxstn_sb_putf(&text, "{\"station\":1,\"profiles\":{\"default\":{\"%s\":{\"%s\":{}}}}}",
+                  KIND[i], KEY[i]);
+    vxstn_sb_putf(&want, "station_instance_api: profile \"default\" %s \"%s\"", KIND[i],
+                  KEY[i]);
+    config = vxstn_parse_json(text.buf, NULL);
+
+    /* Resolved without validation, which would have refused the key first. */
+    profile = vxstn_resolve_profile(config, "default", &err);
+    CHECK(NULL == profile);
+    CHECK(NULL != err);
+    if (NULL != err) {
+      CHECK_STR(err->code, "station_instance_api");
+      CHECK(0 == strncmp(err->message, want.buf, want.len));
+      vxstn_error_free(err);
+    }
+    vxstn_val_free(profile);
+    vxstn_val_free(config);
+    free(text.buf);
+    free(want.buf);
+  }
+}
+
+static void test_plugin_ladder_skips_a_block_that_is_no_map(void) {
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(
+      "{\"station\":1,\"profiles\":{\"default\":{"
+      "\"api\":{\"taskpad\":7,\"other\":{\"base\":\"https://other.example\"}},"
+      "\"sdk\":{\"taskpad\":\"x\",\"taskpad$a\":{\"secret\":\"pad.key\"},\"other\":[]}}}}",
+      NULL);
+  vxstn_val* profile = vxstn_resolve_profile(config, "default", &err);
+  const vxstn_val* sdk = vxstn_map_get(profile, "sdk");
+  char* json = vxstn_canonical(vxstn_map_get(profile, "api"));
+
+  CHECK(NULL == err);
+  CHECK_STR(json, "{\"other\":{\"base\":\"https://other.example\"},\"taskpad\":{}}");
+  free(json);
+  /* It resolves as a block that sets nothing, defaults and all. */
+  CHECK(vxstn_is_map(vxstn_map_get(sdk, "taskpad")));
+  CHECK(NULL == vxstn_map_get(vxstn_map_get(sdk, "taskpad"), "secret"));
+  CHECK_STR(vxstn_strval(vxstn_map_get(vxstn_map_get(sdk, "taskpad$a"), "secret")), "pad.key");
+  CHECK_STR(vxstn_strval(vxstn_map_get(vxstn_map_get(sdk, "other"), "base")),
+            "https://other.example");
+
+  vxstn_error_free(err);
+  vxstn_val_free(profile);
+  vxstn_val_free(config);
+}
+
+/* Whether a shape node admits a map: `$MAP`, a literal map, or a `$NOF`
+   with such an alternative after its count. */
+static bool mapish(const vxstn_val* node) {
+  size_t i;
+  if (vxstn_is_str(node)) {
+    return 0 == strcmp("`$MAP`", vxstn_strval(node));
+  }
+  if (vxstn_is_map(node)) {
+    return true;
+  }
+  if (!vxstn_is_list(node) || 0 == node->len || !vxstn_is_str(node->items[0]) ||
+      0 != strcmp("`$NOF`", vxstn_strval(node->items[0]))) {
+    return false;
+  }
+  for (i = 2; i < node->len; i++) {
+    if (mapish(node->items[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void test_plugin_ladder_replaces_every_map_valued_block_key(void) {
+  vxstn_val* shape = vxstn_config_shape();
+  vxstn_val* replaces = vxstn_block_shape();
+  const vxstn_val* block = vxstn_map_get(
+      vxstn_map_get(vxstn_map_get(vxstn_map_get(shape, "profiles"), "`$CHILD`"), "sdk"),
+      "`$CHILD`");
+  size_t i, want = 0;
+
+  CHECK(vxstn_is_map(block) && vxstn_is_map(replaces));
+  /* Plugin merges a map deeply unless the shape says otherwise, so a
+     map-valued key missing here would widen an overlay silently. */
+  for (i = 0; vxstn_is_map(block) && i < block->mlen; i++) {
+    if (mapish(block->vals[i])) {
+      char* directive = vxstn_canonical(vxstn_map_get(replaces, block->keys[i]));
+      CHECK_STR(directive, "{\"$MERGE\":\"replace\"}");
+      free(directive);
+      want++;
+    }
+  }
+  CHECK(0 < want && vxstn_is_map(replaces) && want == replaces->mlen);
+  vxstn_val_free(replaces);
+  vxstn_val_free(shape);
+}
+
 static void test_compose_and_check(void) {
   vxstn_val* merged = vxstn_parse_json(
       "{\"retry\":{\"active\":true,\"max\":2,\"order\":{\"band\":5}}}", NULL);
@@ -2166,6 +2557,57 @@ static void test_create_holds_call_order_pin(void) {
   vxstn_reset();
 }
 
+/* A client made for each request is the case vxstn_create is for
+   (design 6.1), so it must ask plugin nothing after the first: plugin's
+   C host holds what one call allocates until the process ends. */
+static void test_a_client_for_each_request_asks_plugin_nothing_more(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* config;
+  vxstn_val* resolved;
+  fake_client* made;
+  size_t asks;
+  int i;
+
+  vxstn_reset_factories();
+  vxstn_reset();
+  vxstn_order_forget();
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json = FLEET_CONFIG;
+  st = vxstn_open(&opts, &err);
+  CHECK(NULL != st && NULL == err);
+  if (NULL == st) {
+    return;
+  }
+  config = vxstn_parse_json(SOLAR_CONFIG, NULL);
+  CHECK(NULL != vxstn_provide("solar", fake_construct, NULL, config, &err));
+
+  asks = vxstn_order_asks();
+  made = (fake_client*)vxstn_create(st, "solar$eu", NULL, &err);
+  CHECK(NULL != made && NULL == err);
+  fake_free(made);
+  CHECK(asks < vxstn_order_asks());
+
+  asks = vxstn_order_asks();
+  for (i = 0; i < 20; i++) {
+    made = (fake_client*)vxstn_create(st, "solar$eu", NULL, &err);
+    CHECK(NULL != made && NULL == err);
+    fake_free(made);
+    resolved = vxstn_features_of(st, "solar$eu", &err);
+    CHECK(NULL != resolved && NULL == err);
+    vxstn_val_free(resolved);
+  }
+  CHECK(asks == vxstn_order_asks());
+
+  vxstn_val_free(config);
+  vxstn_reset_factories();
+  vxstn_station_free(st);
+  vxstn_reset();
+}
+
 /* The call's own features are checked before anything is constructed.
    SOLAR_CONFIG declares no station feature, so station's own entry stays
    out of the check and still reaches the constructor. */
@@ -2378,6 +2820,17 @@ int main(void) {
   test_validate_config();
   test_feature_merge();
   test_feature_order();
+  test_plugin_orders_a_name_outside_the_ref_grammar();
+  test_plugin_orders_a_band_by_its_value_and_keeps_it();
+  test_plugin_orders_a_feature_freed_late_by_its_place();
+  test_plugin_is_asked_an_order_once();
+  test_plugin_order_kept_is_a_question_and_no_name();
+  test_plugin_order_asks_again_for_each_part_of_a_question();
+  test_plugin_order_keeps_a_cycle_and_names_this_call();
+  test_plugin_ladder_hands_a_value_back_as_given();
+  test_plugin_ladder_refuses_a_key_no_ref_can_be();
+  test_plugin_ladder_skips_a_block_that_is_no_map();
+  test_plugin_ladder_replaces_every_map_valued_block_key();
   test_compose_and_check();
   test_optspec_and_strict();
   test_options_named();
@@ -2387,6 +2840,7 @@ int main(void) {
   test_factory_table();
   test_check_package();
   test_declarative();
+  test_a_client_for_each_request_asks_plugin_nothing_more();
   test_warm_hoisted();
   test_create_feature_overrides();
   test_create_holds_call_order_pin();

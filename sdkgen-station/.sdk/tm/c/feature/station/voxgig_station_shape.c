@@ -983,6 +983,19 @@ static void checkkeys(const vxstn_val* cfg, vxstn_val* faults) {
   free(pnames);
 }
 
+/* The key faults of a config, joined as one message. Owned, or NULL for
+ * none. */
+char* vxstn_key_faults(const vxstn_val* cfg) {
+  vxstn_val* faults = vxstn_list();
+  char* joined = NULL;
+  checkkeys(cfg, faults);
+  if (0 < faults->len) {
+    joined = joinlist(faults, NULL);
+  }
+  vxstn_val_free(faults);
+  return joined;
+}
+
 /* Normalize, then validate (design 4.2). Raises station_config_invalid
  * with EVERY struct error at once - an eighteen-instance config that
  * touches three of them must not die because the eighteenth has a
@@ -999,7 +1012,7 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
   vxstn_val* secrets = vxstn_list();
   vxstn_val* reserved = vxstn_list();
   vxstn_val* invalid = vxstn_list();
-  vxstn_val* keyfaults = vxstn_list();
+  char* keyfaults;
   vxstn_val* out = NULL;
 
   if (NULL != err) {
@@ -1008,7 +1021,7 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
 
   runshape(normalized, errs);
   scanconfig(normalized, secrets, reserved, invalid);
-  checkkeys(normalized, keyfaults);
+  keyfaults = vxstn_key_faults(normalized);
 
   if (0 < errs->len || 0 < invalid->len) {
     char* joined = joinlist(errs, invalid);
@@ -1021,10 +1034,8 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
     free(sb.buf);
     free(joined);
     free(hint);
-  } else if (0 < keyfaults->len) {
-    char* joined = joinlist(keyfaults, NULL);
-    vxstn_seterr(err, "station_instance_api", joined);
-    free(joined);
+  } else if (NULL != keyfaults) {
+    vxstn_seterr(err, "station_instance_api", keyfaults);
   } else if (0 < reserved->len) {
     char* joined = joinlist(reserved, NULL);
     vxstn_seterr(err, "station_feature_reserved", joined);
@@ -1040,7 +1051,7 @@ vxstn_val* vxstn_validate_config(const vxstn_val* normalized, vxstn_error** err)
   vxstn_val_free(errs);
   vxstn_val_free(secrets);
   vxstn_val_free(reserved);
-  vxstn_val_free(keyfaults);
+  free(keyfaults);
   vxstn_val_free(invalid);
   return out;
 }

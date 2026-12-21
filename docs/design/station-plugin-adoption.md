@@ -5,8 +5,8 @@
 grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
-plugin-js. W8.4 put python, ruby, php, java, perl and then rust on all
-three on 2026-12-16, the first six of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+plugin-js. W8.4 put python, ruby, php, java, perl, rust and then c on
+all three on 2026-12-16, the first seven of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.
@@ -229,9 +229,15 @@ canonical the native resolver was 65 lines and its adapter is 25. In
 the other full ports the resolver runs from about 70 to 165 lines,
 helpers and comments included (javascript 85, python 76, go 116, rust
 123, ruby 68, java 142, php 133, c 165, cpp 118), against an adapter of
-about the canonical's size. So every full port shrinks. csharp and swift
-replace the grammar and the ladder, which nets out to little. dart,
-elixir and lua replace only the ladder, which adds a few lines.
+about the canonical's size. So every full port shrinks. When their
+turns came, python, ruby and php did, by ten to thirteen lines, and
+java, perl and rust grew by twenty to thirty, their adapters' comments
+included. c grew by some three hundred: its adapters cross between two
+value models, keep a leaf out of plugin's, which holds a number as a
+double, and keep plugin's answers, since its C host frees nothing a
+call allocates (§5). csharp
+and swift replace the grammar and the ladder, which nets out to little.
+dart, elixir and lua replace only the ladder, which adds a few lines.
 
 What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
@@ -282,7 +288,14 @@ came out 33 lines smaller.
 3. **python, ruby, php, java, perl, rust and c**, in that order
    (W8.4). Full ports whose builds already carry plugin through
    sekreto, in `station.md` §2.2's tiers: tier A first, then rust in B
-   and c in C.
+   and c in C. For c that held for the port's own build alone. Its
+   sdkgen-station payload is built env-only in an SDK with no `secrets`
+   feature, and compiled no plugin, as item 5 says of cpp. So the
+   payload carries the five files of plugin's C host that station
+   calls, and compiles them only where the SDK compiles none. The C
+   host also holds what each call allocates until the process ends, so
+   c asks it each ordering question once and keeps the answer
+   (`docs/plan/upstream.md`, `plugin-16`).
 4. **csharp** (W8.4). It carries plugin through sekreto, and replaces
    the grammar and the ladder.
 5. **cpp** (W8.4). A full port, but plugin is new to its build. It is

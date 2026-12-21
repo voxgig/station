@@ -46,6 +46,8 @@
 
 #include "voxgig_station_int.h"
 
+#include "ref.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,59 +57,30 @@
  * =========================================================================*/
 
 /* The joint identity model's (station-and-plugin.md 2, plugin design
- * 4): a name is a package-ish specifier, a tag is not - it MAY start
- * with a digit, because auto-tagging assigns integer tags, and admits
- * neither `@` nor `/`. Both cap at 1024. The split is on the FIRST `$`,
- * so "a$b$c" is a good name with a bad tag. */
-#define VXSTN_REF_MAX 1024
+ * 4), read by voxgig/plugin: a name is a package-ish specifier, a tag is
+ * not - it MAY start with a digit, because auto-tagging assigns integer
+ * tags, and admits neither `@` nor `/`. Both cap at 1024. The split is on
+ * the FIRST `$`, so "a$b$c" is a good name with a bad tag.
+ *
+ * The text goes to plugin in a value of station's own, never one of
+ * plugin's arena, which nothing frees before the process ends. */
+static bool checked(bool (*check)(Value*), const char* text) {
+  Value held;
+  if (NULL == text) {
+    return false;
+  }
+  memset(&held, 0, sizeof(held));
+  held.kind = VSTR;
+  held.str = text;
+  return check(&held);
+}
 
 bool vxstn_check_instance_name(const char* name) {
-  size_t i, n;
-  if (NULL == name) {
-    return false;
-  }
-  n = strlen(name);
-  if (0 == n || VXSTN_REF_MAX < n) {
-    return false;
-  }
-  if (!((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z') ||
-        '@' == name[0])) {
-    return false;
-  }
-  for (i = 1; i < n; i++) {
-    char c = name[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-        '.' == c || '~' == c || '_' == c || '-' == c || '/' == c) {
-      continue;
-    }
-    return false;
-  }
-  return true;
+  return checked(checkname, name);
 }
 
 bool vxstn_check_instance_tag(const char* tag) {
-  size_t i, n;
-  if (NULL == tag) {
-    return false;
-  }
-  n = strlen(tag);
-  /* The empty tag is an ordinary tag: the single-instance case writes
-   * no tag and never learns tags exist. */
-  if (0 == n) {
-    return true;
-  }
-  if (VXSTN_REF_MAX < n) {
-    return false;
-  }
-  for (i = 0; i < n; i++) {
-    char c = tag[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-        '.' == c || '~' == c || '_' == c || '-' == c) {
-      continue;
-    }
-    return false;
-  }
-  return true;
+  return checked(checktag, tag);
 }
 
 /* Validate a ref against the joint grammar and return its CANONICAL

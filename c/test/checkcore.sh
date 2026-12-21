@@ -4,7 +4,8 @@
 # What the station core links, read off the built artifacts rather than
 # asserted: the core archives and every binary built from them alone
 # reach no crypto and no plugin, the minivault link reaches libcrypto
-# and not libssl, and the env-only build carries no sekreto at all.
+# and not libssl, and the env-only build carries no sekreto at all, and
+# of voxgig/plugin only what orders features and resolves options.
 # Symbols are matched by EXACT name, and every read has a control that
 # fails it when it parsed nothing.
 
@@ -99,7 +100,15 @@ echo "minivault: libcrypto for an AEAD and a KDF, and no libssl, socket or TLS"
 
 got=$(symbols "$BUILD/unit-envonly")
 has vxstn_station_new "$got" || fail "nm found no vxstn_station_new in unit-envonly - the read has no teeth"
-for name in sek_new sek_try host_load; do
+for name in sek_new sek_try; do
   if has "$name" "$got"; then fail "the env-only build carries sekreto ($name)"; fi
 done
-echo "env-only: the payload's build carries no sekreto and no plugin host"
+for name in checkname resolveorder resolveoptions; do
+  has "$name" "$got" || fail "the env-only build has no $name - station's grammar, order and ladder are plugin's"
+done
+full=$(symbols "$BUILD/unit")
+for name in host_load host_ready inst_bind; do
+  has "$name" "$full" || fail "nm found no $name in unit, which sekreto builds on - the read has no teeth"
+  if has "$name" "$got"; then fail "the env-only build carries plugin's instance host ($name)"; fi
+done
+echo "env-only: the payload's build carries no sekreto, and of plugin its grammar, order and ladder alone"

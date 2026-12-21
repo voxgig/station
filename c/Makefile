@@ -62,9 +62,11 @@ SEKRETO_CFLAGS = -std=c99 -Wall -Wextra -O2 \
 MINIVAULT_CFLAGS = $(SEKRETO_CFLAGS) -D_DEFAULT_SOURCE
 MINIVAULT_LDLIBS = -lcrypto -lpthread
 
-# voxgig/plugin is sekreto's own dependency - the host its provider kinds
-# are definitions on - found the way struct is. Its own flags too, -O1
-# included: at -O2 gcc's -Wclobbered fires on its setjmp frames.
+# voxgig/plugin reads station's ref grammar, feature order and option
+# ladder (design station-plugin-adoption.md 3), and is sekreto's own
+# dependency - the host its provider kinds are definitions on. Found the
+# way struct is. Its own flags too, -O1 included: at -O2 gcc's
+# -Wclobbered fires on its setjmp frames.
 PLUGIN_DIR := $(shell \
   for d in "$$PLUGIN_HOME" ../../plugin ../../../plugin /workspace/plugin /home/user/plugin; do \
     if [ -n "$$d" ] && [ -f "$$d/c/src/host.h" ]; then \
@@ -74,6 +76,12 @@ PLUGIN_DIR := $(shell \
 PLUGIN_SRC = $(wildcard $(PLUGIN_DIR)/c/src/*.c)
 PLUGIN_OBJ = $(addprefix $(BUILD)/plugin/,$(notdir $(PLUGIN_SRC:.c=.o)))
 PLUGIN_CFLAGS = -std=c11 -Wall -Wextra -O1 -g
+# Quoted, as a generated SDK reaches a payload directory: plugin's value.h
+# then never stands in for struct's, which is on the -I path.
+PLUGIN_INC = -iquote $(PLUGIN_DIR)/c/src
+# The five files station calls, which are all the sdkgen-station payload
+# carries of plugin and all its env-only build links.
+PLUGIN_STATION_OBJ = $(addprefix $(BUILD)/plugin/,value.o types.o ref.o order.o config.o)
 
 SEKRETO_INC = -I $(SEKRETO_DIR)/src -I $(SEKRETO_DIR)/plugins -I $(PLUGIN_DIR)/c/src
 
@@ -140,13 +148,13 @@ $(BUILD)/station/voxgig_station_secrets.o: src/voxgig_station_secrets.c $(STATIO
 
 $(BUILD)/station/%.o: src/%.c $(STATION_HDR)
 	@mkdir -p $(@D)
-	$(CC) -c $< $(CFLAGS) $(SANITIZE) -I $(STRUCT_DIR)/c/src -o $@
+	$(CC) -c $< $(CFLAGS) $(SANITIZE) -I $(STRUCT_DIR)/c/src $(PLUGIN_INC) -o $@
 
 # The sdkgen-station payload's build in an SDK that compiles no sekreto:
 # VXSTN_ENV_ONLY in every station source.
 $(BUILD)/envonly/%.o: src/%.c $(STATION_HDR)
 	@mkdir -p $(@D)
-	$(CC) -c $< $(CFLAGS) $(SANITIZE) -DVXSTN_ENV_ONLY -I $(STRUCT_DIR)/c/src -o $@
+	$(CC) -c $< $(CFLAGS) $(SANITIZE) -DVXSTN_ENV_ONLY -I $(STRUCT_DIR)/c/src $(PLUGIN_INC) -o $@
 
 # `ar r` keeps a member whose source has gone, so every archive is
 # written cold.
@@ -173,9 +181,10 @@ $(MINIVAULT_LIB): $(MINIVAULT_OBJ)
 $(BUILD)/unit: test/unit.c $(STATION_HDR) $(CORE_LIBS)
 	$(CC) $(CFLAGS) $(SANITIZE) -o $@ $< $(CORE_LIBS) $(LDLIBS)
 
-$(BUILD)/unit-envonly: test/unit.c $(STATION_HDR) $(ENVONLY_OBJ) $(BUILD)/libvoxgigstruct.a
+$(BUILD)/unit-envonly: test/unit.c $(STATION_HDR) $(ENVONLY_OBJ) $(PLUGIN_STATION_OBJ) \
+  $(BUILD)/libvoxgigstruct.a
 	$(CC) $(CFLAGS) $(SANITIZE) -DVXSTN_ENV_ONLY -o $@ $< $(ENVONLY_OBJ) \
-	  $(BUILD)/libvoxgigstruct.a $(LDLIBS)
+	  $(PLUGIN_STATION_OBJ) $(BUILD)/libvoxgigstruct.a $(LDLIBS)
 
 $(BUILD)/conform: test/conform.c $(STATION_HDR) $(OMNI_OBJ) $(CORE_LIBS)
 	$(CC) $(CFLAGS) $(SANITIZE) -I $(OMNI_HOME)/c/src -o $@ $< $(OMNI_OBJ) $(CORE_LIBS) $(LDLIBS)
@@ -192,9 +201,10 @@ check-core: build
 	@./test/checkcore.sh $(BUILD) $(SEKRETO_DIR)
 
 # The payload laid out as a generated SDK lays it out: test/payload.sh.
-payload-check: plugin-check
+payload-check: struct-check plugin-check
+	@$(MAKE) --no-print-directory -s $(BUILD)/libvoxgigstruct.a
 	@CC="$(CC)" CFLAGS="$(CFLAGS)" ./test/payload.sh $(BUILD) \
-	  ../sdkgen-station/.sdk/tm/c/feature/station $(SEKRETO_DIR) $(PLUGIN_DIR)
+	  ../sdkgen-station/.sdk/tm/c/feature/station $(SEKRETO_DIR) $(PLUGIN_DIR) $(STRUCT_DIR)
 
 suites: build
 	$(RUN) ./$(BUILD)/unit
