@@ -26,6 +26,10 @@
          (station design 4, 9). NuGet's Voxgig.Struct, 0.1.0, predates the
          $NOF validator the shape uses, so it is a checkout too. -->
     <StructPath Condition="'$(StructPath)' == ''">../../../struct/csharp/VoxgigStruct.csproj</StructPath>
+    <!-- voxgig/plugin holds the ref grammar, the feature order and the
+         option ladder (station design 3.3, 6.1, 8.4). sekreto's core is
+         built on the same checkout, so the build holds one copy. -->
+    <PluginPath Condition="'$(PluginPath)' == ''">../../../plugin/csharp/src/VoxgigPlugin.csproj</PluginPath>
   </PropertyGroup>
   <!-- Private, so the package names no dependency NuGet cannot resolve. It
        carries the referenced assemblies in lib/ instead. -->
@@ -33,6 +37,7 @@
     <ProjectReference Include="$(SekretoPath)" PrivateAssets="all" />
     <ProjectReference Include="$(SekretoPluginsPath)" PrivateAssets="all" />
     <ProjectReference Include="$(StructPath)" PrivateAssets="all" />
+    <ProjectReference Include="$(PluginPath)" PrivateAssets="all" />
   </ItemGroup>
   <!-- A byte copy of spec/config-shape.json that `make sync-shape` writes. -->
   <ItemGroup>

@@ -25,24 +25,27 @@ make install-check            # an application takes the package from the feed, 
 
 ## Dependencies
 
-The library takes the BCL and two Voxgig libraries, both at run time:
-[voxgig/sekreto](https://github.com/voxgig/sekreto), which resolves
-secrets (design §10), and whose own `Json.cs` parses JSON here, and
-[voxgig/struct](https://github.com/voxgig/struct), whose `Validate`
-checks `station.json` against the config shape at `Open()` (design §4,
-§9). sekreto sits on [voxgig/plugin](https://github.com/voxgig/plugin),
-so a build needs its checkout too. plugin reaches this port through
-sekreto only: it arrives directly in its own turn
-(`docs/design/station-plugin-adoption.md`), and until then this port
-carries plugin's ref grammar and feature order itself.
+The library takes the BCL and three Voxgig libraries, all at run time:
+
+- [voxgig/sekreto](https://github.com/voxgig/sekreto) resolves secrets
+  (design §10), and its own `Json.cs` parses JSON here.
+- [voxgig/struct](https://github.com/voxgig/struct): its `Validate`
+  checks `station.json` against the config shape at `Open()` (design
+  §4, §9).
+- [voxgig/plugin](https://github.com/voxgig/plugin): its `Refs` is the
+  ref grammar (design §6.1), its `Order` the feature order (§8.4) and
+  its `Config` the option ladder a profile's blocks merge on (§3.3),
+  as in the canonical (`docs/design/station-plugin-adoption.md`).
+  sekreto's core is built on plugin too, from the same checkout, so a
+  build holds one copy for both.
 
 None of the three is on NuGet in a form this port can take: sekreto and
 plugin have no package, and NuGet's `Voxgig.Struct`, 0.1.0, predates the
 `$NOF` validator the config shape uses. So `src/Station.csproj` takes
 each by a private project reference, `$(SekretoPath)`,
-`$(SekretoPluginsPath)` and `$(StructPath)`, and `make` points those at
-checkouts it finds: `SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`,
-then a sibling directory, then two fixed fallbacks.
+`$(SekretoPluginsPath)`, `$(StructPath)` and `$(PluginPath)`, and `make`
+points those at checkouts it finds: `SEKRETO_HOME`, `PLUGIN_HOME` and
+`STRUCT_HOME`, then a sibling directory, then two fixed fallbacks.
 
 omni drives only the conformance suite, by a project reference the test
 project alone carries; set `OMNI_HOME` if its checkout is not a sibling.
@@ -252,9 +255,10 @@ builds an application with the `nuget.config` and the reference above,
 and a global packages folder of its own, and runs it from a directory
 with no checkout in reach: a station.json key that no SDK could bind
 under is refused, and so is a station.json outside the config shape, by
-struct's validate; an environment secret resolves through sekreto's
-chain and is redacted, and each of the five assemblies loads from the
-application's own output. It fails if the application resolves any
+struct's validate; a feature order comes from plugin's resolver; an
+environment secret resolves through sekreto's chain and is redacted,
+and each of the five assemblies loads from the application's own
+output. It fails if the application resolves any
 package but `Voxgig.Station`. It needs the network, and so is not part
 of `make test`.
 
@@ -267,16 +271,17 @@ of `make test`.
 | `src/ProxyLink.cs` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over the BCL's `HttpClient` |
 | `src/Declarative.cs` | the front door: `Sdk`, `Create`, `Instances`, `Features`, `FeaturesOf`, `Check`, `Warm` (ports `station.ts`'s half of it) |
 | `src/Factory.cs` | `Factory`, and the process-wide factory table behind `Provide` (ports `factory.ts`) |
-| `src/Feature.cs` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `src/Feature.cs` | the three-level feature merge, the constraint-and-band order, which is plugin's, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `src/Shape.cs` | `NormalizeConfig` and `ValidateConfig`, over struct's validate (ports `shape.ts`) |
 | `src/config-shape.json` | the embedded copy of `spec/config-shape.json` (`make sync-shape`) |
 | `src/Descriptor.cs` | `EnvToken`, `SecretnameDefault`, the descriptor normalizer + legacy sentinels, the canonical serializer |
 | `src/SecretBroker.cs` | sekreto chain, hoisting, miss-vs-error, the floor-less exact-value scrub |
-| `src/Profile.cs` | `station.json` lookup, profile selection and merge (wholesale `secrets.providers` replacement) |
+| `src/Profile.cs` | `station.json` lookup, profile selection, and the merge on plugin's option ladder (wholesale `secrets.providers` replacement) |
 | `src/EventBuffer.cs` | the bounded ring, tap, drop counts |
 | `src/StationError.cs` | the §14 error-code catalog |
 | `test/Program.cs` | the shared conformance suite, its completeness guard, and focused unit cases |
 | `test/Declarative.cs` | the front door against a stand-in SDK, the order, and the shape copy |
+| `test/PluginTest.cs` | the three pieces plugin supplies: the grammar, the order and the ladder |
 | `test/AttachTest.cs` | attaching, against the in-process fake proxy in `test/AttachKit.cs` |
 | `test/BytesTest.cs` | an `http` event's bytes, as the SDK reads a body |
 | `test/AttachDaemon.cs` | the daemon in `proxy/`, run plainly and as the testkit, when it is built |
@@ -316,6 +321,18 @@ The summary counts a skipped case apart from the ones that pass.
 
 ## Notes
 
+- **What plugin reads, and what it hands back.** plugin's C# port reads
+  a map only as its own `SortedDictionary<string, object>`, and a band
+  only as a `double` with no fraction. Station's maps are the
+  `Dictionary<string, object>` sekreto's `Json.cs` parses. So a feature
+  goes to plugin as its position and a band as its rank among the bands
+  in use, and each keeps its own name and band. A block goes laid in
+  one of plugin's maps, with its values as they are: plugin replaces a
+  block key whole and hands each value back as given, so an SDK
+  receives the map, list, number or object its block held, itself. A
+  config built in code may hold a `SortedDictionary` as a block's
+  value. That one plugin does read into: the block shape still replaces
+  it whole, and the SDK receives plugin's copy.
 - **Inert feature slots.** The generated `SdkConfig.MakeFeature`
   absorbs an unknown activation name as an inert `BaseFeature` (name
   `"base"`) instead of throwing, so `FeatureBinding`'s §3.3 position

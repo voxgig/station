@@ -26,6 +26,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Refs = Voxgig.Plugin.Refs;
+
 namespace Voxgig.Station
 {
     public partial class Station
@@ -201,12 +203,6 @@ namespace Voxgig.Station
 
         // --- instance refs (design 6.1) ---
 
-        private static readonly Regex RefNameRe =
-            new Regex(@"^[a-zA-Z@][a-zA-Z0-9.~_\-/]*\z", RegexOptions.CultureInvariant);
-        private static readonly Regex RefTagRe =
-            new Regex(@"^[a-zA-Z0-9.~_\-]+\z", RegexOptions.CultureInvariant);
-        private const int RefMax = 1024;
-
         internal const string NameRule =
             "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024";
 
@@ -214,17 +210,12 @@ namespace Voxgig.Station
 
         public static bool CheckInstanceName(object name)
         {
-            return name is string text && 0 < text.Length && RefMax >= text.Length
-                && RefNameRe.IsMatch(text);
+            return Refs.CheckName(name);
         }
 
         public static bool CheckInstanceTag(object tag)
         {
-            if (!(tag is string text))
-            {
-                return false;
-            }
-            return 0 == text.Length || (RefMax >= text.Length && RefTagRe.IsMatch(text));
+            return Refs.CheckTag(tag);
         }
 
         /// <summary>

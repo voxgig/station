@@ -1,9 +1,19 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's seventh
-part: c takes voxgig/plugin's C host directly, for its ref grammar, its
-feature order and its option ladder, as python, ruby, php, java, perl
-and rust do. The port compiled the host already, for sekreto's core.
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's eighth
+part: csharp takes voxgig/plugin's C# port directly, for its ref
+grammar, its feature order and its option ladder, as python, ruby, php,
+java, perl, rust and c do. `csharp/src/Station.csproj` names it by a
+private project reference at the path sekreto's projects take, so a
+build holds one copy, and the package `make pack` builds carries the
+five assemblies it carried. plugin's C# port reads a map only as its
+own sorted map, where station's are the maps sekreto's parser makes. So
+a block goes laid in one of plugin's with its values as they are, and
+an SDK receives each as given. W4.2 had given csharp an order resolver
+before this part, so it replaced all three, where the adoption note
+counted two. Before it came W8.4's seventh part
+(voxgig/station#215), which did the same in c. The port compiled
+the host already, for sekreto's core.
 Its sdkgen-station payload, built env-only in an SDK with no `secrets`
 feature, did not, so the payload carries the five files of the host
 that station calls and compiles them only where the SDK compiles none.
@@ -492,6 +502,25 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's csharp part, run here on its branch**, on .NET 8.0.134.
+  With the daemon built, csharp's whole suite passes 183 tests and
+  skips one, the case against IPv6's loopback, where `main` passes
+  175, the corpus's nineteen sections among them, on plugin's C# port
+  at `2202a61`, whose `csharp/` is the tree `8605cdc` holds. Twenty
+  deliberate breaks each fail it. One as first written, the block
+  defaults laid under the ladder's result, changed nothing a block
+  resolves to, an explicit null included, so it was written again as
+  the fault the code warns of. On `main`, six of the seven new tests
+  that compile there pass: a profile resolved without validation took
+  a key no ref can be, and the eighth reads a block shape `main` does
+  not have. `make csharp-install-check` packs the commit into a fresh
+  feed, restores an application from that feed alone, and takes a
+  feature order from the package's own plugin; it refused a tree whose
+  plugin reference was left public. It ran with the three archives
+  read out of clones at the commits `csharp/README.md` names, so
+  GitHub served none of them. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies. The comment gate reads no C#.
 - **W8.4's c part, run here on its branch.** `make -C c test` passes:
   the link checks, the payload built in four SDK layouts, the unit
   suite in both builds with twelve new tests, the corpus's sixteen
@@ -1345,10 +1374,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php, java, perl, rust and c take
-voxgig/plugin for their ref grammar, feature order and option ladder.
-csharp follows, then cpp, and swift, dart, elixir and lua.
-"What each part of W8.4 does", below, holds what the first seven
+**W8.4 is under way**: python, ruby, php, java, perl, rust, c and
+csharp take voxgig/plugin for their ref grammar, feature order and
+option ladder. cpp follows, then swift, dart, elixir and lua.
+"What each part of W8.4 does", below, holds what the first eight
 settled.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
@@ -1402,8 +1431,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: csharp,
-   then cpp, and swift, dart, elixir and lua; then W8.5, the
+1. **W8.4**'s other ports, in its row's order: cpp, then swift,
+   dart, elixir and lua; then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
@@ -1423,9 +1452,16 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Seven parts have landed: python, ruby, php, java, perl, rust and c.
-These hold for every port still to go, in the adoption note's §5 order
-(`docs/design/station-plugin-adoption.md`).
+Eight parts have landed: python, ruby, php, java, perl, rust, c and
+csharp. These hold for every port still to go, in the adoption note's
+§5 order (`docs/design/station-plugin-adoption.md`).
+
+- **Read the port before the note's count of it.** The note counted
+  csharp, swift, dart, elixir and lua without an order resolver, and
+  dart, elixir and lua without a ref grammar. W4.2 then gave each of
+  the five its `config` and `feature` sections, and an order resolver
+  with them. csharp replaced all three pieces, and each port after it
+  has one to replace too.
 
 - **Features go to plugin as positions, not names.** Each is `f<i>`,
   and a constraint maps to the position of the feature it names, if
@@ -1440,7 +1476,8 @@ These hold for every port still to go, in the adoption note's §5 order
   an `Integer` in ruby, an int in php, in java a `Double` with no
   fraction, so that a Java `Integer` is 0 too, in perl a scalar
   whose flags say number, so that an integer once used as text is 0,
-  and in rust an `f64` with no fraction
+  in rust an `f64` with no fraction, and in csharp a `double` with no
+  fraction, so that a boxed `int`, `long` or `decimal` is 0 too
   (`plugin-15`). Its C host alone reads any number, and c sends ranks
   all the same. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
@@ -1488,6 +1525,17 @@ These hold for every port still to go, in the adoption note's §5 order
   own maps were ordered: perl reads its features from the config as
   written, and a test holds a parsed config's order through the front
   door.
+- **Read which of the port's values plugin's port takes for a map.**
+  plugin's C# port reads a map only as its own `SortedDictionary`, and
+  station's maps are the `Dictionary` sekreto's parser makes. So csharp
+  lays each block in one of plugin's maps and leaves its values as
+  they are. plugin then replaces each block key whole and hands every
+  value back as given, as the native merge did: nothing is copied, and
+  no nested map loses its order. One test holds the nested map and
+  list an SDK receives to the very objects the config held. Another
+  gives a block key plugin's own kind of map, which plugin does read
+  into, and holds it to the shape: without that test the shape proves
+  nothing in such a port.
 - **Mind plugin's number.** plugin's C host holds a number as a double
   alone, so an integer past 2^53 would come back changed. plugin
   merges maps and replaces every other value whole, so c sends each
@@ -1539,10 +1587,16 @@ These hold for every port still to go, in the adoption note's §5 order
     keeps (among them plugin asked every time, an answer recalled for
     any question, and a question told apart by no rank), and six of
     its payload (among them its plugin compiled beside the SDK's, and
-    plugin left out of the env-only link).
+    plugin left out of the env-only link); csharp's were a band sent
+    as it was written, the shape not handed to plugin, the profile not
+    named to plugin, a name held to the tag rule, and the block
+    defaults given to each block before the ladder.
 
   A break nothing notices means a missing test: ruby's first run
-  missed raw names until the first test gained `cache$eu`.
+  missed raw names until the first test gained `cache$eu`. Or it means
+  a break that is no fault: csharp's block defaults, laid under the
+  ladder's result, resolve every block as the code does. Show that by
+  a run before dropping the break, and write the fault it stood for.
 - **The dependency is declared as sekreto declares plugin, so one copy
   serves both.** python names it by git URL, unpinned, since pip
   refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
@@ -1557,7 +1611,10 @@ These hold for every port still to go, in the adoption note's §5 order
   the `Value` of sekreto's plugin, so a second commit does not compile,
   and `make rust-install-check` holds the pin to the `[patch]`. c has
   no manifest: it compiles the checkout it compiled for sekreto's
-  core.
+  core. csharp's project names plugin by a private `PluginPath`
+  reference, the path sekreto's two projects are handed, so the
+  package names no dependency and carries one plugin assembly;
+  `make csharp-install-check` refuses a reference left public.
 - **A payload is built where no sekreto is, so check that plugin is
   there too.** c's payload is env-only in an SDK with no `secrets`
   feature, and that SDK compiles no plugin. So the payload carries the
@@ -1628,7 +1685,10 @@ habits beside them:
   0.3.0 release, but rust's, which Cargo gives `8605cdc`. A plain `git clone` of each works. Check each
   toolchain with `command -v`, rather than trusting what an earlier
   container had: the image has had no dart, .NET, swift, elixir, lua
-  or kotlin, and one session unpacked the first four itself.
+  or kotlin, and one session unpacked the first four itself. W8.4's
+  csharp part took .NET 8 from the distribution's packages,
+  `apt-get install -y dotnet-sdk-8.0`, and NuGet restored through the
+  session's proxy.
 - **Keep the checkouts out of `/home/user/plugin`, `/home/user/sekreto`
   and `/home/user/struct`.** php's and sekreto's loaders and java's
   Makefile search those paths, so a checkout there can change which
@@ -1710,7 +1770,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's seventh part: c takes voxgig/plugin** (2026-12-21), as
+- **W8.4's eighth part: csharp takes voxgig/plugin** (2026-12-21),
+  as python, ruby, php, java, perl, rust and c do. Its project names
+  plugin by a private reference at the path sekreto's projects take,
+  so a build holds one copy and the package carries the five
+  assemblies it carried. W4.2 had given csharp an order resolver, so
+  the part replaced all three pieces, where the adoption note counted
+  two. plugin's C# port reads a map only as its own sorted map, so a
+  block goes laid in one, with its values as they are, and an SDK
+  receives each as given. csharp's source grew by 49 lines.
+- **W8.4's seventh part: c takes voxgig/plugin** (2026-12-21,
+  voxgig/station#215), as
   python, ruby, php, java, perl and rust do. The payload carries five
   files of plugin's C host for an SDK that compiles none. plugin's C
   host frees nothing a
@@ -2881,7 +2951,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its c part, is
+  row" of a part that has since merged. W8.4's, of its csharp part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.

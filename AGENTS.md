@@ -70,7 +70,11 @@ one crate for both, and c takes plugin's C host for all three, from
 the checkout `c/Makefile` already compiled for sekreto's core
 (`PLUGIN_HOME`, or a sibling): it has no manifest, and its
 sdkgen-station payload carries five files of the host for an SDK that
-compiles none. The other ports
+compiles none, and csharp takes plugin's C# port for all three, in
+`csharp/src/Station.csproj` by a private `PluginPath` project
+reference, to the checkout `csharp/Makefile` already found for
+sekreto's projects, so that a build holds one copy, whose assembly the
+package `make pack` builds carries. The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears

@@ -1,8 +1,8 @@
 // SDK features in station.json (design 8), a port of the canonical
 // typescript/src/feature.ts: the merge (8.3), activation and order (8.4),
-// and the checker (8.5). The order is voxgig/plugin's resolveorder, carried
-// here until this port takes plugin: of the features ready to place, the
-// lower band goes first, then the one declared earlier.
+// and the checker (8.5). The order is voxgig/plugin's ResolveOrder: of the
+// features ready to place, the lower band goes first, then the one
+// declared earlier.
 
 using System;
 using System.Collections;
@@ -10,6 +10,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+
+using PluginException = Voxgig.Plugin.PluginException;
+using PluginOrder = Voxgig.Plugin.Order;
+using PluginTypes = Voxgig.Plugin.Types;
 
 namespace Voxgig.Station
 {
@@ -127,73 +131,39 @@ namespace Voxgig.Station
             }
             int count = names.Count;
             var pos = new Dictionary<string, int>();
+            var bands = new double[count];
             for (int i = 0; i < count; i++)
             {
                 pos[names[i]] = i;
-            }
-            var bands = new double[count];
-            var edges = new List<int>[count];
-            for (int i = 0; i < count; i++)
-            {
                 bands[i] = BandOf(names[i], merged[names[i]]);
-                edges[i] = new List<int>();
             }
+
+            // Plugin orders refs and a feature name need not be one, so each
+            // goes as its position. Its band is a whole number, so each goes
+            // as its rank among the bands in use.
+            var ranks = new List<double>(new SortedSet<double>(bands));
+            var bindings = new List<PluginOrder.Binding>();
             for (int i = 0; i < count; i++)
             {
                 object order = Get(merged[names[i]], "order");
-                foreach (int t in Targets(Get(order, "after"), pos))
-                {
-                    edges[t].Add(i);
-                }
-                foreach (int t in Targets(Get(order, "before"), pos))
-                {
-                    edges[i].Add(t);
-                }
+                SortedDictionary<string, object> block = PluginTypes.NewMap();
+                block["band"] = (double)ranks.IndexOf(bands[i]);
+                block["after"] = Targets(Get(order, "after"), pos);
+                block["before"] = Targets(Get(order, "before"), pos);
+                bindings.Add(new PluginOrder.Binding(RefOf(i), i, block));
             }
 
-            var indeg = new int[count];
-            foreach (List<int> from in edges)
+            List<string> placed;
+            try
             {
-                foreach (int to in from)
-                {
-                    indeg[to] += 1;
-                }
+                placed = PluginOrder.ResolveOrder(bindings, null);
             }
-
-            var placed = new List<int>();
-            var ready = new List<int>();
-            for (int i = 0; i < count; i++)
-            {
-                if (0 == indeg[i])
-                {
-                    ready.Add(i);
-                }
-            }
-            while (0 < ready.Count)
-            {
-                ready.Sort((a, b) => bands[a] != bands[b] ? bands[a].CompareTo(bands[b]) : a - b);
-                int next = ready[0];
-                ready.RemoveAt(0);
-                placed.Add(next);
-                foreach (int to in edges[next])
-                {
-                    indeg[to] -= 1;
-                    if (0 == indeg[to])
-                    {
-                        ready.Add(to);
-                    }
-                }
-            }
-
-            if (placed.Count != count)
+            catch (PluginException err) when ("plugin_order_cycle" == err.Code)
             {
                 var stuck = new List<string>();
-                for (int i = 0; i < count; i++)
+                foreach (object ref_ in PluginTypes.List(PluginTypes.Get(err.Details, "cycle")))
                 {
-                    if (!placed.Contains(i))
-                    {
-                        stuck.Add(names[i]);
-                    }
+                    stuck.Add(names[PosOf((string)ref_)]);
                 }
                 stuck.Sort(StringComparer.Ordinal);
                 throw new StationError("station_feature_order",
@@ -201,8 +171,9 @@ namespace Voxgig.Station
             }
 
             var out_ = new List<Ordered>();
-            foreach (int i in placed)
+            foreach (string ref_ in placed)
             {
+                int i = PosOf(ref_);
                 out_.Add(new Ordered(names[i], bands[i], merged[names[i]]));
             }
             return out_;
@@ -216,17 +187,29 @@ namespace Voxgig.Station
                 : DefaultBand(name);
         }
 
-        private static List<int> Targets(object refs, Dictionary<string, int> pos)
+        // A feature goes to plugin as its position: `f0`, `f1`, and so on.
+        private static string RefOf(int at)
         {
-            var hit = new List<int>();
+            return "f" + at.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static int PosOf(string ref_)
+        {
+            return int.Parse(ref_.Substring(1), CultureInfo.InvariantCulture);
+        }
+
+        // The present features a constraint names, each as its ref.
+        private static List<object> Targets(object refs, Dictionary<string, int> pos)
+        {
+            var hit = new List<object>();
             IEnumerable many = null == refs
                 ? new object[0]
                 : refs is IList list ? list : new[] { refs };
             foreach (object one in many)
             {
-                if (pos.TryGetValue(TextOf(one), out int at) && !hit.Contains(at))
+                if (pos.TryGetValue(TextOf(one), out int at) && !hit.Contains(RefOf(at)))
                 {
-                    hit.Add(at);
+                    hit.Add(RefOf(at));
                 }
             }
             return hit;

@@ -20,11 +20,11 @@ OMNI := $(shell \
     fi; \
   done)
 
-# voxgig/plugin, found the same way and for the same reason: sekreto's
-# provider kinds moved onto it (sekreto 43eb579), so sekreto's own csproj
-# now takes a PluginPath and errors without one. Nothing here references
-# plugin directly - the path is handed to msbuild, which propagates it to
-# the referenced sekreto projects.
+# voxgig/plugin, found the same way: the library takes its ref grammar,
+# feature order and option ladder, and sekreto's provider kinds sit on it
+# too (sekreto 43eb579), so sekreto's own csproj takes a PluginPath and
+# errors without one. The one path is handed to msbuild, which gives it
+# to station's project and to the sekreto projects that one references.
 PLUGIN := $(shell \
   for d in "$$PLUGIN_HOME" ../../plugin ../../../plugin /workspace/plugin /home/user/plugin; do \
     if [ -n "$$d" ] && [ -f "$$d/csharp/src/VoxgigPlugin.csproj" ]; then \
@@ -44,7 +44,7 @@ STRUCT := $(shell \
 
 # The four paths every dotnet invocation here carries: sekreto's core,
 # its plugins assembly (SekretoPlugins.All(), the chain a station.json
-# may name), the plugin library both of those sit on, and struct.
+# may name), the plugin library those two and station sit on, and struct.
 DEPPATHS = -p:SekretoPath=$(SEKRETO)/csharp/src/Sekreto.csproj \
   -p:SekretoPluginsPath=$(SEKRETO)/csharp/plugins/SekretoPlugins.csproj \
   -p:PluginPath=$(PLUGIN)/csharp/src/VoxgigPlugin.csproj \
@@ -52,11 +52,11 @@ DEPPATHS = -p:SekretoPath=$(SEKRETO)/csharp/src/Sekreto.csproj \
 
 NEED_DEPS = \
   test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }; \
-  test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME (sekreto needs it)" >&2; exit 1; }; \
+  test -n "$(PLUGIN)" || { echo "station: voxgig/plugin not found - set PLUGIN_HOME" >&2; exit 1; }; \
   test -n "$(STRUCT)" || { echo "station: voxgig/struct not found - set STRUCT_HOME" >&2; exit 1; }
 
-# The library references nothing but the BCL, sekreto and struct. Only
-# the conformance suite needs omni.
+# The library references nothing but the BCL, sekreto, struct and plugin.
+# Only the conformance suite needs omni.
 build:
 	@$(NEED_DEPS)
 	dotnet build src -c Release -v q --nologo $(DEPPATHS)

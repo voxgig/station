@@ -1789,6 +1789,7 @@ internal static partial class Program
         });
 
         DeclarativeCases();
+        PluginCases();
         AttachCases();
         BytesCases();
         AttachDaemonCases();
