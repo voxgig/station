@@ -17,6 +17,15 @@ Alone among the four vendored payloads this one needs no transform at
 all: it carries its own JSON handling, so the copy is byte-identical and
 loads from a bare `require` with nothing else on the path.
 
+It carries voxgig/plugin's ref grammar, feature order and option ladder
+inside it too: four modules of plugin's lua port, `types`, `ref`,
+`order` and `config`, between `-- BEGIN voxgig/plugin` and
+`-- END voxgig/plugin`. A generated SDK's rockspec installs the payload
+as one module, and an SDK without `secrets` carries no plugin. `make
+vendor-refresh` writes the region from the plugin checkout
+(`PLUGIN_HOME`, or a sibling), and `make vendor-check` fails when it
+drifts. Edit those modules in plugin, never here.
+
 `open()` validates `station.json` with [voxgig/struct](https://github.com/voxgig/struct)
 (design station.md §4), and takes no dependency for it: a generated Lua
 SDK carries struct's Lua port as `utility.struct.struct`, which station
@@ -130,6 +139,16 @@ that belongs to another api. And a Lua table keeps no declared order,
 so features in the same band are ordered by name, as in go, rust, swift
 and elixir.
 
+The ref grammar, the feature order and the option ladder are plugin's
+(design station-plugin-adoption.md). plugin's lua port knows a map
+only by its own tag, so each map in a block, a table with no metatable
+or with `__jsontype = 'object'`, crosses into one of plugin's and back
+into a `station.map`, with its string keys: a key that is no string,
+which no JSON can write, is dropped. Anything else crosses as itself,
+so a list, a function or an object, a table with a metatable of its
+own, reaches the SDK as the config held it. A block that is no map, an
+object among them, adds nothing.
+
 ## Attaching to the proxy
 
 A station attaches to the local proxy (`station-attach.md`) as every
@@ -189,6 +208,7 @@ port with a wire client does: `proxy` is `'auto'`, `'require'`,
 make test           # unit suite, front door, conformance corpus, attach
 lua5.4 test/station.lua
 lua5.4 test/declarative.lua
+lua5.4 test/plugin.lua
 STATION_SEKRETO=off lua5.4 test/declarative.lua  # env-only
 lua5.4 test/conform.lua       # needs a sibling omni checkout or OMNI_HOME
 lua5.4 test/attach.lua        # needs luasocket
@@ -198,9 +218,12 @@ lua5.4 test/attach_daemon.lua # needs luasocket and the daemon
 Every suite needs a voxgig/struct checkout (`STRUCT_HOME`, or a
 sibling), which stands in for the generated SDK's copy, and voxgig/sekreto
 and voxgig/plugin checkouts (`SEKRETO_HOME` and `PLUGIN_HOME`, or
-siblings), which stand in for its sekreto. `make test` runs the unit and
-declarative suites once more with `STATION_SEKRETO=off`, which leaves
-sekreto off the path. The mini vault cases build sekreto's
+siblings), which stand in for its sekreto. `make test` runs the unit,
+declarative and plugin suites once more with `STATION_SEKRETO=off`,
+which leaves sekreto off the path. The plugin suite holds station's
+side of each call into the module's copy of plugin, and runs the
+module in a process with nothing else on the path. The mini vault
+cases build sekreto's
 `native/sekretovault.c` where the lua5.4 headers and libcrypto are, and
 skip, saying so, where they are not. The conformance
 suite runs all nineteen sections from a table of drivers; its

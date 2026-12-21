@@ -1009,24 +1009,6 @@ function M.instance_options(block, opts)
   return out
 end
 
--- Shallow merge, per key, left to right - each source over the one
--- before it; non-map sources are skipped. ONE level only: an overlay's
--- `policy` REPLACES the base's entirely rather than merging `hosts`
--- into it; an allowlist that widens because two precedence levels
--- merged is the failure this rule prevents.
-local function shallow(...)
-  local out = M.map({})
-  for i = 1, select('#', ...) do
-    local src = select(i, ...)
-    if M.ismap(src) then
-      for k, v in pairs(src) do
-        out[k] = v
-      end
-    end
-  end
-  return out
-end
-
 -- Sorted distinct string keys across several maps (byte order,
 -- non-maps skipped). The single-map sortedkeys above predates this
 -- union form, so the union helper is named distinctly.
@@ -1104,28 +1086,995 @@ local function checksecrets(sdk, profile_name)
 end
 
 -- ---------------------------------------------------------------------
--- The joint ref grammar (design station-declarative-config.md 6.1),
--- from typescript/src/ref.ts. lua takes no plugin dependency, so it
--- carries plugin's checkname and checktag.
+-- voxgig/plugin's ref grammar, feature order and option ladder: four
+-- modules of its lua port, which `make vendor-refresh` writes here, as
+-- this module travels alone into a generated SDK.
+-- ---------------------------------------------------------------------
+
+-- BEGIN voxgig/plugin
+-- VENDORED: voxgig/plugin (lua/src/plugin/{types,ref,order,config}.lua)
+-- Source: https://github.com/voxgig/plugin, as the checkout vendor-check reads it
+-- License: MIT (c) voxgig - see repository LICENSE. Do not edit: run make vendor-refresh.
+local plugin = {}
+
+-- lua/src/plugin/types.lua
+plugin.types = (function()
+-- Shared types and the value helpers every module reads data through.
+--
+-- Deliberately small: the design's section 19 budget says the library owns
+-- naming, configuration, lifecycle, ordering, binding and teardown, and
+-- nothing else.
+--
+-- LUA HAS ONE COMPOSITE TYPE AND NO NULL, and both are corpus-visible:
+--
+--   * A TABLE IS BOTH A MAP AND A LIST. `{}` is neither and both, so the
+--     parser TAGS every table it builds with a metatable and this file
+--     builds every table through `map()` or `list()`. An untagged table
+--     would read as whichever the first test happened to ask about.
+--
+--   * `t[k] = nil` DELETES the key, so a JSON `null` cannot be stored as
+--     one. `NULL` is a unique sentinel: `t[k] == nil` is ABSENT and
+--     `t[k] == NULL` is a present null, which is exactly the distinction
+--     `__UNDEF__` and `__NULL__` assert.
+
+local M = {}
+
+-- Section 5.1's seven statuses, and no more. A port that adds an eighth is
+-- diverging. `loading` and `closing` are observable only from inside a
+-- callback or from another thread.
+M.STATUSES = { 'declared', 'loaded', 'pending', 'live', 'failed',
+               'loading', 'closing' }
+
+-- Section 12's detail fields, IN THIS FIXED ORDER.
+--
+-- The order is part of the contract, not a formatting preference. An
+-- earlier draft named six fields while other sections promised diagnostics
+-- that had nowhere to go, which would have left each port inventing its
+-- own order and breaking message parity.
+M.DETAIL_ORDER = {
+  'host', 'ref', 'name', 'tag', 'point', 'key', 'capability',
+  'range', 'version', 'match', 'candidates', 'cycle', 'holders',
+  'refs', 'path', 'cause',
+}
+
+-- The present-null sentinel. A table rather than a string, so nothing a
+-- document could contain can be mistaken for it.
+M.NULL = setmetatable({}, { __tostring = function() return 'null' end })
+
+M.MAP_MT = { __jsontype = 'map' }
+M.LIST_MT = { __jsontype = 'list' }
+
+function M.map(t)
+  return setmetatable(t or {}, M.MAP_MT)
+end
+
+function M.list(t)
+  return setmetatable(t or {}, M.LIST_MT)
+end
+
+function M.ismap(v)
+  return 'table' == type(v) and getmetatable(v) == M.MAP_MT
+end
+
+function M.islist(v)
+  return 'table' == type(v) and getmetatable(v) == M.LIST_MT
+end
+
+function M.isnull(v)
+  return v == M.NULL
+end
+
+-- Ruby's truthiness, which is not lua's: `nil` and `false` are false here
+-- too, but a PRESENT NULL must also be false, and `0` and `''` must be
+-- true (lua already agrees about those two).
+function M.truthy(v)
+  return nil ~= v and false ~= v and M.NULL ~= v
+end
+
+-- The value at a key: nil when absent, NULL when present-and-null.
+function M.get(t, k)
+  if not M.ismap(t) then return nil end
+  return t[k]
+end
+
+-- PRESENCE, which is what distinguishes an authored null from absence.
+function M.has(t, k)
+  if not M.ismap(t) then return false end
+  return nil ~= t[k]
+end
+
+-- The value at a key with NULL flattened to nil, for the callers that
+-- genuinely do not care which they got.
+function M.getv(t, k)
+  local v = M.get(t, k)
+  if M.NULL == v then return nil end
+  return v
+end
+
+function M.at(l, i)
+  if not M.islist(l) then return nil end
+  return l[i]
+end
+
+function M.len(l)
+  if not M.islist(l) then return 0 end
+  return #l
+end
+
+-- The keys of a map, SORTED. `pairs` has no defined order in lua, so every
+-- walk of a map in this port goes through here.
+function M.keys(t)
+  local out = {}
+  if not M.ismap(t) then return out end
+  for k in pairs(t) do out[#out + 1] = k end
+  table.sort(out)
+  return out
+end
+
+function M.sortstrings(l)
+  local out = {}
+  for i = 1, #l do out[i] = l[i] end
+  table.sort(out)
+  return out
+end
+
+-- STABLE sort by a comparator. `table.sort` is NOT stable and the
+-- canonical's comparators fall through to a `pos` or ref tie-break, so
+-- every sort in this port decorates with the original index and uses it as
+-- the last tier.
+function M.stable_sort(l, less)
+  local decorated = {}
+  for i = 1, #l do decorated[i] = { item = l[i], at = i } end
+  table.sort(decorated, function(a, b)
+    if less(a.item, b.item) then return true end
+    if less(b.item, a.item) then return false end
+    return a.at < b.at
+  end)
+  local out = {}
+  for i = 1, #decorated do out[i] = decorated[i].item end
+  return out
+end
+
+function M.copy(v)
+  if M.islist(v) then
+    local out = {}
+    for i = 1, #v do out[i] = M.copy(v[i]) end
+    return M.list(out)
+  end
+  if M.ismap(v) then
+    local out = {}
+    for k, x in pairs(v) do out[k] = M.copy(x) end
+    return M.map(out)
+  end
+  return v
+end
+
+-- JSON equality: same type, then same value.
+--
+-- `true == 1` and `1 == '1'` are BOTH FALSE in lua, which is what
+-- `capability/match` needs and what php, perl and lua were each expected
+-- to get wrong. Lua gets it right for the same reason ruby does: no
+-- coercion across types in `==`.
+function M.same(a, b)
+  if M.ismap(a) or M.ismap(b) then
+    if not (M.ismap(a) and M.ismap(b)) then return false end
+    local ka, kb = M.keys(a), M.keys(b)
+    if #ka ~= #kb then return false end
+    for i = 1, #ka do
+      if ka[i] ~= kb[i] then return false end
+      if not M.same(a[ka[i]], b[ka[i]]) then return false end
+    end
+    return true
+  end
+  if M.islist(a) or M.islist(b) then
+    if not (M.islist(a) and M.islist(b)) then return false end
+    if #a ~= #b then return false end
+    for i = 1, #a do
+      if not M.same(a[i], b[i]) then return false end
+    end
+    return true
+  end
+  return a == b
+end
+
+-- The error type. Every error carries a section 12 code; ports compare by
+-- CODE and never by message, because wording is a port's own business and
+-- pinning the words would make every translation a corpus change.
+local Error = {}
+Error.__index = Error
+Error.__tostring = function(e) return e.message end
+M.Error = Error
+
+-- `plugin/<code>: <text> [<key>=<value> ...]`
+--
+-- Values render as COMPACT JSON, so a value containing a space or a
+-- bracket cannot break the parse, and a list renders as a JSON array. The
+-- bracket is absent entirely when no field applies.
+function M.formaterror(code, text, details)
+  local parts = {}
+  for _, k in ipairs(M.DETAIL_ORDER) do
+    if M.has(details, k) then
+      parts[#parts + 1] = k .. '=' .. M.encode(details[k])
+    end
+  end
+  local tail = 0 == #parts and '' or (' [' .. table.concat(parts, ' ') .. ']')
+  return 'plugin/' .. code .. ': ' .. text .. tail
+end
+
+function M.fail(code, text, details)
+  error(setmetatable({
+    code = code,
+    text = text,
+    details = details,
+    message = M.formaterror(code, text, details),
+  }, Error), 0)
+end
+
+-- The section 12 code of an error, or '' for one this library did not
+-- raise. The corpus compares by code, so the driver needs one place that
+-- knows how to read it.
+function M.codeof(err)
+  if 'table' == type(err) and getmetatable(err) == Error then
+    return err.code
+  end
+  return ''
+end
+
+function M.message(err)
+  if 'table' == type(err) and getmetatable(err) == Error then
+    return err.message
+  end
+  return tostring(err)
+end
+
+-- A detail map, spelled once rather than at forty call sites.
+function M.details(pairs_)
+  return M.map(pairs_)
+end
+
+-- Compact JSON. Set here rather than in json.lua so that `formaterror` -
+-- which every module reaches - does not pull the parser in behind it.
+function M.encode(v)
+  if nil == v or M.NULL == v then return 'null' end
+  local t = type(v)
+  if 'boolean' == t then return v and 'true' or 'false' end
+  if 'number' == t then
+    if math.type(v) == 'integer' then return tostring(v) end
+    -- An integral float prints without a fractional part, so a `pos` of 3
+    -- renders as `3` and not `3.0` - JSON has one number type and the
+    -- corpus writes them as it means them.
+    if v == math.floor(v) and math.abs(v) < 1e15 then
+      return string.format('%d', v)
+    end
+    return tostring(v)
+  end
+  if 'string' == t then
+    local out = v:gsub('[\\"]', '\\%0'):gsub('\n', '\\n'):gsub('\r', '\\r')
+        :gsub('\t', '\\t')
+    return '"' .. out .. '"'
+  end
+  if M.islist(v) then
+    local parts = {}
+    for i = 1, #v do parts[i] = M.encode(v[i]) end
+    return '[' .. table.concat(parts, ',') .. ']'
+  end
+  if M.ismap(v) then
+    local parts = {}
+    for _, k in ipairs(M.keys(v)) do
+      parts[#parts + 1] = M.encode(k) .. ':' .. M.encode(v[k])
+    end
+    return '{' .. table.concat(parts, ',') .. '}'
+  end
+  -- A host object published through `exports` (section 11) - the library
+  -- never inspects one and nothing in the corpus compares one.
+  return '"(opaque)"'
+end
+
+return M
+end)()
+
+-- lua/src/plugin/ref.lua
+plugin.ref = (function()
+-- Identity: name+tag, written `name$tag` (section 4).
+--
+-- The four pure functions, and the whole of what `ref` pins. They are the
+-- first thing a new port implements and the first corpus section it
+-- passes.
+--
+-- LUA'S `$` IS A TRUE END ANCHOR. A lua pattern has no multiline mode and
+-- `$` matches only at the end of the subject, so `^...$` here cannot admit
+-- the trailing newline that ruby, python, perl and php each had to write
+-- `\A`/`\z` (or a character walk) to exclude. The four
+-- `#trailing-newline` entries pass this port without it having to know
+-- they exist.
+
+local T = plugin.types
+
+local M = {}
+
+-- Section 4: `^[a-zA-Z@][a-zA-Z0-9.~_\-/]*$`, max 1024.
+M.NAME_PAT = '^[a-zA-Z@][a-zA-Z0-9.~_/%-]*$'
+
+-- Section 4: `^[a-zA-Z0-9.~_-]+$`, max 1024, or empty.
+--
+-- The asymmetry with a name is deliberate: a tag MAY start with a digit
+-- because auto-tagging assigns integer tags (`stripe$1`), and a tag admits
+-- neither `@` nor `/` because a name is a package specifier and a tag is
+-- not.
+M.TAG_PAT = '^[a-zA-Z0-9.~_%-]+$'
+
+M.REF_MAX = 1024
+
+function M.check_name(name)
+  if 'string' ~= type(name) then return false end
+  if '' == name or M.REF_MAX < #name then return false end
+  return nil ~= name:match(M.NAME_PAT)
+end
+
+function M.check_tag(tag)
+  if 'string' ~= type(tag) then return false end
+  -- The empty tag is an ordinary tag (section 4 rule 2). The
+  -- single-instance case writes no tag and never learns tags exist.
+  if '' == tag then return true end
+  if M.REF_MAX < #tag then return false end
+  return nil ~= tag:match(M.TAG_PAT)
+end
+
+-- `name$tag` -> the pair. Canonicalizing: `stripe$` and `stripe` both give
+-- tag ''.
+function M.parse_ref(str)
+  if 'string' ~= type(str) then
+    T.fail('plugin_bad_name', 'ref must be a string', nil)
+  end
+
+  -- Split on the FIRST `$`. Nothing in the grammar decides this - `$` is
+  -- in neither character class - so the corpus is the arbiter (section 4
+  -- rule 5), and it picks the split that blames the part actually at
+  -- fault: `a$b$c` is a good name with a bad tag, not the reverse.
+  local cut = str:find('$', 1, true)
+  local name = nil == cut and str or str:sub(1, cut - 1)
+  local tag = nil == cut and '' or str:sub(cut + 1)
+
+  if not M.check_name(name) then
+    T.fail('plugin_bad_name', 'invalid plugin name: ' .. name,
+           T.map { name = name })
+  end
+  if not M.check_tag(tag) then
+    T.fail('plugin_bad_tag', 'invalid plugin tag: ' .. tag,
+           T.map { name = name, tag = tag })
+  end
+
+  return T.map { name = name, tag = tag }
+end
+
+-- The pair -> `name$tag`. An empty tag NEVER writes the separator, which
+-- is the half of canonicalization format_ref owns: parse tolerates
+-- `stripe$`, format never produces it, so a round trip is idempotent.
+function M.format_ref(name, tag)
+  if nil == tag or T.NULL == tag then tag = '' end
+  if not M.check_name(name) then
+    T.fail('plugin_bad_name', 'invalid plugin name: ' .. T.encode(name),
+           T.map { name = name })
+  end
+  if not M.check_tag(tag) then
+    T.fail('plugin_bad_tag', 'invalid plugin tag: ' .. T.encode(tag),
+           T.map { name = name, tag = tag })
+  end
+  if '' == tag then return name end
+  return name .. '$' .. tag
+end
+
+-- The canonical spelling of a ref. Section 4 rule 5: ports must
+-- canonicalize before comparison.
+function M.canon_ref(str)
+  local parsed = M.parse_ref(str)
+  return M.format_ref(parsed.name, parsed.tag)
+end
+
+-- canon_ref for the internal callers that want the input back unchanged
+-- when it is not well formed. NEVER use it where a bad ref must be
+-- reported - the corpus pins plugin_bad_name at every public entry.
+function M.canon(str)
+  local ok, out = pcall(M.canon_ref, str)
+  if ok then return out end
+  return str
+end
+
+function M.refname(str)
+  local ok, out = pcall(function() return M.parse_ref(str).name end)
+  if ok then return out end
+  return str
+end
+
+return M
+end)()
+
+-- lua/src/plugin/order.lua
+plugin.order = (function()
+-- Ordering (section 7) - one rule, one place.
+--
+-- sdkgen grew two special cases in `makeOptions` (`test`, then `station`)
+-- and the third was not far off. This sort is the whole replacement, and
+-- the tiers are in this order for a reason:
+--
+--   1 constraints   before/after edges, by ref or by name
+--   2 bands         integer, lower first, default 0
+--   3 declaration   ties break by `pos`
+--
+-- CONSTRAINTS BEAT BANDS precisely so the correct tool wins when both are
+-- present. A band expresses a genuine cross-cutting layer; a constraint
+-- expresses a relationship between two specific things; and a band chosen
+-- by trial and error to fix an ordering bug is a bug wearing a number.
+
+local T = plugin.types
+local R = plugin.ref
+
+local M = {}
+
+-- An integer, and only an integer: `true` and `'2'` are not bands, and lua
+-- would coerce the string in a comparison.
+function M.order_band(binding)
+  local block = binding.order
+  if not T.ismap(block) then return 0 end
+  local value = T.getv(block, 'band')
+  if 'integer' == math.type(value) then return value end
+  return 0
+end
+
+-- Was a constraint stated? An absent value and an EMPTY LIST are both
+-- no-constraint - and an empty list is TRUTHY in lua as in ruby, which is
+-- exactly how this class of bug survives a reading.
+function M.order_declared(spec)
+  if nil == spec or T.NULL == spec then return false end
+  if T.islist(spec) then
+    for i = 1, #spec do
+      if '' ~= spec[i] then return true end
+    end
+    return false
+  end
+  return '' ~= spec
+end
+
+-- One spelling or a LIST of them. A list fans out to the UNION of what
+-- each names, so after: ['a','b'] means after BOTH, and the same instance
+-- named twice - once by name, once by ref - is one edge.
+function M.order_targets(spec, nodes)
+  local specs = T.islist(spec) and spec or { spec }
+  local hit = {}
+  local seen = {}
+  for i = 1, #specs do
+    local one = specs[i]
+    for _, b in ipairs(nodes) do
+      if not seen[b.ref] and (b.ref == one or R.refname(b.ref) == one) then
+        seen[b.ref] = true
+        hit[#hit + 1] = b.ref
+      end
+    end
+  end
+  return hit
+end
+
+-- A PIN IS NOT A CONSTRAINT (section 7).
+--
+-- Constraints and bands are negotiable by definition - they are what
+-- plugins and documents say they want, and the sort's job is to satisfy
+-- them all. A pin is the host stating a structural invariant of its own
+-- architecture, which is a different kind of claim and must not lose a tie
+-- to a document.
+--
+-- So a pin PLACES the binding at the named end, and an ordering that would
+-- move it away is `plugin_order_pinned` - rejected, not honoured into a
+-- broken wrap.
+local function applypin(order, edges, edgekeys, pin)
+  if nil == pin or T.NULL == pin then return order end
+
+  local out = {}
+  for i = 1, #order do out[i] = order[i] end
+
+  -- SORTED, not insertion order. A pin map is data - it can arrive from a
+  -- host's own construction options in any order, and two names pinned to
+  -- the same end are order-sensitive. A lua table has no order at all,
+  -- which makes leaving it unstated worse here than anywhere else.
+  for _, name in ipairs(T.keys(pin)) do
+    local want = pin[name]
+    local idx
+    for i = 1, #out do
+      if R.refname(out[i]) == name then idx = i break end
+    end
+    if nil ~= idx then
+      -- `first`/`outermost` is index 1; `last`/`innermost` is the end.
+      -- Section 6.2 makes the first chain binding outermost, which is why
+      -- the vocabulary is positional and why the two spellings pair this
+      -- way.
+      local wantfirst = 'first' == want or 'outermost' == want
+      local ref = table.remove(out, idx)
+      if wantfirst then
+        table.insert(out, 1, ref)
+      else
+        out[#out + 1] = ref
+      end
+    end
+  end
+
+  -- Now check that the placement did not break a constraint. This is the
+  -- half that makes a pin a rejection rather than an override: the host
+  -- wins on position, but it does not get to silently discard a
+  -- relationship a plugin declared.
+  local at = {}
+  for i = 1, #out do at[out[i]] = i end
+  for _, from in ipairs(edgekeys) do
+    for _, to in ipairs(edges[from]) do
+      if at[from] > at[to] then
+        T.fail('plugin_order_pinned',
+               'a pin would move a binding an ordering constrains: '
+               .. from .. ' must precede ' .. to,
+               T.map { before = from, after = to })
+      end
+    end
+  end
+
+  return out
+end
+
+-- `bindings` is a plain lua array of {ref=, pos=, order=} records: an
+-- internal shape, never a corpus value, so it is not tagged.
+function M.resolve_order(bindings, pin)
+  local byref = {}
+  local edges = {}
+  local edgekeys = {}
+  local indeg = {}
+  for _, b in ipairs(bindings) do
+    byref[b.ref] = b
+    edges[b.ref] = {}
+    edgekeys[#edgekeys + 1] = b.ref
+    indeg[b.ref] = 0
+  end
+  table.sort(edgekeys)
+
+  -- Constraints are edges. A constraint naming an ABSENT binding is
+  -- satisfied VACUOUSLY (section 7) - a plugin ordered `after: 'test'`
+  -- must load in a host with no test plugin. That is sdkgen's __after__
+  -- behaviour, kept.
+  for _, b in ipairs(bindings) do
+    local block = T.ismap(b.order) and b.order or T.map {}
+    -- An ABSENT constraint and an EMPTY LIST are both "no constraint".
+    if M.order_declared(T.getv(block, 'after')) then
+      for _, t in ipairs(M.order_targets(T.getv(block, 'after'), bindings)) do
+        table.insert(edges[t], b.ref)
+      end
+    end
+    if M.order_declared(T.getv(block, 'before')) then
+      for _, t in ipairs(M.order_targets(T.getv(block, 'before'), bindings)) do
+        table.insert(edges[b.ref], t)
+      end
+    end
+  end
+
+  for _, from in ipairs(edgekeys) do
+    for _, to in ipairs(edges[from]) do
+      indeg[to] = indeg[to] + 1
+    end
+  end
+
+  -- Stable topological sort. Among ready nodes, band first (lower runs
+  -- first), then `pos` - the position the DOCUMENT visibly states, not the
+  -- order instances happened to load and not the incarnation `seq`.
+  local out = {}
+  local ready = {}
+  for _, b in ipairs(bindings) do
+    if 0 == indeg[b.ref] then ready[#ready + 1] = b end
+  end
+
+  while 0 < #ready do
+    ready = T.stable_sort(ready, function(a, b)
+      local ba, bb = M.order_band(a), M.order_band(b)
+      if ba ~= bb then return ba < bb end
+      return (a.pos or 0) < (b.pos or 0)
+    end)
+    local nxt = table.remove(ready, 1)
+    out[#out + 1] = nxt.ref
+    for _, to in ipairs(edges[nxt.ref]) do
+      indeg[to] = indeg[to] - 1
+      if 0 == indeg[to] then ready[#ready + 1] = byref[to] end
+    end
+  end
+
+  if #out ~= #bindings then
+    local placed = {}
+    for _, r in ipairs(out) do placed[r] = true end
+    local stuck = {}
+    for _, b in ipairs(bindings) do
+      if not placed[b.ref] then stuck[#stuck + 1] = b.ref end
+    end
+    T.fail('plugin_order_cycle',
+           'before/after constraints cycle: ' .. table.concat(stuck, ' -> '),
+           T.map { cycle = T.list(stuck) })
+  end
+
+  return applypin(out, edges, edgekeys, pin)
+end
+
+return M
+end)()
+
+-- lua/src/plugin/config.lua
+plugin.config = (function()
+-- The declarative document (section 9): normalization, and the ten-level
+-- precedence ladder.
+--
+-- TWO FUNCTIONS, AND THE SPLIT BETWEEN THEM IS FORCED.
+--
+-- `normalize_config` normalizes STRUCTURE and ENTRY KEYS. It does not
+-- merge options, and cannot: section 9.4 makes merge behaviour a property
+-- of the definition's option SHAPE, which normalization has never seen. A
+-- normalizer that flattened the option layers would make `$MERGE: append`
+-- unimplementable at load time, because the layers it must concatenate
+-- would already be collapsed.
+--
+-- `resolve_options` applies the ladder, and it is the only place that
+-- knows the shape.
+
+local T = plugin.types
+local R = plugin.ref
+
+local M = {}
+
+M.MERGE_WORDS = { replace = true, append = true }
+
+local function checkreserved(ref, reserved)
+  if not T.islist(reserved) or 0 == #reserved then return end
+  local name = R.refname(ref)
+  for i = 1, #reserved do
+    if reserved[i] == name then
+      T.fail('plugin_ref_reserved', 'ref is reserved by the host: ' .. ref,
+             T.map { ref = ref })
+    end
+  end
+end
+
+-- PRESENCE decides, not truthiness and not nil. A JSON `null` is a present
+-- value in JavaScript (`undefined !== null`), so it must be one here - and
+-- `T.has` is the only test that can tell them apart, because a lua table
+-- cannot store a nil.
+local function pick(src, key, dflt)
+  if T.has(src, key) then return src[key] end
+  return dflt
+end
+
+-- Both document forms reduce to {ref -> entry} plus the order the form
+-- implies: array POSITION for the array form, sorted refs for the map
+-- form.
+local function entries(src)
+  local map = {}
+  local order = {}
+  if nil == src or T.NULL == src then
+    return map, order
+  end
+
+  if T.islist(src) then
+    for i = 1, #src do
+      local item = src[i]
+      local ref = R.canon_ref(T.getv(item, 'ref'))
+      map[ref] = item
+      order[#order + 1] = ref
+    end
+    return map, order
+  end
+
+  -- Map-form refs arrive as KEYS, through a different path than an array
+  -- element's `ref` field - and must canonicalize the same way.
+  for _, key in ipairs(T.keys(src)) do
+    map[R.canon_ref(key)] = src[key]
+  end
+  -- Byte-wise, NOT locale-aware and NOT case-folded. All-lowercase refs
+  -- sort identically under all three, so only mixed input discriminates:
+  -- '@' is 0x40, uppercase 0x41-0x5A, lowercase 0x61-0x7A. Lua's `<` on
+  -- strings is byte-wise (it uses strcoll only under a non-C locale, which
+  -- this port never sets).
+  for k in pairs(map) do order[#order + 1] = k end
+  table.sort(order)
+  return map, order
+end
+
+function M.normalize_config(input)
+  input = input or T.map {}
+  local doc = T.getv(input, 'doc') or T.map {}
+  local keys = T.getv(input, 'keys') or T.map {}
+  local ikey = T.getv(keys, 'instance') or 'instance'
+  local dkey = T.getv(keys, 'default') or 'default'
+  local reserved = T.getv(input, 'reserved') or T.list {}
+  local profile = T.getv(input, 'profile')
+
+  -- The rename is applied at TWO PLACES AND NO OTHERS: the document root,
+  -- and every profile.<name> overlay root (section 9.1). A rename applied
+  -- only at the root would leave `profile.prod.sdk` untranslated and
+  -- silently drop every environment override the host depends on.
+  -- Recursing further would be worse: option data is the definition's.
+  local baseinst = T.getv(doc, ikey)
+  local basedef = T.getv(doc, dkey) or T.map {}
+
+  local overlay
+  if nil ~= profile then
+    overlay = T.getv(T.getv(doc, 'profile') or T.map {}, profile)
+  end
+  if not T.ismap(overlay) then overlay = T.map {} end
+  local overinst = T.getv(overlay, ikey)
+  local overdef = T.getv(overlay, dkey) or T.map {}
+
+  local basemap, baseorder = entries(baseinst)
+  local overmap, overorder = entries(overinst)
+
+  for _, group in ipairs { basemap, overmap, basedef, overdef } do
+    local names = {}
+    for k in pairs(group) do names[#names + 1] = k end
+    table.sort(names)
+    for _, r in ipairs(names) do checkreserved(r, reserved) end
+  end
+
+  -- A PARTIAL ARRAY IS NOT A FILTER (section 9.1). sdkgen learned this the
+  -- hard way: deriving order from a partial array silently dropped
+  -- config-activated features. Refs in the base but absent from the
+  -- overlay still load, in sorted position AFTER the listed ones. A
+  -- profile may also INTRODUCE a ref the base never declared.
+  local order = {}
+  local seen = {}
+  for _, group in ipairs { overorder, baseorder } do
+    for _, r in ipairs(group) do
+      if not seen[r] then
+        seen[r] = true
+        order[#order + 1] = r
+      end
+    end
+  end
+
+  local instance = T.map {}
+  for i, ref in ipairs(order) do
+    local b = basemap[ref]
+    local o = overmap[ref]
+
+    -- MERGE THE ENTRIES AS AUTHORED, THEN APPLY DEFAULTS TO THE RESULT
+    -- (section 9.3). A safety rule, not a tidiness one: if the overlay had
+    -- its defaults filled in before merging it would carry a synthesized
+    -- active:true and overwrite a base's false - silently re-enabling a
+    -- deliberately disabled integration in production.
+    local active = pick(o, 'active', pick(b, 'active', true))
+    local start = pick(o, 'start', pick(b, 'start', 'eager'))
+    local block = pick(o, 'order', pick(b, 'order', nil))
+
+    -- Option layers, levels 3-6, IN LADDER ORDER. Never merged here.
+    local nm = R.refname(ref)
+    local layers = {}
+    for _, src in ipairs { { s = basedef[nm] }, { s = b },
+                           { s = overdef[nm] }, { s = o } } do
+      if T.has(src.s, 'options') then
+        layers[#layers + 1] = src.s.options
+      end
+    end
+
+    local ent = T.map {
+      pos = i - 1,
+      active = active,
+      start = start,
+      optionlayers = T.list(layers),
+    }
+    if nil ~= block then ent.order = block end
+    instance[ref] = ent
+  end
+
+  -- `default` DECLARES NOTHING (section 9.3). It is a base for every
+  -- instance of that definition; it does not create one, and an entry for
+  -- a name with no instances is inert rather than an error - which is what
+  -- makes a shared library of defaults shippable.
+  local defout = T.map {}
+  for _, n in ipairs(T.keys(basedef)) do defout[n] = basedef[n] end
+  for _, n in ipairs(T.keys(overdef)) do defout[n] = overdef[n] end
+
+  return T.map {
+    instance = instance,
+    order = T.list(order),
+    default = defout,
+  }
+end
+
+-- -------------------------------------------------------------------
+-- resolve_options - section 9.3's ten levels, and 9.4's directives
+-- -------------------------------------------------------------------
+
+local function defaultsof(shape)
+  local out = T.map {}
+  for _, k in ipairs(T.keys(shape)) do
+    local v = shape[k]
+    if not T.has(v, '$MERGE') then
+      out[k] = v
+    end
+  end
+  return out
+end
+
+local function optsof(src, key)
+  if nil == src or T.NULL == src then return nil end
+
+  -- The array form is equivalent to the map form (section 9.1).
+  if T.islist(src) then
+    for i = 1, #src do
+      if R.canon_ref(T.getv(src[i], 'ref')) == key then
+        return T.getv(src[i], 'options')
+      end
+    end
+    return nil
+  end
+
+  for _, k in ipairs(T.keys(src)) do
+    if R.canon_ref(k) == key then
+      local entry = src[k]
+      if T.ismap(entry) then return T.getv(entry, 'options') end
+      return nil
+    end
+  end
+  return nil
+end
+
+local mergeone, deepto
+
+-- Merge ONE layer onto the accumulator, honouring the shape's directives.
+-- The directive holds at EVERY precedence level, not only between document
+-- levels - section 9.4 makes it a property of the shape, which does not
+-- know which layer a value arrived from.
+mergeone = function(base, over, shape)
+  if nil == over then return base end
+  if not T.ismap(base) or not T.ismap(over) then return T.copy(over) end
+
+  local out = T.map {}
+  for k, v in pairs(base) do out[k] = v end
+
+  for _, k in ipairs(T.keys(over)) do
+    local o = over[k]
+    local directive = T.getv(T.getv(shape, k) or T.map {}, '$MERGE')
+    local b = out[k]
+
+    if 'replace' == directive then
+      out[k] = T.copy(o)
+    elseif 'append' == directive then
+      local merged = {}
+      if T.islist(b) then
+        for i = 1, #b do merged[#merged + 1] = b[i] end
+      end
+      if T.islist(o) then
+        for i = 1, #o do merged[#merged + 1] = o[i] end
+      else
+        merged[#merged + 1] = o
+      end
+      out[k] = T.list(merged)
+    elseif T.has(directive, 'deep') then
+      out[k] = deepto(b, o, directive.deep)
+    else
+      -- Library default: deep for maps, REPLACE for lists. struct.merge is
+      -- element-wise by index, which for option maps is nearly always
+      -- wrong - ["a"] over ["x","y","z"] yielding ["a","y","z"] is the
+      -- defect station hit on secrets.providers.
+      if T.ismap(b) and T.ismap(o) then
+        out[k] = mergeone(b, o, nil)
+      else
+        out[k] = T.copy(o)
+      end
+    end
+  end
+  return out
+end
+
+-- Merge N levels below this key, replace below that.
+deepto = function(base, over, n)
+  if n <= 0 then return T.copy(over) end
+  if not T.ismap(base) or not T.ismap(over) then return T.copy(over) end
+  local out = T.map {}
+  for k, v in pairs(base) do out[k] = v end
+  for _, k in ipairs(T.keys(over)) do
+    out[k] = deepto(out[k], over[k], n - 1)
+  end
+  return out
+end
+
+function M.resolve_options(input)
+  local shape = T.getv(input, 'shape') or T.map {}
+  M.check_shape(shape)
+
+  local ref = R.canon_ref(T.getv(input, 'ref'))
+  local name = R.refname(ref)
+  local doc = T.getv(input, 'doc') or T.map {}
+  local profile = T.getv(input, 'profile')
+
+  local overlay
+  if nil ~= profile then
+    overlay = T.getv(T.getv(doc, 'profile') or T.map {}, profile)
+  end
+  if not T.ismap(overlay) then overlay = T.map {} end
+
+  -- ONE ordered merge, lowest to highest. Levels 3-6 are not two
+  -- namespaces collapsed separately and composed afterwards: that inverts
+  -- the rule that PROFILE SPECIFICITY OUTRANKS DEFINITION SPECIFICITY, so
+  -- a prod per-definition default would lose to a base instance value.
+  local layers = {
+    defaultsof(shape),                                 -- 1
+    T.getv(input, 'hostdefaults'),                     -- 2
+    optsof(T.getv(doc, 'default'), name),              -- 3
+    optsof(T.getv(doc, 'instance'), ref),              -- 4
+    optsof(T.getv(overlay, 'default'), name),          -- 5
+    optsof(T.getv(overlay, 'instance'), ref),          -- 6
+    T.getv(input, 'env'),                              -- 7
+    T.getv(input, 'hostoptions'),                      -- 8
+    T.getv(input, 'loadoptions'),                      -- 9
+    T.getv(input, 'patch'),                            -- 10
+  }
+
+  local out = T.map {}
+  -- `ipairs` stops at the first nil, and a missing layer is normal - so
+  -- this walks the fixed ten by index.
+  for i = 1, 10 do
+    if nil ~= layers[i] then
+      out = mergeone(out, layers[i], shape)
+    end
+  end
+  return out
+end
+
+-- Section 9.4: N is an integer of at least 1, and everything else is an
+-- error.
+--
+-- `{"deep": 0}` is rejected DESPITE having an obvious reading, because
+-- "replace at this key" already has a spelling and two spellings for one
+-- behaviour is the defect class this repo exists to avoid.
+function M.check_shape(shape)
+  if not T.ismap(shape) then return end
+
+  for _, k in ipairs(T.keys(shape)) do
+    local v = shape[k]
+    if T.has(v, '$MERGE') then
+      local directive = v['$MERGE']
+
+      if 'string' == type(directive) then
+        if not M.MERGE_WORDS[directive] then
+          T.fail('plugin_shape_invalid',
+                 'invalid $MERGE directive at ' .. k .. ': ' .. directive,
+                 T.map { key = k })
+        end
+      elseif T.has(directive, 'deep') then
+        local n = directive.deep
+        -- A JSON NUMBER, and an integer of at least 1. `math.type` is the
+        -- test: `true` is a boolean and `'2'` a string, and lua would
+        -- coerce the string in a comparison.
+        if 'integer' ~= math.type(n) or n < 1 then
+          T.fail('plugin_shape_invalid',
+                 'invalid $MERGE deep at ' .. k .. ': ' .. T.encode(n),
+                 T.map { key = k })
+        end
+      else
+        T.fail('plugin_shape_invalid',
+               'invalid $MERGE directive at ' .. k .. ': ' .. T.encode(directive),
+               T.map { key = k })
+      end
+    end
+  end
+end
+
+return M
+end)()
+-- END voxgig/plugin
+
+
+-- ---------------------------------------------------------------------
+-- The joint ref grammar (design station-declarative-config.md 6.1) is
+-- plugin's check_name and check_tag.
 -- ---------------------------------------------------------------------
 
 local NAME_RULE = 'a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024'
 local TAG_RULE = 'a tag uses `[a-zA-Z0-9.~_-]`, max 1024'
-local REF_MAX = 1024
 
--- Both patterns admit ASCII alone, so a byte count is a character count.
 function M.check_name(name)
-  return type(name) == 'string' and name ~= '' and #name <= REF_MAX
-    and string.find(name, '^[a-zA-Z@][a-zA-Z0-9.~_%-/]*$') ~= nil
+  return plugin.ref.check_name(name)
 end
 
--- The empty tag is an ordinary tag: the single-instance case writes none.
 function M.check_tag(tag)
-  if tag == '' then
-    return true
-  end
-  return type(tag) == 'string' and #tag <= REF_MAX
-    and string.find(tag, '^[a-zA-Z0-9.~_%-]+$') ~= nil
+  return plugin.ref.check_tag(tag)
 end
 
 local function textual(v)
@@ -2178,9 +3127,41 @@ local function featuretext(v)
   return ok and text or tostring(v)
 end
 
--- Outermost first. Constraints are edges between present features (one
--- naming an absent feature holds vacuously); among the ready, the lower
--- band goes first, then the name, as a table keeps no declared order.
+-- Each band's rank: how many distinct values lie below it, by `==`, as
+-- plugin takes an integer band alone.
+local function ranks(bands)
+  local distinct = {}
+  for _, b in ipairs(bands) do
+    local seen = false
+    for _, v in ipairs(distinct) do
+      if v == b then
+        seen = true
+        break
+      end
+    end
+    if not seen then
+      distinct[#distinct + 1] = b
+    end
+  end
+  local out = {}
+  for i, b in ipairs(bands) do
+    local below = 0
+    for _, v in ipairs(distinct) do
+      if v < b then
+        below = below + 1
+      end
+    end
+    out[i] = below
+  end
+  return out
+end
+
+-- Outermost first, by plugin's resolve_order. Each feature goes as its
+-- position, so a name outside the ref grammar orders like any other, and
+-- each band as its rank. Constraints are edges between present features
+-- (one naming an absent feature holds vacuously); among the ready, the
+-- lower band goes first, then the name, as a table keeps no declared
+-- order.
 function M.resolve_order(merged)
   local names = {}
   for _, name in ipairs(sortedkeys(merged)) do
@@ -2188,10 +3169,10 @@ function M.resolve_order(merged)
       names[#names + 1] = name
     end
   end
-  local count = #names
-  local pos = {}
+  local refof, at = {}, {}
   for i, name in ipairs(names) do
-    pos[name] = i
+    refof[name] = 'f' .. (i - 1)
+    at[refof[name]] = i
   end
 
   local function orderof(i)
@@ -2203,80 +3184,52 @@ function M.resolve_order(merged)
     local band = getk(orderof(i), 'band')
     bands[i] = type(band) == 'number' and band or M.defaultband(name)
   end
-  local function targets(v)
+  local function places(v)
+    local out = plugin.types.list()
     if v == nil then
-      return {}
+      return out
     end
-    local list = (type(v) == 'table' and M.islist(v)) and v or { v }
-    local out, seen = {}, {}
-    for _, x in ipairs(list) do
-      local at = pos[featuretext(x)]
-      if at ~= nil and not seen[at] then
-        seen[at] = true
-        out[#out + 1] = at
+    for _, x in ipairs((type(v) == 'table' and M.islist(v)) and v or { v }) do
+      local ref = refof[featuretext(x)]
+      if ref ~= nil then
+        out[#out + 1] = ref
       end
     end
     return out
   end
 
-  local edges, indeg = {}, {}
-  for i = 1, count do
-    edges[i], indeg[i] = {}, 0
-  end
-  for i = 1, count do
+  local rank = ranks(bands)
+  local nodes = {}
+  for i = 1, #names do
     local order = orderof(i)
-    for _, t in ipairs(targets(getk(order, 'after'))) do
-      table.insert(edges[t], i)
-    end
-    for _, t in ipairs(targets(getk(order, 'before'))) do
-      table.insert(edges[i], t)
-    end
-  end
-  for i = 1, count do
-    for _, t in ipairs(edges[i]) do
-      indeg[t] = indeg[t] + 1
-    end
+    nodes[i] = {
+      ref = 'f' .. (i - 1),
+      pos = i - 1,
+      order = plugin.types.map({
+        band = rank[i],
+        after = places(getk(order, 'after')),
+        before = places(getk(order, 'before')),
+      }),
+    }
   end
 
-  local ready, out = {}, {}
-  for i = 1, count do
-    if indeg[i] == 0 then
-      ready[#ready + 1] = i
+  local ok, placed = pcall(plugin.order.resolve_order, nodes)
+  if not ok then
+    if 'plugin_order_cycle' ~= plugin.types.codeof(placed) then
+      error(placed, 0)
     end
-  end
-  while #ready > 0 do
-    table.sort(ready, function(a, b)
-      if bands[a] ~= bands[b] then
-        return bands[a] < bands[b]
-      end
-      return a < b
-    end)
-    local nextone = table.remove(ready, 1)
-    out[#out + 1] = nextone
-    for _, t in ipairs(edges[nextone]) do
-      indeg[t] = indeg[t] - 1
-      if indeg[t] == 0 then
-        ready[#ready + 1] = t
-      end
+    local stuck = {}
+    for _, ref in ipairs(placed.details.cycle) do
+      stuck[#stuck + 1] = names[at[ref]]
     end
-  end
-
-  if #out ~= count then
-    local placed, stuck = {}, {}
-    for _, i in ipairs(out) do
-      placed[i] = true
-    end
-    for i, name in ipairs(names) do
-      if not placed[i] then
-        stuck[#stuck + 1] = name
-      end
-    end
+    table.sort(stuck)
     fail('station_feature_order', 'feature ordering constraints form a cycle among [' ..
       table.concat(stuck, ', ') .. ']')
   end
 
   local ordered = M.list({})
-  for _, i in ipairs(out) do
+  for _, ref in ipairs(placed) do
+    local i = at[ref]
     ordered[#ordered + 1] = { name = names[i], band = bands[i], entry = merged[names[i]] }
   end
   return ordered
@@ -2501,7 +3454,97 @@ function M.featuremap(feature)
 end
 
 
--- Merge the base profile ('default') with the selected overlay.
+-- §3.3: a block merges shallow, one key at a time, and plugin merges a
+-- map deeply unless the shape says otherwise. So every map-valued block
+-- key replaces: an overlay's `policy` takes the base's place rather than
+-- widening its `hosts`. The suite holds this list to the grammar.
+local BLOCK_REPLACES = { 'agent', 'feature', 'options', 'policy' }
+
+function M.block_shape()
+  local out = M.map({})
+  for _, key in ipairs(BLOCK_REPLACES) do
+    out[key] = M.map({ ['$MERGE'] = 'replace' })
+  end
+  return out
+end
+
+-- plugin knows a map by its own tag, so a map goes to it as plugin's and
+-- comes back as station's, with its string keys. Anything else goes as
+-- itself, and plugin replaces what it cannot merge: a list, a function or
+-- an object reaches the SDK as the config held it.
+local function jsonmap(v)
+  return M.ismap(v) and (getmetatable(v) == nil or 'object' == jsontype(v))
+end
+
+local function sent(v)
+  if not jsonmap(v) then
+    return v
+  end
+  local out = plugin.types.map()
+  for k, x in pairs(v) do
+    if type(k) == 'string' then
+      out[k] = sent(x)
+    end
+  end
+  return out
+end
+
+local function taken(v)
+  if not plugin.types.ismap(v) then
+    return v
+  end
+  local out = M.map({})
+  for k, x in pairs(v) do
+    out[k] = taken(x)
+  end
+  return out
+end
+
+local function ladder_blocks(src)
+  local out = plugin.types.map()
+  for _, key in ipairs(sortedkeys(src)) do
+    if jsonmap(src[key]) then
+      out[key] = plugin.types.map({ options = sent(src[key]) })
+    end
+  end
+  return out
+end
+
+-- plugin's document: the base profile's blocks, and the selected
+-- profile's as its overlay, `pname` ('' for the default profile).
+function M.ladder_doc(pname, base_api, base_sdk, over_api, over_sdk)
+  return plugin.types.map({
+    default = ladder_blocks(base_api),
+    instance = ladder_blocks(base_sdk),
+    profile = plugin.types.map({
+      [pname] = plugin.types.map({
+        default = ladder_blocks(over_api),
+        instance = ladder_blocks(over_sdk),
+      }),
+    }),
+  })
+end
+
+function M.ladder(ref, pname, doc)
+  local ok, out = pcall(plugin.config.resolve_options, plugin.types.map({
+    ref = ref,
+    shape = sent(M.block_shape()),
+    profile = pname,
+    doc = doc,
+  }))
+  if not ok then
+    if '' == plugin.types.codeof(out) then
+      error(out, 0)
+    end
+    fail('station_instance_api', plugin.types.message(out))
+  end
+  return taken(out)
+end
+
+
+-- Merge the base profile ('default') with the selected overlay, on
+-- plugin's option ladder: each `api` block is a definition default and
+-- each `sdk` block an instance, in the base and then in the overlay.
 --
 -- Design 3.3's total order for the two block levels, lowest first:
 --
@@ -2560,19 +3603,29 @@ function M.resolve_profile(config, profile_name)
     over_sdk = {}
   end
 
+  -- plugin raises its own error on a key outside the ref grammar, and a
+  -- profile resolved without validation must still refuse it as station.
+  local faults = M.checkkeys(config)
+  if #faults > 0 then
+    fail('station_instance_api', table.concat(faults, '; '))
+  end
+
+  local pname = ('default' == profile_name or nil == profile_name) and '' or profile_name
+
   -- The api-level defaults in effect for this profile. A REPORT, not an
   -- input to the instance merge below, and never defaulted.
+  local api_doc = M.ladder_doc(pname, base_api, nil, over_api, nil)
   local api = M.map({})
   for _, slug in ipairs(mergedkeys(base_api, over_api)) do
-    api[slug] = shallow(base_api[slug], over_api[slug])
+    api[slug] = M.ladder(slug, pname, api_doc)
   end
 
   -- An api block declares no instance of its own (design 3.1), so the
   -- ref set comes from the two `sdk` maps alone.
+  local sdk_doc = M.ladder_doc(pname, base_api, base_sdk, over_api, over_sdk)
   local sdk = M.map({})
   for _, ref in ipairs(mergedkeys(base_sdk, over_sdk)) do
-    local a = M.refapi(ref)
-    local merged = shallow(base_api[a], base_sdk[ref], over_api[a], over_sdk[ref])
+    local merged = M.ladder(ref, pname, sdk_doc)
 
     -- Defaults are applied ONCE, to the fully merged instance, and only
     -- where the key is ABSENT (an explicit false or {} survives). Had

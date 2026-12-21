@@ -19,6 +19,13 @@ at all - `add` is overwrite, and the next resync would silently revert
 the edit.
 
 The module needs nothing the generated SDK does not already carry.
+voxgig/plugin's ref grammar, feature order and option ladder are inside
+it: four modules of plugin's lua port,
+`lua/src/plugin/{types,ref,order,config}.lua`, between
+`-- BEGIN voxgig/plugin` and `-- END voxgig/plugin`, which `make
+vendor-refresh` writes from the plugin checkout and `make vendor-check`
+holds to it. The rockspec lists this payload as one module, and an SDK
+without `secrets` carries no plugin, so no second file is needed.
 `open()` validates `station.json` with voxgig/struct's lua port, as
 `utility.struct.struct`. The link to the proxy speaks through
 luasocket, which the SDK's fetcher takes. In an SDK with the `secrets`

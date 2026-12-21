@@ -6,8 +6,8 @@ grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
 plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp,
-cpp and then swift on all three on 2026-12-16, and dart and elixir on
-2026-12-17, the first twelve of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+cpp and then swift on all three on 2026-12-16, and dart, elixir and
+lua on 2026-12-17: all thirteen others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.
@@ -254,6 +254,10 @@ its ladder hands each block to plugin as it is.
 elixir grew by forty-four, for the same reasons, and carries five of
 plugin's modules besides, renamed, which are plugin's code and not
 counted (§4.3).
+lua grew by eighty-five: it too had a grammar and an order resolver to
+replace, and its ladder crosses each block's maps into plugin's and
+back. It carries four of plugin's modules inside itself, which are
+plugin's code and not counted (§4.3).
 
 What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
@@ -267,7 +271,8 @@ carries a copy of sekreto's Dart port, which pub cannot fetch, and of
 plugin's Dart library beside it, which that port imports, so its build
 already holds plugin. Station's dart imports that copy too, and adds
 nothing. elixir's library carries five of plugin's modules itself,
-under its own names, and declares nothing (§4.3).
+under its own names, and declares nothing (§4.3). lua's module carries
+four of plugin's modules inside itself, and declares nothing (§4.3).
 
 ### 4.3 Two copies of plugin
 
@@ -303,6 +308,14 @@ module, so station's copy of the five modules it calls is renamed into
 `Voxgig.Station.Plugin`. These two exchange no value either. One copy
 follows when plugin's elixir port is a package both can name, or when
 every SDK with station carries it (`plugin-19`, `sdkgen-34`).
+
+lua's application holds plugin twice where its SDK has `secrets`.
+That SDK carries plugin's whole lua port as `feature.secrets.plugin`,
+and its rockspec installs station's payload as one module, so
+station's copy of the four modules it calls lives inside that module,
+where no `require` reaches it. These two exchange no value either. One
+copy follows when every SDK with station carries plugin
+(`sdkgen-34`).
 
 ### 4.4 Against the earlier estimate
 
@@ -366,7 +379,10 @@ came out 33 lines smaller.
    (`docs/plan/upstream.md`, `plugin-14`). elixir's library carries
    the five modules of plugin's elixir port it calls, renamed, as Hex
    has none and an SDK with `secrets` carries the port under plugin's
-   names (§4.3).
+   names (§4.3). lua's module carries the four modules of plugin's lua
+   port it calls inside itself, as a generated SDK's rockspec installs
+   station's payload as one module, and an SDK without `secrets`
+   carries no plugin (§4.3).
 
 Each port's step re-runs its own corpus. Only typescript runs C4.
 

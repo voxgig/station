@@ -96,10 +96,14 @@ renamed into `Voxgig.Station.Plugin`: Hex has no package for it, an
 SDK generated with `secrets` carries the whole port under plugin's own
 names, and Mix refuses a release in which two applications define one
 module. `make vendor-check` holds the copy to the checkout.
-The other ports
-follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
-the port order its §5 gives. In any other port, a direct plugin
-dependency is out of place until its turn comes. Where plugin appears
+lua takes plugin's lua port for all three, from four of its modules
+that `lua/src/voxgig_station.lua` carries inside itself, between
+`-- BEGIN voxgig/plugin` and `-- END voxgig/plugin`: LuaRocks has no
+package for it, an SDK without `secrets` carries none, and a generated
+SDK's rockspec installs station's payload as one module. `make
+vendor-check` holds the region to the checkout.
+The ports took plugin in the order §5 of W8.1's design note,
+`docs/design/station-plugin-adoption.md`, gives. Where plugin appears
 anywhere else, it came through sekreto: `proxy/go.mod` lists it as
 indirect, the elixir suites
 compile plugin's elixir port under sekreto's, and the lua suites put
@@ -307,7 +311,7 @@ write-up of this design; sekreto's `AGENTS.md` documents the same shape.
 ```sh
 make test              # every port whose toolchain is present
 make omni-isolation    # omni is declared by no shipped library, + the guard's own mutation test
-make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + the c payload's five files of plugin, + the cpp payload's five pairs of plugin, + the c and dart sekreto copies at their pinned commits, + dart's plugin copy, + elixir's five modules of plugin)
+make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + the c payload's five files of plugin, + the cpp payload's five pairs of plugin, + the c and dart sekreto copies at their pinned commits, + dart's plugin copy, + elixir's five modules of plugin, + the four modules of plugin inside lua's module)
 make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby, php, csharp, dart, elixir and lua ports
 make pack-diff         # what a release would add to or remove from the package
 make version-check     # every port declares VERSION, + the gate's own mutation test
@@ -384,8 +388,9 @@ checkout** (`SEKRETO_HOME`) that holds the commits `c/vendor/sekreto`
 and `dart/lib/src/vendor/sekreto` are pinned to, and the voxgig/plugin
 checkout, whose perl modules the perl payload carries, whose C host the
 c payload carries five files of, whose C++ port the cpp payload carries
-five pairs of, whose Dart library the dart port does, and five of whose
-elixir modules the elixir port does.
+five pairs of, whose Dart library the dart port does, five of whose
+elixir modules the elixir port does, and four of whose lua modules the
+lua port does.
 
 ## Source code comments
 
