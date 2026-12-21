@@ -39,8 +39,9 @@ our $VERSION = '0.5.0';
 
 # Self-locating bootstrap: this lib tree may sit anywhere (a checkout, a
 # vendored copy inside a generated SDK's feature container), so the lib
-# root joins @INC before the sibling modules and Voxgig::Sekreto are
-# loaded - `use lib` cannot express a path computed from __FILE__.
+# root joins @INC before the sibling modules, Voxgig::Plugin and
+# Voxgig::Sekreto are loaded - `use lib` cannot express a path computed
+# from __FILE__.
 my $LIBROOT;
 
 BEGIN {
@@ -54,15 +55,15 @@ BEGIN {
     $INC{'Voxgig/Station.pm'} //= __FILE__;
 }
 
-# Locate Voxgig::Plugin, which Voxgig::Sekreto is built on: sekreto's
-# provider kinds moved onto voxgig/plugin (sekreto 43eb579), so its very
-# first `use` line names it. Found by the same convention as sekreto
-# below, and BEFORE it. A vendored payload carries it beside sekreto.
-my $PLUGIN_WHY;
-
+# Locate Voxgig::Plugin, which gives station its ref grammar, feature
+# order and option ladder, and which Voxgig::Sekreto is built on, so it
+# comes first. In resolution order: already loadable (the vendored
+# side-by-side copy under this same lib root, an installed module, or a
+# caller-supplied -I), $PLUGIN_HOME, then the sibling checkout a voxgig
+# workspace keeps.
 BEGIN {
     if ( !eval { require Voxgig::Plugin; 1 } ) {
-        $PLUGIN_WHY = $@;
+        my $why = $@;
         my @candidates = grep { defined $_ } (
             (
                 defined $ENV{PLUGIN_HOME}
@@ -74,24 +75,25 @@ BEGIN {
             '/workspace/plugin/perl/lib',
             '/workspace/voxgig/plugin/perl/lib',
         );
+        my $found = 0;
         for my $cand (@candidates) {
             next unless -e File::Spec->catfile( $cand, 'Voxgig', 'Plugin.pm' );
             unshift @INC, $cand;
-            last if eval { require Voxgig::Plugin; 1 };
-            $PLUGIN_WHY = $@ unless $@ =~ /^Attempt to reload /;
+            $found = eval { require Voxgig::Plugin; 1 };
+            last if $found;
+            $why = $@ unless $@ =~ /^Attempt to reload /;
         }
-
-        # DELIBERATELY NOT FATAL: whether plugin is needed is sekreto's
-        # business, and the sekreto search below reports a failure that
-        # comes from plugin under plugin's name.
+        if ( !$found ) {
+            die 'Voxgig::Station: Voxgig::Plugin not found - vendor it beside '
+              . 'this library, install it, or set PLUGIN_HOME'
+              if $why =~ m{^Can't locate Voxgig/Plugin\.pm };
+            die 'Voxgig::Station: Voxgig::Plugin did not load: '
+              . ( split /\n/, $why )[0];
+        }
     }
 }
 
-# Locate Voxgig::Sekreto (design station.md 5: the one dependency a
-# station library takes). In resolution order: already loadable (the
-# vendored side-by-side copy under this same lib root, an installed
-# module, or a caller-supplied -I), $SEKRETO_HOME, then the sibling
-# checkout a voxgig workspace keeps.
+# Locate Voxgig::Sekreto, by the same convention and $SEKRETO_HOME.
 BEGIN {
     if ( !eval { require Voxgig::Sekreto; 1 } ) {
         my $why = $@;
@@ -118,13 +120,6 @@ BEGIN {
             die 'Voxgig::Station: Voxgig::Sekreto not found - vendor it beside '
               . 'this library, install it, or set SEKRETO_HOME'
               if $why =~ m{^Can't locate Voxgig/Sekreto\.pm };
-            die 'Voxgig::Station: Voxgig::Plugin not found - Voxgig::Sekreto '
-              . 'needs it, so vendor it beside this library, install it, or '
-              . 'set PLUGIN_HOME'
-              if !exists $INC{'Voxgig/Plugin.pm'};
-            die 'Voxgig::Station: Voxgig::Plugin did not load: '
-              . ( split /\n/, $PLUGIN_WHY // $why )[0]
-              if !$INC{'Voxgig/Plugin.pm'};
             die 'Voxgig::Station: Voxgig::Sekreto did not load: '
               . ( split /\n/, $why )[0];
         }

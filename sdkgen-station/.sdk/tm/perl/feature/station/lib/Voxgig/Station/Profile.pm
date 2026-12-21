@@ -2,9 +2,9 @@ package Voxgig::Station::Profile;
 
 # station.json lookup and profile resolution (design station.md 3.5).
 #
-# A port of typescript/src/profile.ts, which is canonical. Voxgig::Sekreto
-# (for validname) is located and loaded by Voxgig::Station's bootstrap
-# before this module is used.
+# A port of typescript/src/profile.ts, which is canonical. Voxgig::Plugin
+# (for the option ladder) and Voxgig::Sekreto (for validname) are located
+# and loaded by Voxgig::Station's bootstrap before this module is used.
 
 use strict;
 use warnings;
@@ -15,17 +15,18 @@ use Encode ();
 use File::Basename ();
 use File::Spec ();
 use JSON::PP ();
+use Scalar::Util qw(blessed);
 
 use Voxgig::Station::Descriptor ();
 
 use Voxgig::Station::Error ();
-use Voxgig::Station::Shape qw(BLOCK_DEFAULTS);
+use Voxgig::Station::Shape qw(BLOCK_DEFAULTS check_keys);
 use Voxgig::Station::Struct qw(jsonform struct_parse);
 
 use Exporter 'import';
 our @EXPORT_OK = qw(
-  block_of config_scope find_config_file instance_options load_config
-  parse_config refapi resolve_profile select_profile
+  BLOCK_SHAPE block_of config_scope find_config_file instance_options
+  load_config parse_config refapi resolve_profile select_profile
 );
 
 sub _ismap { return ref( $_[0] ) eq 'HASH' ? 1 : 0 }
@@ -218,17 +219,19 @@ sub refapi {
     return -1 == $at ? $ref : substr( $ref, 0, $at );
 }
 
-# Shallow merge, per key, left to right - each source over the one before
-# it. An overlay's `policy` REPLACES the base's entirely rather than
-# merging `hosts` into it; an allowlist that widens because two
-# precedence levels merged is the failure this rule prevents.
-sub _shallow {
-    my %out;
-    for my $src (@_) {
-        next unless _ismap($src);
-        %out = ( %out, %$src );
-    }
-    return \%out;
+# 3.3: a block merges shallow, one key at a time, and plugin merges
+# maps deeply unless the shape says otherwise. So every map-valued block
+# key replaces, and a test holds this list to the grammar.
+sub BLOCK_SHAPE {
+    return { map { $_ => { '$MERGE' => 'replace' } }
+          qw(options policy agent feature) };
+}
+
+sub _blocks {
+    my ($src) = @_;
+    return undef unless _ismap($src);
+    return { map { $_ => { options => $src->{$_} } }
+          grep { _ismap( $src->{$_} ) } keys %$src };
 }
 
 sub _sortedkeys {
@@ -240,7 +243,9 @@ sub _sortedkeys {
     return sort keys %keys;
 }
 
-# Merge the base profile ('default') with the selected overlay.
+# Merge the base profile ('default') with the selected overlay, on
+# plugin's option ladder: each `api` block is a definition default and
+# each `sdk` block an instance, in the base and then in the overlay.
 #
 # Design 3.3's total order for the two block levels, lowest first:
 #
@@ -270,27 +275,53 @@ sub resolve_profile {
     $providers = _providers_of($base) unless defined $providers;
     $providers = [ { kind => 'env' } ] unless defined $providers;
 
-    my $base_api = _ismap( $base->{api} )    ? $base->{api}    : {};
-    my $over_api = _ismap( $overlay->{api} ) ? $overlay->{api} : {};
-    my $base_sdk = _ismap( $base->{sdk} )    ? $base->{sdk}    : {};
-    my $over_sdk = _ismap( $overlay->{sdk} ) ? $overlay->{sdk} : {};
+    # Plugin raises its own error on a key outside the ref grammar, and a
+    # profile resolved without validation must still refuse it as station.
+    my $faults = check_keys($config);
+    Voxgig::Station::Error::fail( 'station_instance_api',
+        join( '; ', @$faults ) )
+      if @$faults;
+
+    my $pname = 'default' eq $profile_name ? '' : $profile_name;
+
+    my $ladder = sub {
+        my ( $ref, $instances ) = @_;
+        my $doc = {
+            default  => _blocks( $base->{api} ),
+            instance => $instances ? _blocks( $base->{sdk} ) : undef,
+            profile  => {
+                $pname => {
+                    default  => _blocks( $overlay->{api} ),
+                    instance => $instances
+                    ? _blocks( $overlay->{sdk} )
+                    : undef,
+                },
+            },
+        };
+        my $input = {
+            ref   => "$ref", shape => BLOCK_SHAPE(),
+            doc   => $doc,   profile => $pname,
+        };
+        my $out;
+        return $out
+          if eval { $out = Voxgig::Plugin::resolve_options($input); 1 };
+        my $err = $@;
+        die $err unless blessed($err) && $err->isa('Voxgig::Plugin::Error');
+        Voxgig::Station::Error::fail( 'station_instance_api', "$err" );
+    };
 
     # The api-level defaults in effect for this profile. A REPORT, not an
     # input to the instance merge below.
     my %api;
-    for my $slug ( _sortedkeys( $base_api, $over_api ) ) {
-        $api{$slug} = _shallow( $base_api->{$slug}, $over_api->{$slug} );
+    for my $slug ( _sortedkeys( $base->{api}, $overlay->{api} ) ) {
+        $api{$slug} = $ladder->( $slug, 0 );
     }
 
     # An api block declares no instance of its own (3.1), so the ref set
     # comes from the two `sdk` maps alone.
     my %sdk;
-    for my $ref ( _sortedkeys( $base_sdk, $over_sdk ) ) {
-        my $a = refapi($ref);
-        my $merged = _shallow(
-            $base_api->{$a}, $base_sdk->{$ref},
-            $over_api->{$a}, $over_sdk->{$ref}
-        );
+    for my $ref ( _sortedkeys( $base->{sdk}, $overlay->{sdk} ) ) {
+        my $merged = $ladder->( $ref, 1 );
 
         # Defaults are applied ONCE, to the fully merged instance. Had the
         # overlay block carried a synthesized `active` into the merge, a

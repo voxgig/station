@@ -2244,4 +2244,232 @@ subtest 'load_config reads UTF-8, and refuses text that is not' => sub {
     like( $err->{message}, qr/ is not valid JSON: /, 'a byte order mark' );
 };
 
+# --- the three pieces station takes from voxgig/plugin ---
+
+{
+
+    # A value no JSON document holds, with a method a copy would lose.
+    package Greeter;
+    sub new   { return bless { name => $_[1] }, $_[0] }
+    sub hello { return 'hi ' . $_[0]{name} }
+}
+
+sub declared {
+    my $map = Voxgig::Station::Struct::ordered_map();
+    while ( my ( $name, $entry ) = splice( @_, 0, 2 ) ) {
+        $map->{$name} = $entry;
+    }
+    return $map;
+}
+
+sub ordered_names {
+    return [ map { $_->{name} }
+          @{ Voxgig::Station::Feature::resolveorder( declared(@_) ) } ];
+}
+
+sub mapish {
+    my ($node) = @_;
+    return 1 if 'HASH' eq ref $node;
+    return defined $node && '`$MAP`' eq $node ? 1 : 0 if !ref $node;
+    return 0 unless 'ARRAY' eq ref $node && 2 < @$node && '`$NOF`' eq $node->[0];
+    return scalar grep { mapish($_) } @{$node}[ 2 .. $#$node ];
+}
+
+subtest 'plugin: a name outside the ref grammar orders like any other' => sub {
+    is_deeply(
+        ordered_names(
+            'two words' => { order => { after => 'Cache!' } },
+            'Cache!'    => {},
+            retry       => { order => { before => 'two words' } },
+        ),
+        [ 'Cache!', 'retry', 'two words' ],
+        'names that are no ref'
+    );
+
+    # A constraint names a feature, and plugin would match a ref's name
+    # part too.
+    is_deeply(
+        ordered_names(
+            'cache$eu' => {},
+            log        => { order => { before => 'cache' } },
+            cache      => {},
+        ),
+        [ 'cache$eu', 'log', 'cache' ],
+        'a constraint keeps to the feature it names'
+    );
+
+    my $err = do {
+        local $@;
+        eval {
+            ordered_names(
+                'x y' => { order => { after => 'z!' } },
+                'z!'  => { order => { after => 'x y' } },
+            );
+        };
+        $@;
+    };
+    is( ref $err ? $err->message : $err,
+        'station_feature_order: feature ordering constraints form a cycle '
+          . 'among [x y, z!]',
+        "a cycle, in station's terms" );
+};
+
+subtest 'plugin: a band orders by its value and keeps it' => sub {
+    my $minus = -1e-300 * 1e-300;
+    is( sprintf( '%g', $minus ), '-0', 'the second zero is the negative one' );
+
+    my $rows = Voxgig::Station::Feature::resolveorder(
+        declared(
+            far     => { order => { band => 1e12 } },
+            test    => {},
+            station => {},
+            late    => { order => { band => 0.1 + 0.2 } },
+            retry   => { order => { band => 0.5 } },
+            cache   => { order => { band => -3 } },
+            log     => {},
+            flat    => { order => { band => 0.0 } },
+            minus   => { order => { band => $minus } },
+            soon    => { order => { band => 0.3 } },
+            trace   => {},
+        )
+    );
+
+    # 0.1 + 0.2 is above 0.3, and perl writes both as 0.3.
+    is_deeply(
+        [ map { $_->{name} . ' ' . ( 0 == $_->{band} ? 0 : $_->{band} ) } @$rows ],
+        [
+            'cache -3',    'log 0',     'flat 0',   'minus 0',
+            'trace 0',     'soon 0.3',  'late 0.3', 'retry 0.5',
+            'station 100', 'test 200',  'far 1000000000000',
+        ],
+        'bands that are no integer, two zeros that are one band, and two '
+          . 'bands one text'
+    );
+    ok( $rows->[5]{band} < $rows->[6]{band}, 'each band is the number given' );
+};
+
+subtest 'plugin: twelve features keep the order they were declared in' => sub {
+    my @names = map { 'n' . $_ } 0 .. 11;
+    is_deeply( ordered_names( map { $_ => {} } @names ),
+        \@names, 'a position is a number to plugin, and no text' );
+};
+
+subtest 'plugin: a feature keeps the place its block declared it in' => sub {
+    reset_env();
+    my $feature = { %{ $StubSDK::CONFIG->{feature} }, zeta => {}, alpha => {} };
+    provide( 'gnarly-pets', {
+        construct => sub { return StubSDK->new( $_[0] ) },
+        config    => { %{$StubSDK::CONFIG}, feature => $feature },
+    } );
+
+    # Plugin hands a block's maps back as plain hashes, which keep no
+    # order, so the order is read from the config as written.
+    my $st = Voxgig::Station->new(
+        {
+            config => Voxgig::Station::Profile::parse_config(
+                '{"station":1,"profiles":{"default":{"sdk":{"gnarly-pets":'
+                  . '{"feature":{"zeta":{},"alpha":{}}}}}}}'
+            )
+        }
+    );
+    is_deeply( $st->features_of('gnarly-pets')->{ordered},
+        [ 'zeta', 'alpha', 'station' ], 'as written, and not as sorted' );
+    is_deeply(
+        [ map { $_->{name} } @{ $st->sdk('gnarly-pets')->{options}{feature} } ],
+        [ 'station', 'alpha', 'zeta' ],
+        'and the constructor gets them so, innermost first'
+    );
+    $st->close;
+    reset_env();
+};
+
+subtest 'plugin: a tag written as a number is a tag' => sub {
+    ok( Voxgig::Station::check_instance_tag(1),   'an integer' );
+    ok( Voxgig::Station::check_instance_tag(2.5), 'a decimal' );
+    ok( !Voxgig::Station::check_instance_name(7), 'and no name' );
+    is( Voxgig::Station::instance_ref( 'pad', { as => 1 } ),
+        'pad$1', 'through the front door' );
+};
+
+subtest 'plugin: a code-supplied block hands the SDK its values as given' => sub {
+    reset_env();
+    provide( 'gnarly-pets', stub_factory() );
+    my $agent = Greeter->new('live');
+    my @calls;
+    my $st = Voxgig::Station->new(
+        {
+            profile => 'live',
+            config  => {
+                station  => 1,
+                profiles => {
+                    default => {
+                        api => {
+                            'gnarly-pets' =>
+                              { options => { agent => Greeter->new('base') } }
+                        }
+                    },
+                    live => {
+                        sdk => {
+                            'gnarly-pets' => {
+                                options => {
+                                    agent  => $agent,
+                                    count  => sub { push @calls, 1 },
+                                    nested => { agent => $agent },
+                                }
+                            }
+                        }
+                    },
+                },
+            },
+        }
+    );
+    my $options = $st->sdk('gnarly-pets')->{options};
+    is( refaddr( $options->{agent} ), refaddr($agent), 'the object itself' );
+    is( refaddr( $options->{nested}{agent} ),
+        refaddr($agent), 'the nested object itself' );
+    $options->{count}->();
+    is_deeply( \@calls, [1], 'the function itself' );
+    is( $options->{agent}->hello, 'hi live', 'with its methods' );
+    $st->close;
+    reset_env();
+};
+
+subtest 'plugin: a profile resolved without validation refuses a key no ref can be' => sub {
+    for my $one ( [ sdk => 'bad key' ], [ api => 'a b' ] ) {
+        my ( $kind, $key ) = @$one;
+        my $err = do {
+            local $@;
+            eval {
+                Voxgig::Station::Profile::resolve_profile(
+                    {
+                        station  => 1,
+                        profiles => { default => { $kind => { $key => {} } } }
+                    },
+                    'default'
+                );
+            };
+            $@;
+        };
+        is(
+            index(
+                ref $err ? $err->message : $err,
+                'station_instance_api: profile "default" ' . $kind . ' "' . $key . '"'
+            ),
+            0,
+            "$kind: $key"
+        ) or diag $err;
+    }
+};
+
+subtest 'plugin: every map-valued block key replaces, and only those' => sub {
+    my $block = config_shape()->{profiles}{'`$CHILD`'}{sdk}{'`$CHILD`'};
+    my @maps  = sort grep { mapish( $block->{$_} ) } mapkeys($block);
+
+    # Plugin merges a map deeply unless the shape says otherwise, so a
+    # map-valued key missing here would widen an overlay silently.
+    my $shape = Voxgig::Station::Profile::BLOCK_SHAPE();
+    is_deeply( [ sort keys %$shape ], \@maps, "the block shape's keys" );
+    is_deeply( $shape->{$_}, { '$MERGE' => 'replace' }, $_ ) for @maps;
+};
+
 done_testing();

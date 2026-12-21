@@ -57,10 +57,13 @@ for one package (`sekreto-2`), ruby takes `voxgig_plugin` in
 an application's Gemfile already named for sekreto, php takes
 `voxgig/plugin` in `php/composer.json` for all three, as sekreto
 loaded it, from the archive an application's `composer.json` already
-declared for sekreto, and java takes `com.voxgig:plugin-java` in
+declared for sekreto, java takes `com.voxgig:plugin-java` in
 `java/pom.xml` for all three, at the version
 `java/deps/sekreto/pom.xml` names, from the jar
-`java/deps/plugin/pom.xml` builds. The other ports
+`java/deps/plugin/pom.xml` builds, and perl takes `Voxgig::Plugin`
+for all three, from `@INC`, as it takes sekreto: it has no manifest,
+and the bootstrap in `perl/lib/Voxgig/Station.pm` finds the payload's
+copy or a checkout (`PLUGIN_HOME`, or a sibling). The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears
@@ -70,9 +73,8 @@ indirect, a `[patch]` in
 c port builds sekreto's core on plugin's C host, the elixir suites
 compile plugin's elixir port under sekreto's, the lua suites put
 plugin's lua port on the path beside sekreto's, the cpp suites compile
-plugin's C++ port under sekreto's, the dart library carries plugin's
-Dart library beside its copy of sekreto's, and the perl payload
-carries plugin's modules beside sekreto's.
+plugin's C++ port under sekreto's, and the dart library carries
+plugin's Dart library beside its copy of sekreto's.
 
 Attaching to the proxy adds no dependency, but in lua: its link speaks
 through luasocket, the one well-known dependency design §2.2 allows a
@@ -104,8 +106,8 @@ two:
 
 The remaining one — `swift` — does not load
 sekreto at all; it mentions it only in comments. (`perl`'s vendored SDK
-payload does carry sekreto's modules, and plugin's, which sekreto loads
-first — see `vendor-check` below.)
+payload does carry sekreto's modules, and plugin's, which station and
+sekreto both load — see `vendor-check` below.)
 
 The proxy daemon is a sixteenth place. `proxy/go.mod` requires sekreto's Go
 module at the revision CI pins, and builds its broker the way `go/` does.

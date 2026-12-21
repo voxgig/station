@@ -1,13 +1,12 @@
 package Voxgig::Station::Feature;
 
 # Feature management (design station.md 8): the three-level merge, the
-# constraint-and-band resolver, and the descriptor-derived checker.
+# constraint-and-band resolver, which is plugin's, and the
+# descriptor-derived checker.
 #
-# The resolver is written to voxgig/plugin's 7 semantics so plugin can
-# extract it - this is one of the pieces the joint plan means by
-# "station builds natively to plugin's semantics".
-#
-# A port of typescript/src/feature.ts, which is canonical.
+# A port of typescript/src/feature.ts, which is canonical. Voxgig::Plugin
+# is located and loaded by Voxgig::Station's bootstrap before this
+# module is used.
 #
 # ONE PERL NOTE, AND IT RUNS THROUGH THE WHOLE FILE: a perl hash has NO
 # key order (`keys` is randomised per hash), and 8.4 makes declaration
@@ -181,63 +180,78 @@ sub resolveorder {
     $merged = {} unless _ismap($merged);
 
     my @names = grep { _active( $merged->{$_} ) } mapkeys($merged);
-    my %pos;
-    $pos{ $names[$_] } = $_ for 0 .. $#names;
+    my %at;
+    $at{ $names[$_] } = $_ for 0 .. $#names;
 
-    my %band;
-    for my $name (@names) {
-        my $entry = $merged->{$name};
-        my $order = _ismap($entry) ? $entry->{order} : undef;
-        my $b =
-          ( _ismap($order) && _isnumber( $order->{band} ) )
-          ? 0 + $order->{band}
-          : defaultband($name);
-        $band{$name} = $b;
+    my @band = map { _bandof( $_, $merged->{$_} ) } @names;
+    my @rank = _ranks(@band);
+
+    # Plugin orders refs and a feature name need not be one: send
+    # positions. It tells a number from a string by the scalar's flags,
+    # so `pos` and the band are numbers no string context has touched.
+    my @bindings;
+    for my $i ( 0 .. $#names ) {
+        my $order = _orderof( $merged->{ $names[$i] } );
+        push @bindings,
+          {
+            ref   => 'f' . $i,
+            pos   => 0 + $i,
+            order => {
+                band   => $rank[$i],
+                after  => _positions( $order->{after},  \%at ),
+                before => _positions( $order->{before}, \%at ),
+            },
+          };
     }
 
-    # Edges from OUTER to INNER: `after: X` means "further in than X".
-    my %inner = map { $_ => {} } @names;
-    for my $name (@names) {
-        my $entry = $merged->{$name};
-        my $order = _ismap($entry) ? $entry->{order} : undef;
-        next unless _ismap($order);
-        for my $other ( @{ _listof( $order->{after} ) } ) {
-            $inner{$other}{$name} = 1 if exists $inner{$other};
-        }
-        for my $other ( @{ _listof( $order->{before} ) } ) {
-            $inner{$name}{$other} = 1 if exists $inner{$other};
-        }
-    }
-
-    my %indeg = map { $_ => 0 } @names;
-    for my $name (@names) {
-        $indeg{$_}++ for keys %{ $inner{$name} };
-    }
-
-    # Kahn, picking the LOWEST BAND first (outermost), then declaration
-    # position - so ties break the same way in every port.
-    my @ready = grep { 0 == $indeg{$_} } @names;
-    my @out;
-    while (@ready) {
-        @ready =
-          sort { $band{$a} <=> $band{$b} || $pos{$a} <=> $pos{$b} } @ready;
-        my $name = shift @ready;
-        push @out, { name => $name, band => $band{$name}, entry => $merged->{$name} };
-        for my $next ( sort { $pos{$a} <=> $pos{$b} } keys %{ $inner{$name} } ) {
-            $indeg{$next}--;
-            push @ready, $next if 0 == $indeg{$next};
-        }
-    }
-
-    if ( scalar(@out) != scalar(@names) ) {
-        my %emitted = map { $_->{name} => 1 } @out;
-        my @stuck = sort grep { !$emitted{$_} } @names;
+    my $refs;
+    if ( !eval { $refs = Voxgig::Plugin::resolve_order( \@bindings ); 1 } ) {
+        my $err = $@;
+        die $err unless 'plugin_order_cycle' eq Voxgig::Plugin::codeof($err);
+        my @stuck =
+          sort map { $names[ substr( $_, 1 ) ] } @{ $err->{details}{cycle} };
         Voxgig::Station::Error::fail( 'station_feature_order',
             'feature ordering constraints form a cycle among ['
               . join( ', ', @stuck ) . ']' );
     }
 
-    return \@out;
+    return [
+        map {
+            my $i = substr( $_, 1 );
+            { name => $names[$i], band => $band[$i], entry => $merged->{ $names[$i] } }
+        } @$refs
+    ];
+}
+
+sub _orderof {
+    my ($entry) = @_;
+    my $order = _ismap($entry) ? $entry->{order} : undef;
+    return _ismap($order) ? $order : {};
+}
+
+sub _bandof {
+    my ( $name, $entry ) = @_;
+    my $band = _orderof($entry)->{band};
+    return _isnumber($band) ? 0 + $band : defaultband($name);
+}
+
+# Plugin's band is an integer and station's is any number, so each band
+# goes as its place among the distinct bands, counted by value.
+sub _ranks {
+    my @band = @_;
+    my @levels;
+    for my $one ( sort { $a <=> $b } @band ) {
+        push @levels, $one unless @levels && $levels[-1] == $one;
+    }
+    return map {
+        my $one = $_;
+        scalar grep { $_ < $one } @levels
+    } @band;
+}
+
+sub _positions {
+    my ( $val, $at ) = @_;
+    return [ map { 'f' . $at->{$_} } grep { exists $at->{$_} } @{ _listof($val) } ];
 }
 
 # Station's own position is PINNED and not orderable (8.4): an order
