@@ -1,12 +1,12 @@
 # SDK features in station.json (design station-declarative-config.md 8): the merge
 # across the config's levels (8.3), activation and order (8.4), and the
 # checker derived from the SDK's own declaration (8.5). A port of
-# typescript/src/feature.ts; the order is plugin's resolveorder, carried
-# here as elixir takes no plugin dependency.
+# typescript/src/feature.ts; the order is plugin's resolve_order.
 
 defmodule Voxgig.Station.Feature do
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
+  alias Voxgig.Station.Plugin
 
   @reserved_keys ["active", "order"]
 
@@ -47,14 +47,30 @@ defmodule Voxgig.Station.Feature do
   defp text(v) when is_binary(v), do: v
   defp text(v), do: Descriptor.canonical_serialize(v)
 
+  # Each feature goes to plugin as its position, never its name: plugin
+  # matches a constraint by a ref's name part too, so `cache` would catch
+  # `cache$eu`.
+  defp order_ref(at), do: "f" <> Integer.to_string(at)
+
+  defp order_at(ref), do: ref |> binary_part(1, byte_size(ref) - 1) |> String.to_integer()
+
+  # plugin reads a band as an integer, and one with a fraction as 0, so
+  # each goes as its rank, counted by value: `0` and `0.0` are one band.
+  defp rank(bands, band) do
+    bands
+    |> Enum.filter(&(&1 < band))
+    |> Enum.reduce([], fn b, seen ->
+      if Enum.any?(seen, &(&1 == b)), do: seen, else: [b | seen]
+    end)
+    |> length()
+  end
+
   # Outermost first. Constraints are edges between present features (one
   # naming an absent feature holds vacuously); among the ready, the lower
   # band goes first, then the name, as a map keeps no declared order.
   def resolve_order(merged) do
     names = merged |> Map.keys() |> Enum.filter(&active?(merged[&1])) |> Enum.sort()
-    count = length(names)
-    byindex = names |> Enum.with_index() |> Map.new(fn {n, i} -> {i, n} end)
-    pos = Map.new(byindex, fn {i, n} -> {n, i} end)
+    pos = names |> Enum.with_index() |> Map.new()
 
     orderof = fn n ->
       order = get(merged[n], "order")
@@ -66,60 +82,58 @@ defmodule Voxgig.Station.Feature do
       if is_number(b), do: b, else: defaultband(n)
     end
 
-    targets = fn v ->
-      v
-      |> List.wrap()
-      |> Enum.map(&pos[text(&1)])
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
+    places = fn v ->
+      Enum.flat_map(List.wrap(v), fn one ->
+        case pos[text(one)] do
+          nil -> []
+          at -> [order_ref(at)]
+        end
+      end)
     end
 
-    edges =
-      Enum.reduce(0..(count - 1)//1, %{}, fn i, edges ->
-        order = orderof.(byindex[i])
+    bands = Enum.map(names, band)
 
-        edges =
-          Enum.reduce(
-            targets.(order["after"]),
-            edges,
-            &Map.update(&2, &1, [i], fn to -> to ++ [i] end)
+    nodes =
+      for {{name, b}, at} <- Enum.with_index(Enum.zip(names, bands)) do
+        order = orderof.(name)
+
+        %{
+          ref: order_ref(at),
+          pos: at,
+          order: %{
+            "band" => rank(bands, b),
+            "after" => places.(order["after"]),
+            "before" => places.(order["before"])
+          }
+        }
+      end
+
+    named = List.to_tuple(names)
+    banded = List.to_tuple(bands)
+
+    placed =
+      try do
+        Plugin.Order.resolve_order(nodes)
+      rescue
+        err in Plugin.Error ->
+          if "plugin_order_cycle" != err.code, do: reraise(err, __STACKTRACE__)
+
+          stuck =
+            err.details["cycle"]
+            |> List.wrap()
+            |> Enum.map(&elem(named, order_at(&1)))
+            |> Enum.sort()
+
+          Error.fail(
+            "station_feature_order",
+            "feature ordering constraints form a cycle among [" <> Enum.join(stuck, ", ") <> "]"
           )
+      end
 
-        Map.update(edges, i, targets.(order["before"]), &(&1 ++ targets.(order["before"])))
-      end)
-
-    indeg =
-      Enum.reduce(Map.values(edges), Map.new(0..(count - 1)//1, &{&1, 0}), fn to, indeg ->
-        Enum.reduce(to, indeg, &Map.update!(&2, &1, fn d -> d + 1 end))
-      end)
-
-    ready = for i <- 0..(count - 1)//1, 0 == indeg[i], do: i
-    out = kahn(ready, indeg, edges, &{band.(byindex[&1]), &1}, [])
-
-    if length(out) != count do
-      stuck = names |> Enum.reject(&(pos[&1] in out)) |> Enum.sort()
-
-      Error.fail(
-        "station_feature_order",
-        "feature ordering constraints form a cycle among [" <> Enum.join(stuck, ", ") <> "]"
-      )
+    for ref <- placed do
+      at = order_at(ref)
+      %{name: elem(named, at), band: elem(banded, at), entry: merged[elem(named, at)]}
     end
-
-    for i <- out, do: %{name: byindex[i], band: band.(byindex[i]), entry: merged[byindex[i]]}
-  end
-
-  defp kahn([], _indeg, _edges, _rank, out), do: Enum.reverse(out)
-
-  defp kahn(ready, indeg, edges, rank, out) do
-    [next | rest] = Enum.sort_by(ready, rank)
-
-    {ready, indeg} =
-      Enum.reduce(Map.get(edges, next, []), {rest, indeg}, fn to, {ready, indeg} ->
-        indeg = Map.update!(indeg, to, &(&1 - 1))
-        {if(0 == indeg[to], do: ready ++ [to], else: ready), indeg}
-      end)
-
-    kahn(ready, indeg, edges, rank, [next | out])
   end
 
   # station is the innermost wrapper: last, or immediately outside the

@@ -8,7 +8,9 @@ defmodule Voxgig.Station.Profile do
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Json
+  alias Voxgig.Station.Plugin
   alias Voxgig.Station.Secrets
+  alias Voxgig.Station.Shape
 
   # station.json lookup: cwd upward to the repo root, then
   # ~/.voxgig/station.json (design station.md 3.5). A repo root is where
@@ -181,14 +183,42 @@ defmodule Voxgig.Station.Profile do
     ref |> to_string() |> String.split("$", parts: 2) |> hd()
   end
 
-  # Shallow merge, per key, left to right - each source over the one
-  # before it. An overlay's `policy` REPLACES the base's entirely rather
-  # than merging `hosts` into it; an allowlist that widens because two
-  # precedence levels merged is the failure this rule prevents.
-  defp shallow(sources) do
-    Enum.reduce(sources, %{}, fn src, acc ->
-      if is_map(src) and not is_struct(src), do: Map.merge(acc, src), else: acc
-    end)
+  # §3.3: a block merges shallow, one key at a time, and plugin merges
+  # maps deeply unless the shape says otherwise. So every map-valued block
+  # key replaces: an overlay's `policy` takes the base's place rather than
+  # widening its `hosts`. The suite holds this list to the grammar.
+  @block_shape %{
+    "options" => %{"$MERGE" => "replace"},
+    "policy" => %{"$MERGE" => "replace"},
+    "agent" => %{"$MERGE" => "replace"},
+    "feature" => %{"$MERGE" => "replace"}
+  }
+
+  def block_shape, do: @block_shape
+
+  defp blocks(map) do
+    for {k, v} <- map, is_map(v) and not is_struct(v), into: %{}, do: {k, %{"options" => v}}
+  end
+
+  # plugin's document: the base profile's blocks, and the selected
+  # profile's as its overlay, `pname` ("" for the default profile).
+  def ladder_doc(pname, base_api, base_sdk, over_api, over_sdk) do
+    %{
+      "default" => blocks(base_api),
+      "instance" => blocks(base_sdk),
+      "profile" => %{pname => %{"default" => blocks(over_api), "instance" => blocks(over_sdk)}}
+    }
+  end
+
+  def ladder(ref, pname, doc) do
+    Plugin.Config.resolve_options(%{
+      "ref" => ref,
+      "shape" => @block_shape,
+      "profile" => pname,
+      "doc" => doc
+    })
+  rescue
+    err in Plugin.Error -> Error.fail("station_instance_api", err.message)
   end
 
   # Sorted union of the (string) keys of the given maps; non-maps are
@@ -227,24 +257,33 @@ defmodule Voxgig.Station.Profile do
     providers =
       providers_of(overlay) || providers_of(base) || [%{"kind" => "env"}]
 
+    # plugin raises its own error on a key outside the ref grammar, and a
+    # profile resolved without validation must still refuse it as station.
+    faults = Shape.checkkeys(config)
+    if [] != faults, do: Error.fail("station_instance_api", Enum.join(faults, "; "))
+
     base_api = mmap(base["api"])
     over_api = mmap(overlay["api"])
     base_sdk = mmap(base["sdk"])
     over_sdk = mmap(overlay["sdk"])
+    pname = if "default" == profile_name, do: "", else: profile_name
 
     # The api-level defaults in effect for this profile. A REPORT, not an
     # input to the instance merge below, and never defaulted.
+    api_doc = ladder_doc(pname, base_api, %{}, over_api, %{})
+
     api =
       Enum.reduce(sortedkeys([base_api, over_api]), %{}, fn slug, acc ->
-        Map.put(acc, slug, shallow([base_api[slug], over_api[slug]]))
+        Map.put(acc, slug, ladder(slug, pname, api_doc))
       end)
 
     # An api block declares no instance of its own (3.1), so the ref set
     # comes from the two `sdk` maps alone.
+    sdk_doc = ladder_doc(pname, base_api, base_sdk, over_api, over_sdk)
+
     sdk =
       Enum.reduce(sortedkeys([base_sdk, over_sdk]), %{}, fn ref, acc ->
-        a = refapi(ref)
-        merged = shallow([base_api[a], base_sdk[ref], over_api[a], over_sdk[ref]])
+        merged = ladder(ref, pname, sdk_doc)
 
         # Defaults are applied ONCE, to the fully merged instance, and
         # only where the key is ABSENT - an explicit false or {} must

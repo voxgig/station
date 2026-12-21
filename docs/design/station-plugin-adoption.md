@@ -6,8 +6,8 @@ grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
 plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp,
-cpp and then swift on all three on 2026-12-16, and dart on
-2026-12-17, the first eleven of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+cpp and then swift on all three on 2026-12-16, and dart and elixir on
+2026-12-17, the first twelve of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.
@@ -251,6 +251,9 @@ dart, elixir and lua replace only the ladder, which adds a few lines.
 dart grew by twenty-six in the event: it too had a grammar and an
 order resolver to replace by then, its grammar shrank by sixteen, and
 its ladder hands each block to plugin as it is.
+elixir grew by forty-four, for the same reasons, and carries five of
+plugin's modules besides, renamed, which are plugin's code and not
+counted (§4.3).
 
 What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
@@ -263,7 +266,8 @@ found the way their language finds a sibling checkout. dart's package
 carries a copy of sekreto's Dart port, which pub cannot fetch, and of
 plugin's Dart library beside it, which that port imports, so its build
 already holds plugin. Station's dart imports that copy too, and adds
-nothing.
+nothing. elixir's library carries five of plugin's modules itself,
+under its own names, and declares nothing (§4.3).
 
 ### 4.3 Two copies of plugin
 
@@ -291,6 +295,14 @@ with `secrets` builds the plugin its sdkgen vendors as a target named
 station's copy is the target `VoxgigStationPlugin`. These two exchange
 no value either. One copy follows when plugin's Swift port is a package
 both can name (`docs/plan/upstream.md`, `plugin-18`).
+
+elixir's application holds plugin twice where its SDK has `secrets`.
+That SDK carries plugin's whole elixir port under plugin's module
+names, and Mix refuses a release in which two applications define one
+module, so station's copy of the five modules it calls is renamed into
+`Voxgig.Station.Plugin`. These two exchange no value either. One copy
+follows when plugin's elixir port is a package both can name, or when
+every SDK with station carries it (`plugin-19`, `sdkgen-34`).
 
 ### 4.4 Against the earlier estimate
 
@@ -351,7 +363,10 @@ came out 33 lines smaller.
    `secrets` builds the plugin it vendors under plugin's (§4.3).
    dart's package carried plugin's Dart library already, and station's
    three pieces import that copy, so the package gains nothing
-   (`docs/plan/upstream.md`, `plugin-14`).
+   (`docs/plan/upstream.md`, `plugin-14`). elixir's library carries
+   the five modules of plugin's elixir port it calls, renamed, as Hex
+   has none and an SDK with `secrets` carries the port under plugin's
+   names (§4.3).
 
 Each port's step re-runs its own corpus. Only typescript runs C4.
 

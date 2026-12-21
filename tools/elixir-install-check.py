@@ -10,8 +10,12 @@ generated SDK. It names station by the requirement an sdkgen that does not
 read the feature model's `optional` mark writes, which the entry's
 `override: true` replaces, and carries struct's elixir port as a generated
 SDK carries its own copy, fetched from GitHub at the commit
-python/pyproject.toml pins. Mix reads that requirement through Hex, so Hex
-goes into a fresh MIX_HOME; a second application, with the entry alone,
+python/pyproject.toml pins, and the five modules of plugin's elixir port
+station carries, under plugin's own module names, as an SDK generated with
+`secrets` carries them, fetched at the commit rust/Cargo.toml pins. The
+application is built as a release too, which Mix refuses when two
+applications define one module. Mix reads that requirement through Hex, so
+Hex goes into a fresh MIX_HOME; a second application, with the entry alone,
 resolves station with no Hex at all.
 """
 import io
@@ -33,6 +37,8 @@ ENTRY_LINES = (
     ' override: true}\n',
 )
 STRUCT_FILE = 'https://raw.githubusercontent.com/voxgig/struct/%s/elixir/lib/voxgig_struct.ex'
+PLUGIN_FILE = 'https://raw.githubusercontent.com/voxgig/plugin/%s/elixir/lib/voxgig_plugin/%s.ex'
+PLUGIN_MODULES = ('types', 'error', 'ref', 'order', 'config')
 
 PROJECT = '''defmodule %s.MixProject do
   use Mix.Project
@@ -62,7 +68,13 @@ end
 
 [bad, station_ebin, sdk_ebin] = System.argv()
 
-for {mod, ebin} <- [{Station, station_ebin}, {Adapter, station_ebin}, {S, sdk_ebin}] do
+for {mod, ebin} <- [
+      {Station, station_ebin},
+      {Adapter, station_ebin},
+      {Voxgig.Station.Plugin.Order, station_ebin},
+      {S, sdk_ebin},
+      {Voxgig.Plugin.Order, sdk_ebin}
+    ] do
   where = to_string(:code.which(mod))
 
   if not String.starts_with?(where, ebin <> "/") do
@@ -90,6 +102,16 @@ rescue
     if "station_config_invalid" != err.code do
       fail.("refused for the wrong reason: " <> Exception.message(err))
     end
+end
+
+# The order is plugin's, from the copy station carries.
+order =
+  %{"cache" => %{"order" => %{"after" => "retry"}}, "retry" => %{"order" => %{"band" => 0.5}}}
+  |> Voxgig.Station.Feature.resolve_order()
+  |> Enum.map(& &1.name)
+
+if ["retry", "cache"] != order do
+  fail.("the features are ordered " <> inspect(order))
 end
 
 st =
@@ -210,6 +232,15 @@ def feature_requirement(repo):
     return op.group(1) + ' ' + op.group(2) if op else '~> ' + found.group(1)
 
 
+def plugin_pin(repo):
+    with open(os.path.join(repo, 'rust', 'Cargo.toml'), encoding='utf-8') as handle:
+        pins = set(re.findall(r'voxgig_plugin = \{ git = "https://github\.com/voxgig/plugin",'
+                              r' rev = "([0-9a-f]{40})" \}', handle.read()))
+    if 1 != len(pins):
+        fail('rust/Cargo.toml pins plugin at %d commits, not one' % len(pins))
+    return pins.pop()
+
+
 def struct_pin(repo):
     with open(os.path.join(repo, 'python', 'pyproject.toml'), encoding='utf-8') as handle:
         pin = re.search(r'github\.com/voxgig/struct\.git@([0-9a-f]{40})', handle.read())
@@ -260,6 +291,7 @@ def main():
         entry = ''.join('      ' + line for line in entry.splitlines(True)).rstrip('\n')
         requirement = feature_requirement(repo)
         pin = struct_pin(repo)
+        ppin = plugin_pin(repo)
 
         alone = os.path.join(work, 'alone')
         write(os.path.join(alone, 'mix.exs'), PROJECT % ('Alone', 'alone', entry))
@@ -275,6 +307,11 @@ def main():
         run('fetch struct\'s elixir port at ' + pin[:12],
             ['curl', '-fsSL', '-o', os.path.join(sdk, 'lib', 'voxgig_struct.ex'),
              STRUCT_FILE % pin], env=env)
+        os.makedirs(os.path.join(sdk, 'lib', 'plugin'))
+        for stem in PLUGIN_MODULES:
+            run('fetch plugin\'s ' + stem + '.ex at ' + ppin[:12],
+                ['curl', '-fsSL', '-o', os.path.join(sdk, 'lib', 'plugin', stem + '.ex'),
+                 PLUGIN_FILE % (ppin, stem)], env=env)
         write(os.path.join(app, 'mix.exs'), PROJECT % (
             'App', 'app', '      {:pad_sdk, path: "sdk"},\n' + entry))
         appenv = dict(env, MIX_HOME=os.path.join(work, 'mix'), HEX_HOME=os.path.join(work, 'hex'))
@@ -294,8 +331,11 @@ def main():
         run('use station from ' + away,
             ['elixir', '-pa', ebins[0], '-pa', ebins[1], check, bad] + ebins,
             cwd=away, env=dict(env, HOME=away, PAD_APIKEY='install-check-value'))
-    print('elixir-install-check: ' + rev[:12] + ' resolves from git with a fresh MIX_HOME'
-          ' and runs outside a checkout')
+        run('build the application as a release',
+            ['mix', 'release', '--overwrite', '--quiet'], cwd=app,
+            env=dict(appenv, MIX_ENV='prod'), stdin=subprocess.DEVNULL)
+    print('elixir-install-check: ' + rev[:12] + ' resolves from git with a fresh MIX_HOME,'
+          ' runs outside a checkout and builds as a release beside an SDK that carries plugin')
 
 
 if __name__ == '__main__':
