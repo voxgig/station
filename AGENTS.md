@@ -80,6 +80,12 @@ sibling): it has no manifest, plugin's port is sources, so every
 program that includes the header links five of them, and its
 sdkgen-station payload carries those five, with a `kinds.mk` that has
 an SDK compile them only where its `secrets` build compiles no plugin.
+swift takes plugin's Swift port for all three, in `swift/Package.swift`
+as a target of station's own package, `VoxgigStationPlugin`, built from
+`vendor/plugin/src`, a link `swift/Makefile` makes to a checkout
+(`PLUGIN_HOME`, or a sibling), as plugin's Swift port has no manifest.
+The target is not named `VoxgigPlugin`: a generated SDK with `secrets`
+has a target of that name, and SwiftPM takes one of a name in a build.
 The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
@@ -361,7 +367,7 @@ daemon or the SDKs.
 `make test` and the per-port suites need a **voxgig/omni checkout**
 (`OMNI_HOME`, or a sibling directory); the c port also needs a
 **voxgig/plugin checkout** (`PLUGIN_HOME`), as cpp, go, csharp,
-elixir and lua do, cpp, elixir and lua need the **voxgig/sekreto
+swift, elixir and lua do, cpp, elixir and lua need the **voxgig/sekreto
 checkout** (`SEKRETO_HOME`) as well, and
 c, cpp, go, java, swift, dart, csharp, elixir and lua need a
 **voxgig/struct checkout** (`STRUCT_HOME`, or a sibling). `vendor-refresh` and `vendor-check` additionally need a **voxgig/sekreto

@@ -5,9 +5,9 @@
 grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
-plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp and
-then cpp on all three on 2026-12-16, the first nine of the thirteen
-others. The owner ruled on 2026-11-11 that station's ports replace
+plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp,
+cpp and then swift on all three on 2026-12-16, the first ten of the
+thirteen others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.
@@ -244,6 +244,9 @@ plugin's own kind of map (§5).
 cpp grew by sixty-five: its adapters cross between two value models
 and keep a leaf out of plugin's, as c's do, and it keeps no answer,
 since plugin's C++ port frees a value when the last holder lets go.
+swift grew by fifty-eight: it too had an order resolver to replace by
+then, its grammar shrank by sixteen, and its ladder crosses each block
+into plugin's value and back.
 dart, elixir and lua replace only the ladder, which adds a few lines.
 
 What a port adds is the dependency, and for eleven ports it is already
@@ -277,6 +280,13 @@ The two copies never exchange a value. Station's resolvers run on its
 copy and sekreto's providers on theirs, and station recognises
 sekreto's errors by sekreto's own class. One copy follows when sekreto
 releases on plugin 0.2.
+
+swift's build carries plugin twice for another reason. A generated SDK
+with `secrets` builds the plugin its sdkgen vendors as a target named
+`VoxgigPlugin`, and SwiftPM takes one target of a name in a build, so
+station's copy is the target `VoxgigStationPlugin`. These two exchange
+no value either. One copy follows when plugin's Swift port is a package
+both can name (`docs/plan/upstream.md`, `plugin-18`).
 
 ### 4.4 Against the earlier estimate
 
@@ -330,6 +340,11 @@ came out 33 lines smaller.
    sections it lacks (W4), so that none writes an order resolver only
    to delete it. W4.2 landed before W8.4 reached them, so each now
    carries one to replace, as csharp did.
+   In the event swift's manifest builds plugin's sources as a target of
+   its own package, through a link to a checkout, as plugin's Swift
+   port has no manifest (`docs/plan/upstream.md`, `plugin-18`). The
+   target has a name of station's own, since a generated SDK with
+   `secrets` builds the plugin it vendors under plugin's (§4.3).
 
 Each port's step re-runs its own corpus. Only typescript runs C4.
 

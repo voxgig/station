@@ -1,8 +1,9 @@
 // swift-tools-version:5.9
 
-// voxgig/station (Swift). The library takes voxgig/struct alone, as no
-// Swift sekreto port exists, and the tests add voxgig/omni. `make vendor`
-// links both checkouts under vendor/, so this manifest names fixed paths.
+// voxgig/station (Swift). The library takes voxgig/struct and
+// voxgig/plugin, and loads no sekreto. The tests add voxgig/omni. `make
+// vendor` links the three checkouts under vendor/, so this manifest names
+// fixed paths.
 import Foundation
 import PackageDescription
 
@@ -31,9 +32,17 @@ let package = Package(
     ? []
     : [.package(name: "VoxgigOmni", path: omniPath!)]),
   targets: [
+    // plugin's Swift port is sources with no manifest. A generated SDK
+    // with `secrets` declares a `VoxgigPlugin` target of its own, and
+    // SwiftPM takes one target of a name in a build, so this copy is
+    // built under station's.
+    .target(name: "VoxgigStationPlugin", path: "vendor/plugin/src"),
     .target(
       name: "VoxgigStation",
-      dependencies: [.product(name: "VoxgigStruct", package: "VoxgigStruct")],
+      dependencies: [
+        .product(name: "VoxgigStruct", package: "VoxgigStruct"),
+        "VoxgigStationPlugin",
+      ],
       path: "Sources/VoxgigStation"),
     .testTarget(
       name: "VoxgigStationTests",

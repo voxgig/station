@@ -1,14 +1,15 @@
 // station.json loading and profile resolution (station design 3.5): one
 // total order, identical in every library, pinned by the `instance`
 // corpus section. Design 3.3's merge is ONE FLAT LEFT-TO-RIGHT
-// interleave over the api and sdk block levels, EXCEPT
-// secrets.providers, which replaces wholesale - chain order decides
-// which store wins, so a positional merge would be actively dangerous
-// (design 5.2, 11).
+// interleave over the api and sdk block levels, run on voxgig/plugin's
+// option ladder, EXCEPT secrets.providers, which replaces wholesale -
+// chain order decides which store wins, so a positional merge would be
+// actively dangerous (design 5.2, 11).
 //
 // A port of typescript/src/profile.ts, which is canonical.
 
 import Foundation
+import VoxgigStationPlugin
 
 public enum Profile {
 
@@ -197,20 +198,80 @@ public enum Profile {
     return .map(out)
   }
 
-  /// Shallow merge, per key, left to right - each source over the one
-  /// before it, non-maps skipped. ONE level only: an overlay's `policy`
-  /// REPLACES the base's entirely rather than merging `hosts` into it -
-  /// an allowlist that widens because two precedence levels merged is
-  /// the failure this rule prevents.
-  static func shallow(_ sources: Json...) -> [String: Json] {
-    var out: [String: Json] = [:]
-    for src in sources {
-      guard let entries = src.asMap else { continue }
-      for (key, entry) in entries {
-        out[key] = entry
-      }
+  /// A block merges one key at a time: an overlay's `policy` REPLACES
+  /// the base's rather than merging `hosts` into it, as an allowlist
+  /// that widens because two precedence levels merged is the failure
+  /// this rule prevents (design 3.3). plugin merges maps deeply unless
+  /// the shape says otherwise, so every map-valued block key replaces,
+  /// and a test holds this list to the grammar.
+  public static let BLOCK_REPLACES: [String] = ["options", "policy", "agent", "feature"]
+
+  static func blockShape() -> VoxgigStationPlugin.Value {
+    var out: [String: VoxgigStationPlugin.Value] = [:]
+    for key in BLOCK_REPLACES {
+      out[key] = .map(["$MERGE": .str("replace")])
     }
-    return out
+    return .map(out)
+  }
+
+  static func toPlugin(_ val: Json) -> VoxgigStationPlugin.Value {
+    switch val {
+    case .null: return .null
+    case .bool(let flag): return .bool(flag)
+    case .num(let num): return .num(num)
+    case .str(let text): return .str(text)
+    case .list(let items): return .list(items.map(toPlugin))
+    case .map(let entries): return .map(entries.mapValues(toPlugin))
+    }
+  }
+
+  static func fromPlugin(_ val: VoxgigStationPlugin.Value) -> Json {
+    switch val {
+    case .null, .opaque: return .null
+    case .bool(let flag): return .bool(flag)
+    case .num(let num): return .num(num)
+    case .str(let text): return .str(text)
+    case .list(let items): return .list(items.map(fromPlugin))
+    case .map(let entries): return .map(entries.mapValues(fromPlugin))
+    }
+  }
+
+  /// A level's blocks as plugin reads them, each as its options. A
+  /// value that is no map is no block, and contributes nothing.
+  static func blocks(_ level: Json) -> VoxgigStationPlugin.Value {
+    var out: [String: VoxgigStationPlugin.Value] = [:]
+    for (key, block) in level.asMap ?? [:] where block.isMap {
+      out[key] = .map(["options": toPlugin(block)])
+    }
+    return .map(out)
+  }
+
+  /// The ladder's document: api blocks are definition defaults, sdk
+  /// blocks instances, and the selected profile the overlay.
+  static func ladderDoc(
+    _ pname: String, _ baseApi: Json, _ baseSdk: Json, _ overApi: Json, _ overSdk: Json
+  ) -> VoxgigStationPlugin.Value {
+    return .map([
+      "default": blocks(baseApi),
+      "instance": blocks(baseSdk),
+      "profile": .map([
+        pname: .map(["default": blocks(overApi), "instance": blocks(overSdk)])
+      ]),
+    ])
+  }
+
+  static func ladder(
+    _ ref: String, _ pname: String, _ doc: VoxgigStationPlugin.Value
+  ) throws -> [String: Json] {
+    do {
+      let block = try VoxgigStationPlugin.Config.resolveOptions(
+        .map([
+          "ref": .str(ref), "shape": blockShape(), "profile": .str(pname), "doc": doc,
+        ]))
+      return fromPlugin(block).asMap ?? [:]
+    } catch let err as PluginError {
+      throw StationError("station_instance_api", err.message)
+    }
   }
 
   /// Sorted union of the keys of every map argument (non-maps skipped).
@@ -269,7 +330,10 @@ public enum Profile {
     }
   }
 
-  /// Merge the base profile ('default') with the selected overlay.
+  /// Merge the base profile ('default') with the selected overlay, on
+  /// plugin's option ladder: each `api` block is a definition default
+  /// and each `sdk` block an instance, in the base and then in the
+  /// overlay.
   ///
   /// Design 3.3's total order for the two block levels, lowest
   /// precedence first:
@@ -289,6 +353,10 @@ public enum Profile {
   /// name sekreto rejects, or a derived-name collision, fails here at
   /// profile load rather than first request (design 14).
   public static func resolveProfile(_ config: Json, _ profileName: String) throws -> Json {
+    // plugin canonicalises every key it reads: a key it would refuse is
+    // refused here first, in station's terms.
+    try checkKeys(config)
+
     let profiles = config.get("profiles")
     let base = profiles.get("default")
     let overlay: Json = "default" == profileName ? .map([:]) : profiles.get(profileName)
@@ -305,6 +373,7 @@ public enum Profile {
     let overApi = overlay.get("api")
     let baseSdk = base.get("sdk")
     let overSdk = overlay.get("sdk")
+    let pname = "default" == profileName ? "" : profileName
 
     // The api-level defaults in effect for this profile, keyed by api
     // slug. A REPORT, not an input to the instance merge below -
@@ -312,18 +381,18 @@ public enum Profile {
     // exact algorithm design 3.3 forbids - and it takes NO block
     // defaults.
     var api: [String: Json] = [:]
+    let apiDoc = ladderDoc(pname, baseApi, .null, overApi, .null)
     for slug in mergedKeys(baseApi, overApi) {
-      api[slug] = .map(shallow(baseApi.get(slug), overApi.get(slug)))
+      api[slug] = .map(try ladder(slug, pname, apiDoc))
     }
 
     // Instances, keyed by REF. An api block declares no instance of its
     // own (design 3.1), so the ref set comes from the two sdk maps
     // alone.
     var sdk: [String: Json] = [:]
+    let sdkDoc = ladderDoc(pname, baseApi, baseSdk, overApi, overSdk)
     for ref in mergedKeys(baseSdk, overSdk) {
-      let a = refapi(ref)
-      var merged = shallow(
-        baseApi.get(a), baseSdk.get(ref), overApi.get(a), overSdk.get(ref))
+      var merged = try ladder(ref, pname, sdkDoc)
 
       // Defaults are applied ONCE, to the fully merged instance. Had
       // the overlay block carried a synthesized `active` into the

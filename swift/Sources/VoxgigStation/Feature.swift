@@ -4,6 +4,7 @@
 // canonical.
 
 import Foundation
+import VoxgigStationPlugin
 
 public enum Feature {
 
@@ -93,69 +94,73 @@ public enum Feature {
     return out
   }
 
+  /// Outermost first: constraints, then bands, then position, as
+  /// plugin orders them (design 8.4).
   public static func resolveOrder(_ merged: Json, _ declared: [String] = []) throws -> [Ordered] {
     let entries = merged.asMap ?? [:]
     let names = namesInOrder(entries, declared).filter { active(entries[$0] ?? .null) }
 
     var pos: [String: Int] = [:]
-    var band: [String: Double] = [:]
-    var inner: [String: Set<String>] = [:]
+    var bands: [Double] = []
     for (at, name) in names.enumerated() {
       pos[name] = at
-      band[name] = (entries[name] ?? .null).get("order").get("band").asNum ?? defaultBand(name)
-      inner[name] = []
+      bands.append(
+        (entries[name] ?? .null).get("order").get("band").asNum ?? defaultBand(name))
     }
 
-    // Edges run from OUTER to INNER: `after: X` means further in than X.
-    for name in names {
+    // plugin orders refs, and a feature's name need not be one, so each
+    // goes as its position. plugin reads a band as a whole number, so each
+    // goes as its rank.
+    var nodes: [OrderNode] = []
+    for (at, name) in names.enumerated() {
       let order = (entries[name] ?? .null).get("order")
-      guard order.isMap else { continue }
-      for other in listOf(order.get("after")) where nil != inner[other] {
-        inner[other]?.insert(name)
-      }
-      for other in listOf(order.get("before")) where nil != inner[other] {
-        inner[name]?.insert(other)
-      }
+      nodes.append(
+        OrderNode(
+          orderRef(at), at,
+          .map([
+            "band": .num(rankOf(bands, bands[at])),
+            "after": places(order.get("after"), pos),
+            "before": places(order.get("before"), pos),
+          ])))
     }
 
-    var indeg: [String: Int] = [:]
-    for name in names {
-      indeg[name] = indeg[name] ?? 0
-      for one in inner[name] ?? [] {
-        indeg[one] = (indeg[one] ?? 0) + 1
-      }
-    }
-
-    // Kahn's algorithm, taking the lowest band first (outermost), then
-    // the earlier position, so ties break alike in every port.
-    var ready = names.filter { 0 == indeg[$0] }
-    var out: [Ordered] = []
-    while !ready.isEmpty {
-      ready.sort { a, b in
-        let (ba, bb) = (band[a] ?? 0, band[b] ?? 0)
-        if ba < bb { return true }
-        if bb < ba { return false }
-        return (pos[a] ?? 0) < (pos[b] ?? 0)
-      }
-      let name = ready.removeFirst()
-      out.append(Ordered(name: name, band: band[name] ?? 0, entry: entries[name] ?? .null))
-      for one in (inner[name] ?? []).sorted(by: Descriptor.utf8Less) {
-        indeg[one] = (indeg[one] ?? 1) - 1
-        if 0 == indeg[one] {
-          ready.append(one)
-        }
-      }
-    }
-
-    if out.count != names.count {
-      let done = Set(out.map { $0.name })
-      let stuck = names.filter { !done.contains($0) }.sorted(by: Descriptor.utf8Less)
+    let placed: [String]
+    do {
+      placed = try VoxgigStationPlugin.Order.resolveOrder(nodes)
+    } catch let err as PluginError where "plugin_order_cycle" == err.code {
+      let stuck = (err.details["cycle"]?.items ?? [])
+        .compactMap { orderAt($0.asString ?? "", names.count) }
+        .map { names[$0] }.sorted(by: Descriptor.utf8Less)
       throw StationError(
         "station_feature_order",
         "feature ordering constraints form a cycle among [\(stuck.joined(separator: ", "))]")
     }
 
-    return out
+    return placed.compactMap { orderAt($0, names.count) }.map { at in
+      Ordered(name: names[at], band: bands[at], entry: entries[names[at]] ?? .null)
+    }
+  }
+
+  static func orderRef(_ at: Int) -> String {
+    return "f\(at)"
+  }
+
+  static func orderAt(_ ref: String, _ count: Int) -> Int? {
+    guard let at = Int(ref.dropFirst()), 0 <= at, at < count else {
+      return nil
+    }
+    return at
+  }
+
+  /// The features a constraint names, as plugin's refs. A name no active
+  /// feature has names no place.
+  static func places(_ named: Json, _ pos: [String: Int]) -> VoxgigStationPlugin.Value {
+    return .list(listOf(named).compactMap { pos[$0] }.map { .str(orderRef($0)) })
+  }
+
+  /// How many distinct bands lie below this one.
+  static func rankOf(_ bands: [Double], _ band: Double) -> Double {
+    return Double(Set(bands.filter { $0 < band }).count)
   }
 
   /// A `before` or `after` value: one name or a list of them.

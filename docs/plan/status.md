@@ -1,9 +1,20 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's ninth
-part: cpp takes voxgig/plugin's C++ port directly, for its ref grammar,
-its feature order and its option ladder, as python, ruby, php, java,
-perl, rust, c and csharp do. plugin's C++ port is sources, where
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's tenth
+part: swift takes voxgig/plugin's Swift port directly, for its ref
+grammar, its feature order and its option ladder, as python, ruby, php,
+java, perl, rust, c, csharp and cpp do. plugin's Swift port is sources
+with no manifest, so `swift/Package.swift` builds them as a target of
+station's own package, through a link to a checkout, as it takes
+struct. The target is named `VoxgigStationPlugin`: a generated SDK
+with `secrets` builds the plugin it vendors as a `VoxgigPlugin` target
+of its own, and SwiftPM takes one target of a name in a build. W4.2
+had given swift an order resolver before this part, so it replaced all
+three, where the adoption note counted two. The part also found that
+swift's serializer stops the process on the number 2^63, and csharp's
+writes it negated (W2.27, not started). Before it came W8.4's ninth
+part (voxgig/station#217), which did the same in cpp. plugin's
+C++ port is sources, where
 station's library was one header with nothing to link, so every
 program that includes the header now links five of plugin's objects.
 The port's Makefile compiles them from the checkout, and the
@@ -512,6 +523,30 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's swift part, run here on its branch**, on Swift 6.4.1.
+  `make -C swift build-clean` builds the library alone, with the
+  struct and plugin links and no omni, and `make -C swift test` passes
+  144 tests, where `main` passes 133, the corpus's nineteen sections
+  among them, on plugin's Swift port at `2202a61`, whose `swift/` is
+  the tree `f85d93d`, plugin's `main`, holds. Eleven tests are new. On
+  `main`, nine of the ten that compile there pass: a profile resolved
+  without validation took a key no ref can be. Thirty-two deliberate
+  breaks each fail their check, thirty against the suite and two
+  against the builds. With each band sent as it was written, a band of
+  1e19 stops the suite inside plugin's Swift port, which turns a whole
+  band into an `Int`. Two Swift SDKs generated with sdkgen 4.60.0,
+  with and without `secrets`, pass their own suites with this port in
+  place of the package they name, 159 and 120 tests with 3 skipped, as
+  they do with `main`'s. With the port's plugin built as
+  `VoxgigPlugin`, the SDK with `secrets` does not resolve:
+  `multiple packages ('sdk', 'station-swift') declare targets with a
+  conflicting name`. `make -C swift beside-sdk`, which `make test`
+  runs, builds a stand-in for that SDK beside the port and runs both
+  copies. An application that takes the package by path builds, links
+  and runs in debug and in release with the two links, and stops at
+  `invalid custom path` without plugin's. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies. The comment gate reads no Swift.
 - **W8.4's cpp part, run here on its branch.** `make -C cpp test`
   passes: the payload built in four SDK layouts, 57 unit tests
   env-only and 64 under sekreto, where `main` passes 48 and 55, and
@@ -1405,12 +1440,17 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php, java, perl, rust, c, csharp
-and cpp take voxgig/plugin for their ref grammar, feature order and
-option ladder. swift follows, then dart, elixir and lua.
-"What each part of W8.4 does", below, holds what the first nine
+**W8.4 is under way**: python, ruby, php, java, perl, rust, c, csharp,
+cpp and swift take voxgig/plugin for their ref grammar, feature order
+and option ladder. dart follows, then elixir and lua.
+"What each part of W8.4 does", below, holds what the first ten
 settled. cpp's part leaves a decision with the owner
 (D-2026-12-16-2).
+
+**W2.27 is not started**: swift's serializer stops the process on the
+number 2^63, which the text of the largest 64-bit integer parses to,
+and csharp's writes it negated. W8.4's swift part found it, and its
+row holds what was run.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1463,12 +1503,14 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: swift, dart, elixir
-   and lua; then W8.5, the
+1. **W8.4**'s other ports, in its row's order: dart, elixir and lua;
+   then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
-2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+2. **W2.27**: a number at 2^63 in the serializer. It is small, in
+   swift and csharp first, and waits on no one.
+3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -1484,9 +1526,9 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Nine parts have landed: python, ruby, php, java, perl, rust, c,
-csharp and cpp. These hold for every port still to go, in the adoption
-note's §5 order (`docs/design/station-plugin-adoption.md`).
+Ten parts have landed: python, ruby, php, java, perl, rust, c,
+csharp, cpp and swift. These hold for every port still to go, in the
+adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
 
 - **Read the port before the note's count of it.** The note counted
   csharp, swift, dart, elixir and lua without an order resolver, and
@@ -1511,7 +1553,11 @@ note's §5 order (`docs/design/station-plugin-adoption.md`).
   in rust an `f64` with no fraction, and in csharp a `double` with no
   fraction, so that a boxed `int`, `long` or `decimal` is 0 too
   (`plugin-15`). Its C host and its C++ port read any number, and c
-  and cpp send ranks all the same. Count the rank by value. A rank keyed by the band
+  and cpp send ranks all the same. Its Swift port reads a whole
+  `Double` and turns it into an `Int`, which stops the process past an
+  `Int`'s range: a band of 1e19, sent as written, ends the program. A
+  rank is never past it. Where a conversion can stop the program, test
+  a band past the integer's range. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
   float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
   do, and a Perl hash key is the
@@ -1575,7 +1621,12 @@ note's §5 order (`docs/design/station-plugin-adoption.md`).
   there. Test the ladder with 9007199254740993. cpp sends its leaves
   the same way, though its own number is a double too: the table
   spares a conversion each way, and a value plugin has no kind for, a
-  key set to nothing, comes back as it went.
+  key set to nothing, comes back as it went. swift needs no table:
+  plugin's Swift value is an enum whose number is a `Double`, as
+  station's is, so a block crosses whole and comes back as given, and
+  the shape is live, as in typescript and go. Breaks of the crossing
+  hold it: a null dropped, a number made whole, a zero's sign lost, a
+  list read back empty.
 - **Mind what plugin's port holds on to.** plugin's C host allocates
   every value from one arena for the process and frees it only whole,
   and sekreto's chain lives there too, so station cannot free it
@@ -1602,6 +1653,19 @@ note's §5 order (`docs/design/station-plugin-adoption.md`).
   Before a port takes plugin, read what plugin's port of that language
   is made of, and what an application of the port then has to do that
   it did not.
+- **Where plugin is new to a port's build, lay a generated SDK with
+  `secrets` beside it.** That SDK builds the plugin it vendors, under
+  plugin's own name, and names station as a dependency. A Swift SDK's
+  manifest has a `VoxgigPlugin` target (read, in sdkgen 4.60.0 and
+  4.77.0), and SwiftPM takes one target of a name in a build. So with
+  station's copy built as `VoxgigPlugin`, the SDK did not resolve
+  (run). Station's is `VoxgigStationPlugin`: plugin's sources name no
+  module, so they build under any, and the two copies exchange no
+  value, as the adoption note's §4.3 has typescript's two.
+  `make -C swift beside-sdk` holds it with a stand-in SDK. The port's
+  own suite cannot see this, and nor can an application that takes the
+  port alone. elixir and lua meet the question next: read what an SDK
+  of theirs carries with `secrets`, and what it carries without.
 - **Ask what the native code leaned on.** cpp's native grammar asked
   `std::isalpha` and `std::isalnum`, which answer by the process's
   locale. Under a Latin-1 locale, `main` takes `caf\xe9` for a name
@@ -1659,7 +1723,12 @@ note's §5 order (`docs/design/station-plugin-adoption.md`).
     order plugin gave, the first fault reported alone, a list crossed
     into plugin as a map of its places, a name handed over as a C
     string, and nine of its payload and builds (among them the
-    Makefile's test asking less than the header's).
+    Makefile's test asking less than the header's); swift's were the
+    overlay's api blocks laid over its instance blocks, four of the
+    crossing (a null dropped, a number made whole, a zero's sign lost,
+    a list read back empty), the plugin link not made for the
+    library's own build, and the port's plugin built under the name an
+    SDK's goes by.
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`. Or it means
@@ -1667,7 +1736,9 @@ note's §5 order (`docs/design/station-plugin-adoption.md`).
   ladder's result, resolve every block as the code does, and cpp's
   band sent as it was written orders as its rank does, since plugin's
   C++ port reads any number. Show that by a run before dropping the
-  break, and write the fault it stood for.
+  break, and write the fault it stood for. In swift the same break
+  fails twice over: 0.5 orders as 0, and a band past an `Int`'s range
+  stops the suite.
 - **The dependency is declared as sekreto declares plugin, so one copy
   serves both.** python names it by git URL, unpinned, since pip
   refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
@@ -1688,6 +1759,12 @@ note's §5 order (`docs/design/station-plugin-adoption.md`).
   `make csharp-install-check` refuses a reference left public. cpp
   has no manifest either: its Makefile compiles the checkout, five
   sources into the env-only suites and all of plugin under sekreto.
+  swift takes no sekreto, and plugin's Swift port has no manifest
+  (`plugin-18`): `swift/Package.swift` builds its sources as a target
+  of station's own package, from a link `make vendor-plugin` makes to
+  a checkout, as `vendor/struct` is. An application that takes the
+  package by path makes that link too, and W3.8's route has to carry
+  plugin's sources.
 - **A payload is built where no sekreto is, so check that plugin is
   there too.** c's payload is env-only in an SDK with no `secrets`
   feature, and that SDK compiles no plugin. So the payload carries the
@@ -1803,7 +1880,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | what | why a human | rows |
 |---|---|---|
 | Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Seventeen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 and W4.4 when theirs are written |
-| Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. | W3.8 |
+| Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. Since W8.4's swift part it builds voxgig/plugin's Swift sources too, which have no manifest anywhere (`plugin-18`), so the route has to carry those as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
 | Choose what OTLP export sends, and how | `station.md` says only that the proxy exports OTLP from one place (§6, §10). The choices: which signal an event becomes, a log record each, or a span for each `op` and `http` event, joined by `corr`; whether the daemon scrubs an event before it leaves, as it scrubs a capture, since it holds events as the libraries sent them and today sends them nowhere, so export is the first path that carries their text off the machine; the encoding, OTLP over HTTP as JSON or protobuf written by hand, or the OpenTelemetry SDK, which §15's minimal dependencies weigh against; and where the endpoint is configured, the standard `OTEL_EXPORTER_OTLP_*` variables or a key in `station.json`. The one that needs least: each event a log record, scrubbed of the broker's held values, over OTLP/HTTP as JSON written by hand, to the endpoint the standard variables name. | W6.3 |
@@ -1826,7 +1903,7 @@ is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-37`,
-`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-17`. Filing one
+`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-18`. Filing one
 is outward-facing, so ask the owner first. voxgig/station#67 is still
 open, and tracks work W4.2 finished.
 
@@ -1849,7 +1926,19 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's ninth part: cpp takes voxgig/plugin** (2026-12-21), as
+- **W8.4's tenth part: swift takes voxgig/plugin** (2026-12-21), as
+  python, ruby, php, java, perl, rust, c, csharp and cpp do. plugin's
+  Swift port has no manifest, so station's package builds its sources
+  as a target of its own, through a link to a checkout. The target is
+  `VoxgigStationPlugin`, since a generated SDK with `secrets` has a
+  `VoxgigPlugin` target of its own and SwiftPM takes one of a name;
+  `make -C swift beside-sdk` holds that. W4.2 had given swift an order
+  resolver, so the part replaced all three pieces, where the adoption
+  note counted two. plugin's Swift port stops the process on a band
+  past an `Int`'s range, which a rank never is. The part also found
+  W2.27. swift's sources grew by 58 lines.
+- **W8.4's ninth part: cpp takes voxgig/plugin** (2026-12-21,
+  voxgig/station#217), as
   python, ruby, php, java, perl, rust, c and csharp do. plugin's C++
   port is sources, so a program that includes station's header links
   five of them. The port compiles the checkout, and the payload
@@ -3040,7 +3129,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its cpp part, is
+  row" of a part that has since merged. W8.4's, of its swift part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.
