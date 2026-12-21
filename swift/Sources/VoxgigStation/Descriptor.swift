@@ -216,7 +216,7 @@ public enum Descriptor {
     case .bool(let flag):
       out += flag ? "true" : "false"
     case .num(let num):
-      out += numStr(num)
+      out += num.isFinite ? numStr(num) : "null"
     case .str(let text):
       quote(text, &out)
     case .list(let items):
@@ -245,15 +245,46 @@ public enum Descriptor {
     }
   }
 
-  // Integral numbers print without a decimal point or exponent, matching
-  // the canonical JSON.stringify behaviour (2^53-1 stays exact).
+  // ECMAScript's Number::toString, which JSON.stringify writes a finite
+  // number with: the shortest digits that read back as the value. No
+  // integer conversion, as one past an integer's range stops the process.
   static func numStr(_ num: Double) -> String {
-    if num.isFinite, num == num.rounded(.down),
-      num >= -9_223_372_036_854_775_808.0, num <= 9_223_372_036_854_775_807.0
-    {
-      return String(Int64(num))
+    if num.isNaN {
+      return "NaN"
     }
-    return "\(num)"
+    if num.isInfinite {
+      return num < 0 ? "-Infinity" : "Infinity"
+    }
+
+    // Swift's own text holds the shortest digits: value = 0.digits x
+    // 10^point. A text that leads with zeros, as 0.001 does, has no
+    // exponent, and the second layout writes it as it stands.
+    let parts = "\(num.magnitude)".split(separator: "e", maxSplits: 1)
+    let mantissa = Array(parts[0])
+    let exponent = 1 < parts.count ? Int(parts[1]) ?? 0 : 0
+    var digits = mantissa.filter { "." != $0 }
+    let point = (mantissa.firstIndex(of: ".") ?? mantissa.count) + exponent
+    while 1 < digits.count, "0" == digits[digits.count - 1] {
+      digits.removeLast()
+    }
+    let count = digits.count
+
+    var out = num < 0 ? "-" : ""
+    if count <= point && point <= 21 {
+      out += String(digits) + String(repeating: "0", count: point - count)
+    } else if 0 < point && point <= 21 {
+      out += String(digits[..<point]) + "." + String(digits[point...])
+    } else if -6 < point && point <= 0 {
+      out += "0." + String(repeating: "0", count: -point) + String(digits)
+    } else {
+      let shown = point - 1
+      out += String(digits[0])
+      if 1 < count {
+        out += "." + String(digits[1...])
+      }
+      out += (shown < 0 ? "e-" : "e+") + String(shown.magnitude)
+    }
+    return out
   }
 
   // Minimal JSON escaping: quote, backslash, and control characters

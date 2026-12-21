@@ -1039,4 +1039,43 @@ final class StationTest: XCTestCase {
       XCTAssertTrue(err.message.contains("test-plug"), "candidates listed")
     }
   }
+
+  // Each text is the canonical's, from JSON.stringify.
+  func testANumberIsWrittenAsTheCanonicalWritesIt() throws {
+    let cases: [(Double, String)] = [
+      (9_223_372_036_854_775_807.0, "9223372036854776000"),
+      (-9_223_372_036_854_775_808.0, "-9223372036854776000"),
+      (9_007_199_254_740_991.0, "9007199254740991"),
+      (4_611_686_018_427_387_904.0, "4611686018427388000"),
+      (18_446_744_073_709_551_615.0, "18446744073709552000"),
+      (1e19, "10000000000000000000"),
+      (1e20, "100000000000000000000"),
+      (1e21, "1e+21"),
+      (9.5e21, "9.5e+21"),
+      (1.5e300, "1.5e+300"),
+      (Double.greatestFiniteMagnitude, "1.7976931348623157e+308"),
+      (Double.leastNonzeroMagnitude, "5e-324"),
+      (1e-7, "1e-7"),
+      (-2.5e-10, "-2.5e-10"),
+      (0.000001, "0.000001"),
+      (0.1 + 0.2, "0.30000000000000004"),
+      (123456.789, "123456.789"),
+      (-123.456, "-123.456"),
+      (1.5, "1.5"),
+      (100, "100"),
+      (-0.0, "0"),
+      (.infinity, "null"),
+      (-.infinity, "null"),
+      (.nan, "null"),
+    ]
+    for (num, text) in cases {
+      XCTAssertEqual(text, Descriptor.canonicalSerialize(.num(num)), "\(num)")
+    }
+
+    // The text of Int64's maximum reads as one past its range.
+    XCTAssertEqual(
+      #"{"limit":9223372036854776000,"over":null}"#,
+      Descriptor.canonicalSerialize(
+        try SJson.parse(#"{ "limit": 9223372036854775807, "over": 1e400 }"#)))
+  }
 }

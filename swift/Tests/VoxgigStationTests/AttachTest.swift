@@ -300,6 +300,31 @@ final class AttachTest: XCTestCase {
     XCTAssertEqual(2, fake.calls("/v1/register").count, "by registering again")
   }
 
+  func testAGrantLifePastAnIntegersRangeIsKept() throws {
+    withToken(attachToken)
+    let fake = try self.fake {
+      $0.binding = { n in
+        #"{"state":"approved","resolve":"proxy","ttlSeconds":300,"grant":"g\#(n)","grantTtlSeconds":1e11}"#
+      }
+    }
+    let st = try attachStation(fake.url, sdk: viaProxy)
+    let acme = try Acme(st)
+    _ = try acme.send("http://api.test/x")
+    _ = try acme.send("http://api.test/y")
+    XCTAssertEqual(["s1", "s1"], sessionsSeen(fake.calls("/v1/forward")), "one session for both")
+    XCTAssertEqual(1, fake.calls("/v1/register").count, "registered once")
+  }
+
+  // What String(value) gives in the canonical, for a number past an
+  // integer's range and for those JSON cannot hold.
+  func testAHeaderNumberIsTheCanonicalsTextOfIt() {
+    XCTAssertEqual("9223372036854776000", Attach.headerText(.num(9_223_372_036_854_775_807.0)))
+    XCTAssertEqual("1e+21", Attach.headerText(.num(1e21)))
+    XCTAssertEqual("Infinity", Attach.headerText(.num(.infinity)))
+    XCTAssertEqual("-Infinity", Attach.headerText(.num(-.infinity)))
+    XCTAssertEqual("NaN", Attach.headerText(.num(.nan)))
+  }
+
   func testALostProxyDegradesR1ToDirect() throws {
     withToken(attachToken)
     let fake = try self.fake { $0.closes = true }
