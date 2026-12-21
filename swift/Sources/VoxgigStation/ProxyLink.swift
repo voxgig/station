@@ -251,7 +251,7 @@ final class ProxyLink {
 
   func ageing(_ s: Session) -> Bool {
     let ttl = s.binding.grantTtlSeconds
-    return 0 < ttl && ProxyLink.clock() - s.at > UInt64(ttl * 1e9 * 2 / 3)
+    return 0 < ttl && Double(ProxyLink.clock() - s.at) > ttl * 1e9 * 2 / 3
   }
 
   /// Lost after attaching (design 14): solo now, and probed again with backoff.

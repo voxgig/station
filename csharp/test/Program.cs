@@ -1157,6 +1157,48 @@ internal static partial class Program
             Check("k=[redacted]" == got, "sekreto runs second: " + got);
         });
 
+        // Each text is the canonical's, from JSON.stringify.
+        TestCase("canonical: a number is written as the canonical writes it", () =>
+        {
+            var cases = new (object, string)[] {
+                (long.MaxValue, "9223372036854776000"),
+                (long.MinValue, "-9223372036854776000"),
+                (9007199254740991L, "9007199254740991"),
+                (4611686018427387904L, "4611686018427388000"),
+                (ulong.MaxValue, "18446744073709552000"),
+                (1e19, "10000000000000000000"),
+                (1e20, "100000000000000000000"),
+                (1e21, "1e+21"),
+                (9.5e21, "9.5e+21"),
+                (1.5e300, "1.5e+300"),
+                (double.MaxValue, "1.7976931348623157e+308"),
+                (double.Epsilon, "5e-324"),
+                (1e-7, "1e-7"),
+                (-2.5e-10, "-2.5e-10"),
+                (0.000001, "0.000001"),
+                (0.1 + 0.2, "0.30000000000000004"),
+                (123456.789, "123456.789"),
+                (-123.456, "-123.456"),
+                (1.5, "1.5"),
+                (100, "100"),
+                (-0.0, "0"),
+                (12.5m, "12.5"),
+                (double.PositiveInfinity, "null"),
+                (double.NegativeInfinity, "null"),
+                (double.NaN, "null"),
+            };
+            foreach (var (num, text) in cases)
+            {
+                string got = Descriptor.CanonicalSerialize(num);
+                Check(text == got, num.GetType().Name + " " + text + ": " + got);
+            }
+
+            // The text of long's maximum reads as one past its range.
+            string read = Descriptor.CanonicalSerialize(Profile.ParseConfig(
+                "{\"limit\": 9223372036854775807, \"near\": 9007199254740993}"));
+            Check("{\"limit\":9223372036854776000,\"near\":9007199254740992}" == read, read);
+        });
+
         TestCase("open: idempotent ambient, conflicting reopen fails", () =>
         {
             Station.Reset();

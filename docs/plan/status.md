@@ -1,7 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's tenth
-part: swift takes voxgig/plugin's Swift port directly, for its ref
+Snapshot, **2026-12-17**. `main`'s last code change is W2.27's first
+part: swift's and csharp's canonical serializers write a number as the
+canonical's `JSON.stringify` does, through no integer, so the number
+2^63, which the text of the largest 64-bit integer parses to, no
+longer stops swift's process or comes out of csharp's negated. Both
+now print the canonical's digits past 2^53 too, and `null` for a
+number that is not finite. The other fourteen ports follow. Before it
+came W8.4's tenth part (voxgig/station#218): swift takes
+voxgig/plugin's Swift port directly, for its ref
 grammar, its feature order and its option ladder, as python, ruby, php,
 java, perl, rust, c, csharp and cpp do. plugin's Swift port is sources
 with no manifest, so `swift/Package.swift` builds them as a target of
@@ -10,9 +17,8 @@ struct. The target is named `VoxgigStationPlugin`: a generated SDK
 with `secrets` builds the plugin it vendors as a `VoxgigPlugin` target
 of its own, and SwiftPM takes one target of a name in a build. W4.2
 had given swift an order resolver before this part, so it replaced all
-three, where the adoption note counted two. The part also found that
-swift's serializer stops the process on the number 2^63, and csharp's
-writes it negated (W2.27, not started). Before it came W8.4's ninth
+three, where the adoption note counted two. The part also found
+W2.27. Before it came W8.4's ninth
 part (voxgig/station#217), which did the same in cpp. plugin's
 C++ port is sources, where
 station's library was one header with nothing to link, so every
@@ -523,6 +529,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.27's first part, run here on its branch**, on Swift 6.4.1 and
+  .NET 8.0.134. `make -C swift build-clean` builds the library alone,
+  and `make -C swift test` passes 147 tests, three more than before.
+  csharp's whole suite, with the daemon built, passes 184 tests with
+  one skipped, one more than before. Before the part, each of the three
+  new swift tests stops the process, and csharp's fails on
+  `-9223372036854775808`. Seventeen deliberate breaks each fail their
+  port's suite. Over 200,035 numbers, each port's serializer writes
+  what node's `JSON.stringify` writes, by a comparison not committed.
+  `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
 - **W8.4's swift part, run here on its branch**, on Swift 6.4.1.
   `make -C swift build-clean` builds the library alone, with the
   struct and plugin links and no omni, and `make -C swift test` passes
@@ -1447,10 +1464,12 @@ and option ladder. dart follows, then elixir and lua.
 settled. cpp's part leaves a decision with the owner
 (D-2026-12-16-2).
 
-**W2.27 is not started**: swift's serializer stops the process on the
-number 2^63, which the text of the largest 64-bit integer parses to,
-and csharp's writes it negated. W8.4's swift part found it, and its
-row holds what was run.
+**W2.27 is under way**: swift's and csharp's serializers write a
+number as the canonical does, so the number 2^63, which the text of
+the largest 64-bit integer parses to, no longer stops swift's process
+or comes out of csharp's negated. The other fourteen ports follow,
+then a ruling on whether the corpus pins the canonical's digits past
+2^53.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1508,8 +1527,10 @@ In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
-2. **W2.27**: a number at 2^63 in the serializer. It is small, in
-   swift and csharp first, and waits on no one.
+2. **W2.27**'s next part: a number at 2^63 in the other fourteen
+   ports' serializers, with a test in each. Of those only java's was
+   run, and it writes `9223372036854775807`, which reads back as the
+   number. It waits on no one.
 3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -1926,7 +1947,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's tenth part: swift takes voxgig/plugin** (2026-12-21), as
+- **W2.27's first part: a number as the canonical writes it, in swift
+  and csharp** (2026-12-21). Neither serializer goes through an
+  integer now, so the number 2^63 no longer stops swift's process or
+  comes out of csharp's negated. Both print the canonical's digits
+  past 2^53 too, and `null` for a number that is not finite, where
+  swift wrote `inf`. swift's link compares a grant's age as a double.
+- **W8.4's tenth part: swift takes voxgig/plugin** (2026-12-21,
+  voxgig/station#218), as
   python, ruby, php, java, perl, rust, c, csharp and cpp do. plugin's
   Swift port has no manifest, so station's package builds its sources
   as a target of its own, through a link to a checkout. The target is
@@ -3129,7 +3157,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its swift part, is
+  row" of a part that has since merged. W2.27's, of its first part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.

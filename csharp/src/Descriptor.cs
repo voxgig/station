@@ -293,7 +293,9 @@ namespace Voxgig.Station
             }
             if (IsNumber(value))
             {
-                out_.Append(NumStr(value));
+                // Through a double, as the canonical holds every number.
+                double num = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                out_.Append(double.IsNaN(num) || double.IsInfinity(num) ? "null" : Attach.NumberText(num));
                 return;
             }
             if (value is IDictionary<string, object> map)
@@ -341,19 +343,6 @@ namespace Voxgig.Station
                 || value is float || value is short || value is byte
                 || value is decimal || value is uint || value is ulong
                 || value is ushort || value is sbyte;
-        }
-
-        // Integral numbers print without a decimal point or exponent, matching
-        // the canonical JSON.stringify behaviour (2^53-1 stays exact).
-        internal static string NumStr(object value)
-        {
-            double d = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-            if (!double.IsInfinity(d) && d == Math.Floor(d)
-                && long.MinValue <= d && d <= long.MaxValue)
-            {
-                return ((long)d).ToString(CultureInfo.InvariantCulture);
-            }
-            return d.ToString("R", CultureInfo.InvariantCulture);
         }
 
         // Minimal JSON escaping: quote, backslash, and control characters
