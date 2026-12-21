@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
@@ -287,6 +288,74 @@ vs::ConstructFn petconstruct() {
   return [](const vs::Jval& options) -> std::shared_ptr<void> {
     return std::make_shared<vs::Jval>(options);
   };
+}
+
+// The names of a resolved order, outermost first.
+std::string order_of(const vs::Jval& merged) {
+  std::string out;
+  for (const auto& row : vs::resolve_order(merged)) {
+    out += (out.empty() ? "" : ",") + row.name;
+  }
+  return out;
+}
+
+// A band as JSON writes it, with a zero's sign.
+std::string bandtext(double band) {
+  return (0.0 == band && std::signbit(band) ? "-" : "") + vs::serialize_number(band);
+}
+
+vs::Jval banded(double band) {
+  vs::Jval order = vs::Jval::map();
+  order.set("band", vs::Jval::num(band));
+  vs::Jval entry = vs::Jval::map();
+  entry.set("order", order);
+  return entry;
+}
+
+std::string keyorder(const vs::Jval& map) {
+  std::string out;
+  for (const auto& kv : map.mval) {
+    out += (out.empty() ? "" : ",") + kv.first;
+  }
+  return out;
+}
+
+// Whether a shape node admits a map: `$MAP`, a nested spec, or a `$NOF`
+// with such an alternative after its count.
+bool mapish(const vs::Jval& node) {
+  if (node.isstr()) {
+    return "`$MAP`" == node.sval;
+  }
+  if (node.ismap()) {
+    return true;
+  }
+  if (!node.islist() || node.lval.empty() || "`$NOF`" != node.lval[0].str_or("")) {
+    return false;
+  }
+  return std::any_of(node.lval.begin() + std::min<size_t>(2, node.lval.size()),
+                     node.lval.end(), mapish);
+}
+
+// The block keys the config shape lets hold a map, sorted.
+std::vector<std::string> mapkeys(const std::string& level) {
+  vs::Jval block =
+      vs::config_shape().get("profiles").get("`$CHILD`").get(level).get("`$CHILD`");
+  std::vector<std::string> keys;
+  for (const auto& kv : block.mval) {
+    if (mapish(kv.second)) {
+      keys.push_back(kv.first);
+    }
+  }
+  std::sort(keys.begin(), keys.end());
+  return keys;
+}
+
+std::string joined(const std::vector<std::string>& parts) {
+  std::string out;
+  for (const auto& part : parts) {
+    out += (out.empty() ? "" : ",") + part;
+  }
+  return out;
 }
 
 }  // namespace
@@ -1665,6 +1734,237 @@ int main(int argc, char** argv) {
           "a test-mode request goes");
     unsetenv("GNARLY_PETS_APIKEY");
     unsetenv("GNARLY_PETS_SPARE_APIKEY");
+  });
+
+  // W8.4: the ref grammar, the feature order and the option ladder are
+  // voxgig/plugin's. These hold station's side of each call.
+
+  testcase("plugin: a name outside the ref grammar orders like any other", [] {
+    checkeq(order_of(vs::parse_json(R"({
+      "two words": { "order": { "after": "Cache!" } },
+      "Cache!": {},
+      "retry": { "order": { "before": "two words" } } })")),
+            "Cache!,retry,two words", "names that are no ref");
+
+    // A constraint names a feature, and plugin would match a ref's name
+    // part too.
+    checkeq(order_of(vs::parse_json(R"({
+      "cache$eu": {}, "log": { "order": { "before": "cache" } }, "cache": {} })")),
+            "cache$eu,log,cache", "a constraint keeps to the feature it names");
+
+    // `f1` is no feature here, and is the ref the second one goes under.
+    checkeq(order_of(vs::parse_json(R"({
+      "first": { "order": { "after": "f1" } }, "second": {},
+      "f1": { "active": false } })")),
+            "first,second", "a constraint that names no feature names no place");
+
+    // Declared `z!` first, and named in station's order all the same.
+    auto cycle = [] {
+      vs::resolve_order(vs::parse_json(R"({
+        "z!": { "order": { "after": "x y" } }, "x y": { "order": { "after": "z!" } },
+        "free": {} })"));
+    };
+    checkeq(thrown_code(cycle), "station_feature_order", "a cycle is station's error");
+    checkeq(thrown_message(cycle),
+            "feature ordering constraints form a cycle among [x y, z!]",
+            "a cycle in station's terms");
+  });
+
+  testcase("plugin: a band orders by its value and keeps it", [] {
+    vs::Jval merged = vs::Jval::map();
+    merged.set("far", banded(1e12));
+    merged.set("test", vs::Jval::map());
+    merged.set("station", vs::Jval::map());
+    merged.set("whole", banded(7));
+    merged.set("retry", banded(0.5));
+    merged.set("late", banded(0.1 + 0.2));
+    merged.set("soon", banded(0.3));
+    merged.set("cache", banded(-3));
+    merged.set("log", vs::Jval::map());
+    merged.set("flat", banded(0.0));
+    merged.set("minus", banded(-0.0));
+    merged.set("trace", vs::Jval::map());
+
+    std::string rows;
+    for (const auto& row : vs::resolve_order(merged)) {
+      rows += (rows.empty() ? "" : " ") + row.name + ":" + bandtext(row.band);
+    }
+    checkeq(rows,
+            "cache:-3 log:0 flat:0 minus:-0 trace:0 soon:0.3 late:0.30000000000000004 "
+            "retry:0.5 whole:7 station:100 test:200 far:1000000000000",
+            "bands that are no integer, and two zeros that are one band");
+  });
+
+  testcase("plugin: a feature freed late takes its declared place", [] {
+    // `first` waits for `early`, then goes ahead of `second`, declared
+    // after it.
+    checkeq(order_of(vs::parse_json(R"({
+      "first": { "order": { "after": "early" } }, "second": {},
+      "early": { "order": { "band": -1 } } })")),
+            "early,first,second", "by its place, not by when it came free");
+
+    // Past nine features a position is two digits long.
+    vs::Jval twelve = vs::Jval::map();
+    for (int i = 0; i < 12; i++) {
+      twelve.set("n" + std::to_string(i), vs::Jval::map());
+    }
+    checkeq(order_of(twelve), keyorder(twelve), "the eleventh stays behind the third");
+  });
+
+  testcase("plugin: a block's values come back as they were given", [] {
+    vs::Jval given = vs::parse_json(R"({
+      "zeta": 1e300,
+      "alpha": [ { "half": 1.5, "none": null }, [], "x" ],
+      "nested": { "m": { "z": true, "a": false }, "third": 0.30000000000000004 },
+      "none": null,
+      "text": "" })");
+    given.set("minus", vs::Jval::num(-0.0));
+    given.set("unset", vs::Jval::absent());
+
+    vs::Jval pad = vs::Jval::map();
+    pad.set("options", given);
+    vs::Jval sdk = vs::Jval::map();
+    sdk.set("pad", pad);
+    vs::Jval live = vs::Jval::map();
+    live.set("sdk", sdk);
+    vs::Jval config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "api": { "pad": { "base": "http://base", "options": { "kept": "base", "zeta": 1 } } }
+    } } })");
+    vs::Jval profiles = config.get("profiles");
+    profiles.set("live", live);
+    config.set("profiles", profiles);
+
+    vs::ResolvedProfile profile = vs::resolve_profile(config, "live");
+    vs::Jval block = profile.sdk.get("pad");
+    vs::Jval options = block.get("options");
+
+    // The overlay's options take the place of the base's, whole.
+    checkeq(keyorder(options), "zeta,alpha,nested,none,text,minus,unset",
+            "the keys, in the order given");
+    checkeq(keyorder(options.get("nested").get("m")), "z,a", "a nested map's too");
+    checkeq(vs::canonical_serialize(options), vs::canonical_serialize(given),
+            "every value, lists and nulls and all");
+    check(options.get("minus").isnum() && std::signbit(options.get("minus").nval),
+          "a zero keeps its sign");
+    check(options.has("unset") && options.get("unset").isabsent(),
+          "a key set to nothing stays so");
+    checkeq(block.get("base").str_or(""), "http://base", "the api's base is under it");
+
+    // The api level is a report of its own, and holds no instance's block.
+    checkeq(vs::canonical_serialize(profile.api.get("pad")),
+            R"({"base":"http://base","options":{"kept":"base","zeta":1}})",
+            "the api report");
+  });
+
+  testcase("plugin: a profile resolved without validation refuses a key no ref can be", [] {
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"sdk", "bad key"}, {"api", "a b"}};
+    for (const auto& one : cases) {
+      vs::Jval keyed = vs::Jval::map();
+      keyed.set(one.second, vs::Jval::map());
+      vs::Jval deflt = vs::Jval::map();
+      deflt.set(one.first, keyed);
+      vs::Jval profiles = vs::Jval::map();
+      profiles.set("default", deflt);
+      vs::Jval config = vs::Jval::map();
+      config.set("station", vs::Jval::num(1));
+      config.set("profiles", profiles);
+
+      auto resolve = [&config] { vs::resolve_profile(config, "default"); };
+      checkeq(thrown_code(resolve), "station_instance_api", "refused as station");
+      const std::string want = "profile \"default\" " + one.first + " \"" + one.second + "\"";
+      const std::string got = thrown_message(resolve);
+      check(0 == got.compare(0, want.size(), want), "in station's words: " + got);
+    }
+
+    // Both faults, in one refusal.
+    auto both = [] {
+      vs::resolve_profile(vs::parse_json(R"({ "station": 1, "profiles": {
+        "default": { "sdk": { "bad key": {} } }, "live": { "api": { "a b": {} } } } })"),
+                          "default");
+    };
+    const std::string faults = thrown_message(both);
+    check(has(faults, "sdk \"bad key\"") && has(faults, "; profile \"live\" api \"a b\""),
+          "every fault is named: " + faults);
+  });
+
+  testcase("plugin: every map-valued block key replaces, and only those", [] {
+    // Plugin merges a map deeply unless the shape says otherwise, so a
+    // map-valued key missing here would widen an overlay silently.
+    std::vector<std::string> replaces = vs::block_replaces();
+    std::sort(replaces.begin(), replaces.end());
+    for (const std::string level : {"api", "sdk"}) {
+      check(!mapkeys(level).empty(), "the shape has a block under " + level);
+      checkeq(joined(replaces), joined(mapkeys(level)),
+              "the keys that replace, against the " + level + " block's");
+    }
+
+    for (const std::string& key : mapkeys("sdk")) {
+      vs::Jval config = vs::parse_json(R"({ "station": 1, "profiles": {
+        "default": { "api": { "pad": { ")" + key + R"(": { "a": 1, "b": { "c": 2 } } } },
+                     "sdk": { "pad": {} } },
+        "live": { "api": { "pad": { ")" + key + R"(": { "b": { "d": 3 } } } } } } })");
+      vs::ResolvedProfile profile = vs::resolve_profile(config, "live");
+      checkeq(vs::canonical_serialize(profile.sdk.get("pad").get(key)),
+              R"({"b":{"d":3}})", key + " of the instance");
+      checkeq(vs::canonical_serialize(profile.api.get("pad").get(key)),
+              R"({"b":{"d":3}})", key + " of the api report");
+    }
+  });
+
+  testcase("plugin: a block that is no map is skipped", [] {
+    vs::ResolvedProfile profile = vs::resolve_profile(vs::parse_json(R"({
+      "station": 1, "profiles": {
+        "default": { "api": { "pad": 5, "pod": { "base": "http://pod" } },
+                     "sdk": { "pad": "text", "pod": [1] } },
+        "live": { "api": { "pod": true }, "sdk": { "pod": null } } } })"),
+                                                      "live");
+    checkeq(vs::canonical_serialize(profile.api),
+            R"({"pad":{},"pod":{"base":"http://pod"}})", "the api report");
+    checkeq(vs::canonical_serialize(profile.sdk),
+            R"({"pad":{"active":true,"feature":{}},)"
+            R"("pod":{"active":true,"base":"http://pod","feature":{}}})",
+            "the instances");
+  });
+
+  testcase("plugin: the selected profile overlays the base, and no other does", [] {
+    vs::Jval config = vs::parse_json(R"({ "station": 1, "profiles": {
+      "default": { "api": { "pad": { "base": "http://api", "secret": "pad.base" } },
+                   "sdk": { "pad$eu": { "base": "http://eu" } } },
+      "live": { "api": { "pad": { "base": "http://live" } },
+                "sdk": { "pad$eu": { "secret": "pad.live" } } },
+      "other": { "api": { "pad": { "base": "http://other" } },
+                 "sdk": { "pad$eu": { "base": "http://other-eu" } } } } })");
+
+    // base.api + base.sdk + overlay.api + overlay.sdk, lowest first: the
+    // overlay's api block outranks the base's sdk block.
+    vs::ResolvedProfile live = vs::resolve_profile(config, "live");
+    checkeq(vs::canonical_serialize(live.sdk.get("pad$eu")),
+            R"({"active":true,"base":"http://live","feature":{},"secret":"pad.live"})",
+            "the instance under `live`");
+    checkeq(vs::canonical_serialize(live.api.get("pad")),
+            R"({"base":"http://live","secret":"pad.base"})", "the api report under `live`");
+
+    vs::ResolvedProfile deflt = vs::resolve_profile(config, "default");
+    checkeq(vs::canonical_serialize(deflt.sdk.get("pad$eu")),
+            R"({"active":true,"base":"http://eu","feature":{},"secret":"pad.base"})",
+            "the instance under the base alone");
+
+    // A profile named `default` in an overlay's place is the base, once.
+    checkeq(vs::canonical_serialize(deflt.api.get("pad")),
+            R"({"base":"http://api","secret":"pad.base"})", "the api report under the base");
+  });
+
+  testcase("plugin: a name reaches the grammar as its bytes, whole", [] {
+    check(!vs::check_instance_name(std::string("a\0b", 3)), "a NUL ends no name early");
+    check(!vs::check_instance_tag(std::string("1\0", 2)), "nor a tag");
+    check(vs::check_instance_name(std::string(1024, 'a')), "1024 bytes is a name");
+    check(!vs::check_instance_name(std::string(1025, 'a')), "1025 is not");
+    check(vs::check_instance_tag(std::string(1024, '0')), "1024 bytes is a tag");
+    check(!vs::check_instance_tag(std::string(1025, '0')), "1025 is not");
+    check(!vs::check_instance_name("caf\xc3\xa9") && !vs::check_instance_name("caf\xe9"),
+          "a letter is an ASCII letter");
+    check(!vs::check_instance_tag("\xe9"), "in a tag too");
   });
 
   std::cout << "\n" << PASSCOUNT << " passed, " << FAILCOUNT << " failed\n";

@@ -824,3 +824,56 @@ names.
 Revisit when: the owner rules; the module's floor moves, when a newer
 release of the driver comes with it; or encryption at rest (§18) wants
 a driver that offers it.
+
+## D-2026-12-16-2 — A C++ program that includes station links five of plugin's sources
+
+**Status: proposed 2026-12-16 by the session that landed W8.4's cpp
+part, and awaits the owner's sign-off. Gates: W8.4's cpp part, the
+sdkgen-station C++ payload.**
+
+D-2026-11-11-4 has every port replace its native ref grammar, feature
+order and option ladder with plugin's port of its language. Station's
+C++ library was one header with nothing to link, and plugin's C++ port
+is `.hpp` and `.cpp` pairs. **cpp takes plugin's port as it is: a
+program that includes `voxgig_station.hpp` links five of plugin's
+objects, and the sdkgen-station payload carries those five for an SDK
+that compiles none.**
+
+Why:
+- It is the ruling as written. The header keeps no implementation of
+  its own, as in the eight ports before it.
+- An SDK with `secrets` already compiles plugin's C++ port, under
+  sekreto's, and links `libsdkfeature.a`. Station there calls that
+  copy, and nothing changes for its application.
+- Elsewhere the SDK's own Makefile does the work: the payload's
+  `kinds.mk` adds the five to `FEATURE_SRCS`, and the SDK's tests link
+  the archive. That needs the Makefile sdkgen has had since 4.11.0,
+  below what a C++ SDK needs already.
+
+What it costs: an SDK with station and without `secrets` was headers
+alone, and an application compiled it with the one `g++ -I` line the
+SDK's README gives. It now builds `libsdkfeature.a` and names it on
+its link line; by the README's line alone it fails with undefined
+references to `plugin::` (run, on the SDK sdkgen 4.60.0 generated,
+where `main`'s payload linked). An SDK with `secrets` fails the same
+way by that line already, on `main` too (`sdkgen-37`). The cost
+reaches an SDK when it is regenerated on a release of sdkgen-station
+that carries this payload, and not before. A reversal is the one
+commit of W8.4's cpp part.
+
+Not chosen: plugin's sources made `inline` by `tools/vendor.py` as it
+copies them, which keeps the SDK headers alone, but edits another
+repository's code in every copy and breaks when that code changes
+shape; the sources included inside the header in an unnamed
+namespace, which gives each translation unit its own copy and makes
+station's inline functions differ between them; the native code kept
+for an SDK without `secrets`, beside plugin's for one with, which is
+two implementations of one rule chosen by a feature that has nothing
+to do with it; cpp left native until plugin's C++ port can be taken as
+headers (`plugin-17`), which keeps the SDK as it was and leaves one
+port outside the ruling.
+
+Revisit when: the owner rules; plugin's C++ port can be taken as
+headers alone (`plugin-17`), when the payload's `kinds.mk` and its
+five `.cpp` files go; or sdkgen carries plugin in every SDK with
+station (`sdkgen-34`), when the payload's copy goes.

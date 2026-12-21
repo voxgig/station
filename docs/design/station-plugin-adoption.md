@@ -5,8 +5,8 @@
 grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
-plugin-js. W8.4 put python, ruby, php, java, perl, rust, c and then
-csharp on all three on 2026-12-16, the first eight of the thirteen
+plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp and
+then cpp on all three on 2026-12-16, the first nine of the thirteen
 others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
@@ -241,6 +241,9 @@ and swift replace the grammar and the ladder, which nets out to little.
 csharp grew by some fifty in the event: it had an order resolver to
 replace by then, which shrank, and its ladder lays each block in
 plugin's own kind of map (§5).
+cpp grew by sixty-five: its adapters cross between two value models
+and keep a leaf out of plugin's, as c's do, and it keeps no answer,
+since plugin's C++ port frees a value when the last holder lets go.
 dart, elixir and lua replace only the ladder, which adds a few lines.
 
 What a port adds is the dependency, and for eleven ports it is already
@@ -311,6 +314,15 @@ came out 33 lines smaller.
    vendored the way c vendors sekreto. A generated SDK with `secrets`
    compiles plugin's C++ port under sekreto's, but one without it
    carries none, so the library cannot lean on that copy.
+   In the event the port vendors none: its Makefile compiles the
+   checkout, as c's does, and the sdkgen-station payload carries the
+   five pairs station calls, with a `kinds.mk` that has an SDK compile
+   them only where its `secrets` build compiles no plugin. The cost is
+   the one this item foresaw and did not price. plugin's C++ port is
+   sources, and station's was one header, so an SDK with station and
+   without `secrets`, which an application compiled as headers alone,
+   now has an archive to link (`docs/plan/upstream.md`, `plugin-17`
+   and `sdkgen-37`).
 6. **swift, dart, elixir and lua** (W8.4). Plugin is new to the swift,
    elixir and lua builds; dart's already carries plugin's Dart library,
    vendored beside its copy of sekreto's.

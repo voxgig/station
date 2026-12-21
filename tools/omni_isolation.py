@@ -459,7 +459,7 @@ PORTS = {
 
     # No manifest a consumer resolves - reported, never silently passed.
     'c':          dict(lib=[], why='header/source tree, no manifest a consumer resolves'),
-    'cpp':        dict(lib=[], why='header-only, no manifest a consumer resolves'),
+    'cpp':        dict(lib=[], why='one header, no manifest a consumer resolves'),
     'lua':        dict(lib=[], why='no manifest a consumer resolves'),
     'perl':       dict(lib=[], why='no manifest a consumer resolves'),
 }

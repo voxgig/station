@@ -49,7 +49,9 @@ The c payload carries plugin too, in `plugin/`: the five files of its C
 host that station's ref grammar, feature order and option ladder call,
 compared with the checkout the same way. A generated SDK compiles plugin
 only for its own secrets feature, and the payload's kinds.mk compiles
-this copy where it does not.
+this copy where it does not. The cpp payload carries the same five of
+plugin's C++ port, by the same rule, and its header's three plugin
+includes are rewritten to reach them.
 """
 
 import argparse
@@ -96,8 +98,8 @@ def perl_note(text, _path):
 # cpp: the canonical header includes struct as `"voxgig_struct.hpp"`
 # and `"value_io.hpp"`, which resolve because the canonical build passes
 # `-isystem <struct>/cpp/src`. A generated C++ SDK passes NO include
-# flags at all - it is header-only and every include in it is relative -
-# and its vendored struct lives at `utility/voxgigstruct/`
+# flags at all - every include in it is relative - and its vendored
+# struct lives at `utility/voxgigstruct/`
 # (voxgig_struct.hpp, value.hpp, value_io.hpp). From `feature/station/`
 # that is two levels up. Without this rewrite the payload does not
 # compile in a generated SDK.
@@ -146,6 +148,33 @@ def cpp_struct_include(text, path):
         text = text.replace(want, '#include "%s%s"'
                             % (CPP_STRUCT_DIR, header))
     return text
+
+
+# The canonical header names plugin's headers bare too, off the include
+# path. The payload carries its own copy of them in `plugin/`, beside the
+# header, which is where the header reads them wherever the SDK's
+# `secrets` build compiles no plugin.
+CPP_PLUGIN_DIR = 'plugin/'
+CPP_PLUGIN_HEADERS = ('config.hpp', 'order.hpp', 'ref.hpp')
+
+
+def cpp_plugin_include(text, path):
+    if CPP_PRIMARY != os.path.basename(path):
+        return text
+    for header in CPP_PLUGIN_HEADERS:
+        want = '#include "%s"' % header
+        if 1 != text.count(want):
+            raise SystemExit(
+                'vendor: %s names %s %d times, not once - the SDK include '
+                'rewrite is stale, fix CPP_PLUGIN_HEADERS.'
+                % (CPP_PRIMARY, header, text.count(want)))
+        text = text.replace(want, '#include "%s%s"'
+                            % (CPP_PLUGIN_DIR, header))
+    return text
+
+
+def cpp_includes(text, path):
+    return cpp_plugin_include(cpp_struct_include(text, path), path)
 
 
 def identity(text, _path):
@@ -295,6 +324,37 @@ def plugin_c(home):
     return out
 
 
+# --- plugin's C++ port, the part station calls ----------------------
+
+# The same five as the C host's, and for the same reason: the rest of
+# plugin's cpp/src is its instance host. `make -C cpp test` links the
+# env-only build against these alone.
+PLUGIN_CPP_FILES = PLUGIN_C_FILES
+CPPPLUGIN = os.path.join(TM, 'cpp', 'feature', 'station', 'plugin')
+
+
+def plugin_cpp_stamp(text, path):
+    return ('// VENDORED: voxgig/plugin (cpp/src/%s)\n'
+            '// Source: %s, as the checkout vendor-check reads it\n'
+            '// License: MIT (c) voxgig - see repository LICENSE. '
+            'Do not edit: run make vendor-refresh.\n'
+            % (os.path.basename(path), PLUGIN_REPO)) + text
+
+
+def plugin_cpp(home):
+    src = os.path.join(home, 'cpp', 'src')
+    out = []
+    for stem in PLUGIN_CPP_FILES:
+        for ext in ('.cpp', '.hpp'):
+            if not os.path.isfile(os.path.join(src, stem + ext)):
+                raise SystemExit('vendor: %s has no %s - the cpp payload '
+                                 "carries that part of plugin's C++ port."
+                                 % (src, stem + ext))
+            out.append((os.path.join(src, stem + ext),
+                        os.path.join(CPPPLUGIN, stem + ext), plugin_cpp_stamp))
+    return out
+
+
 def sekreto_dart(home):
     has_commit(home, SEKRETO_DART_COMMIT, 'dart/lib/src/vendor/sekreto')
     out = []
@@ -439,13 +499,18 @@ def pairs():
     if home:
         out.extend(sekreto_c(home))
 
-    # cpp: header-only.
+    # cpp: one header.
     cppsrc = os.path.join(HERE, 'cpp', 'src')
     cppdst = os.path.join(TM, 'cpp', 'feature', 'station')
     for name in sorted(os.listdir(cppsrc)):
         if name.endswith('.hpp'):
             out.append((os.path.join(cppsrc, name),
-                        os.path.join(cppdst, name), cpp_struct_include))
+                        os.path.join(cppdst, name), cpp_includes))
+
+    # ... and the part of voxgig/plugin's C++ port it calls, by c's rule.
+    home = plugin_home()
+    if home:
+        out.extend(plugin_cpp(home))
 
     # lua: one module.
     luasrc = os.path.join(HERE, 'lua', 'src')
@@ -543,9 +608,9 @@ def main():
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',
               file=sys.stderr)
-        print('vendor: the perl and c payloads and the dart library carry '
-              'plugin, so a check without it would pass by looking at less.',
-              file=sys.stderr)
+        print('vendor: the perl, c and cpp payloads and the dart library '
+              'carry plugin, so a check without it would pass by looking at '
+              'less.', file=sys.stderr)
         return 1
 
     drift = []

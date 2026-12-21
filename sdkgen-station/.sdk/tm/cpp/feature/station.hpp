@@ -7,12 +7,14 @@
 // is an inert no-op (station design 3.1).
 //
 // The station library rides VENDORED beside this file, at
-// feature/station/voxgig_station.hpp - the C++ SDK is header-only and
-// registry-less, so there is no manifest to declare a dependency in
-// (the SDK's own struct library is vendored the same way, at
-// utility/voxgigstruct/). Its canonical source is the voxgig/station
-// repo's cpp/ port; the copy here is refreshed by the sdkgen-station
-// package, so never edit it in a generated project (add is overwrite).
+// feature/station/voxgig_station.hpp - the C++ SDK is registry-less, so
+// there is no manifest to declare a dependency in (the SDK's own struct
+// library is vendored the same way, at utility/voxgigstruct/). Five
+// sources of voxgig/plugin ride with it, in feature/station/plugin/,
+// which the SDK compiles where its `secrets` build compiles none. Its
+// canonical source is the voxgig/station repo's cpp/ port; the copy
+// here is refreshed by the sdkgen-station package, so never edit it in
+// a generated project (add is overwrite).
 //
 // Binding is the inverted form only (station design 3.1):
 //
