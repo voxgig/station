@@ -59,6 +59,14 @@ one transform: `Voxgig.Plugin` becomes `Voxgig.Station.Plugin`. An SDK
 generated with secrets carries plugin's elixir port under plugin's own
 module names, and Mix refuses a release in which two applications define
 one module.
+
+The lua module carries four of plugin's lua modules, types, ref, order
+and config, inside itself, between `-- BEGIN voxgig/plugin` and
+`-- END voxgig/plugin`: the rockspec of a generated SDK lists the lua
+payload as one module, so a second file would not install. Each is the
+body of a function of its own, and its requires become reads of those
+before it. The region is compared with the checkout too, and `--write`
+rewrites it before it copies the module into the payload.
 """
 
 import argparse
@@ -417,6 +425,77 @@ def plugin_elixir(home):
     return out
 
 
+# --- plugin's lua port, the part station calls ----------------------
+
+# types and ref, and the order and ladder built on them; the rest of
+# plugin's lua port is its instance host.
+PLUGIN_LUA_FILES = ('types', 'ref', 'order', 'config')
+LUA_MODULE = os.path.join(HERE, 'lua', 'src', 'voxgig_station.lua')
+LUA_PLUGIN_BEGIN = '-- BEGIN voxgig/plugin\n'
+LUA_PLUGIN_END = '-- END voxgig/plugin\n'
+LUA_REQUIRE_RE = re.compile(r"^local (\w+) = require '(plugin\.(\w+))'$")
+LUA_ANY_REQUIRE_RE = re.compile(r'\brequire\b')
+
+Region = collections.namedtuple('Region', 'home')
+
+
+# A require the region cannot answer would load a module from the path,
+# or fail, only when station runs.
+def plugin_lua_body(text, path, carried):
+    out = []
+    for line in text.split('\n'):
+        hit = LUA_REQUIRE_RE.match(line)
+        if hit and hit.group(3) in carried:
+            line = 'local %s = plugin.%s' % (hit.group(1), hit.group(3))
+        elif not line.lstrip().startswith('--') and LUA_ANY_REQUIRE_RE.search(line):
+            raise SystemExit('vendor: %s requires what the lua port does not '
+                             'carry before it: %s' % (path, line.strip()))
+        out.append(line)
+    return '\n'.join(out)
+
+
+def plugin_lua(home):
+    src = os.path.join(home, 'lua', 'src', 'plugin')
+    parts = [LUA_PLUGIN_BEGIN,
+             '-- VENDORED: voxgig/plugin (lua/src/plugin/{%s}.lua)\n'
+             % ','.join(PLUGIN_LUA_FILES),
+             '-- Source: %s, as the checkout vendor-check reads it\n'
+             % PLUGIN_REPO,
+             '-- License: MIT (c) voxgig - see repository LICENSE. '
+             'Do not edit: run make vendor-refresh.\n',
+             'local plugin = {}\n']
+    carried = []
+    for stem in PLUGIN_LUA_FILES:
+        path = os.path.join(src, stem + '.lua')
+        if not os.path.isfile(path):
+            raise SystemExit('vendor: %s has no %s.lua - the lua port '
+                             "carries that part of plugin's lua port."
+                             % (src, stem))
+        with open(path, 'r', encoding='utf-8') as handle:
+            body = plugin_lua_body(handle.read(), path, carried)
+        if not body.endswith('\n'):
+            body += '\n'
+        parts.append('\n-- lua/src/plugin/%s.lua\nplugin.%s = (function()\n%send)()\n'
+                     % (stem, stem, body))
+        carried.append(stem)
+    parts.append(LUA_PLUGIN_END)
+    return ''.join(parts)
+
+
+def lua_spliced(home):
+    with open(LUA_MODULE, 'r', encoding='utf-8') as handle:
+        text = handle.read()
+    begin = text.find('\n' + LUA_PLUGIN_BEGIN) + 1
+    end = text.find('\n' + LUA_PLUGIN_END) + 1
+    if (1 != text.count(LUA_PLUGIN_BEGIN) or 1 != text.count(LUA_PLUGIN_END)
+            or 0 == begin or end < begin):
+        raise SystemExit('vendor: %s must hold one region from %s to %s, '
+                         "where plugin's lua port is carried."
+                         % (os.path.relpath(LUA_MODULE, HERE),
+                            LUA_PLUGIN_BEGIN.strip(), LUA_PLUGIN_END.strip()))
+    return text[:begin] + plugin_lua(home) + text[end + len(LUA_PLUGIN_END):]
+
+
 def sekreto_dart(home):
     has_commit(home, SEKRETO_DART_COMMIT, 'dart/lib/src/vendor/sekreto')
     out = []
@@ -574,7 +653,11 @@ def pairs():
     if home:
         out.extend(plugin_cpp(home))
 
-    # lua: one module.
+    # lua: one module, which carries the part of plugin's lua port it
+    # calls, written into it before it is copied.
+    home = plugin_home()
+    if home:
+        out.append((Region(home), LUA_MODULE, identity))
     luasrc = os.path.join(HERE, 'lua', 'src')
     luadst = os.path.join(TM, 'lua', 'feature', 'station')
     for name in sorted(os.listdir(luasrc)):
@@ -642,6 +725,8 @@ def owned():
 
 
 def expected(src, transform):
+    if isinstance(src, Region):
+        return transform(lua_spliced(src.home), LUA_MODULE)
     if isinstance(src, Pinned):
         return transform(sekreto_stamp(src.path, src.commit) + git(
             src.home, 'show', '%s:%s' % (src.commit, src.path)), src.path)
@@ -650,6 +735,8 @@ def expected(src, transform):
 
 
 def source_label(src):
+    if isinstance(src, Region):
+        return 'voxgig/plugin lua/src/plugin, between its markers'
     if isinstance(src, Pinned):
         return 'voxgig/sekreto@%s:%s' % (src.commit[:7], src.path)
     return os.path.relpath(src, HERE)
@@ -675,9 +762,9 @@ def main():
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',
               file=sys.stderr)
-        print('vendor: the perl, c and cpp payloads and the dart and elixir '
-              'libraries carry plugin, so a check without it would pass by '
-              'looking at less.', file=sys.stderr)
+        print('vendor: the perl, c and cpp payloads and the dart, elixir and '
+              'lua libraries carry plugin, so a check without it would pass '
+              'by looking at less.', file=sys.stderr)
         return 1
 
     drift = []

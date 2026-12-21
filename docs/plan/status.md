@@ -1,7 +1,18 @@
 # Status: where the next session starts
 
 Snapshot, **2026-12-17**. `main`'s last code change is W8.4's
-twelfth part: elixir takes voxgig/plugin's elixir port directly, for
+thirteenth and last part: lua takes voxgig/plugin's lua port directly,
+for its ref grammar, its feature order and its option ladder, as
+python, ruby, php, java, perl, rust, c, csharp, cpp, swift, dart and
+elixir do, and W8.4 is done. LuaRocks has no package for that port, an
+SDK generated without `secrets` carries none, and the rockspec sdkgen
+writes installs station's payload as one module. So the module carries
+the four modules station calls inside itself, between markers, and
+`make vendor-check` holds them to the checkout. W4.2 had given lua a
+ref grammar and an order resolver before this part, so it replaced all
+three, where the adoption note counted one. Before it came W8.4's
+twelfth part (voxgig/station#221): elixir takes
+voxgig/plugin's elixir port directly, for
 its ref grammar, its feature order and its option ladder, as python,
 ruby, php, java, perl, rust, c, csharp, cpp, swift and dart do. Hex
 has no package for that port, which has no `mix.exs`, and an SDK
@@ -549,6 +560,27 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's lua part, run here on its branch**, on Lua 5.4.6 with
+  luasocket 3.0.0. `make -C lua test` passes its unit, declarative and
+  plugin suites with sekreto, 53, 46 and 12, and with
+  `STATION_SEKRETO=off`, 51, 39 and 12, where `main` passes the same
+  but the plugin suite; its conformance suite's 21, the corpus's
+  nineteen sections among them; and its attach suites' 77 and 5,
+  against a fake proxy and the daemon built from `proxy/`. Twelve tests
+  are new, and run in both. On `main`, seven pass: a profile resolved
+  without validation took a key no ref can be, a code-supplied block
+  kept its keys that are no string, an object block merged, and two
+  call what `main` lacks. Thirty-two deliberate breaks were run, and
+  thirty-one fail the suite. The last, a cycle's names left in the order
+  plugin gave, is no fault in Lua, whose features go by sorted name.
+  The taskpad SDKs sdkgen 4.60.0 generated, with `secrets` and without,
+  pass their own suites on this payload as on `main`'s, and `luarocks
+  make` installs the one without once its rockspec declares the format
+  its fields need (`sdkgen-38`): the installed tree alone orders
+  features and resolves a ladder, with nothing named plugin loaded.
+  `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies. The
+  comment gate reads no Lua.
 - **W8.4's elixir part, run here on its branch**, on Elixir 1.18.6 and
   OTP 27.3.4.21. `make -C elixir test` passes 215 tests in each of its
   two runs, where `main` passes 203, the corpus's nineteen sections
@@ -1510,10 +1542,11 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php, java, perl, rust, c, csharp,
-cpp, swift, dart and elixir take voxgig/plugin for their ref grammar,
-feature order and option ladder. lua follows.
-"What each part of W8.4 does", below, holds what the first twelve
+**W8.4 is done**: python, ruby, php, java, perl, rust, c, csharp, cpp,
+swift, dart, elixir and lua take voxgig/plugin for their ref grammar,
+feature order and option ladder, as typescript and go do. javascript's
+two wait on its CI lane linking plugin-js (W8.3).
+"What each part of W8.4 does", below, holds what the thirteen
 settled. cpp's part leaves a decision with the owner
 (D-2026-12-16-2).
 
@@ -1575,10 +1608,9 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s last port, lua; then W8.5, the
-   documents, once the ports have moved. One port to a pull request,
-   as "What each part of W8.4 does" says. swift's part of W7.4 waits on
-   `sekreto-4`.
+1. **W8.5**, the documents that say station builds natively: W8.4's
+   thirteen ports have moved, and "What each part of W8.4 does" says
+   what each settled. swift's part of W7.4 waits on `sekreto-4`.
 2. **W2.27**'s next part: a number at 2^63 in the other fourteen
    ports' serializers, with a test in each. Of those only java's was
    run, and it writes `9223372036854775807`, which reads back as the
@@ -1599,9 +1631,10 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Twelve parts have landed: python, ruby, php, java, perl, rust, c,
-csharp, cpp, swift, dart and elixir. These hold for every port still to go, in the
-adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
+All thirteen parts have landed: python, ruby, php, java, perl, rust,
+c, csharp, cpp, swift, dart, elixir and lua, in the adoption note's §5
+order (`docs/design/station-plugin-adoption.md`). These are what they
+settled, and hold for any later change to how a port takes plugin.
 
 - **Read the port before the note's count of it.** The note counted
   csharp, swift, dart, elixir and lua without an order resolver, and
@@ -1634,14 +1667,18 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   and refuses for an infinite one, the number the text `1e400` parses
   to. Its elixir port reads an integer as itself and a whole float
   through `trunc`, exactly, and an Elixir integer has no range to pass.
-  A rank is never past it. Where a conversion can stop the program, test
+  Its lua port reads a Lua integer alone, by `math.type`, so a float,
+  2.0 among them, is 0. A rank is never past it. Where a conversion
+  can stop the program, test
   a band past the integer's range. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
   float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
   do, and a Perl hash key is the
   band's text, which is one text for `0.3` and for `0.1 + 0.2`. A Dart
   map does not break it: it holds `0`, `0.0` and `-0.0` as one key,
-  with one hash. An Elixir map does, as it tells all three apart. Each
+  with one hash. An Elixir map does, as it tells all three apart. A Lua
+  table holds the three as one key, and refuses NaN as a key, which
+  only code can supply, so lua's band test hands the order a NaN. Each
   feature keeps its own band in the result.
 - **Mind how the language tells a number from a string.** plugin's
   perl port reads the scalar's flags, and perl flags an integer as a
@@ -1698,7 +1735,14 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   list an SDK receives to the very objects the config held. Another
   gives a block key plugin's own kind of map, which plugin does read
   into, and holds it to the shape: without that test the shape proves
-  nothing in such a port.
+  nothing in such a port. plugin's lua port knows a map only by its own
+  metatable, compared by identity, and station's carry dkjson's
+  `__jsontype` tag. So lua crosses each map in a block into one of
+  plugin's and back, with its string keys alone, as plugin sorts a
+  map's keys and Lua cannot order a number beside a string. Every
+  other value crosses as itself: a list, a function and an object, a
+  table with a metatable of its own, reach the SDK as the config held
+  them, and a block that is an object adds nothing.
 - **Mind plugin's number.** plugin's C host holds a number as a double
   alone, so an integer past 2^53 would come back changed. plugin
   merges maps and replaces every other value whole, so c sends each
@@ -1711,7 +1755,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   comes back an `int`, and elixir needs none, as plugin's elixir port
   takes them as they are too, and an Elixir value cannot change: a
   block comes back equal under `===`, a function and a struct among
-  its values. swift needs no table either:
+  its values. lua needs none: plugin's lua port holds a Lua integer as
+  one, so `math.maxinteger` comes back an integer, and every value
+  that is no map crosses as itself. swift needs no table either:
   plugin's Swift value is an enum whose number is a `Double`, as
   station's is, so a block crosses whole and comes back as given, and
   the shape is live, as in typescript and go. Breaks of the crossing
@@ -1765,8 +1811,12 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   carries the five modules it calls renamed into
   `Voxgig.Station.Plugin`, and `make elixir-install-check` builds a
   release beside a stand-in SDK that carries those five under
-  plugin's names. lua is
-  next.
+  plugin's names. lua did: an SDK generated with `secrets` carries all
+  of plugin's lua port as `feature.secrets.plugin`, one without carries
+  none, and the SDK's rockspec installs station's payload as one
+  module (read). So lua's module carries the four modules it calls
+  inside itself, and the SDK's suites pass on it, with `secrets` and
+  without (run).
 - **Ask what the native code leaned on.** cpp's native grammar asked
   `std::isalpha` and `std::isalnum`, which answer by the process's
   locale. Under a Latin-1 locale, `main` takes `caf\xe9` for a name
@@ -1832,7 +1882,10 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
     SDK's goes by; dart ran none of its own, as every break an earlier
     port ran applied to it, and one of them is no fault there; elixir's
     were a position read as one digit, the UTF-8 guard dropped, a struct
-    block sent on, and the copy left under plugin's names.
+    block sent on, and the copy left under plugin's names; lua's were an
+    object block sent on, an object sent as a map, a map with the JSON
+    tag taken for an object, a map sent with every key, a map left in
+    plugin's tables, and a require left in the copy.
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`. Or it means
@@ -1844,9 +1897,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   fails twice over: 0.5 orders as 0, and a band past an `Int`'s range
   stops the suite. In dart, bands ranked by a keyed map order as the
   count by value does, since a Dart map holds `0`, `0.0` and `-0.0` as
-  one key. In elixir, a cycle's names left in the order plugin gave
-  are sorted already: a map keeps no order, so features go by sorted
-  name, and plugin names the stuck in binding order.
+  one key. In elixir and in lua, a cycle's names left in the order
+  plugin gave are sorted already: a map keeps no order, so features go
+  by sorted name, and plugin names the stuck in binding order.
 - **The dependency is declared as sekreto declares plugin, so one copy
   serves both.** python names it by git URL, unpinned, since pip
   refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
@@ -1879,7 +1932,11 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   the `Sekreto` an SDK with `secrets` carries is built on that SDK's
   copy of plugin, under plugin's names, and an SDK without `secrets`
   carries none. So the library carries five modules of its own, under
-  its own names, and declares nothing (`plugin-19`).
+  its own names, and declares nothing (`plugin-19`). lua's cannot share
+  one either: an SDK without `secrets` carries no plugin, and the SDK's
+  rockspec installs station's payload as one module. So the module
+  carries four of plugin's modules inside itself, between markers
+  `make vendor-check` holds to the checkout, and declares nothing.
 - **A payload is built where no sekreto is, so check that plugin is
   there too.** c's payload is env-only in an SDK with no `secrets`
   feature, and that SDK compiles no plugin. So the payload carries the
@@ -1894,7 +1951,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   two files. `cpp/test/payload.sh` builds four layouts with the SDK's
   own Makefile rules, then links and runs a program in each, on the
   one copy that layout compiles. The rule needs sdkgen 4.11.0's C++
-  Makefile, older than the 4.48.0 a C++ SDK already needs.
+  Makefile, older than the 4.48.0 a C++ SDK already needs. lua's
+  payload needs no rule: it carries plugin inside the one module, so an
+  SDK with `secrets` and one without load the same file.
 - **Each part's documents**:
   - the W8.4 row in `progress.md`, which gains a paragraph for the
     port and marks the part before it merged: its "is done, in the
@@ -2017,8 +2076,8 @@ W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
 is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
-yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-37`,
-`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-18`. Filing one
+yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-38`,
+`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-20`. Filing one
 is outward-facing, so ask the owner first. voxgig/station#67 is still
 open, and tracks work W4.2 finished.
 
@@ -2041,7 +2100,20 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's twelfth part: elixir takes voxgig/plugin** (2026-12-21), as
+- **W8.4's thirteenth and last part: lua takes voxgig/plugin**
+  (2026-12-21), as python, ruby, php, java, perl, rust, c, csharp, cpp,
+  swift, dart and elixir do, and W8.4 is done. LuaRocks has no package
+  for plugin's lua port, an SDK without `secrets` carries none, and the
+  SDK's rockspec installs station's payload as one module, so the
+  module carries the four modules it calls inside itself, between
+  markers `make vendor-check` holds to the checkout. W4.2 had given lua
+  a ref grammar and an order resolver, so the part replaced all three
+  pieces, where the adoption note counted one. plugin's lua port knows
+  a map by its own tag, so a block's maps cross into plugin's and back,
+  and an object, which `main` merged as a map, now passes as itself.
+  lua's module grew by 85 lines, the copy not counted.
+- **W8.4's twelfth part: elixir takes voxgig/plugin** (2026-12-21,
+  voxgig/station#221), as
   python, ruby, php, java, perl, rust, c, csharp, cpp, swift and dart
   do. Hex has no package for plugin's elixir port, and an SDK generated
   with `secrets` carries all of it under plugin's own module names,
@@ -3272,7 +3344,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its elixir part, is
+  row" of a part that has since merged. W8.4's, of its lua part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.
