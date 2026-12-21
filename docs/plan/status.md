@@ -1,7 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W8.4's
-thirteenth and last part: lua takes voxgig/plugin's lua port directly,
+Snapshot, **2026-12-17**. `main`'s last change is W8.5: the documents
+that said station builds natively say what it does now, that every port
+calls plugin's port of its language but javascript, whose grammar and
+order wait on its CI lane. Its last code change is W8.4's thirteenth
+and last part (voxgig/station#222): lua takes voxgig/plugin's
+lua port directly,
 for its ref grammar, its feature order and its option ladder, as
 python, ruby, php, java, perl, rust, c, csharp, cpp, swift, dart and
 elixir do, and W8.4 is done. LuaRocks has no package for that port, an
@@ -560,6 +564,12 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.5, run here on its branch.** It changes documents alone. What
+  it says of the ports rests on `progress.md`'s W8 rows, and of
+  javascript on its source too, which names no plugin-js; sdkgen's
+  open adoption was read in plugin's register at `f85d93d`. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass, and every pending patch still applies.
 - **W8.4's lua part, run here on its branch**, on Lua 5.4.6 with
   luasocket 3.0.0. `make -C lua test` passes its unit, declarative and
   plugin suites with sekreto, 53, 46 and 12, and with
@@ -1550,6 +1560,10 @@ two wait on its CI lane linking plugin-js (W8.3).
 settled. cpp's part leaves a decision with the owner
 (D-2026-12-16-2).
 
+**W8.5 is done**: the documents that said station builds natively say
+what it does now, and name javascript as the exception, which W8.3's
+javascript part takes out.
+
 **W2.27 is under way**: swift's and csharp's serializers write a
 number as the canonical does, so the number 2^63, which the text of
 the largest 64-bit integer parses to, no longer stops swift's process
@@ -1608,14 +1622,11 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.5**, the documents that say station builds natively: W8.4's
-   thirteen ports have moved, and "What each part of W8.4 does" says
-   what each settled. swift's part of W7.4 waits on `sekreto-4`.
-2. **W2.27**'s next part: a number at 2^63 in the other fourteen
+1. **W2.27**'s next part: a number at 2^63 in the other fourteen
    ports' serializers, with a test in each. Of those only java's was
    run, and it writes `9223372036854775807`, which reads back as the
    number. It waits on no one.
-3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -2100,18 +2111,27 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.5: the documents say what station does** (2026-12-21).
+  `station-and-plugin.md`, `station-and-plugin-plan.md`,
+  `station-declarative-config.md` and the root `README.md` said
+  station builds natively to plugin's semantics. They now say that it
+  did, and that since D-2026-11-11-4 every port calls plugin's port of
+  its language but javascript, whose grammar and order wait on its CI
+  lane. §2.1's budget of about 800 lines a port did not hold: station
+  writes adapters.
 - **W8.4's thirteenth and last part: lua takes voxgig/plugin**
-  (2026-12-21), as python, ruby, php, java, perl, rust, c, csharp, cpp,
-  swift, dart and elixir do, and W8.4 is done. LuaRocks has no package
-  for plugin's lua port, an SDK without `secrets` carries none, and the
-  SDK's rockspec installs station's payload as one module, so the
-  module carries the four modules it calls inside itself, between
-  markers `make vendor-check` holds to the checkout. W4.2 had given lua
-  a ref grammar and an order resolver, so the part replaced all three
-  pieces, where the adoption note counted one. plugin's lua port knows
-  a map by its own tag, so a block's maps cross into plugin's and back,
-  and an object, which `main` merged as a map, now passes as itself.
-  lua's module grew by 85 lines, the copy not counted.
+  (2026-12-21, voxgig/station#222), as python, ruby, php, java,
+  perl, rust, c, csharp, cpp, swift, dart and elixir do, and W8.4 is
+  done. LuaRocks has no package for plugin's lua port, an SDK without
+  `secrets` carries none, and the SDK's rockspec installs station's
+  payload as one module, so the module carries the four modules it calls
+  inside itself, between markers `make vendor-check` holds to the
+  checkout. W4.2 had given lua a ref grammar and an order resolver, so
+  the part replaced all three pieces, where the adoption note counted
+  one. plugin's lua port knows a map by its own tag, so a block's maps
+  cross into plugin's and back, and an object, which `main` merged as a
+  map, now passes as itself. lua's module grew by 85 lines, the copy not
+  counted.
 - **W8.4's twelfth part: elixir takes voxgig/plugin** (2026-12-21,
   voxgig/station#221), as
   python, ruby, php, java, perl, rust, c, csharp, cpp, swift and dart
@@ -3344,8 +3364,8 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its lua part, is
-  the 44th, and is true until that part merges.
+  row" of a part that has since merged. W8.5's is the 44th, and is
+  true until it merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.
 - `rust/README.md`'s factory example, under "The declarative front

@@ -7,7 +7,9 @@ option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
 plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp,
 cpp and then swift on all three on 2026-12-16, and dart, elixir and
-lua on 2026-12-17: all thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+lua on 2026-12-17: all thirteen others. W8.5 brought the documents
+that said station builds natively up to date the same day. The owner
+ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.

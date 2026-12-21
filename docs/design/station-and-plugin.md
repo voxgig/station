@@ -1,7 +1,9 @@
 # Reconciliation: voxgig/station and voxgig/plugin
 
 Status: **reconciled** (2026-08-22). Supersedes the one-sided assessment
-this file previously held.
+this file previously held. §0, §2.1, §4 and §5 say what station has
+done since it took plugin as a library (D-2026-11-11-4), as of
+2026-12-17.
 
 [voxgig/plugin](https://github.com/voxgig/plugin) is a general plugin
 architecture — one model, ported to every language the Voxgig stack
@@ -68,22 +70,32 @@ plugin from quietly becoming station-shaped.
 
 ## 0. The settled position
 
-**Adopt the model now. Adopt the library when it has ports.**
+**Adopt the model now. Adopt the library when it has ports.** Both
+halves have happened.
 
-Station builds its Stages 2–3 natively against plugin's semantics;
-plugin extracts the implementation afterwards. This is P§17.1's plan
+Station built its Stages 2–3 natively against plugin's semantics, and
+plugin extracted the implementation afterwards. That was P§17.1's plan
 rather than its fallback, for the reason in §2.1 below: station had
 sixteen written ports when this was settled and plugin had none, and a
 library cannot lead its only consumer across sixteen languages. Both
-sides have since run the plan — station's Stages 1–3b are merged,
-built natively to plugin's semantics, and plugin has five green
-implementations with P3's extraction target discharged — which is the
-settled position working, not a reason to revisit it.
+sides ran the plan — station's Stages 1–3b merged, built natively to
+plugin's semantics, and plugin reached a port in each of station's
+sixteen languages, with P3's extraction target discharged.
 
-What that costs is drift between two implementations before they meet,
-and the mitigation is the corpus — plugin ships `ref` and `config` as
-pure data early, with `lifecycle` and `order` behind P§15.2's driver
-contract, and station holds itself to all four.
+Then the library had ports, and the owner ruled on 2026-11-11 that
+station take it, port by port, canonical first
+([`decisions.md`](./decisions.md), D-2026-11-11-4). Each port now calls
+plugin's port of its language for the ref grammar, the feature order
+and the option ladder, but javascript, whose grammar and order wait on
+its CI lane linking plugin-js, and whose ladder follows them
+([`station-plugin-adoption.md`](./station-plugin-adoption.md);
+`docs/plan/plan.md`, W8). What stays station's is §3.3's.
+
+What the native phase cost was drift between two implementations
+before they met, and the mitigation was the corpus — plugin ships `ref`
+and `config` as pure data, with `lifecycle` and `order` behind
+P§15.2's driver contract, and station holds itself to all four. Where a
+port calls plugin there is no second implementation left to drift.
 
 
 ## 1. Four asks, all landed
@@ -152,7 +164,16 @@ and it gives plugin's TypeScript port a real consumer on day one.
 take the library, one at a time ([`decisions.md`](./decisions.md),
 D-2026-11-11-4). The first premise above no longer holds: plugin has a
 port in each of station's sixteen languages. The budget in the second
-paragraph has not been measured since it was written.
+paragraph did not hold either, once measured: it assumed station would
+carry plugin's core in every language, and plugin ships that core
+itself, so station writes adapters. The canonical came out 33 lines
+smaller, and the other ports from thirteen lines smaller to some three
+hundred larger, c's, plugin's own code not counted where a port carries
+a copy of what it calls
+([`station-plugin-adoption.md`](./station-plugin-adoption.md) §4). By
+2026-12-17 every port had taken the library but javascript, whose
+grammar and order wait on its CI lane linking plugin-js, and whose
+ladder follows them.
 
 ### 2.2 The credential guarantee inverts
 
@@ -482,7 +503,8 @@ stay station's:
 **station** — unchanged from the original recommendation except where
 §2 settles a question it left open. Items 1–5 have since landed with
 Stages 1–3b ([`station-and-plugin-plan.md`](./station-and-plugin-plan.md)
-tracks the state); item 6 stays deliberately deferred:
+tracks the state), and the owner's ruling of 2026-11-11 overtook item
+6:
 
 1. **Stage 1 proceeds immediately.** Grammar, shape file, normalizer,
    corpus sections — station's own data, dependent on nothing here.
@@ -493,7 +515,9 @@ tracks the state); item 6 stays deliberately deferred:
    now defined as plugin's `default` map (§3.1).
 3. **Build Stages 2–3 natively, to plugin's semantics** — state names,
    ref grammar, the §3.2 ladder, list-replace, vacuous constraint
-   satisfaction — written so plugin can extract them.
+   satisfaction — written so plugin can extract them. Since W8 the ref
+   grammar, the ladder and the order are plugin's own, which each port
+   but javascript calls.
 4. **Adopt P§7's ordering in §8.4 now** — constraints and bands,
    vacuous satisfaction, and station's pinned wrap position expressed
    as a pin rather than a validation special case. **Keep `transport`
@@ -506,7 +530,10 @@ tracks the state); item 6 stays deliberately deferred:
    plugin's merge (§2.5).
 6. **Revisit the dependency when plugin reaches tier 3** — most ports
    have something to depend on, sdkgen's P§17.2 decision is likelier to
-   have landed, and the trade is being made for two consumers.
+   have landed, and the trade is being made for two consumers. In the
+   event the owner took it without the second consumer
+   (D-2026-11-11-4), and W8 moved every port onto the library but
+   javascript.
 
 **plugin** — items 1 and 2 are discharged (C1 and C2 shipped with
 voxgig/plugin#7, leading P1 rather than trailing it), and item 3
@@ -530,4 +557,7 @@ station to run against:
   used by more than one library. sdkgen features are the candidate and
   the bet is probably right, but station should not carry the cost of
   proving it in sixteen languages before the second consumer exists.
+  The owner ruled to carry it anyway (D-2026-11-11-4), and it came out
+  at adapters (§2.1). No second consumer has appeared: sdkgen's
+  adoption is still open (plugin's register, item 6.2).
 - **`active` overloading** (§2.10) — **fixed**: the status is `live`, the config key stays `active`.

@@ -99,13 +99,13 @@ yet: attaching any other port, and the proxy features
   station as its first host: what the two designs share, where they
   disagreed, and which side moved. The core of it: adopt the model
   now (`name$tag` refs, the precedence ladder, constraint-and-band
-  ordering), take the library as a dependency only when it has ports.
-  Pinned to a specific plugin revision and re-pinned as its design
-  advances.
+  ordering), take the library as a dependency only when it has ports,
+  which every port but javascript has since done (W8). Pinned to a
+  specific plugin revision and re-pinned as its design advances.
 - [`docs/design/station-and-plugin-plan.md`](./docs/design/station-and-plugin-plan.md)
   — the cross-repo sequencing that neither per-repo plan can state
   from inside its own repo: the two tracks, the four meeting points,
-  and the four obligations (C1–C4) the build-natively decision hangs
+  and the four obligations (C1–C4) the build-natively decision hung
   on, with their current state.
 - [`sdkgen-station/`](./sdkgen-station/) — the sdkgen feature package
   (design §9 item 5): the feature model, per-target adapter overlays,

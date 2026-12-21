@@ -1,7 +1,8 @@
 # Plan: completing voxgig/plugin and voxgig/station
 
 Status: **plan** (2026-08-22; the state in §0, §3 and §4.2 refreshed
-2026-11-10). Companion to
+2026-11-10, and §0, §1, §6 and §7 brought to station's taking plugin
+as a library on 2026-12-17). Companion to
 [`station-and-plugin.md`](./station-and-plugin.md), which settles *what*
 the two designs agree; this settles *when*, and in which repo.
 
@@ -41,12 +42,22 @@ document exists to name: **both tracks are systems now**, and what is
 open between them is P3.1's extraction. The C4 conformance harness is
 wired and runs in station's CI (§3).
 
+Since then station has taken plugin as a library
+([`decisions.md`](./decisions.md), D-2026-11-11-4; §6). Every port
+calls plugin's port of its language for the ref grammar, the feature
+order and the option ladder, but javascript, whose grammar and order
+wait on its CI lane linking plugin-js, and whose ladder follows them
+(`docs/plan/plan.md`, W8).
+
 
 ## 1. Shape: two tracks, four meeting points
 
 The reconciliation's core decision — station builds natively, plugin
-extracts — means the two tracks are *mostly independent*, which is the
-point. They are not fully independent, and the couplings are few enough
+extracts — made the two tracks *mostly independent*, which was the
+point. Since D-2026-11-11-4 station's ports call plugin's (§0, §6),
+which adds a coupling the figure predates: a change to plugin reaches
+station at the pins and checkouts `docs/plan/upstream.md` lists. The
+tracks were never fully independent, and the couplings are few enough
 to name:
 
 ```
@@ -289,7 +300,7 @@ coordination.
 | decision | owner | gates | current state |
 |---|---|---|---|
 | Does **sdkgen** adopt plugin? (P§17.2) | sdkgen | nested hosts *natively*; deletion of `transport`; the seventeen-model change | **open** — explicitly uncommitted; carries a propagation cost across 23 template trees |
-| Does **station take the library as a dependency**? | station | **not** the native port rollout — that resumed after P4 (§5.1). This decides only whether ports later *replace* their native implementation with the library, and the +800-lines-per-port trade | **decided on 2026-11-11: yes**, port by port, canonical first ([`decisions.md`](./decisions.md), D-2026-11-11-4; the work is W8 of `docs/plan/plan.md`). The owner ruled against the deferral this row used to record, and without the second consumer §7 asks for. Before that it was deferred to plugin tier 3 (P5), by design, and non-blocking for native ports |
+| Does **station take the library as a dependency**? | station | **not** the native port rollout — that resumed after P4 (§5.1). This decides only whether ports later *replace* their native implementation with the library, and the +800-lines-per-port trade | **decided on 2026-11-11: yes**, port by port, canonical first ([`decisions.md`](./decisions.md), D-2026-11-11-4; the work is W8 of `docs/plan/plan.md`). The owner ruled against the deferral this row used to record, and without the second consumer §7 asks for. Before that it was deferred to plugin tier 3 (P5), by design, and non-blocking for native ports. By 2026-12-21 every port had taken the library but javascript, whose grammar and order wait on its CI lane linking plugin-js, and whose ladder follows them (W8.3) |
 | Is **`active`** renamed? | plugin | P1's public API and its corpus fixtures | **settled** — the status is `live`, the key stays `active`; see below |
 | Does **P3b move earlier**? | plugin | only if P3 turns up a station requirement needing capabilities | **overtaken** — P3b has landed (plugin's §11 complete) ahead of P3.1's extraction run, so the question closed itself |
 
@@ -323,11 +334,11 @@ fixture** — which was the whole point of dating it.
 
 | risk | why it is real | mitigation |
 |---|---|---|
-| **Silent drift** between station's native implementation and plugin's canonical | Nothing fails when a team stops running another repo's corpus. C4 has no enforcement — and Stages 2–3b landing without the wiring proved it. | Make plugin's `ref`/`config`/`lifecycle`/`order` corpus part of station's own CI — the C4 harness, wired in `ce0819b` and green there (§3). It runs in the canonical; the other ports are held to the canonical by station's own corpus. |
+| **Silent drift** between station's native implementation and plugin's canonical | Nothing fails when a team stops running another repo's corpus. C4 has no enforcement — and Stages 2–3b landing without the wiring proved it. | Make plugin's `ref`/`config`/`lifecycle`/`order` corpus part of station's own CI — the C4 harness, wired in `ce0819b` and green there (§3). It runs in the canonical; the other ports are held to the canonical by station's own corpus. Since W8 no port but javascript has a native implementation left to drift: each calls plugin's port of its language, which plugin's own corpus holds. |
 | **C1 arrives late** | *Retired*: C1 led P1 (voxgig/plugin#7), as the guard required | — |
 | **P4 changes the model after station has ported** | *Retired*: P4 completed alongside station's grammar crossing (§4.3 M4), and its findings landed in the canonical before Stage 5's later tranches | — |
 | **Plugin is a document and station is a system** | *Closed*: five implementations pass the 527-entry corpus, so estimates past P1 are about work that exists | — |
-| **The second consumer never appears** | The +800-lines-per-port trade only pays with more than one consumer, and sdkgen's adoption is uncommitted | The dependency decision is already deferred to P5; keep it deferred rather than assuming |
+| **The second consumer never appears** | The +800-lines-per-port trade only pays with more than one consumer, and sdkgen's adoption is uncommitted | *Overtaken*: the owner ruled to take the library without one (D-2026-11-11-4); see below |
 
 The last one deserves its own sentence, because it is the risk that
 invalidates the plan rather than delaying it: **if sdkgen never adopts
@@ -343,7 +354,10 @@ D-2026-11-11-4). The risk in the last row stands as written, and no
 second consumer has appeared. What changes is the mitigation: station
 no longer avoids the cost by waiting, so the first step of the adoption
 is a design note that measures it on the canonical before any other
-port moves (`docs/plan/plan.md`, W8).
+port moves (`docs/plan/plan.md`, W8). The note found the cost at
+adapters, since plugin ships its core in every language
+([`station-plugin-adoption.md`](./station-plugin-adoption.md) §4.4),
+and by 2026-12-17 every port had moved but javascript.
 
 
 ## 8. Tracking
