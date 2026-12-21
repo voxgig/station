@@ -6,8 +6,8 @@ grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
 plugin-js. W8.4 put python, ruby, php, java, perl, rust, c, csharp,
-cpp and then swift on all three on 2026-12-16, the first ten of the
-thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+cpp and then swift on all three on 2026-12-16, and dart on
+2026-12-17, the first eleven of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.
@@ -248,6 +248,9 @@ swift grew by fifty-eight: it too had an order resolver to replace by
 then, its grammar shrank by sixteen, and its ladder crosses each block
 into plugin's value and back.
 dart, elixir and lua replace only the ladder, which adds a few lines.
+dart grew by twenty-six in the event: it too had a grammar and an
+order resolver to replace by then, its grammar shrank by sixteen, and
+its ladder hands each block to plugin as it is.
 
 What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
@@ -259,7 +262,8 @@ carries with its `secrets` feature, so for them plugin is a new dependency,
 found the way their language finds a sibling checkout. dart's package
 carries a copy of sekreto's Dart port, which pub cannot fetch, and of
 plugin's Dart library beside it, which that port imports, so its build
-already holds plugin.
+already holds plugin. Station's dart imports that copy too, and adds
+nothing.
 
 ### 4.3 Two copies of plugin
 
@@ -345,6 +349,9 @@ came out 33 lines smaller.
    port has no manifest (`docs/plan/upstream.md`, `plugin-18`). The
    target has a name of station's own, since a generated SDK with
    `secrets` builds the plugin it vendors under plugin's (§4.3).
+   dart's package carried plugin's Dart library already, and station's
+   three pieces import that copy, so the package gains nothing
+   (`docs/plan/upstream.md`, `plugin-14`).
 
 Each port's step re-runs its own corpus. Only typescript runs C4.
 

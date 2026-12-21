@@ -19,6 +19,7 @@ import 'conform.dart';
 import 'declarative.dart';
 import 'exposure.dart';
 import 'placement.dart';
+import 'plugin.dart';
 import 'station.dart';
 
 String? ONLY;
@@ -43,6 +44,7 @@ Future<void> main(List<String> args) async {
 
   conformCases(addcase);
   declarativeCases(addcase);
+  pluginCases(addcase);
   stationCases(addcase);
   placementCases(addcase);
   exposureCases(addcase);

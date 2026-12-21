@@ -86,15 +86,18 @@ as a target of station's own package, `VoxgigStationPlugin`, built from
 (`PLUGIN_HOME`, or a sibling), as plugin's Swift port has no manifest.
 The target is not named `VoxgigPlugin`: a generated SDK with `secrets`
 has a target of that name, and SwiftPM takes one of a name in a build.
+dart takes plugin's Dart library for all three, from the copy its
+package carries at `dart/lib/src/vendor/plugin`, beside its copy of
+sekreto's, which imports it: pub can fetch neither, and `make
+vendor-check` holds the copy to the checkout (`PLUGIN_HOME`).
 The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears
 anywhere else, it came through sekreto: `proxy/go.mod` lists it as
 indirect, the elixir suites
-compile plugin's elixir port under sekreto's, the lua suites put
-plugin's lua port on the path beside sekreto's, and the dart library
-carries plugin's Dart library beside its copy of sekreto's.
+compile plugin's elixir port under sekreto's, and the lua suites put
+plugin's lua port on the path beside sekreto's.
 
 Attaching to the proxy adds no dependency, but in lua: its link speaks
 through luasocket, the one well-known dependency design §2.2 allows a
@@ -122,7 +125,7 @@ two:
 | `lua` | the `feature.secrets.sekreto` a generated SDK carries for its own `secrets` feature, required at run time, as struct is, else `sekreto` from `package.path`; the port declares neither, and is env-only, saying so, without it. Its suites put sekreto's and plugin's lua ports on the path from the checkouts CI takes, build the mini vault's module where the lua5.4 headers are, and run once more with `STATION_SEKRETO=off` |
 | `c` | source vendored at `c/vendor/sekreto`, read out of git at `SEKRETO_C_COMMIT` (`tools/vendor.py`) and stamped with it; sekreto's core is built on voxgig/plugin's C host from a sibling checkout (`PLUGIN_HOME`), which station calls too. The sdkgen-station payload takes the sekreto a generated SDK compiles for its own `secrets` feature, and is built env-only without one |
 | `cpp` | the sekreto a generated SDK compiles for its own `secrets` feature, included from beside the header when the SDK carries that feature's `kinds.mk` and sekreto's header, as struct is; the port declares neither, and is env-only, saying so, without it. Its suites build twice, env-only and with `VXSTN_SEKRETO` against the sekreto and plugin checkouts CI takes, and `make -C cpp payload-check` lays the payload out as an SDK does, in four layouts, with and without the `secrets` build |
-| `dart` | source vendored at `dart/lib/src/vendor/sekreto`, read out of git at `SEKRETO_DART_COMMIT` (`tools/vendor.py`) and stamped with it, as pub cannot fetch sekreto's Dart port, which has no `lib/`; plugin's Dart library, which that port imports and which has no pubspec, is vendored beside it from the checkout `make vendor-check` reads. Only `lib/src/secrets.dart` imports either, and the package exports neither |
+| `dart` | source vendored at `dart/lib/src/vendor/sekreto`, read out of git at `SEKRETO_DART_COMMIT` (`tools/vendor.py`) and stamped with it, as pub cannot fetch sekreto's Dart port, which has no `lib/`; plugin's Dart library, which that port imports and which has no pubspec, is vendored beside it from the checkout `make vendor-check` reads. `lib/src/secrets.dart` imports sekreto's copy, and since W8.4 `ref.dart`, `feature.dart` and `profile.dart` import plugin's; the package exports neither |
 
 The remaining one — `swift` — does not load
 sekreto at all; it mentions it only in comments. (`perl`'s vendored SDK

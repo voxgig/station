@@ -1,7 +1,16 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.27's first
-part: swift's and csharp's canonical serializers write a number as the
+Snapshot, **2026-12-17**. `main`'s last code change is W8.4's
+eleventh part: dart takes voxgig/plugin's Dart library directly, for
+its ref grammar, its feature order and its option ladder, as python,
+ruby, php, java, perl, rust, c, csharp, cpp and swift do. The package
+already carried that library, beside its copy of sekreto's Dart port,
+which imports it, so station's three pieces import the same copy, and
+neither the package nor what an application declares gains anything.
+W4.2 had given dart a ref grammar and an order resolver before this
+part, so it replaced all three, where the adoption note counted one.
+Before it came W2.27's first part (voxgig/station#219):
+swift's and csharp's canonical serializers write a number as the
 canonical's `JSON.stringify` does, through no integer, so the number
 2^63, which the text of the largest 64-bit integer parses to, no
 longer stops swift's process or comes out of csharp's negated. Both
@@ -529,6 +538,21 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's dart part, run here on its branch**, on Dart 3.14.4.
+  `make -C dart test` passes 197 cases with one skipped, where `main`
+  passes 186 with the same one skipped, the corpus's nineteen sections
+  among them, and the daemon's cases against the daemon built from
+  `proxy/`. Eleven tests are new. On `main`, eight of the nine that
+  compile there pass: a profile resolved without validation took a key
+  no ref can be. Twenty-six deliberate breaks were run, and twenty-five
+  fail the suite. The twenty-sixth, bands ranked by a keyed map, is no
+  fault in Dart, whose map holds `0`, `0.0` and `-0.0` as one key.
+  Asked directly, plugin's Dart port orders 1e19 and 1e300 as one
+  band, and throws on an infinite one. `make dart-install-check`
+  resolves the committed tree alone and beside a stand-in SDK. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass, and every pending patch still applies. The comment gate reads
+  no Dart.
 - **W2.27's first part, run here on its branch**, on Swift 6.4.1 and
   .NET 8.0.134. `make -C swift build-clean` builds the library alone,
   and `make -C swift test` passes 147 tests, three more than before.
@@ -1458,9 +1482,9 @@ one, and on a struct from before the change each refuses it.
 ## In flight
 
 **W8.4 is under way**: python, ruby, php, java, perl, rust, c, csharp,
-cpp and swift take voxgig/plugin for their ref grammar, feature order
-and option ladder. dart follows, then elixir and lua.
-"What each part of W8.4 does", below, holds what the first ten
+cpp, swift and dart take voxgig/plugin for their ref grammar, feature
+order and option ladder. elixir and lua follow.
+"What each part of W8.4 does", below, holds what the first eleven
 settled. cpp's part leaves a decision with the owner
 (D-2026-12-16-2).
 
@@ -1522,8 +1546,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: dart, elixir and lua;
-   then W8.5, the
+1. **W8.4**'s other ports, in its row's order: elixir and lua; then
+   W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
@@ -1547,8 +1571,8 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Ten parts have landed: python, ruby, php, java, perl, rust, c,
-csharp, cpp and swift. These hold for every port still to go, in the
+Eleven parts have landed: python, ruby, php, java, perl, rust, c,
+csharp, cpp, swift and dart. These hold for every port still to go, in the
 adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
 
 - **Read the port before the note's count of it.** The note counted
@@ -1576,14 +1600,18 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   (`plugin-15`). Its C host and its C++ port read any number, and c
   and cpp send ranks all the same. Its Swift port reads a whole
   `Double` and turns it into an `Int`, which stops the process past an
-  `Int`'s range: a band of 1e19, sent as written, ends the program. A
-  rank is never past it. Where a conversion can stop the program, test
+  `Int`'s range: a band of 1e19, sent as written, ends the program. Its
+  Dart port reads an `int`, and turns a whole `double` into one, which
+  Dart clamps past an `int`'s range, so 1e19 and 1e300 are one band,
+  and refuses for an infinite one, the number the text `1e400` parses
+  to. A rank is never past it. Where a conversion can stop the program, test
   a band past the integer's range. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
   float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
   do, and a Perl hash key is the
-  band's text, which is one text for `0.3` and for `0.1 + 0.2`. Each
-  feature keeps its own band in the result.
+  band's text, which is one text for `0.3` and for `0.1 + 0.2`. A Dart
+  map does not break it: it holds `0`, `0.0` and `-0.0` as one key,
+  with one hash. Each feature keeps its own band in the result.
 - **Mind how the language tells a number from a string.** plugin's
   perl port reads the scalar's flags, and perl flags an integer as a
   string once it has been used as text. So perl sends each name and
@@ -1642,7 +1670,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   there. Test the ladder with 9007199254740993. cpp sends its leaves
   the same way, though its own number is a double too: the table
   spares a conversion each way, and a value plugin has no kind for, a
-  key set to nothing, comes back as it went. swift needs no table:
+  key set to nothing, comes back as it went. dart needs none: plugin's
+  Dart port takes station's values as they are, so an `int` past 2^53
+  comes back an `int`. swift needs no table either:
   plugin's Swift value is an enum whose number is a `Double`, as
   station's is, so a block crosses whole and comes back as given, and
   the shape is live, as in typescript and go. Breaks of the crossing
@@ -1686,7 +1716,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   `make -C swift beside-sdk` holds it with a stand-in SDK. The port's
   own suite cannot see this, and nor can an application that takes the
   port alone. elixir and lua meet the question next: read what an SDK
-  of theirs carries with `secrets`, and what it carries without.
+  of theirs carries with `secrets`, and what it carries without. dart
+  did not: plugin was in its build already, and sdkgen has no Dart
+  target.
 - **Ask what the native code leaned on.** cpp's native grammar asked
   `std::isalpha` and `std::isalnum`, which answer by the process's
   locale. Under a Latin-1 locale, `main` takes `caf\xe9` for a name
@@ -1749,7 +1781,8 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
     crossing (a null dropped, a number made whole, a zero's sign lost,
     a list read back empty), the plugin link not made for the
     library's own build, and the port's plugin built under the name an
-    SDK's goes by.
+    SDK's goes by; dart ran none of its own, as every break an earlier
+    port ran applied to it, and one of them is no fault there.
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`. Or it means
@@ -1759,7 +1792,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   C++ port reads any number. Show that by a run before dropping the
   break, and write the fault it stood for. In swift the same break
   fails twice over: 0.5 orders as 0, and a band past an `Int`'s range
-  stops the suite.
+  stops the suite. In dart, bands ranked by a keyed map order as the
+  count by value does, since a Dart map holds `0`, `0.0` and `-0.0` as
+  one key.
 - **The dependency is declared as sekreto declares plugin, so one copy
   serves both.** python names it by git URL, unpinned, since pip
   refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
@@ -1785,7 +1820,10 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   of station's own package, from a link `make vendor-plugin` makes to
   a checkout, as `vendor/struct` is. An application that takes the
   package by path makes that link too, and W3.8's route has to carry
-  plugin's sources.
+  plugin's sources. dart's package carried plugin's Dart library
+  already, beside its copy of sekreto's port, which imports it, as pub
+  can fetch neither: station's three pieces import that copy, so one
+  copy serves both, and nothing is added.
 - **A payload is built where no sekreto is, so check that plugin is
   there too.** c's payload is env-only in an SDK with no `secrets`
   feature, and that SDK compiles no plugin. So the payload carries the
@@ -1947,8 +1985,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W8.4's eleventh part: dart takes voxgig/plugin** (2026-12-21), as
+  python, ruby, php, java, perl, rust, c, csharp, cpp and swift do. The
+  package already carried plugin's Dart library, beside its copy of
+  sekreto's Dart port, which imports it, so station's three pieces
+  import that copy and the package gains nothing. W4.2 had given dart a
+  ref grammar and an order resolver, so the part replaced all three
+  pieces, where the adoption note counted one. plugin's Dart port
+  clamps a whole band past an `int`'s range and throws on an infinite
+  one, which a rank never is. dart's sources grew by 26 lines.
 - **W2.27's first part: a number as the canonical writes it, in swift
-  and csharp** (2026-12-21). Neither serializer goes through an
+  and csharp** (2026-12-21, voxgig/station#219). Neither serializer goes through an
   integer now, so the number 2^63 no longer stops swift's process or
   comes out of csharp's negated. Both print the canonical's digits
   past 2^53 too, and `null` for a number that is not finite, where
@@ -3157,7 +3204,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W2.27's, of its first part, is
+  row" of a part that has since merged. W8.4's, of its dart part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.
