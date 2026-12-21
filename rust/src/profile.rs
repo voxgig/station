@@ -3,11 +3,13 @@ use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 
+use voxgig_plugin::config::resolve_options;
 use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::error::StationError;
-use crate::jsonx::{jget, jmap, jstr, jtext};
+use crate::jsonx::{jget, jmap, jobj, jstr, jtext};
+use crate::shape::check_keys;
 
 pub fn find_config_file(from: Option<&Path>) -> Option<PathBuf> {
     let start = match from {
@@ -198,16 +200,71 @@ pub fn refapi(reference: &str) -> String {
     }
 }
 
-fn shallow(sources: &[Option<&Json>]) -> Json {
+/// §3.3: a block merges shallow, one key at a time, and plugin merges
+/// maps deeply unless the shape says otherwise. So every map-valued block
+/// key replaces, and a test holds this list to the grammar.
+pub fn block_shape() -> Json {
+    let replace = || jobj(vec![("$MERGE", jtext("replace"))]);
+    jobj(vec![
+        ("options", replace()),
+        ("policy", replace()),
+        ("agent", replace()),
+        ("feature", replace()),
+    ])
+}
+
+// Plugin reads the overlay under the profile's name, and the document
+// built here holds one.
+const OVERLAY: &str = "overlay";
+
+// Each block goes as its options. A value that is no map is no block.
+fn blocks(src: Option<&BTreeMap<String, Json>>) -> Json {
     let mut out: BTreeMap<String, Json> = BTreeMap::new();
-    for src in sources.iter().flatten() {
-        if let Json::Map(entries) = src {
-            for (k, v) in entries.iter() {
-                out.insert(k.clone(), v.clone());
-            }
+    for (key, block) in src.into_iter().flatten() {
+        if let Json::Map(_) = block {
+            out.insert(key.clone(), jobj(vec![("options", block.clone())]));
         }
     }
     Json::Map(out)
+}
+
+// Plugin's option ladder for one document: each `api` block is a
+// definition default and each `sdk` block an instance, in the base and
+// then in the overlay.
+struct Ladder {
+    input: Json,
+}
+
+impl Ladder {
+    fn new(
+        base_api: Option<&BTreeMap<String, Json>>,
+        base_sdk: Option<&BTreeMap<String, Json>>,
+        over_api: Option<&BTreeMap<String, Json>>,
+        over_sdk: Option<&BTreeMap<String, Json>>,
+    ) -> Ladder {
+        let overlay = jobj(vec![
+            ("default", blocks(over_api)),
+            ("instance", blocks(over_sdk)),
+        ]);
+        let doc = jobj(vec![
+            ("default", blocks(base_api)),
+            ("instance", blocks(base_sdk)),
+            ("profile", jobj(vec![(OVERLAY, overlay)])),
+        ]);
+        Ladder {
+            input: jobj(vec![
+                ("shape", block_shape()),
+                ("doc", doc),
+                ("profile", jtext(OVERLAY)),
+            ]),
+        }
+    }
+
+    fn block(&mut self, reference: &str) -> Result<Json, StationError> {
+        self.input.set("ref", jtext(reference));
+        resolve_options(&self.input)
+            .map_err(|err| StationError::new("station_instance_api", err.message))
+    }
 }
 
 fn merged_keys(maps: &[Option<&BTreeMap<String, Json>>]) -> Vec<String> {
@@ -224,6 +281,13 @@ pub fn resolve_profile(
     config: Option<&Json>,
     profile_name: &str,
 ) -> Result<ResolvedProfile, StationError> {
+    // Plugin raises its own error on a key outside the ref grammar, and a
+    // profile resolved without validation must still refuse it as station.
+    let faults = config.map(check_keys).unwrap_or_default();
+    if !faults.is_empty() {
+        return Err(StationError::new("station_instance_api", faults.join("; ")));
+    }
+
     let empty = Json::Map(BTreeMap::new());
     let profiles = config.and_then(|c| jget(c, "profiles")).unwrap_or(&empty);
     let base = jget(profiles, "default").unwrap_or(&empty);
@@ -243,26 +307,19 @@ pub fn resolve_profile(
     let base_sdk = jmap(base, "sdk");
     let over_sdk = jmap(overlay, "sdk");
 
+    // The api-level defaults in effect for this profile. A report, not an
+    // input to the instance merge below.
     let mut api: BTreeMap<String, Json> = BTreeMap::new();
+    let mut apiladder = Ladder::new(base_api, None, over_api, None);
     for slug in merged_keys(&[base_api, over_api]) {
-        api.insert(
-            slug.clone(),
-            shallow(&[
-                base_api.and_then(|m| m.get(&slug)),
-                over_api.and_then(|m| m.get(&slug)),
-            ]),
-        );
+        let block = apiladder.block(&slug)?;
+        api.insert(slug, block);
     }
 
     let mut sdk: BTreeMap<String, Json> = BTreeMap::new();
+    let mut sdkladder = Ladder::new(base_api, base_sdk, over_api, over_sdk);
     for reference in merged_keys(&[base_sdk, over_sdk]) {
-        let a = refapi(&reference);
-        let merged = shallow(&[
-            base_api.and_then(|m| m.get(&a)),
-            base_sdk.and_then(|m| m.get(&reference)),
-            over_api.and_then(|m| m.get(&a)),
-            over_sdk.and_then(|m| m.get(&reference)),
-        ]);
+        let merged = sdkladder.block(&reference)?;
 
         // Defaults are applied ONCE, to the fully merged instance. Had
         // the overlay block carried a synthesized `active` into the

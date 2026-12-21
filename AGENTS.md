@@ -60,16 +60,18 @@ loaded it, from the archive an application's `composer.json` already
 declared for sekreto, java takes `com.voxgig:plugin-java` in
 `java/pom.xml` for all three, at the version
 `java/deps/sekreto/pom.xml` names, from the jar
-`java/deps/plugin/pom.xml` builds, and perl takes `Voxgig::Plugin`
+`java/deps/plugin/pom.xml` builds, perl takes `Voxgig::Plugin`
 for all three, from `@INC`, as it takes sekreto: it has no manifest,
 and the bootstrap in `perl/lib/Voxgig/Station.pm` finds the payload's
-copy or a checkout (`PLUGIN_HOME`, or a sibling). The other ports
+copy or a checkout (`PLUGIN_HOME`, or a sibling), and rust takes
+`voxgig_plugin` in `rust/Cargo.toml` for all three, by a git pin at
+the commit its `[patch]` gives sekreto's crates, so that Cargo builds
+one crate for both. The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
 dependency is out of place until its turn comes. Where plugin appears
 anywhere else, it came through sekreto: `proxy/go.mod` lists it as
-indirect, a `[patch]` in
-`rust/Cargo.toml` supplies `voxgig_plugin` to sekreto's crates, the
+indirect, the
 c port builds sekreto's core on plugin's C host, the elixir suites
 compile plugin's elixir port under sekreto's, the lua suites put
 plugin's lua port on the path beside sekreto's, the cpp suites compile

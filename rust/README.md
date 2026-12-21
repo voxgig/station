@@ -51,7 +51,10 @@ dependency's, so these two tables cannot come with station:
   share one copy of the port and one ambient station.
 - The second supplies plugin to sekreto, whose crates name it by a path
   to a link that only sekreto's own `make deps` creates. A git checkout
-  of sekreto has no such link.
+  of sekreto has no such link. It names the commit this crate's manifest
+  takes plugin at, so Cargo builds one plugin for station and for
+  sekreto. With another commit there the build stops: station's `Json`
+  is the `Value` of sekreto's plugin, and station hands it to its own.
 
 `make install-check` builds an application from this block, with the
 committed tree in this repository's place, beside a crate that names
@@ -59,10 +62,13 @@ station as a generated SDK does, and runs it with no checkout in reach.
 
 ## Dependencies
 
-`voxgig_sekreto` and `voxgig-struct` are the two dependencies (design
-§10, §9). sekreto resolves secrets; struct validates the config
+`voxgig_sekreto`, `voxgig-struct` and `voxgig_plugin` are the three
+dependencies (design §10, §9, and
+[`station-plugin-adoption.md`](../docs/design/station-plugin-adoption.md)).
+sekreto resolves secrets; struct validates the config
 grammar — and struct is a **runtime** dependency, not a test one:
-`validate_config` runs at `open()`. Rust is also the design's stated
+`validate_config` runs at `open()`. plugin gives the ref grammar, the
+feature order and the option ladder. Rust is also the design's stated
 exception to "no transitive tree": sekreto takes `rustls` +
 `webpki-roots` for TLS, and that rides along. Nothing else. The
 proof the link gives the proxy is the HMAC-SHA256 that
@@ -73,10 +79,11 @@ struct comes from crates.io, from 0.2.0, the first release with `$NOF`,
 which the config shape uses. `Cargo.lock` holds 0.2.0, whose source is
 struct's at the commit the other ports take. sekreto, with
 `voxgig_sekreto_plugins` for every provider kind a profile may name,
-comes from sekreto's repository at `32b83ac`, the commit CI checks out,
-and plugin comes through the `[patch]` above, which this crate's own
-manifest carries too. So building the port needs no checkout beside
-this one.
+comes from sekreto's repository at `32b83ac`, the commit CI checks out.
+plugin comes from its repository at `8605cdc`, whose `rust/src` is its
+0.3.0 release's, and the `[patch]` above, which this crate's own
+manifest carries too, gives sekreto's crates that commit. So building
+the port needs no checkout beside this one.
 
 omni drives only the conformance suite, which is its own package in
 `corpus/`, so that the library's manifest never names it. `make vendor`
@@ -210,16 +217,24 @@ tool can hold a shared config to the same rule the loading ports apply.
 ## Feature declaration order
 
 §8.4's LAST tie-break — after constraints, after bands — is the order
-the config declared its features in. Station's value model IS sekreto's
-`Json`, whose maps are `BTreeMap`, and omni's `Json` is a `BTreeMap`
-too, so the authored order is gone before any config or corpus entry
-reaches this library. `resolve_order` therefore takes the declared order
-as an **explicit list** (the shape the Go port uses for the same reason)
-and falls back to **bytewise key order** when it is empty, which is
-every caller in this port today. Deterministic, and identical to the
-authored order whenever the config is authored in sorted order. This is
-the port's one behavioural divergence on §8.4, and it is the only one:
-constraints, bands, the pin and the cycle check are all exact.
+the config declared its features in. Station's value model IS plugin's
+`Value`, named through sekreto, whose maps are `BTreeMap`, and omni's
+`Json` is a `BTreeMap` too, so the authored order is gone before any
+config or corpus entry reaches this library. `resolve_order` therefore
+takes the declared order as an **explicit list** (the shape the Go port
+uses for the same reason) and falls back to **bytewise key order** when
+it is empty, which is every caller in this port today. Deterministic,
+and identical to the authored order whenever the config is authored in
+sorted order. This is the port's one behavioural divergence on §8.4,
+and it is the only one: constraints, bands, the pin and the cycle check
+are all exact.
+
+The sort is plugin's `resolve_order`. A feature name need not be a ref,
+so each feature goes as its position in that list. plugin's rust port
+reads a band only when it has no fraction, and station's is any number,
+so each band goes as its rank among the bands present, counted by
+value, and each row keeps its own band. A cycle comes back as
+`station_feature_order`, naming the features.
 
 The same map type is why `build()` hands the constructor
 `options.feature` as a **map**: the order is resolved there — so a cycle
@@ -275,14 +290,14 @@ does.
 |---|---|
 | `src/station.rs` | the core: ambient instance, instance-keyed registry, the declarative front door, events surface (ports `Station.ts`) |
 | `src/shape.rs` | `normalize_config` + `validate_config`, the embedded shape mirror, and the one seam between station's `Json` and struct's `Value` (ports `shape.ts`) |
-| `src/feature.rs` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `src/feature.rs` | the three-level feature merge, the constraint-and-band order, on plugin's sort, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `src/factory.rs` | the process-global (per-thread) factory table and `provide` (ports `factory.ts`) |
-| `src/instance.rs` | the §6.1 instance ref grammar (`instance_ref`, `check_ref`) |
+| `src/instance.rs` | the §6.1 instance ref grammar, which is plugin's (`instance_ref`, `check_ref`) |
 | `src/loader.rs` | `check_package` and `camelify` — the pure half of `loader.ts`, and why there is no loader here |
 | `src/binding.rs` | `bind` + per-request seam — the generated adapter's entry points (ports `adapter.ts` + the transport middleware) |
 | `src/descriptor.rs` | envtoken, secretname default, descriptor normalizer, canonical serializer (ports `descriptor.ts`) |
 | `src/secrets.rs` | the broker over sekreto: miss-vs-error, floorless exact-value scrub (ports `secrets.ts`) |
-| `src/profile.rs` | station.json lookup + profile resolution (ports `profile.ts`) |
+| `src/profile.rs` | station.json lookup + profile resolution, on plugin's option ladder (ports `profile.ts`) |
 | `src/events.rs` | StationEvent + the bounded ring / tap (ports `events.ts`, `types.ts`) |
 | `src/attach.rs` | the library's half of the wire: discovery, the token, the proof, the app name, the envelope and the answer, as pure decisions the corpus runs (ports `attach.ts`) |
 | `src/proxylink.rs` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over HTTP/1.1 it reads and writes itself (ports `attach.ts`'s `ProxyLink`) |

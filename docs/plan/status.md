@@ -1,9 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's fifth
-part: perl takes voxgig/plugin directly, for its ref grammar, its
-feature order and its option ladder, as python, ruby, php and java do.
-perl has no manifest: its bootstrap loads `Voxgig::Plugin` as it
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's sixth
+part: rust takes voxgig/plugin directly, for its ref grammar, its
+feature order and its option ladder, as python, ruby, php, java and
+perl do. `rust/Cargo.toml` names it by a git pin at the commit its
+`[patch]` already gave sekreto's crates, so Cargo builds one crate for
+both, and with two commits the port does not compile. Before it came
+W8.4's fifth part (voxgig/station#213), which did the same in
+perl. perl has no manifest: its bootstrap loads `Voxgig::Plugin` as it
 already did for sekreto, and now needs it in its own name. plugin's
 perl port reads a number by its scalar's flags, so station hands it
 each name as a string, and each position and band as a number made for
@@ -479,6 +483,20 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's rust part, run here on its branch.** rust's whole suite
+  passes, 158 tests where `main` passes 152, the corpus's nineteen
+  sections among them, on plugin's rust port at `8605cdc`, whose source
+  is its 0.3.0 release's. Fifteen deliberate breaks each fail it, and
+  one of them, plugin named at another commit than sekreto is given,
+  does not compile. On `main`, four of the six new tests pass: a
+  profile resolved without validation took a key no ref can be, and
+  there was no block shape to hold to the grammar. `make
+  rust-install-check` built an application from the README's block
+  with a fresh `CARGO_HOME`, on one plugin, with GitHub serving sekreto
+  and plugin and crates.io struct, and refused a tree whose pin and
+  `[patch]` differed. `make comments comments-test version-check
+  omni-isolation vendor-check` pass, and every pending patch still
+  applies.
 - **W8.4's perl part, run here on its branch.** perl's whole suite
   passes with the daemon built, 201 tests where `main` passes 193, the
   corpus's `config`, `instance`, `feature`, `instanceref` and `order`
@@ -1300,10 +1318,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php, java and perl take
+**W8.4 is under way**: python, ruby, php, java, perl and rust take
 voxgig/plugin for their ref grammar, feature order and option ladder.
-rust and c follow, then csharp, cpp, and swift, dart, elixir and lua.
-"What each part of W8.4 does", below, holds what the first five
+c follows, then csharp, cpp, and swift, dart, elixir and lua.
+"What each part of W8.4 does", below, holds what the first six
 settled.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
@@ -1357,7 +1375,7 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: rust and c,
+1. **W8.4**'s other ports, in its row's order: c,
    then csharp, cpp, and swift, dart, elixir and lua; then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
@@ -1378,8 +1396,8 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Five parts have landed: python, ruby, php, java and perl. These hold
-for every port still to go, in the adoption note's §5 order
+Six parts have landed: python, ruby, php, java, perl and rust. These
+hold for every port still to go, in the adoption note's §5 order
 (`docs/design/station-plugin-adoption.md`).
 
 - **Features go to plugin as positions, not names.** Each is `f<i>`,
@@ -1393,11 +1411,13 @@ for every port still to go, in the adoption note's §5 order
 - **Bands go as ranks.** Each of plugin's ports reads a band only in
   its own integer type, and any other number as 0: an `int` in python,
   an `Integer` in ruby, an int in php, in java a `Double` with no
-  fraction, so that a Java `Integer` is 0 too, and in perl a scalar
-  whose flags say number, so that an integer once used as text is 0
+  fraction, so that a Java `Integer` is 0 too, in perl a scalar
+  whose flags say number, so that an integer once used as text is 0,
+  and in rust an `f64` with no fraction
   (`plugin-15`). Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
-  float, a Java map tells `0.0` from `-0.0`, and a Perl hash key is the
+  float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
+  do, and a Perl hash key is the
   band's text, which is one text for `0.3` and for `0.1 + 0.2`. Each
   feature keeps its own band in the result.
 - **Mind how the language tells a number from a string.** plugin's
@@ -1415,7 +1435,10 @@ for every port still to go, in the adoption note's §5 order
   it says whether the port already orders by value.
 - **A cycle stays station's**: `station_feature_order`, "feature
   ordering constraints form a cycle among [...]", with the names
-  sorted. Any other plugin error is raised again as it came.
+  sorted. Any other plugin error is raised again as it came. Where
+  the resolver returns station's own error type, as rust's does, it
+  comes back as `station_feature_order` with plugin's message: no
+  input reaches one while station passes plugin no pin.
   `check_pin` stays station's.
 - **The ladder** is plugin's `resolve_options` with `ref`, the block
   shape and `profile` (`''` for `default`). Its `doc` holds `default`
@@ -1463,7 +1486,9 @@ for every port still to go, in the adoption note's §5 order
     overlay laid under the base; perl's were a position sent as the
     scalar its ref was built from, a band sent as text, the grammar
     asked of the scalar as given, and a feature's order read from the
-    resolved block.
+    resolved block; rust's were a position not sent, a tag held to the
+    name rule, and plugin named at another commit than sekreto is
+    given, which does not compile.
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`.
@@ -1476,7 +1501,10 @@ for every port still to go, in the adoption note's §5 order
   version sekreto's pom names, and Maven resolves one jar. perl has no
   manifest: its bootstrap loads plugin before sekreto, from the
   payload's copy, `@INC`, `PLUGIN_HOME` or a sibling, and now fails in
-  station's own name without it.
+  station's own name without it. rust's manifest names plugin by a git
+  pin at the commit its `[patch]` gives sekreto's crates. Its `Json` is
+  the `Value` of sekreto's plugin, so a second commit does not compile,
+  and `make rust-install-check` holds the pin to the `[patch]`.
 - **Each part's documents**:
   - the W8.4 row in `progress.md`, which gains a paragraph for the
     port and marks the part before it merged: its "is done, in the
@@ -1521,7 +1549,11 @@ habits beside them:
   `merge_method=merge` and the head's full 40-character `sha`. The
   checks are under `commits/<sha>/check-runs`.
 - **Run one heavy job at a time.** The attach suites carry timing
-  tests, which can fail when another build shares the machine.
+  tests, which can fail when another build shares the machine. rust's
+  `a_connection_error_is_described_as_node_describes_it` failed once
+  in some twenty runs here with nothing else running: it frees a port
+  and expects a refusal there, and another test of the run can take
+  the port first. It passed when run again.
 - **The comment gate reads only `.ts`, `.go`, `.rs`, `.aon` and
   `.aontu`** (`SOURCE_EXTS` in `tools/comment-gate.cjs`). In every
   other port, follow `COMMENT-POLICY.md` by hand.
@@ -1530,7 +1562,7 @@ habits beside them:
   `OMNI_HOME`, `SEKRETO_HOME`, `PLUGIN_HOME` and `STRUCT_HOME`. CI
   takes omni at `dcbab7a` and sekreto at `32b83ac`, and plugin and
   struct at their `main`; W8.4's parts ran plugin at `2202a61`, its
-  0.3.0 release. A plain `git clone` of each works. Check each
+  0.3.0 release, but rust's, which Cargo gives `8605cdc`. A plain `git clone` of each works. Check each
   toolchain with `command -v`, rather than trusting what an earlier
   container had: the image has had no dart, .NET, swift, elixir, lua
   or kotlin, and one session unpacked the first four itself.
@@ -1615,7 +1647,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's fifth part: perl takes voxgig/plugin** (2026-12-16), as
+- **W8.4's sixth part: rust takes voxgig/plugin** (2026-12-21), as
+  python, ruby, php, java and perl do. `rust/Cargo.toml` names it by a
+  git pin at the commit its `[patch]` gave sekreto's crates, so Cargo
+  builds one crate for both. plugin's rust port reads a band only when
+  it has no fraction, so each band goes as its rank, counted by value.
+  rust already ordered by a band's value.
+- **W8.4's fifth part: perl takes voxgig/plugin** (2026-12-21,
+  voxgig/station#213), as
   python, ruby, php and java do. It has no manifest: the bootstrap
   that found plugin for sekreto now needs it for station. plugin's
   perl port reads a number by its scalar's flags, so each name goes as
@@ -2769,7 +2808,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its perl part, is
+  row" of a part that has since merged. W8.4's, of its rust part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.

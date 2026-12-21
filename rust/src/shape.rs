@@ -296,7 +296,7 @@ struct Scanned {
 /// an `api` key a name (§3.1). A key that is neither could never be
 /// reached by the ref an SDK binds under. The maps are ordered, so every
 /// port reports the same faults in the same order.
-fn check_keys(cfg: &Json) -> Vec<String> {
+pub(crate) fn check_keys(cfg: &Json) -> Vec<String> {
     let mut faults = Vec::new();
     let empty = BTreeMap::new();
     for (pname, prof) in jmap(cfg, "profiles").unwrap_or(&empty).iter() {

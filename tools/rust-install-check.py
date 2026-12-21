@@ -227,6 +227,10 @@ def main():
         plugin = patches['README'].get('voxgig_plugin') or {}
         if not plugin.get('git') or not plugin.get('rev'):
             fail('the [patch] names no plugin commit')
+        direct = port.get('dependencies', {}).get('voxgig_plugin')
+        if direct != {'git': plugin['git'], 'rev': plugin['rev']}:
+            fail('rust/Cargo.toml takes another plugin than its [patch] gives sekreto: '
+                 + json.dumps(direct))
         if corpus.get('dependencies', {}).get('voxgig_sekreto') != {
                 'git': sekreto_url, 'rev': sekreto_rev}:
             fail('rust/corpus/Cargo.toml takes another sekreto than the port')
