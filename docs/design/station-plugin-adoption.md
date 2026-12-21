@@ -5,8 +5,9 @@
 grammar and feature order onto the library on 2026-12-02, and W8.7 its
 option ladder on 2026-12-14, on plugin 0.3.0 (§3.3). W8.3 put go on all
 three on 2026-12-04; javascript's two wait on its CI lane linking
-plugin-js. W8.4 put python, ruby, php, java, perl, rust and then c on
-all three on 2026-12-16, the first seven of the thirteen others. The owner ruled on 2026-11-11 that station's ports replace
+plugin-js. W8.4 put python, ruby, php, java, perl, rust, c and then
+csharp on all three on 2026-12-16, the first eight of the thirteen
+others. The owner ruled on 2026-11-11 that station's ports replace
 their native implementation of what plugin defines with plugin's port
 of their language (D-2026-11-11-4). This note says what that replaces,
 what stays station's, what it costs, and the order the ports go in.
@@ -237,6 +238,9 @@ value models, keep a leaf out of plugin's, which holds a number as a
 double, and keep plugin's answers, since its C host frees nothing a
 call allocates (§5). csharp
 and swift replace the grammar and the ladder, which nets out to little.
+csharp grew by some fifty in the event: it had an order resolver to
+replace by then, which shrank, and its ladder lays each block in
+plugin's own kind of map (§5).
 dart, elixir and lua replace only the ladder, which adds a few lines.
 
 What a port adds is the dependency, and for eleven ports it is already
@@ -297,7 +301,12 @@ came out 33 lines smaller.
    c asks it each ordering question once and keeps the answer
    (`docs/plan/upstream.md`, `plugin-16`).
 4. **csharp** (W8.4). It carries plugin through sekreto, and replaces
-   the grammar and the ladder.
+   the grammar and the ladder. By its turn W4.2 had given it the
+   `config` and `feature` sections, and an order resolver with them, so
+   it replaced all three. plugin's C# port reads a map only as its own
+   sorted map, where station's are the maps sekreto's parser makes. So
+   a block goes laid in one of plugin's, with its values as they are,
+   and plugin hands each back as given.
 5. **cpp** (W8.4). A full port, but plugin is new to its build. It is
    vendored the way c vendors sekreto. A generated SDK with `secrets`
    compiles plugin's C++ port under sekreto's, but one without it
@@ -307,7 +316,8 @@ came out 33 lines smaller.
    vendored beside its copy of sekreto's.
    Each should take plugin when it takes the `config` and `feature`
    sections it lacks (W4), so that none writes an order resolver only
-   to delete it.
+   to delete it. W4.2 landed before W8.4 reached them, so each now
+   carries one to replace, as csharp did.
 
 Each port's step re-runs its own corpus. Only typescript runs C4.
 

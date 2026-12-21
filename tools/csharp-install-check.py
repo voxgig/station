@@ -97,6 +97,15 @@ catch (StationError err)
     }
 }
 
+// plugin's order, as station takes it from the package's own assembly.
+var order = string.Join(",", Feature.ResolveOrder(Map(
+    "retry", Map("order", Map("after", "cache$eu")), "cache$eu", Map("order", Map("band", 0.5)),
+    "log", Map())).Select(row => row.Name));
+if ("log,cache$eu,retry" != order)
+{
+    Fail("the feature order is " + order);
+}
+
 // The seam a generated SDK's station feature binds through.
 var station = new Station(Config("pad"));
 var sdkconfig = Map(

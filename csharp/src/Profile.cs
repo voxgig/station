@@ -17,6 +17,10 @@ using System.Text.Json;
 
 using Voxgig.Sekreto;
 
+using PluginConfig = Voxgig.Plugin.Config;
+using PluginException = Voxgig.Plugin.PluginException;
+using PluginTypes = Voxgig.Plugin.Types;
+
 namespace Voxgig.Station
 {
     public static class Profile
@@ -250,26 +254,92 @@ namespace Voxgig.Station
             return -1 == at ? ref_ : ref_.Substring(0, at);
         }
 
-        // Shallow merge, per key, left to right - each source over the one
-        // before it. An overlay's `policy` REPLACES the base's entirely
-        // rather than merging `hosts` into it; an allowlist that widens
-        // because two precedence levels merged is the failure this rule
-        // prevents.
-        private static Dictionary<string, object> Shallow(
-            params Dictionary<string, object>[] sources)
+        private static SortedDictionary<string, object> Replaces()
         {
-            var out_ = new Dictionary<string, object>();
-            foreach (Dictionary<string, object> src in sources)
+            return new SortedDictionary<string, object>(StringComparer.Ordinal)
             {
-                if (null != src)
+                ["$MERGE"] = "replace",
+            };
+        }
+
+        /// <summary>
+        /// A block merges shallow, one key at a time (design 3.3): an
+        /// overlay's `policy` replaces the base's whole, so an allowlist
+        /// cannot widen because two levels merged. Plugin merges its maps
+        /// deeply unless the shape says otherwise, so every map-valued block
+        /// key replaces, and the suite holds this list to the grammar.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, object> BLOCK_SHAPE =
+            new SortedDictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["options"] = Replaces(),
+                ["policy"] = Replaces(),
+                ["agent"] = Replaces(),
+                ["feature"] = Replaces(),
+            };
+
+        // Each block goes to plugin as its options. Plugin's C# port reads a
+        // map only as its own SortedDictionary, so the block is laid in one
+        // and its values go as they are: plugin hands each back as given. A
+        // value that is no map is no block, and contributes nothing.
+        private static SortedDictionary<string, object> Blocks(Dictionary<string, object> src)
+        {
+            SortedDictionary<string, object> out_ = PluginTypes.NewMap();
+            foreach (KeyValuePair<string, object> e in src)
+            {
+                if (e.Value is IDictionary<string, object> block)
                 {
-                    foreach (KeyValuePair<string, object> entry in src)
-                    {
-                        out_[entry.Key] = entry.Value;
-                    }
+                    SortedDictionary<string, object> entry = PluginTypes.NewMap();
+                    entry["options"] =
+                        new SortedDictionary<string, object>(block, StringComparer.Ordinal);
+                    out_[e.Key] = entry;
                 }
             }
             return out_;
+        }
+
+        // Plugin's document for one profile: `api` blocks are definition
+        // defaults, `sdk` blocks instances, and the selected profile the
+        // overlay. A null `sdk` map leaves the instances out.
+        private static SortedDictionary<string, object> LadderDoc(string pname,
+            Dictionary<string, object> baseApi, Dictionary<string, object> baseSdk,
+            Dictionary<string, object> overApi, Dictionary<string, object> overSdk)
+        {
+            SortedDictionary<string, object> over = PluginTypes.NewMap();
+            over["default"] = Blocks(overApi);
+            if (null != overSdk)
+            {
+                over["instance"] = Blocks(overSdk);
+            }
+            SortedDictionary<string, object> profile = PluginTypes.NewMap();
+            profile[pname] = over;
+
+            SortedDictionary<string, object> doc = PluginTypes.NewMap();
+            doc["default"] = Blocks(baseApi);
+            if (null != baseSdk)
+            {
+                doc["instance"] = Blocks(baseSdk);
+            }
+            doc["profile"] = profile;
+            return doc;
+        }
+
+        private static Dictionary<string, object> Ladder(string ref_, string pname,
+            SortedDictionary<string, object> doc)
+        {
+            SortedDictionary<string, object> input = PluginTypes.NewMap();
+            input["ref"] = ref_;
+            input["shape"] = BLOCK_SHAPE;
+            input["profile"] = pname;
+            input["doc"] = doc;
+            try
+            {
+                return new Dictionary<string, object>(PluginConfig.ResolveOptions(input));
+            }
+            catch (PluginException err)
+            {
+                throw new StationError("station_instance_api", err.Message);
+            }
         }
 
         // Sorted union of the keys of every map argument (plain ordinal
@@ -349,7 +419,8 @@ namespace Voxgig.Station
         }
 
         /// <summary>
-        /// Merge the base profile ('default') with the selected overlay.
+        /// Merge the base profile ('default') with the selected overlay, on
+        /// plugin's option ladder.
         ///
         /// Design 3.3's total order for the two block levels, lowest first:
         ///
@@ -399,27 +470,31 @@ namespace Voxgig.Station
             Dictionary<string, object> overSdk =
                 Descriptor.AsMap(overlay.GetValueOrDefault("sdk"));
 
+            // Plugin raises its own error on a key outside the ref grammar,
+            // and a profile resolved without validation must still refuse it
+            // as station.
+            CheckKeys(config);
+
+            string pname = "default" == profileName ? "" : profileName;
+
             // The api-level defaults in effect for this profile. A REPORT,
             // not an input to the instance merge below.
+            SortedDictionary<string, object> apidoc =
+                LadderDoc(pname, baseApi, null, overApi, null);
             var api = new Dictionary<string, object>();
             foreach (string slug in MergedKeys(baseApi, overApi))
             {
-                api[slug] = Shallow(
-                    Descriptor.AsMap(baseApi.GetValueOrDefault(slug)),
-                    Descriptor.AsMap(overApi.GetValueOrDefault(slug)));
+                api[slug] = Ladder(slug, pname, apidoc);
             }
 
             // An api block declares no instance of its own (3.1), so the
             // ref set comes from the two `sdk` maps alone.
+            SortedDictionary<string, object> sdkdoc =
+                LadderDoc(pname, baseApi, baseSdk, overApi, overSdk);
             var sdk = new Dictionary<string, object>();
             foreach (string ref_ in MergedKeys(baseSdk, overSdk))
             {
-                string a = RefApi(ref_);
-                Dictionary<string, object> merged = Shallow(
-                    Descriptor.AsMap(baseApi.GetValueOrDefault(a)),
-                    Descriptor.AsMap(baseSdk.GetValueOrDefault(ref_)),
-                    Descriptor.AsMap(overApi.GetValueOrDefault(a)),
-                    Descriptor.AsMap(overSdk.GetValueOrDefault(ref_)));
+                Dictionary<string, object> merged = Ladder(ref_, pname, sdkdoc);
 
                 // Defaults are applied ONCE, to the fully merged instance.
                 // Had the overlay block carried a synthesized `active` into
