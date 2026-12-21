@@ -1,9 +1,19 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's eighth
-part: csharp takes voxgig/plugin's C# port directly, for its ref
-grammar, its feature order and its option ladder, as python, ruby, php,
-java, perl, rust and c do. `csharp/src/Station.csproj` names it by a
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's ninth
+part: cpp takes voxgig/plugin's C++ port directly, for its ref grammar,
+its feature order and its option ladder, as python, ruby, php, java,
+perl, rust, c and csharp do. plugin's C++ port is sources, where
+station's library was one header with nothing to link, so every
+program that includes the header now links five of plugin's objects.
+The port's Makefile compiles them from the checkout, and the
+sdkgen-station payload carries the five for an SDK whose `secrets`
+build compiles no plugin, with a `kinds.mk` that has the SDK compile
+them only there. An application of such an SDK was headers alone, and
+now links the SDK's archive: that cost is recorded as proposed, for
+the owner to sign off or reverse (D-2026-12-16-2). Before it came
+W8.4's eighth part (voxgig/station#216), which did the same
+in csharp. `csharp/src/Station.csproj` names plugin by a
 private project reference at the path sekreto's projects take, so a
 build holds one copy, and the package `make pack` builds carries the
 five assemblies it carried. plugin's C# port reads a map only as its
@@ -502,6 +512,27 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's cpp part, run here on its branch.** `make -C cpp test`
+  passes: the payload built in four SDK layouts, 57 unit tests
+  env-only and 64 under sekreto, where `main` passes 48 and 55, and
+  the corpus's sixteen sections in both builds. Nine tests are new. On
+  `main` eight of them pass, less the lines that read a list `main`
+  does not have: a profile resolved without validation took a key no
+  ref can be. Thirty-seven deliberate breaks each fail their check,
+  twenty-eight of the header against the suite, and nine of the
+  payload and the builds against `make -C cpp payload-check`, `make
+  vendor-check` or the link. One more, a band sent as it was written,
+  fails nothing, and is no fault here: plugin's C++ port orders by any
+  number. Two C++ SDKs generated with sdkgen 4.60.0, with and without
+  `secrets`, pass their own suites, and each archive holds one plugin,
+  the SDK's fifteen sources or the payload's five. An application
+  compiled by the SDK README's one line links against neither SDK
+  without its archive, and against each with it; on `main`'s payload
+  the SDK without `secrets` linked with no archive. Under a Latin-1
+  locale built for the run, `main`'s grammar takes `caf\xe9` for a
+  name, and this part's refuses it. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies. The comment gate reads no C++.
 - **W8.4's csharp part, run here on its branch**, on .NET 8.0.134.
   With the daemon built, csharp's whole suite passes 183 tests and
   skips one, the case against IPv6's loopback, where `main` passes
@@ -1374,11 +1405,12 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php, java, perl, rust, c and
-csharp take voxgig/plugin for their ref grammar, feature order and
-option ladder. cpp follows, then swift, dart, elixir and lua.
-"What each part of W8.4 does", below, holds what the first eight
-settled.
+**W8.4 is under way**: python, ruby, php, java, perl, rust, c, csharp
+and cpp take voxgig/plugin for their ref grammar, feature order and
+option ladder. swift follows, then dart, elixir and lua.
+"What each part of W8.4 does", below, holds what the first nine
+settled. cpp's part leaves a decision with the owner
+(D-2026-12-16-2).
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1431,8 +1463,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: cpp, then swift,
-   dart, elixir and lua; then W8.5, the
+1. **W8.4**'s other ports, in its row's order: swift, dart, elixir
+   and lua; then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
@@ -1452,9 +1484,9 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Eight parts have landed: python, ruby, php, java, perl, rust, c and
-csharp. These hold for every port still to go, in the adoption note's
-§5 order (`docs/design/station-plugin-adoption.md`).
+Nine parts have landed: python, ruby, php, java, perl, rust, c,
+csharp and cpp. These hold for every port still to go, in the adoption
+note's §5 order (`docs/design/station-plugin-adoption.md`).
 
 - **Read the port before the note's count of it.** The note counted
   csharp, swift, dart, elixir and lua without an order resolver, and
@@ -1478,8 +1510,8 @@ csharp. These hold for every port still to go, in the adoption note's
   whose flags say number, so that an integer once used as text is 0,
   in rust an `f64` with no fraction, and in csharp a `double` with no
   fraction, so that a boxed `int`, `long` or `decimal` is 0 too
-  (`plugin-15`). Its C host alone reads any number, and c sends ranks
-  all the same. Count the rank by value. A rank keyed by the band
+  (`plugin-15`). Its C host and its C++ port read any number, and c
+  and cpp send ranks all the same. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
   float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
   do, and a Perl hash key is the
@@ -1540,7 +1572,10 @@ csharp. These hold for every port still to go, in the adoption note's
   alone, so an integer past 2^53 would come back changed. plugin
   merges maps and replaces every other value whole, so c sends each
   value that is no map as its index in a table, and reads it back from
-  there. Test the ladder with 9007199254740993.
+  there. Test the ladder with 9007199254740993. cpp sends its leaves
+  the same way, though its own number is a double too: the table
+  spares a conversion each way, and a value plugin has no kind for, a
+  key set to nothing, comes back as it went.
 - **Mind what plugin's port holds on to.** plugin's C host allocates
   every value from one arena for the process and frees it only whole,
   and sekreto's chain lives there too, so station cannot free it
@@ -1554,6 +1589,25 @@ csharp. These hold for every port still to go, in the adoption note's
   collect its garbage, loop the per-request path and read the heap
   before and after. plugin's C++ port holds a value by shared pointer
   and has no arena (`cpp/src/value.hpp`), so cpp does not meet this.
+  The five files cpp calls keep no state between calls either (read),
+  so its calls need no lock.
+- **Where plugin's port is sources, a header stops being the whole.**
+  cpp's library was one header with nothing to link, and plugin's C++
+  port is `.cpp` files. cpp took them as they are: a program links
+  five, the port's Makefile compiles the checkout, and the payload
+  carries the five for an SDK that compiles none. An application of
+  such an SDK now links an archive it did not have. That is a cost to
+  the SDK's users, and so the owner's to accept: it is recorded as
+  proposed (D-2026-12-16-2), with what would lift it (`plugin-17`).
+  Before a port takes plugin, read what plugin's port of that language
+  is made of, and what an application of the port then has to do that
+  it did not.
+- **Ask what the native code leaned on.** cpp's native grammar asked
+  `std::isalpha` and `std::isalnum`, which answer by the process's
+  locale. Under a Latin-1 locale, `main` takes `caf\xe9` for a name
+  (run, with a locale built by `localedef`); plugin's port asks byte
+  ranges. The suite cannot hold it, having no such locale to count on,
+  so the row records the run.
 - **Five tests, as go's**:
   - a name outside the ref grammar orders, and a cycle is reported in
     station's terms;
@@ -1562,6 +1616,16 @@ csharp. These hold for every port still to go, in the adoption note's
   - a profile resolved without validation refuses a key no ref can be;
   - every map-valued block key in the config shape replaces, and only
     those.
+
+  cpp's first test holds two things no suite did before it. A
+  constraint that names an absent feature called `f1`, the ref a
+  position goes under, names no place. A cycle declared out of order
+  is still reported with its names sorted. In go on `main`, each fault
+  passes the whole suite: a constraint's absent name sent on to
+  plugin, and a cycle's names left in the order plugin gave (run).
+  The nine ports done order correctly and hold neither. Give both to
+  each port still to go. One corpus vector for each would hold all
+  sixteen, and is not written.
 
   Then the deliberate breaks that apply to the port, each applied, run
   and restored by a script. Each must fail the suite:
@@ -1590,13 +1654,20 @@ csharp. These hold for every port still to go, in the adoption note's
     plugin left out of the env-only link); csharp's were a band sent
     as it was written, the shape not handed to plugin, the profile not
     named to plugin, a name held to the tag rule, and the block
-    defaults given to each block before the ladder.
+    defaults given to each block before the ladder; cpp's were a
+    constraint's absent name sent on, a cycle's names left in the
+    order plugin gave, the first fault reported alone, a list crossed
+    into plugin as a map of its places, a name handed over as a C
+    string, and nine of its payload and builds (among them the
+    Makefile's test asking less than the header's).
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`. Or it means
   a break that is no fault: csharp's block defaults, laid under the
-  ladder's result, resolve every block as the code does. Show that by
-  a run before dropping the break, and write the fault it stood for.
+  ladder's result, resolve every block as the code does, and cpp's
+  band sent as it was written orders as its rank does, since plugin's
+  C++ port reads any number. Show that by a run before dropping the
+  break, and write the fault it stood for.
 - **The dependency is declared as sekreto declares plugin, so one copy
   serves both.** python names it by git URL, unpinned, since pip
   refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
@@ -1614,7 +1685,9 @@ csharp. These hold for every port still to go, in the adoption note's
   core. csharp's project names plugin by a private `PluginPath`
   reference, the path sekreto's two projects are handed, so the
   package names no dependency and carries one plugin assembly;
-  `make csharp-install-check` refuses a reference left public.
+  `make csharp-install-check` refuses a reference left public. cpp
+  has no manifest either: its Makefile compiles the checkout, five
+  sources into the env-only suites and all of plugin under sekreto.
 - **A payload is built where no sekreto is, so check that plugin is
   there too.** c's payload is env-only in an SDK with no `secrets`
   feature, and that SDK compiles no plugin. So the payload carries the
@@ -1623,8 +1696,13 @@ csharp. These hold for every port still to go, in the adoption note's
   link, and a source compiled under another copy's headers is a
   mismatch. `c/test/payload.sh` builds the payload in four layouts.
   The rule needs sdkgen 4.11.0's C Makefile, older than the 4.48.0 a
-  C SDK already needs for its struct. cpp's payload meets the same
-  question, as the adoption note's §5 says.
+  C SDK already needs for its struct. cpp's payload met the same
+  question and answers it the same way: five pairs of plugin's C++
+  port, and a `kinds.mk` that asks what the header asks, of the same
+  two files. `cpp/test/payload.sh` builds four layouts with the SDK's
+  own Makefile rules, then links and runs a program in each, on the
+  one copy that layout compiles. The rule needs sdkgen 4.11.0's C++
+  Makefile, older than the 4.48.0 a C++ SDK already needs.
 - **Each part's documents**:
   - the W8.4 row in `progress.md`, which gains a paragraph for the
     port and marks the part before it merged: its "is done, in the
@@ -1731,6 +1809,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Choose what OTLP export sends, and how | `station.md` says only that the proxy exports OTLP from one place (§6, §10). The choices: which signal an event becomes, a log record each, or a span for each `op` and `http` event, joined by `corr`; whether the daemon scrubs an event before it leaves, as it scrubs a capture, since it holds events as the libraries sent them and today sends them nowhere, so export is the first path that carries their text off the machine; the encoding, OTLP over HTTP as JSON or protobuf written by hand, or the OpenTelemetry SDK, which §15's minimal dependencies weigh against; and where the endpoint is configured, the standard `OTEL_EXPORTER_OTLP_*` variables or a key in `station.json`. The one that needs least: each event a log record, scrubbed of the broker's held values, over OTLP/HTTP as JSON written by hand, to the endpoint the standard variables name. | W6.3 |
 | Choose what a config reload covers, and what starts it | The daemon reads its `station.json` once, at start. A reload could re-read the policy alone, each instance's base, hosts, resolve, capture, mode and `agent.write`, bumping the version of each instance it changes, which since W6.4 refuses that instance's grants until it registers again; or the provider chain too, which rebuilds the broker and drops the secret values it caches for the daemon's life, while its scrub must still find them. What starts it: `SIGHUP`, which Windows lacks; a `voxgig-station reload` verb through the running daemon, as `approve` is; or a watch on the file. The one that needs least: the policy alone, on the verb and on `SIGHUP`, refusing a file that does not parse and keeping the one in force. | W6.4 |
 | Choose what `station_call`'s write scopes are | The plan pairs the policy long-poll with `station_call` write scopes, and `station.md` §17 puts "write-scopes in anger" in phase 3, but the design defines one gate: an instance's `agent.write`, on or off (§7, §16). The daemon already enforces it, beside its `--agent-write` flag, for a mutating `station_call` and for replay of a mutating capture. A finer scope needs a shape the design does not give. The choices: `agent.write` as the list of operations it allows, such as `["planet.create"]`, beside `true`; a scope by entity, or by kind of operation; or nothing beyond the boolean, which leaves this half of W7.2 done as it stands, "in anger" meaning use rather than a new shape. The one that needs least: nothing beyond the boolean. A finer shape also reaches `station.json`'s struct shape (`spec/config-shape.json`), which every port checks at `open()`, and station-mcp, which gates its own writes on `agent.write` (D-2026-11-27-1). | W7.2 |
+| Sign off cpp's link to plugin, or reverse it (D-2026-12-16-2) | W8.4's cpp part applied D-2026-11-11-4 to a library that was one header with nothing to link, and plugin's C++ port is sources. So a program that includes station's header links five of plugin's objects. An SDK with `secrets` already linked them, in `libsdkfeature.a`. An SDK with station and without `secrets` was headers alone, and an application compiled by the one line its README gives now fails until it names that archive. The record weighs the alternatives: plugin's sources made `inline` as they are copied, the native code kept where no plugin is compiled, and cpp left native until plugin's C++ port can be taken as headers (`plugin-17`). A reversal is the one commit. | W8.4 |
 | Sign off the capture file's driver, or reverse it (D-2026-12-16-1) | W6.2 gave the daemon its first requirement beyond sekreto, `github.com/ncruces/go-sqlite3`, SQLite built to WebAssembly, and raised its floor from go 1.21 to 1.22. §15 asks the daemon for minimal dependencies, and the MCP SDK was declined for v1 on the same two counts, so the choice is recorded as proposed. The alternatives the record weighs: the driver transpiled to Go, which keeps go 1.21 but brings ten modules and drops six platforms; a cgo driver; a file format of the daemon's own. | W6.2 |
 | Delete eleven merged branches | The owner ruled on 2026-11-12 that they go. A session cannot do it: its push access refuses a branch deletion (HTTP 403). The list is below. | — |
 | Register `@voxgig/sdkgen-station` for trusted publishing | An npm owner | W3.11 |
@@ -1746,8 +1825,8 @@ W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
 is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
-yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-36`,
-`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-16`. Filing one
+yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-37`,
+`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-17`. Filing one
 is outward-facing, so ask the owner first. voxgig/station#67 is still
 open, and tracks work W4.2 finished.
 
@@ -1770,7 +1849,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's eighth part: csharp takes voxgig/plugin** (2026-12-21),
+- **W8.4's ninth part: cpp takes voxgig/plugin** (2026-12-21), as
+  python, ruby, php, java, perl, rust, c and csharp do. plugin's C++
+  port is sources, so a program that includes station's header links
+  five of them. The port compiles the checkout, and the payload
+  carries the five for an SDK that compiles none. An SDK with station
+  and no `secrets` was headers alone and now has an archive to link,
+  which is recorded as proposed for the owner (D-2026-12-16-2). The
+  part also found that `main`'s grammar follows the process's locale.
+  cpp's header grew by 65 lines.
+- **W8.4's eighth part: csharp takes voxgig/plugin** (2026-12-21,
+  voxgig/station#216),
   as python, ruby, php, java, perl, rust and c do. Its project names
   plugin by a private reference at the path sekreto's projects take,
   so a build holds one copy and the package carries the five
@@ -2951,7 +3040,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its csharp part, is
+  row" of a part that has since merged. W8.4's, of its cpp part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.

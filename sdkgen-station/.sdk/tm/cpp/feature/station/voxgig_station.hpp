@@ -1,14 +1,16 @@
-// voxgig/station - C++ port (header-only, C++17).
+// voxgig/station - C++ port (one header, C++17).
 //
 // A port of the canonical TypeScript implementation (typescript/src/);
 // behaviour must match, case for case, through the shared conformance
 // corpus (spec/station.json, run via voxgig/omni).
 //
-// ONE DECLARED RUNTIME DEPENDENCY: voxgig/struct, which validates the
-// config grammar at open() (design 4). It is header-only and VENDORED,
-// like this library - see the include below. Secrets resolve through
-// the sekreto a generated SDK compiles for its own `secrets` feature,
-// and are env-only, said at runtime, where there is none.
+// TWO RUNTIME DEPENDENCIES. voxgig/struct validates the config grammar
+// at open() (design 4). It is header-only and VENDORED, like this
+// library - see the include below. voxgig/plugin holds the ref grammar,
+// the feature order and the option ladder, in five sources of its C++
+// port that a program links - see the includes below. Secrets resolve
+// through the sekreto a generated SDK compiles for its own `secrets`
+// feature, and are env-only, said at runtime, where there is none.
 //
 // THE CONFIG SHAPE IS DATA, and `spec/config-shape.json` is the copy
 // every port reads. A vendored library inside a compiled SDK cannot see
@@ -96,8 +98,8 @@
 // library's `feature/station/`. In THIS checkout the Makefile puts the
 // sibling voxgig/struct's `cpp/src` on the include path, found the way
 // every port finds its siblings ($STRUCT_HOME, then a sibling
-// directory, then two fixed fallbacks). Both headers are header-only,
-// so there is nothing to link.
+// directory, then two fixed fallbacks). struct is header-only, so
+// there is nothing of it to link.
 //
 // Included with -isystem here for the same reason the C port compiles
 // struct with struct's own flags: -Werror over somebody else's warnings
@@ -121,6 +123,22 @@
 #endif
 #elif defined(VXSTN_SEKRETO)
 #include "Sekreto.hpp"
+#endif
+
+// voxgig/plugin holds the ref grammar, the feature order and the option
+// ladder (design 3.3, 6.1, 8.4). Its C++ port is sources, not headers:
+// an SDK whose `secrets` build compiles it has it in the archive, and
+// station calls that copy. Elsewhere it calls the five sources beside
+// this header, which the payload's kinds.mk has the SDK compile, or the
+// ones on the include path.
+#if defined(VXSTN_SDK_SEKRETO)
+#include "../secrets/plugin/config.hpp"
+#include "../secrets/plugin/order.hpp"
+#include "../secrets/plugin/ref.hpp"
+#else
+#include "plugin/config.hpp"
+#include "plugin/order.hpp"
+#include "plugin/ref.hpp"
 #endif
 
 namespace vstation {
@@ -2492,10 +2510,45 @@ inline std::vector<std::string> listof(const Jval& v) {
   return out;
 }
 
+// Plugin orders by ref, and a feature's name may be none: each goes as
+// its place in the merged map.
+inline std::string orderref(size_t at) {
+  return "f" + std::to_string(at);
+}
+
+inline size_t orderat(const std::string& ref) {
+  return static_cast<size_t>(std::stoul(ref.substr(1)));
+}
+
+// The features a constraint names, as their refs. One that names no
+// feature here is dropped, so plugin never matches a name by its parts.
+inline plugin::V targets(const Jval& named, const std::map<std::string, size_t>& pos) {
+  plugin::V out = plugin::vlist();
+  for (const auto& name : listof(named)) {
+    auto found = pos.find(name);
+    if (pos.end() != found) {
+      plugin::push(out, plugin::vstr(orderref(found->second)));
+    }
+  }
+  return out;
+}
+
+// Plugin's ports differ on a band that is no integer, so a band goes as
+// its rank among the bands present, counted by value.
+inline double rankof(const std::vector<double>& bands, double band) {
+  std::vector<double> below;
+  for (double b : bands) {
+    if (b < band && below.end() == std::find(below.begin(), below.end(), b)) {
+      below.push_back(b);
+    }
+  }
+  return static_cast<double>(below.size());
+}
+
 }  // namespace detail
 
 // Resolve the activation order: constraints, then bands, then the
-// feature's position in the merged map.
+// feature's position in the merged map. The sort is voxgig/plugin's.
 //
 // `before`/`after` are SATISFIED VACUOUSLY when the named feature is
 // absent - `after: 'test'` loads fine in a project with no test
@@ -2517,95 +2570,38 @@ inline std::vector<Ordered> resolve_order(const Jval& merged) {
   }
 
   std::map<std::string, size_t> pos;
-  std::map<std::string, double> band;
+  std::vector<double> bands;
   for (size_t i = 0; i < names.size(); i++) {
     pos[names[i]] = i;
-    Jval entry = merged.get(names[i]);
-    Jval order = entry.ismap() ? entry.get("order") : Jval::absent();
-    Jval b = order.ismap() ? order.get("band") : Jval::absent();
-    band[names[i]] = b.isnum() ? b.nval : static_cast<double>(default_band(names[i]));
+    Jval b = merged.get(names[i]).get("order").get("band");
+    bands.push_back(b.isnum() ? b.nval : static_cast<double>(default_band(names[i])));
   }
 
-  // edges: from OUTER to INNER. `after: X` means "further in than X".
-  std::map<std::string, std::set<std::string>> inner;
-  for (const auto& n : names) {
-    inner[n];
+  plugin::V bindings = plugin::vlist();
+  for (size_t i = 0; i < names.size(); i++) {
+    Jval order = merged.get(names[i]).get("order");
+    plugin::V spec = plugin::vmap();
+    plugin::set(spec, "band", plugin::vnum(detail::rankof(bands, bands[i])));
+    plugin::set(spec, "after", detail::targets(order.get("after"), pos));
+    plugin::set(spec, "before", detail::targets(order.get("before"), pos));
+    plugin::V binding = plugin::vmap();
+    plugin::set(binding, "ref", plugin::vstr(detail::orderref(i)));
+    plugin::set(binding, "pos", plugin::vnum(static_cast<double>(i)));
+    plugin::set(binding, "order", spec);
+    plugin::push(bindings, binding);
   }
-  for (const auto& n : names) {
-    Jval entry = merged.get(n);
-    Jval order = entry.ismap() ? entry.get("order") : Jval::absent();
-    if (!order.ismap()) {
-      continue;
+
+  plugin::V placed;
+  try {
+    placed = plugin::resolveorder(bindings, nullptr);
+  } catch (const plugin::PluginError& err) {
+    if ("plugin_order_cycle" != err.code) {
+      throw;
     }
-    for (const auto& other : detail::listof(order.get("after"))) {
-      if (0 < inner.count(other)) {
-        inner[other].insert(n);
-      }
-    }
-    for (const auto& other : detail::listof(order.get("before"))) {
-      if (0 < inner.count(other)) {
-        inner[n].insert(other);
-      }
-    }
-  }
-
-  std::map<std::string, int> indeg;
-  for (const auto& n : names) {
-    indeg[n] = 0;
-  }
-  for (const auto& n : names) {
-    for (const auto& m : inner[n]) {
-      indeg[m]++;
-    }
-  }
-
-  // Kahn, picking the LOWEST BAND first (outermost), then declaration
-  // position - so ties break the same way in every port.
-  std::vector<std::string> ready;
-  for (const auto& n : names) {
-    if (0 == indeg[n]) {
-      ready.push_back(n);
-    }
-  }
-
-  std::vector<Ordered> out;
-  while (!ready.empty()) {
-    std::sort(ready.begin(), ready.end(),
-              [&band, &pos](const std::string& a, const std::string& b) {
-                if (band[a] != band[b]) {
-                  return band[a] < band[b];
-                }
-                return pos[a] < pos[b];
-              });
-    std::string n = ready.front();
-    ready.erase(ready.begin());
-
-    Ordered row;
-    row.name = n;
-    row.band = band[n];
-    row.entry = merged.get(n);
-    out.push_back(row);
-
-    for (const auto& m : inner[n]) {
-      if (0 == --indeg[m]) {
-        ready.push_back(m);
-      }
-    }
-  }
-
-  if (out.size() != names.size()) {
     std::vector<std::string> stuck;
-    for (const auto& n : names) {
-      bool emitted = false;
-      for (const auto& row : out) {
-        if (row.name == n) {
-          emitted = true;
-          break;
-        }
-      }
-      if (!emitted) {
-        stuck.push_back(n);
-      }
+    plugin::V cycle = plugin::get(err.details, "cycle");
+    for (size_t i = 0; i < plugin::len(cycle); i++) {
+      stuck.push_back(names[detail::orderat(plugin::asstr(plugin::at(cycle, i)))]);
     }
     std::sort(stuck.begin(), stuck.end());
     throw StationError("station_feature_order",
@@ -2613,6 +2609,15 @@ inline std::vector<Ordered> resolve_order(const Jval& merged) {
                            join_strings(stuck, ", ") + "]");
   }
 
+  std::vector<Ordered> out;
+  for (size_t i = 0; i < plugin::len(placed); i++) {
+    size_t at = detail::orderat(plugin::asstr(plugin::at(placed, i)));
+    Ordered row;
+    row.name = names[at];
+    row.band = bands[at];
+    row.entry = merged.get(names[at]);
+    out.push_back(row);
+  }
   return out;
 }
 
@@ -3139,18 +3144,101 @@ inline std::string refapi(const std::string& ref) {
   return std::string::npos == at ? ref : ref.substr(0, at);
 }
 
-// Shallow merge, per key, left to right - each source over the one
-// before it. An overlay's `policy` REPLACES the base's entirely rather
-// than merging `hosts` into it; an allowlist that widens because two
-// precedence levels merged is the failure this rule prevents.
-inline void merge_into(Jval& out, const Jval& src) {
-  if (!src.ismap()) {
-    return;
+// The block keys a higher level REPLACES whole: every key of a block
+// whose value is a map. Plugin's ladder merges any other map key by
+// key, and an overlay's `policy` merged into the base's is an allowlist
+// that widens because two precedence levels met.
+inline const std::vector<std::string>& block_replaces() {
+  static const std::vector<std::string> KEYS = {"options", "policy", "agent", "feature"};
+  return KEYS;
+}
+
+namespace detail {
+
+inline plugin::V block_shape() {
+  plugin::V shape = plugin::vmap();
+  for (const auto& key : block_replaces()) {
+    plugin::V directive = plugin::vmap();
+    plugin::set(directive, "$MERGE", plugin::vstr("replace"));
+    plugin::set(shape, key, directive);
   }
-  for (const auto& kv : src.mval) {
-    out.set(kv.first, kv.second);
+  return shape;
+}
+
+// A block crosses into plugin's value as its maps alone. Any other value
+// goes as its place in `leaves`, and comes back as itself.
+inline plugin::V lay(const Jval& v, std::vector<Jval>& leaves) {
+  if (!v.ismap()) {
+    leaves.push_back(v);
+    return plugin::vnum(static_cast<double>(leaves.size() - 1));
+  }
+  plugin::V out = plugin::vmap();
+  for (const auto& kv : v.mval) {
+    plugin::set(out, kv.first, lay(kv.second, leaves));
+  }
+  return out;
+}
+
+inline Jval lift(const plugin::V& v, const std::vector<Jval>& leaves) {
+  if (!plugin::ismap(v)) {
+    return leaves.at(static_cast<size_t>(plugin::asnum(v)));
+  }
+  Jval out = Jval::map();
+  for (const auto& key : plugin::keys(v)) {
+    out.mval.emplace_back(key, lift(plugin::get(v, key), leaves));
+  }
+  return out;
+}
+
+// One level of the ladder as plugin reads it. A block that is no map
+// declares nothing, and is left out.
+inline plugin::V blocks(const Jval& level, std::vector<Jval>& leaves) {
+  plugin::V out = plugin::vmap();
+  for (const auto& kv : level.mval) {
+    if (kv.second.ismap()) {
+      plugin::V entry = plugin::vmap();
+      plugin::set(entry, "options", lay(kv.second, leaves));
+      plugin::set(out, kv.first, entry);
+    }
+  }
+  return out;
+}
+
+// Design 3.3's four levels as plugin's document: an api block is a
+// definition's default, an sdk block an instance's own, and the selected
+// profile overlays both.
+inline plugin::V ladderdoc(const std::string& pname, const Jval& base_api,
+                           const Jval& base_sdk, const Jval& over_api,
+                           const Jval& over_sdk, std::vector<Jval>& leaves) {
+  plugin::V doc = plugin::vmap();
+  plugin::set(doc, "default", blocks(base_api, leaves));
+  plugin::set(doc, "instance", blocks(base_sdk, leaves));
+  if (!pname.empty()) {
+    plugin::V overlay = plugin::vmap();
+    plugin::set(overlay, "default", blocks(over_api, leaves));
+    plugin::set(overlay, "instance", blocks(over_sdk, leaves));
+    plugin::V profiles = plugin::vmap();
+    plugin::set(profiles, pname, overlay);
+    plugin::set(doc, "profile", profiles);
+  }
+  return doc;
+}
+
+inline Jval ladder(const std::string& ref, const std::string& pname, const plugin::V& doc,
+                   const std::vector<Jval>& leaves) {
+  plugin::V input = plugin::vmap();
+  plugin::set(input, "ref", plugin::vstr(ref));
+  plugin::set(input, "shape", block_shape());
+  plugin::set(input, "profile", plugin::vstr(pname));
+  plugin::set(input, "doc", doc);
+  try {
+    return lift(plugin::resolveoptions(input), leaves);
+  } catch (const plugin::PluginError& err) {
+    throw StationError("station_instance_api", err.message);
   }
 }
+
+}  // namespace detail
 
 inline std::vector<std::string> merged_keys(const Jval& a, const Jval& b) {
   std::set<std::string> keys;
@@ -3219,7 +3307,8 @@ inline void checksecrets(const Jval& sdk, const std::string& profile_name) {
 // namespace, then put instance over api" - that lets every instance
 // value beat every api value, so a production `api.stripe.policy` would
 // fail to override a default profile's `sdk.stripe$test.policy`,
-// silently keeping the wider allowlist in production.
+// silently keeping the wider allowlist in production. The merge is
+// voxgig/plugin's ladder, which holds that order.
 inline ResolvedProfile resolve_profile(const Jval& config, const std::string& profile_name) {
   Jval profiles = config.get("profiles");
   Jval base = profiles.get("default");
@@ -3242,22 +3331,27 @@ inline ResolvedProfile resolve_profile(const Jval& config, const std::string& pr
   Jval base_sdk = base.get("sdk");
   Jval over_sdk = overlay.get("sdk");
 
-  Jval api = Jval::map();
-  for (const std::string& slug : merged_keys(base_api, over_api)) {
-    Jval merged = Jval::map();
-    merge_into(merged, base_api.get(slug));
-    merge_into(merged, over_api.get(slug));
-    api.set(slug, merged);
+  // Plugin raises its own error on a key outside the ref grammar, and a
+  // profile resolved without validation must still refuse it as station.
+  std::vector<std::string> faults = detail::checkkeys(config);
+  if (!faults.empty()) {
+    throw StationError("station_instance_api", join_strings(faults, "; "));
   }
 
+  const std::string pname = "default" == profile_name ? "" : profile_name;
+  std::vector<Jval> leaves;
+
+  plugin::V apidoc = detail::ladderdoc(pname, base_api, Jval::absent(), over_api,
+                                       Jval::absent(), leaves);
+  Jval api = Jval::map();
+  for (const std::string& slug : merged_keys(base_api, over_api)) {
+    api.set(slug, detail::ladder(slug, pname, apidoc, leaves));
+  }
+
+  plugin::V sdkdoc = detail::ladderdoc(pname, base_api, base_sdk, over_api, over_sdk, leaves);
   Jval sdk = Jval::map();
   for (const std::string& ref : merged_keys(base_sdk, over_sdk)) {
-    std::string a = refapi(ref);
-    Jval merged = Jval::map();
-    merge_into(merged, base_api.get(a));
-    merge_into(merged, base_sdk.get(ref));
-    merge_into(merged, over_api.get(a));
-    merge_into(merged, over_sdk.get(ref));
+    Jval merged = detail::ladder(ref, pname, sdkdoc, leaves);
 
     // Defaults are applied ONCE, to the fully merged instance. Had the
     // overlay block carried a synthesized `active` into the merge, a
@@ -3374,45 +3468,16 @@ inline Jval with_station(const Jval& feature, const Jval& entry) {
 //   split on the FIRST `$`, so "a$b$c" is a good name with a bad tag
 //
 // A tag MAY start with a digit, because auto-tagging assigns integer
-// tags, and admits neither `@` nor `/`.
+// tags, and admits neither `@` nor `/`. The empty tag is an ordinary
+// tag. Both rules are voxgig/plugin's.
 // ---------------------------------------------------------------------
 
-inline constexpr size_t REF_MAX = 1024;
-
 inline bool check_instance_name(const std::string& name) {
-  if (name.empty() || REF_MAX < name.size()) {
-    return false;
-  }
-  unsigned char first = static_cast<unsigned char>(name[0]);
-  if (!(std::isalpha(first) || '@' == first)) {
-    return false;
-  }
-  for (size_t i = 1; i < name.size(); i++) {
-    unsigned char c = static_cast<unsigned char>(name[i]);
-    if (std::isalnum(c) || '.' == c || '~' == c || '_' == c || '-' == c || '/' == c) {
-      continue;
-    }
-    return false;
-  }
-  return true;
+  return plugin::checkname(plugin::vstr(name));
 }
 
 inline bool check_instance_tag(const std::string& tag) {
-  // The empty tag is an ordinary tag: the single-instance case writes
-  // no tag and never learns tags exist.
-  if (tag.empty()) {
-    return true;
-  }
-  if (REF_MAX < tag.size()) {
-    return false;
-  }
-  for (unsigned char c : tag) {
-    if (std::isalnum(c) || '.' == c || '~' == c || '_' == c || '-' == c) {
-      continue;
-    }
-    return false;
-  }
-  return true;
+  return plugin::checktag(plugin::vstr(tag));
 }
 
 // Validate a ref and return its CANONICAL spelling: a trailing `$` (an
@@ -3558,10 +3623,10 @@ inline std::string check_package(const std::string& api, const std::string& pkg)
 // THE C++ DIVERGENCE (design 6.2 path 1, and the loader's absence): of
 // the three ways the table gets filled this port offers exactly ONE -
 // `provide`, called by the application (or by a generated SDK's own
-// registrar) before the first `sdk()`. A header-only library vendored
-// into a static C++ SDK has no module-init hook a linker is required to
-// run, and C++ has no import-by-name at run time at all. README.md
-// states it in full.
+// registrar) before the first `sdk()`. A header vendored into a static
+// C++ SDK has no module-init hook a linker is required to run, and C++
+// has no import-by-name at run time at all. README.md states it in
+// full.
 // ---------------------------------------------------------------------
 
 // The generated constructor, as station calls it: station-built options
@@ -4846,7 +4911,7 @@ class Station {
                            "\", ...) before the first sdk() - a generated C++ SDK "
                            "does that from its own registrar. `package` is not "
                            "honoured in the C++ port: C++ links its dependencies "
-                           "and a header-only vendored library has no module-init "
+                           "and a vendored header has no module-init "
                            "hook a linker must run, so there is no import-by-name "
                            "at run time (§6.3)");
   }
@@ -4892,7 +4957,7 @@ class Station {
       seen.insert(api);
       emit_warn(api, api,
                 "`package` is not honoured in the C++ port: C++ links its "
-                "dependencies and a header-only vendored library has no "
+                "dependencies and a vendored header has no "
                 "module-init hook a linker must run, so there is no "
                 "import-by-name at run time. api \"" +
                     api +

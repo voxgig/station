@@ -1,8 +1,8 @@
-# station - C++ port. Header-only; zero-dependency tests (the omni cpp
+# station - C++ port. One header; zero-dependency tests (the omni cpp
 # harness pattern); the conformance suite needs a sibling voxgig/omni
-# checkout (or OMNI_HOME), the library itself a sibling voxgig/struct
-# checkout (or STRUCT_HOME), and the suites' second build the sibling
-# voxgig/sekreto and voxgig/plugin checkouts (SEKRETO_HOME, PLUGIN_HOME).
+# checkout (or OMNI_HOME), the library itself sibling voxgig/struct and
+# voxgig/plugin checkouts (STRUCT_HOME, PLUGIN_HOME), and the suites'
+# second build the sibling voxgig/sekreto checkout (SEKRETO_HOME).
 
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Werror -O2
@@ -35,9 +35,12 @@ STRUCT := $(shell \
 # port's Makefile records the same rule in the other direction.)
 STRUCT_INC = -isystem $(STRUCT)/cpp/src
 
-# A generated SDK with the `secrets` feature compiles sekreto's and
-# plugin's C++ ports, and the library resolves through that copy. The
-# suites are built twice: env-only, and against these checkouts.
+# voxgig/plugin holds the ref grammar, the feature order and the option
+# ladder (design 3.3, 6.1, 8.4). Its C++ port is sources, so every build
+# here links some of it. A generated SDK with the `secrets` feature
+# compiles sekreto's and plugin's C++ ports, and the library resolves
+# through that copy. The suites are built twice: env-only, on the five
+# sources of plugin that station calls, and against both checkouts.
 SEKRETO := $(shell \
   for d in "$$SEKRETO_HOME" ../../sekreto ../../../sekreto /workspace/sekreto /home/user/sekreto; do \
     if [ -n "$$d" ] && [ -f "$$d/cpp/src/Sekreto.hpp" ]; then \
@@ -53,7 +56,8 @@ PLUGIN := $(shell \
 
 # plugin's directory comes before struct's: sekreto's headers name
 # plugin's value.hpp by its bare name, and struct has one too.
-SEKRETO_INC = -DVXSTN_SEKRETO -isystem $(PLUGIN)/cpp/src -isystem $(SEKRETO)/cpp/src \
+PLUGIN_INC = -isystem $(PLUGIN)/cpp/src
+SEKRETO_INC = -DVXSTN_SEKRETO $(PLUGIN_INC) -isystem $(SEKRETO)/cpp/src \
   -isystem $(SEKRETO)/cpp/plugins
 
 # Their sources build with their own flags, as struct's headers are
@@ -64,7 +68,12 @@ DEP_OBJ = $(patsubst $(SEKRETO)/cpp/src/%.cpp,build/dep/sekreto/%.o,$(wildcard $
   $(patsubst $(PLUGIN)/cpp/src/%.cpp,build/dep/plugin/%.o,$(wildcard $(PLUGIN)/cpp/src/*.cpp))
 DEP_LIBS = -lcrypto
 
-.PHONY: build test clean inspect struct-check sekreto-check payload-check sync-shape
+# What station calls of plugin, and all an env-only build links: value
+# and types are what ref, order and config are built on.
+PLUGIN_STATION = value types ref order config
+PLUGIN_OBJ = $(patsubst %,build/dep/plugin/%.o,$(PLUGIN_STATION))
+
+.PHONY: build test clean inspect struct-check plugin-check sekreto-check payload-check sync-shape
 
 # Fail with the reason rather than a page of "voxgig_struct.hpp: No such
 # file or directory".
@@ -77,11 +86,20 @@ struct-check:
 	  exit 1; \
 	fi
 
+plugin-check:
+	@if [ -z "$(PLUGIN)" ]; then \
+	  echo "station: voxgig/plugin checkout not found - set PLUGIN_HOME."; \
+	  echo "  plugin holds the ref grammar, the feature order and the option"; \
+	  echo "  ladder; a generated SDK compiles it, this checkout borrows a sibling."; \
+	  echo "  git clone https://github.com/voxgig/plugin ../../plugin"; \
+	  exit 1; \
+	fi
+
 sekreto-check:
-	@if [ -z "$(SEKRETO)" ] || [ -z "$(PLUGIN)" ]; then \
-	  echo "station: voxgig/sekreto or voxgig/plugin checkout not found -"; \
-	  echo "  set SEKRETO_HOME and PLUGIN_HOME. A generated SDK with secrets"; \
-	  echo "  compiles their C++ ports, and the suites run against them too."; \
+	@if [ -z "$(SEKRETO)" ]; then \
+	  echo "station: voxgig/sekreto checkout not found - set SEKRETO_HOME."; \
+	  echo "  A generated SDK with secrets compiles its C++ port, and the"; \
+	  echo "  suites run against it too."; \
 	  exit 1; \
 	fi
 
@@ -97,19 +115,20 @@ build/dep/plugin/%.o: $(PLUGIN)/cpp/src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(DEPFLAGS) -I$(PLUGIN)/cpp/src -c -o $@ $<
 
-build: struct-check sekreto-check $(DEP_OBJ)
+build: struct-check plugin-check sekreto-check $(DEP_OBJ)
 	mkdir -p build
-	$(CXX) $(CXXFLAGS) $(STRUCT_INC) -o build/unit test/unit.cpp
+	$(CXX) $(CXXFLAGS) $(PLUGIN_INC) $(STRUCT_INC) -o build/unit test/unit.cpp $(PLUGIN_OBJ)
 	$(CXX) $(CXXFLAGS) $(SEKRETO_INC) $(STRUCT_INC) -o build/unit-sekreto test/unit.cpp \
 	  $(DEP_OBJ) $(DEP_LIBS)
 	@if [ -z "$(OMNI)" ]; then \
 	  echo "station: voxgig/omni not found - set OMNI_HOME"; exit 1; \
 	fi
-	$(CXX) $(CXXFLAGS) $(STRUCT_INC) -I$(OMNI)/cpp/src -o build/conform test/conform.cpp
+	$(CXX) $(CXXFLAGS) $(PLUGIN_INC) $(STRUCT_INC) -I$(OMNI)/cpp/src -o build/conform \
+	  test/conform.cpp $(PLUGIN_OBJ)
 	$(CXX) $(CXXFLAGS) $(SEKRETO_INC) $(STRUCT_INC) -I$(OMNI)/cpp/src -o build/conform-sekreto \
 	  test/conform.cpp $(DEP_OBJ) $(DEP_LIBS)
 
-payload-check: struct-check sekreto-check
+payload-check: struct-check plugin-check sekreto-check
 	@CXX="$(CXX)" ./test/payload.sh build ../sdkgen-station/.sdk/tm/cpp/feature/station \
 	  $(STRUCT) $(SEKRETO) $(PLUGIN)
 

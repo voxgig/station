@@ -1,23 +1,26 @@
 # station - C++
 
-C++17 header-only port of the station library core (solo mode, tier C).
-A port of the canonical TypeScript implementation (`typescript/src/`);
-behaviour must match, case for case, through the shared conformance
-corpus (`spec/station.json`, run via
+C++17 port of the station library core, in one header (solo mode, tier
+C). A port of the canonical TypeScript implementation
+(`typescript/src/`); behaviour must match, case for case, through the
+shared conformance corpus (`spec/station.json`, run via
 [voxgig/omni](https://github.com/voxgig/omni)).
 
 One header, one file: `src/voxgig_station.hpp`. That is deliberate -
 generated C++ SDKs receive this library **vendored** (there is no C++
 package registry to declare a dependency in; the C++ SDK target is
-header-only and registry-less). The sdkgen-station package carries the
-vendored copy at
+registry-less). The sdkgen-station package carries the vendored copy at
 `sdkgen-station/.sdk/tm/cpp/feature/station/voxgig_station.hpp`; the
 copy here is canonical. Edit here first, then run `make vendor-refresh`
 from the repo root; `make vendor-check` fails on drift and runs in CI.
-The copy is byte-identical apart from one transform: its two struct
-includes are rewritten to `../../utility/voxgigstruct/`, because a
-generated C++ SDK passes no `-I` flags at all and the bare includes
-would not resolve there.
+The copy is byte-identical apart from two transforms. Its two struct
+includes are rewritten to `../../utility/voxgigstruct/`, and its three
+voxgig/plugin includes to `plugin/`, because a generated C++ SDK passes
+no `-I` flags at all and the bare includes would not resolve there.
+
+The header is not the whole of a program any more. It calls
+voxgig/plugin's C++ port, which is `.cpp` sources, so a program that
+includes it links five of plugin's objects (below).
 
 ## Dependencies
 
@@ -31,13 +34,52 @@ a second validator written here.
 C++ has no registry, so struct is **vendored** exactly as this library
 is: a generated C++ SDK already carries it (the SDK's own
 `utility/voxgigstruct/`, the precedent this library's `VENDORED.md`
-names) beside `feature/station/`. Both are header-only, so there is
-nothing to link. In THIS checkout the Makefile finds a sibling the way
+names) beside `feature/station/`. struct is header-only, so there is
+nothing of it to link. In THIS checkout the Makefile finds a sibling the way
 every port finds its siblings: `$STRUCT_HOME`, then `../../struct`, then
 two fixed fallbacks. It is put on the include path with `-isystem`, for
 the same reason the C port compiles struct with struct's own flags:
 `-Werror` over somebody else's warnings is a build that breaks on their
 next release.
+
+**voxgig/plugin is the second**, since W8.4 (design station.md §3.3,
+§6.1, §8.4). The instance ref grammar is its `checkname` and
+`checktag`, the feature order its `resolveorder`, and the option ladder
+its `resolveoptions`; the header keeps no implementation of its own.
+Station hands plugin each feature as its position, and each band as
+its rank, and reads back places: a feature's name need be no ref, and
+plugin's ports differ on a band that is no integer. A block crosses
+into plugin's value as its maps alone. Every other value goes as its
+place in a table, and comes back from there as it was given.
+
+plugin's C++ port is `.cpp` sources with no dependency of their own,
+so **a program that includes the header links plugin**: five of its
+files, `value`, `types`, `ref`, `order` and `config`, which include
+only each other. Which copy depends on where the header sits:
+
+- **In this checkout** the Makefile finds a sibling (`$PLUGIN_HOME`,
+  then `../../plugin`), puts its `cpp/src` on the include path with
+  `-isystem`, and links the five objects into the env-only suites. The
+  second build links all of plugin, under sekreto.
+- **In a generated SDK with the `secrets` feature**, the SDK already
+  compiles plugin's C++ port under sekreto's, into `libsdkfeature.a`.
+  The header includes `../secrets/plugin/` and calls that copy.
+- **In any other generated SDK**, the payload carries the five files
+  in `feature/station/plugin/`, and its `kinds.mk` has the SDK's
+  Makefile compile them into `libsdkfeature.a`. The header includes
+  that copy.
+
+The header and the payload's `kinds.mk` ask the same question of the
+same two files, so one build never holds two copies. `make
+payload-check` builds, links and runs a program in each layout.
+
+**The cost is the link.** Until W8.4 an SDK with station and without
+`secrets` was headers alone, and an application compiled with one
+`g++ -I` line. It now links `libsdkfeature.a`, as an SDK with
+`secrets` always did; a program that links nothing fails with
+undefined references to `plugin::`. A header-only build of those five
+files would have to come from plugin (`docs/plan/upstream.md`,
+`plugin-17`).
 
 Secrets resolve through the sekreto a generated SDK compiles for its
 own `secrets` feature, and are env-only, saying so, without it - see
@@ -151,9 +193,8 @@ exactly one**: `vstation::provide(api, {construct, config})` (or
 `Station::provide`), called by the application - or by a generated C++
 SDK's own registrar - before the first `sdk()`.
 
-- **Self-registration is not available.** A header-only library vendored
-  into a static C++ SDK has no module-init hook a linker is required to
-  run.
+- **Self-registration is not available.** A header vendored into a
+  static C++ SDK has no module-init hook a linker is required to run.
 - **The loader does not exist.** C++ has no import-by-name at run time
   at all, so `loadSync`/`loadAsync`/`factoryFromModule` are absent,
   `load()` is present and inert, and `StationOptions{load = false}` is
@@ -233,9 +274,9 @@ the self-contained core compiles alone.
 |---|---|
 | `src/voxgig_station.hpp` | the whole library: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, **the config shape mirror + `normalize_config`/`validate_config`**, **feature merge/order/checker**, profile resolution, **the instance ref grammar and the factory table**, event ring/taps, the secret broker (sekreto where compiled in, env-only without), **the Station hub and its declarative front door**, and the SDK seam |
 | `tools/sync-shape.py` | regenerates the embedded `spec/config-shape.json` mirror (`make sync-shape`) |
-| `test/unit.cpp` | focused unit tests (ring, broker, ambient, register, shape mirror + invariants, factory table, declarative front door), built once env-only and once with sekreto |
+| `test/unit.cpp` | focused unit tests (ring, broker, ambient, register, shape mirror + invariants, factory table, declarative front door, station's side of each call into plugin), built once env-only and once with sekreto |
 | `test/conform.cpp` | the shared corpus (`spec/station.json`) through the omni C++ runner, built the same two ways |
-| `test/payload.sh` | the sdkgen-station payload laid out as a generated SDK lays it out, with and without the `secrets` build (`make payload-check`) |
+| `test/payload.sh` | the sdkgen-station payload laid out as a generated SDK lays it out, in four layouts, with the SDK's own Makefile rules: a program is built, linked and run in each, on the one copy of plugin that layout compiles (`make payload-check`) |
 
 ## The completeness guard
 
@@ -262,16 +303,17 @@ make test            # both builds of each suite, and the payload check
 ./build/unit         # unit suite, env-only
 ./build/unit-sekreto # unit suite, through sekreto
 ./build/conform      # corpus only (16 sections + the guard)
-make payload-check   # the payload, env-only without the SDK's sekreto and through it with
-OMNI_HOME=/path/to/omni STRUCT_HOME=/path/to/struct make test
+make payload-check   # the payload in four SDK layouts: the sekreto switch, and one plugin in each
+OMNI_HOME=/path/to/omni STRUCT_HOME=/path/to/struct PLUGIN_HOME=/path/to/plugin make test
 make sync-shape      # after editing spec/config-shape.json
 make inspect         # which omni, struct, sekreto and plugin checkouts were found
 ```
 
 Builds with `-Wall -Wextra -Werror`. The conformance suite needs a
-sibling `voxgig/omni` checkout (or `OMNI_HOME`); the library needs a
-sibling `voxgig/struct` checkout (or `STRUCT_HOME`); and the second
-build of each suite, and the payload check, the sibling
-`voxgig/sekreto` and `voxgig/plugin` checkouts (`SEKRETO_HOME`,
-`PLUGIN_HOME`), whose C++ ports it compiles with their own flags and
-links with OpenSSL's libcrypto, for the mini vault.
+sibling `voxgig/omni` checkout (or `OMNI_HOME`); the library needs
+sibling `voxgig/struct` and `voxgig/plugin` checkouts (`STRUCT_HOME`,
+`PLUGIN_HOME`), five of plugin's sources being in every build; and the
+second build of each suite, and the payload check, the sibling
+`voxgig/sekreto` checkout as well (`SEKRETO_HOME`). The C++ ports of
+plugin and sekreto are compiled with their own flags, and the second
+build links OpenSSL's libcrypto, for the mini vault.
