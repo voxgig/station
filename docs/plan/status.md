@@ -1,7 +1,18 @@
 # Status: where the next session starts
 
 Snapshot, **2026-12-17**. `main`'s last code change is W8.4's
-eleventh part: dart takes voxgig/plugin's Dart library directly, for
+twelfth part: elixir takes voxgig/plugin's elixir port directly, for
+its ref grammar, its feature order and its option ladder, as python,
+ruby, php, java, perl, rust, c, csharp, cpp, swift and dart do. Hex
+has no package for that port, which has no `mix.exs`, and an SDK
+generated with `secrets` carries all of it under plugin's own module
+names, while Mix refuses a release in which two applications define
+one module. So the library carries the five modules station calls,
+renamed into `Voxgig.Station.Plugin`, and `make vendor-check` holds
+them to the checkout. W4.2 had given elixir a ref grammar and an order
+resolver before this part, so it replaced all three, where the
+adoption note counted one. Before it came W8.4's eleventh part
+(voxgig/station#220): dart takes voxgig/plugin's Dart library directly, for
 its ref grammar, its feature order and its option ladder, as python,
 ruby, php, java, perl, rust, c, csharp, cpp and swift do. The package
 already carried that library, beside its copy of sekreto's Dart port,
@@ -538,6 +549,24 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's elixir part, run here on its branch**, on Elixir 1.18.6 and
+  OTP 27.3.4.21. `make -C elixir test` passes 215 tests in each of its
+  two runs, where `main` passes 203, the corpus's nineteen sections
+  among them, and the daemon's cases against the daemon built from
+  `proxy/`. Twelve tests are new, and run in both. On `main`, eight
+  pass: a profile resolved without validation took a key no ref can
+  be, and three call what `main` lacks. Twenty-nine deliberate breaks were
+  run, and twenty-eight fail the suite. The last, a cycle's names left in
+  the order plugin gave, is no fault in Elixir, whose features go by
+  sorted name. `make elixir-install-check` resolves the committed tree
+  alone and beside a stand-in SDK that carries the five modules of
+  plugin's elixir port station carries, under plugin's names, and
+  builds the application as a release. The
+  taskpad SDK sdkgen 4.60.0 generated with `secrets` passes its own
+  suite on this station and builds as a release beside it. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass, and every pending patch still applies. The comment gate reads
+  no Elixir.
 - **W8.4's dart part, run here on its branch**, on Dart 3.14.4.
   `make -C dart test` passes 197 cases with one skipped, where `main`
   passes 186 with the same one skipped, the corpus's nineteen sections
@@ -1482,9 +1511,9 @@ one, and on a struct from before the change each refuses it.
 ## In flight
 
 **W8.4 is under way**: python, ruby, php, java, perl, rust, c, csharp,
-cpp, swift and dart take voxgig/plugin for their ref grammar, feature
-order and option ladder. elixir and lua follow.
-"What each part of W8.4 does", below, holds what the first eleven
+cpp, swift, dart and elixir take voxgig/plugin for their ref grammar,
+feature order and option ladder. lua follows.
+"What each part of W8.4 does", below, holds what the first twelve
 settled. cpp's part leaves a decision with the owner
 (D-2026-12-16-2).
 
@@ -1546,8 +1575,7 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: elixir and lua; then
-   W8.5, the
+1. **W8.4**'s last port, lua; then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
@@ -1571,8 +1599,8 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Eleven parts have landed: python, ruby, php, java, perl, rust, c,
-csharp, cpp, swift and dart. These hold for every port still to go, in the
+Twelve parts have landed: python, ruby, php, java, perl, rust, c,
+csharp, cpp, swift, dart and elixir. These hold for every port still to go, in the
 adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
 
 - **Read the port before the note's count of it.** The note counted
@@ -1604,14 +1632,17 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   Dart port reads an `int`, and turns a whole `double` into one, which
   Dart clamps past an `int`'s range, so 1e19 and 1e300 are one band,
   and refuses for an infinite one, the number the text `1e400` parses
-  to. A rank is never past it. Where a conversion can stop the program, test
+  to. Its elixir port reads an integer as itself and a whole float
+  through `trunc`, exactly, and an Elixir integer has no range to pass.
+  A rank is never past it. Where a conversion can stop the program, test
   a band past the integer's range. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
   float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
   do, and a Perl hash key is the
   band's text, which is one text for `0.3` and for `0.1 + 0.2`. A Dart
   map does not break it: it holds `0`, `0.0` and `-0.0` as one key,
-  with one hash. Each feature keeps its own band in the result.
+  with one hash. An Elixir map does, as it tells all three apart. Each
+  feature keeps its own band in the result.
 - **Mind how the language tells a number from a string.** plugin's
   perl port reads the scalar's flags, and perl flags an integer as a
   string once it has been used as text. So perl sends each name and
@@ -1619,6 +1650,11 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   call. A position taken from the scalar its ref was built from is
   text to plugin, and text orders the eleventh feature ahead of the
   third: test an order of more than ten features.
+- **Ask what plugin's port does with input the grammar refuses.**
+  plugin's elixir port walks a name's characters, and raises on a
+  binary that is not UTF-8, where station's regex answered false
+  (`plugin-20`). So elixir asks `String.valid?` first, and a test hands
+  the grammar such binaries, through `instance_ref` too.
 - **Read the band as the canonical does: any number.** java read it as
   an `int` until its part, and the corpus, which pins integer bands
   alone, never showed it. The band test orders `cache` (-3), `log` (0),
@@ -1672,7 +1708,10 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   spares a conversion each way, and a value plugin has no kind for, a
   key set to nothing, comes back as it went. dart needs none: plugin's
   Dart port takes station's values as they are, so an `int` past 2^53
-  comes back an `int`. swift needs no table either:
+  comes back an `int`, and elixir needs none, as plugin's elixir port
+  takes them as they are too, and an Elixir value cannot change: a
+  block comes back equal under `===`, a function and a struct among
+  its values. swift needs no table either:
   plugin's Swift value is an enum whose number is a `Double`, as
   station's is, so a block crosses whole and comes back as given, and
   the shape is live, as in typescript and go. Breaks of the crossing
@@ -1718,7 +1757,16 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   port alone. elixir and lua meet the question next: read what an SDK
   of theirs carries with `secrets`, and what it carries without. dart
   did not: plugin was in its build already, and sdkgen has no Dart
-  target.
+  target. elixir did: an SDK generated with `secrets` carries all of
+  plugin's elixir port under plugin's own module names, and one
+  without carries none (read). Mix refuses a release in which two
+  applications define one module, and outside a release one copy takes
+  the other's place with only a warning (run). So elixir's library
+  carries the five modules it calls renamed into
+  `Voxgig.Station.Plugin`, and `make elixir-install-check` builds a
+  release beside a stand-in SDK that carries those five under
+  plugin's names. lua is
+  next.
 - **Ask what the native code leaned on.** cpp's native grammar asked
   `std::isalpha` and `std::isalnum`, which answer by the process's
   locale. Under a Latin-1 locale, `main` takes `caf\xe9` for a name
@@ -1782,7 +1830,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
     a list read back empty), the plugin link not made for the
     library's own build, and the port's plugin built under the name an
     SDK's goes by; dart ran none of its own, as every break an earlier
-    port ran applied to it, and one of them is no fault there.
+    port ran applied to it, and one of them is no fault there; elixir's
+    were a position read as one digit, the UTF-8 guard dropped, a struct
+    block sent on, and the copy left under plugin's names.
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`. Or it means
@@ -1794,7 +1844,9 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   fails twice over: 0.5 orders as 0, and a band past an `Int`'s range
   stops the suite. In dart, bands ranked by a keyed map order as the
   count by value does, since a Dart map holds `0`, `0.0` and `-0.0` as
-  one key.
+  one key. In elixir, a cycle's names left in the order plugin gave
+  are sorted already: a map keeps no order, so features go by sorted
+  name, and plugin names the stuck in binding order.
 - **The dependency is declared as sekreto declares plugin, so one copy
   serves both.** python names it by git URL, unpinned, since pip
   refuses two URLs for one package (`sekreto-2`). ruby's gemspec names
@@ -1823,7 +1875,11 @@ adoption note's §5 order (`docs/design/station-plugin-adoption.md`).
   plugin's sources. dart's package carried plugin's Dart library
   already, beside its copy of sekreto's port, which imports it, as pub
   can fetch neither: station's three pieces import that copy, so one
-  copy serves both, and nothing is added.
+  copy serves both, and nothing is added. elixir's cannot share one:
+  the `Sekreto` an SDK with `secrets` carries is built on that SDK's
+  copy of plugin, under plugin's names, and an SDK without `secrets`
+  carries none. So the library carries five modules of its own, under
+  its own names, and declares nothing (`plugin-19`).
 - **A payload is built where no sekreto is, so check that plugin is
   there too.** c's payload is env-only in an SDK with no `secrets`
   feature, and that SDK compiles no plugin. So the payload carries the
@@ -1985,7 +2041,19 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's eleventh part: dart takes voxgig/plugin** (2026-12-21), as
+- **W8.4's twelfth part: elixir takes voxgig/plugin** (2026-12-21), as
+  python, ruby, php, java, perl, rust, c, csharp, cpp, swift and dart
+  do. Hex has no package for plugin's elixir port, and an SDK generated
+  with `secrets` carries all of it under plugin's own module names,
+  which a release refuses to hold twice, so the library carries the
+  five modules it calls renamed into `Voxgig.Station.Plugin`. W4.2 had
+  given elixir a ref grammar and an order resolver, so the part
+  replaced all three pieces, where the adoption note counted one.
+  plugin's elixir grammar raises on a binary that is not UTF-8, which
+  station now refuses before asking. elixir's sources grew by 44
+  lines, the copy not counted.
+- **W8.4's eleventh part: dart takes voxgig/plugin** (2026-12-21,
+  voxgig/station#220), as
   python, ruby, php, java, perl, rust, c, csharp, cpp and swift do. The
   package already carried plugin's Dart library, beside its copy of
   sekreto's Dart port, which imports it, so station's three pieces
@@ -3204,7 +3272,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its dart part, is
+  row" of a part that has since merged. W8.4's, of its elixir part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.

@@ -1,33 +1,24 @@
 # The joint ref grammar (design station-declarative-config.md 6.1), from
-# typescript/src/ref.ts. elixir takes no plugin dependency, so carries
-# plugin's checkname and checktag.
+# typescript/src/ref.ts. The grammar itself is plugin's check_name and
+# check_tag, from the copy the port carries (lib/voxgig/station/plugin).
 
 defmodule Voxgig.Station.Ref do
   alias Voxgig.Station.Error
+  alias Voxgig.Station.Plugin
   alias Voxgig.Station.Profile
 
   @name_rule "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024"
   @tag_rule "a tag uses `[a-zA-Z0-9.~_-]`, max 1024"
-  @ref_max 1024
 
   def name_rule, do: @name_rule
   def tag_rule, do: @tag_rule
 
-  # Both patterns admit ASCII alone, so a byte count is a character count.
-  def check_name(name) when is_binary(name) and "" != name do
-    byte_size(name) <= @ref_max and Regex.match?(~r/\A[a-zA-Z@][a-zA-Z0-9.~_\-\/]*\z/, name)
-  end
+  # plugin walks the characters, and raises on a binary that is not
+  # UTF-8, which the grammar refuses.
+  def check_name(name),
+    do: is_binary(name) and String.valid?(name) and Plugin.Ref.check_name(name)
 
-  def check_name(_), do: false
-
-  # The empty tag is an ordinary tag: the single-instance case writes none.
-  def check_tag(""), do: true
-
-  def check_tag(tag) when is_binary(tag) do
-    byte_size(tag) <= @ref_max and Regex.match?(~r/\A[a-zA-Z0-9.~_\-]+\z/, tag)
-  end
-
-  def check_tag(_), do: false
+  def check_tag(tag), do: is_binary(tag) and String.valid?(tag) and Plugin.Ref.check_tag(tag)
 
   # The registry key of the instance an SDK of `api` binds as: an explicit
   # `instance`, else the api with `as` as its tag, else the api itself.

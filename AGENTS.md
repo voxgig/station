@@ -90,6 +90,12 @@ dart takes plugin's Dart library for all three, from the copy its
 package carries at `dart/lib/src/vendor/plugin`, beside its copy of
 sekreto's, which imports it: pub can fetch neither, and `make
 vendor-check` holds the copy to the checkout (`PLUGIN_HOME`).
+elixir takes plugin's elixir port for all three, from five of its
+modules the library carries at `elixir/lib/voxgig/station/plugin`,
+renamed into `Voxgig.Station.Plugin`: Hex has no package for it, an
+SDK generated with `secrets` carries the whole port under plugin's own
+names, and Mix refuses a release in which two applications define one
+module. `make vendor-check` holds the copy to the checkout.
 The other ports
 follow W8.1's design note, `docs/design/station-plugin-adoption.md`, in
 the port order its §5 gives. In any other port, a direct plugin
@@ -301,7 +307,7 @@ write-up of this design; sekreto's `AGENTS.md` documents the same shape.
 ```sh
 make test              # every port whose toolchain is present
 make omni-isolation    # omni is declared by no shipped library, + the guard's own mutation test
-make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + the c payload's five files of plugin, + the cpp payload's five pairs of plugin, + the c and dart sekreto copies at their pinned commits, + dart's plugin copy)
+make vendor-check      # the c/cpp/lua/perl SDK payloads match canonical (+ perl's sekreto and plugin copies, + the c payload's five files of plugin, + the cpp payload's five pairs of plugin, + the c and dart sekreto copies at their pinned commits, + dart's plugin copy, + elixir's five modules of plugin)
 make sync-shape        # mirror spec/config-shape.json into the typescript, javascript, python, ruby, php, csharp, dart, elixir and lua ports
 make pack-diff         # what a release would add to or remove from the package
 make version-check     # every port declares VERSION, + the gate's own mutation test
@@ -313,7 +319,7 @@ make php-install-check     # install php/ from the committed tree with Composer,
 make java-install-check    # install java/ from the committed tree into a fresh local Maven repository; use it with no checkout
 make rust-install-check    # build an application from rust/README.md's manifest with the committed tree and a fresh CARGO_HOME; use it with no checkout
 make csharp-install-check  # pack csharp/ from the committed tree into a local feed; an application restores it from there alone and uses it with no checkout
-make elixir-install-check  # resolve elixir/ from the committed tree by elixir/README.md's git entry with a fresh MIX_HOME, alone and beside a stand-in SDK; use it with no checkout
+make elixir-install-check  # resolve elixir/ from the committed tree by elixir/README.md's git entry with a fresh MIX_HOME, alone and beside a stand-in SDK that carries plugin; use it with no checkout, and build a release
 make dart-install-check    # resolve dart/ from the committed tree by dart/README.md's git entries with a fresh PUB_CACHE and no package server, alone and beside a stand-in SDK; use it with no checkout
 make fixtures          # generate the SDKs the integration suites need, into test/sdk
 make fixtures-test     # run those suites against them; a missing SDK fails, not skips
@@ -352,8 +358,8 @@ install block in `csharp/README.md` fetches sekreto, plugin and struct
 at the commits it names, but no sibling checkout; it packs the committed
 tree too. `make elixir-install-check` needs GitHub as well, from which
 it fetches struct's elixir port at the commit `python/pyproject.toml`
-pins, and Hex's builds, from which Mix installs Hex, but no sibling
-checkout; it resolves the committed tree too. `make dart-install-check`
+pins and plugin at the commit `rust/Cargo.toml` pins, and Hex's
+builds, from which Mix installs Hex, but no sibling checkout; it resolves the committed tree too. `make dart-install-check`
 needs GitHub as well, from which pub fetches struct at the commit
 `dart/pubspec.yaml` pins, but no package server and no sibling
 checkout: pub clones the committed tree from a repository of its own.
@@ -378,7 +384,8 @@ checkout** (`SEKRETO_HOME`) that holds the commits `c/vendor/sekreto`
 and `dart/lib/src/vendor/sekreto` are pinned to, and the voxgig/plugin
 checkout, whose perl modules the perl payload carries, whose C host the
 c payload carries five files of, whose C++ port the cpp payload carries
-five pairs of, and whose Dart library the dart port does.
+five pairs of, whose Dart library the dart port does, and five of whose
+elixir modules the elixir port does.
 
 ## Source code comments
 

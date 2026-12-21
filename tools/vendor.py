@@ -52,6 +52,13 @@ only for its own secrets feature, and the payload's kinds.mk compiles
 this copy where it does not. The cpp payload carries the same five of
 plugin's C++ port, by the same rule, and its header's three plugin
 includes are rewritten to reach them.
+
+The elixir library carries the same five of plugin's elixir port, in
+`elixir/lib/voxgig/station/plugin`, compared with the checkout too, with
+one transform: `Voxgig.Plugin` becomes `Voxgig.Station.Plugin`. An SDK
+generated with secrets carries plugin's elixir port under plugin's own
+module names, and Mix refuses a release in which two applications define
+one module.
 """
 
 import argparse
@@ -355,6 +362,61 @@ def plugin_cpp(home):
     return out
 
 
+# --- plugin's elixir port, the part station calls -------------------
+
+# The same five again. An SDK generated with `secrets` carries plugin's
+# elixir port under plugin's own module names, and Mix refuses a release
+# in which two applications define one module, so this copy is renamed
+# into station's namespace.
+PLUGIN_ELIXIR_FILES = ('types', 'error', 'ref', 'order', 'config')
+PLUGIN_ELIXIR_MODULES = frozenset(s.capitalize() for s in PLUGIN_ELIXIR_FILES)
+EPLUGIN = os.path.join(HERE, 'elixir', 'lib', 'voxgig', 'station', 'plugin')
+ELIXIR_PLUGIN_RE = re.compile(r'\bVoxgig\.Plugin\b')
+ELIXIR_REF_RE = re.compile(r'\bVoxgig\.Plugin(?:\.(\w+|\{[^}]*\}))?')
+
+
+# A call into a module left behind compiles, with a warning, and fails
+# only when it runs. Docs may name any module.
+def elixir_closed(text, path):
+    indoc = False
+    for line in text.split('\n'):
+        if 1 == line.count('"""') % 2:
+            indoc = not indoc
+            continue
+        if indoc:
+            continue
+        for part in ELIXIR_REF_RE.findall(line):
+            names = [n.strip() for n in part.strip('{}').split(',')]
+            if not set(names) <= PLUGIN_ELIXIR_MODULES:
+                raise SystemExit('vendor: %s calls %s, which the elixir '
+                                 'port does not carry'
+                                 % (path, 'Voxgig.Plugin' + ('.' + part if part else '')))
+
+
+def plugin_elixir_stamp(text, path):
+    elixir_closed(text, path)
+    return ('# VENDORED: voxgig/plugin (elixir/lib/voxgig_plugin/%s), '
+            'renamed into Voxgig.Station.Plugin\n'
+            '# Source: %s, as the checkout vendor-check reads it\n'
+            '# License: MIT (c) voxgig - see repository LICENSE. '
+            'Do not edit: run make vendor-refresh.\n'
+            % (os.path.basename(path), PLUGIN_REPO)
+            + ELIXIR_PLUGIN_RE.sub('Voxgig.Station.Plugin', text))
+
+
+def plugin_elixir(home):
+    src = os.path.join(home, 'elixir', 'lib', 'voxgig_plugin')
+    out = []
+    for stem in PLUGIN_ELIXIR_FILES:
+        if not os.path.isfile(os.path.join(src, stem + '.ex')):
+            raise SystemExit('vendor: %s has no %s.ex - the elixir port '
+                             "carries that part of plugin's elixir port."
+                             % (src, stem))
+        out.append((os.path.join(src, stem + '.ex'),
+                    os.path.join(EPLUGIN, stem + '.ex'), plugin_elixir_stamp))
+    return out
+
+
 def sekreto_dart(home):
     has_commit(home, SEKRETO_DART_COMMIT, 'dart/lib/src/vendor/sekreto')
     out = []
@@ -529,6 +591,11 @@ def pairs():
     if home:
         out.extend(plugin_dart(home))
 
+    # elixir: the library carries the five of plugin's elixir port that
+    # station calls, under station's own module names.
+    if home:
+        out.extend(plugin_elixir(home))
+
     return out
 
 
@@ -562,7 +629,7 @@ def owned():
     """
     out = []
     roots = [os.path.join(TM, lang, 'feature', 'station')
-             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR]
+             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR, EPLUGIN]
     for root in roots:
         if not os.path.isdir(root):
             continue
@@ -608,9 +675,9 @@ def main():
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',
               file=sys.stderr)
-        print('vendor: the perl, c and cpp payloads and the dart library '
-              'carry plugin, so a check without it would pass by looking at '
-              'less.', file=sys.stderr)
+        print('vendor: the perl, c and cpp payloads and the dart and elixir '
+              'libraries carry plugin, so a check without it would pass by '
+              'looking at less.', file=sys.stderr)
         return 1
 
     drift = []

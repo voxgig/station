@@ -3,7 +3,8 @@
 # No declared dependency (design station.md 10): OTP provides the rest,
 # :crypto for the proxy's proof among it. A generated SDK carries
 # Voxgig.Struct, and Sekreto with its own `secrets` feature, and station
-# calls both at run time.
+# calls both at run time. plugin's grammar, order and ladder are five
+# modules the port carries, under its own names (lib/voxgig/station/plugin).
 
 defmodule Voxgig.Station.MixProject do
   use Mix.Project

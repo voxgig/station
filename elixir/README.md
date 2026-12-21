@@ -44,6 +44,9 @@ validates `station.json` at `open()`, comes from the SDK, which carries
 its own copy. So `open()` with a config needs a generated SDK built into
 the application, and without one it raises, saying so. sekreto comes
 from the SDK too, where its `secrets` feature is on ([Secrets](#secrets)).
+voxgig/plugin's ref grammar, feature order and option ladder come from
+the port itself, which carries them under its own names ([plugin's
+three pieces](#plugins-three-pieces)).
 
 An SDK's own `mix.exs` names station as a Hex requirement where the
 sdkgen that generated it does not read the feature model's `optional`
@@ -54,15 +57,18 @@ With no such SDK, the entry resolves with no Hex at all.
 
 `make install-check` resolves the tree the commit `HEAD` names (or
 `REV`) by this entry with a fresh `MIX_HOME`, twice: alone, with no Hex,
-and beside a project standing in for a generated SDK that names
-station, as an sdkgen without the `optional` mark writes it, and
-carries struct's elixir port. It then uses it from a directory with no
-checkout in reach: a station.json that is not JSON is refused, a config
-that breaks the shape is refused by the SDK's struct, the adapter binds
-through the ambient station, an environment secret is
-placed in the request and redacted, and station loads from the
-application's own build. It needs the network, and so is not part of
-`make test`.
+and beside a project standing in for a generated SDK that names station,
+as an sdkgen without the `optional` mark writes it, and carries struct's
+elixir port, and the five modules of plugin's that station carries too,
+under plugin's own names, as an SDK with `secrets` carries them. It then
+uses it from a directory with no checkout in reach: a station.json that
+is not JSON is refused, a config that breaks the shape is refused by the
+SDK's struct, features are ordered through station's copy of plugin, the
+adapter binds through the ambient station, an environment secret is
+placed in the request and redacted, and station and both copies load
+from the application's own build. Last, it builds the application as a
+release, which Mix refuses when two applications define one module. It
+needs the network, and so is not part of `make test`.
 
 ## Use (inside a generated Elixir SDK)
 
@@ -112,6 +118,40 @@ store warns at `open()`, and a lookup that reaches one fails rather
 than falling through. A vault reaches that application through the
 proxy, with `resolve: proxy`: the proxy's sekreto runs the chain, and
 the value never enters the process.
+
+## plugin's three pieces
+
+The ref grammar, the feature order and the option ladder are
+voxgig/plugin's, from five modules of its elixir port the library
+carries in `lib/voxgig/station/plugin/`. Hex has no package for them,
+and plugin's elixir port has no `mix.exs`. An SDK generated with
+`secrets` carries all of that port under plugin's own module names, and
+two applications that define one module do not build as a release, so
+the copy is renamed into `Voxgig.Station.Plugin`. `make vendor-check`,
+at the repository root, compares it with the voxgig/plugin checkout,
+and `make vendor-refresh` rewrites it;
+[`lib/voxgig/station/plugin/VENDORED.md`](lib/voxgig/station/plugin/VENDORED.md)
+says the rest.
+
+`ref.ex`, `feature.ex` and `profile.ex` call it, one piece each:
+
+- **The ref grammar** is plugin's `check_name` and `check_tag`. plugin
+  raises on a binary that is not UTF-8, which the grammar refuses, so
+  station answers false for one before asking.
+- **The feature order** is plugin's `resolve_order`. plugin orders
+  refs, and a feature's name need not be one, so each feature goes as
+  its position. Each band goes as its rank among the bands, counted by
+  value: plugin reads a band as an integer, so 0.5 is 0. A feature keeps
+  the band it declared. A cycle is still `station_feature_order`, with
+  the names sorted.
+- **The option ladder** is plugin's `resolve_options`: each `api`
+  block is a definition default and each `sdk` block an instance, in
+  the base profile and then in the selected one. plugin merges maps
+  deeply unless the shape says otherwise, so the block shape marks
+  every map-valued block key `replace`, and `Profile.block_shape/0` is
+  held to the grammar by a test. A block that is not a plain map, a
+  struct among them, adds nothing. `Profile.resolve/2` checks every
+  block key first, and refuses one no ref can be in station's own words.
 
 ## The declarative front door (design §6)
 
@@ -192,12 +232,13 @@ section pins every code for every port) and is never raised.
 | `lib/voxgig/station/proxylink.ex` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over HTTP/1.1 it reads and writes itself |
 | `lib/voxgig/station/adapter.ex` | the struct-facing half: feature binding, wrap-position guard, transport middleware and each operation's route, directly or through the proxy, hook bridge, carried adapter |
 | `lib/voxgig/station/descriptor.ex` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
-| `lib/voxgig/station/profile.ex` | station.json lookup + profile resolution |
+| `lib/voxgig/station/profile.ex` | station.json lookup + profile resolution, over plugin's ladder |
 | `lib/voxgig/station/shape.ex` | `normalize_config` + `validate_config`, over struct's validate (ports `shape.ts`) |
 | `lib/voxgig/station/config-shape.json` | a copy of `spec/config-shape.json`, read at compile time, which `make sync-shape` writes and a test compares |
 | `lib/voxgig/station/factory.ex` | the process-wide factory table behind `provide` (ports `factory.ts`) |
-| `lib/voxgig/station/feature.ex` | the three-level feature merge, the constraint-and-band order, the descriptor-derived §8.5 checker (ports `feature.ts`) |
-| `lib/voxgig/station/ref.ex` | the instance ref grammar, and the registry key an SDK binds as (ports `ref.ts`) |
+| `lib/voxgig/station/feature.ex` | the three-level feature merge, the constraint-and-band order through plugin, the descriptor-derived §8.5 checker (ports `feature.ts`) |
+| `lib/voxgig/station/ref.ex` | the instance ref grammar, plugin's, and the registry key an SDK binds as (ports `ref.ts`) |
+| `lib/voxgig/station/plugin/` | five modules of voxgig/plugin's elixir port, renamed into `Voxgig.Station.Plugin`: the grammar, the order and the ladder ([plugin's three pieces](#plugins-three-pieces)) |
 | `lib/voxgig/station/secrets.ex` | the broker: over the SDK's sekreto, or env-only without it, and saying so |
 | `lib/voxgig/station/events.ex` | bounded ring + taps |
 | `lib/voxgig/station/error.ex` | the station.md 14 error catalog |
@@ -220,7 +261,10 @@ core and its mini vault, with plugin's port under them, from the
 checkouts, as an SDK with `secrets` carries them. The second, with
 `STATION_SEKRETO=off`, leaves them out, as an SDK without `secrets`
 does, and runs only the tests tagged `envonly` or `eitherbroker`; the
-first leaves out those tagged `envonly`.
+first leaves out those tagged `envonly`. `test/plugin_test.exs` holds
+station's side of each call into plugin, and runs in both: in the
+first, plugin's port from the checkout is loaded under sekreto, as in an
+SDK with `secrets`, beside station's copy.
 
 `test/test_helper.exs` gives the run a home of its own: a station
 opened with the default `proxy: "auto"` reads the token file under
