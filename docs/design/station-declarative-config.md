@@ -17,10 +17,13 @@ of why.
 > **Reconciled with voxgig/plugin.**
 > [`station-and-plugin.md`](./station-and-plugin.md) now holds the
 > agreed position between the two designs: **adopt the model, do not
-> block on the library** — station builds Stages 2–3 natively to
-> plugin's semantics and plugin extracts them afterwards. Five parts of
-> this document change as a result, each amended in place and collected
-> in §16:
+> block on the library** — station built Stages 2–3 natively to
+> plugin's semantics and plugin extracted them afterwards. Since
+> D-2026-11-11-4 every port but javascript calls plugin's port of its
+> language for the ref grammar, the feature order and the option
+> ladder ([`station-plugin-adoption.md`](./station-plugin-adoption.md)).
+> Five parts of this document change as a result, each amended in place
+> and collected in §16:
 >
 > - **§2's identity** re-keys to `name$tag` refs: `sdk` keys become
 >   refs and `sdk.<n>.api` is deleted, because the name before `$` is
@@ -2316,7 +2319,9 @@ construction path, and before Stage 4 because the generator work in
   `station_feature_order`). The resolver is written to plugin's §7
   semantics so plugin can extract it — this is one of the pieces
   `station-and-plugin-plan.md` §0 means by "builds natively to plugin's
-  semantics".
+  semantics". Since W8.2 `feature.ts` hands the ordering to plugin's
+  own `resolveorder`, and keeps the merge and the checker
+  (`station-plugin-adoption.md` §3.2).
 - `shape.ts` — the `feature` shape additions including the per-feature
   `order` object, the feature-level `active` default, and the
   URL-userinfo rule of §8.6.
