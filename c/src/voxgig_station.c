@@ -26,6 +26,8 @@
 
 #include "voxgig_station_int.h"
 
+#include "config.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1652,18 +1654,158 @@ char* vxstn_refapi(const char* ref) {
   return out;
 }
 
-/* Shallow merge, per key, left to right - each source over the one
-   before it. An overlay's `policy` REPLACES the base's entirely rather
-   than merging `hosts` into it; an allowlist that widens because two
-   precedence levels merged is the failure this rule prevents. */
-static void merge_into(vxstn_val* out, const vxstn_val* src) {
-  size_t j;
+/* The block keys that hold a map. Each REPLACES whole between levels: an
+   overlay's `policy` takes the base's place entirely rather than merging
+   `hosts` into it; an allowlist that widens because two precedence
+   levels merged is the failure this rule prevents. NULL-terminated. */
+static const char* const BLOCK_REPLACES[] = {"options", "policy", "agent", "feature", NULL};
+
+/* What voxgig/plugin's ladder is told of a block: every key above with
+   `{"$MERGE": "replace"}`. Owned. */
+vxstn_val* vxstn_block_shape(void) {
+  vxstn_val* out = vxstn_map();
+  size_t i;
+  for (i = 0; NULL != BLOCK_REPLACES[i]; i++) {
+    vxstn_val* rule = vxstn_map();
+    vxstn_map_set(rule, "$MERGE", vxstn_str("replace"));
+    vxstn_map_set(out, BLOCK_REPLACES[i], rule);
+  }
+  return out;
+}
+
+static Value* shapesent(void) {
+  Value* out = vmap();
+  size_t i;
+  for (i = 0; NULL != BLOCK_REPLACES[i]; i++) {
+    Value* rule = vmap();
+    vset(rule, "$MERGE", vstr("replace"));
+    vset(out, BLOCK_REPLACES[i], rule);
+  }
+  return out;
+}
+
+/* The two documents plugin's ladder reads: `api` reports the api level
+   and so holds no instance block, `sdk` holds all four levels.
+
+   A LEAF NEVER ENTERS PLUGIN'S VALUE MODEL, which keeps a number as a
+   double alone and would hand a large integer back changed. Plugin
+   merges maps and replaces everything else whole, so each value that is
+   not a map goes as its index in `leaves` and comes back as itself. */
+typedef struct {
+  Value* api;
+  Value* sdk;
+  const vxstn_val** leaves;
+  size_t n;
+  size_t cap;
+} ladder;
+
+#define LADDER_OVERLAY "overlay"
+
+static Value* sent(ladder* lad, const vxstn_val* v) {
+  size_t i;
+  if (vxstn_is_map(v)) {
+    Value* out = vmap();
+    for (i = 0; i < v->mlen; i++) {
+      vset(out, v->keys[i], sent(lad, v->vals[i]));
+    }
+    return out;
+  }
+  if (lad->n == lad->cap) {
+    lad->cap = 0 == lad->cap ? 32 : lad->cap * 2;
+    lad->leaves = (const vxstn_val**)realloc((void*)lad->leaves,
+                                             lad->cap * sizeof(vxstn_val*));
+  }
+  lad->leaves[lad->n] = v;
+  return vnum((double)lad->n++);
+}
+
+static vxstn_val* taken(const ladder* lad, const Value* v) {
+  const VEntry* entry;
+  vxstn_val* out;
+  if (!vismap(v)) {
+    return vxstn_clone(lad->leaves[(size_t)vasnum(v)]);
+  }
+  out = vxstn_map();
+  for (entry = v->first; NULL != entry; entry = entry->next) {
+    vxstn_map_set(out, entry->key, taken(lad, entry->val));
+  }
+  return out;
+}
+
+/* Each block of `src`, as the options of the entry its key names. A
+   block that is not a map contributes nothing. */
+static Value* blocks(ladder* lad, const vxstn_val* src) {
+  Value* out = vmap();
+  size_t i;
   if (!vxstn_is_map(src)) {
-    return;
+    return out;
   }
-  for (j = 0; j < src->mlen; j++) {
-    vxstn_map_set(out, src->keys[j], vxstn_clone(src->vals[j]));
+  for (i = 0; i < src->mlen; i++) {
+    if (vxstn_is_map(src->vals[i])) {
+      Value* entry = vmap();
+      vset(entry, "options", sent(lad, src->vals[i]));
+      vset(out, src->keys[i], entry);
+    }
   }
+  return out;
+}
+
+static Value* ladderinput(Value* base_api, Value* base_sdk, Value* over_api,
+                          Value* over_sdk) {
+  Value* input = vmap();
+  Value* doc = vmap();
+  Value* profile = vmap();
+  Value* overlay = vmap();
+  vset(overlay, "default", over_api);
+  vset(overlay, "instance", over_sdk);
+  vset(profile, LADDER_OVERLAY, overlay);
+  vset(doc, "default", base_api);
+  vset(doc, "instance", base_sdk);
+  vset(doc, "profile", profile);
+  vset(input, "shape", shapesent());
+  vset(input, "doc", doc);
+  vset(input, "profile", vstr(LADDER_OVERLAY));
+  return input;
+}
+
+static void ladder_init(ladder* lad, const vxstn_val* base_api,
+                        const vxstn_val* base_sdk, const vxstn_val* over_api,
+                        const vxstn_val* over_sdk) {
+  Value* base;
+  Value* over;
+  lad->leaves = NULL;
+  lad->n = 0;
+  lad->cap = 0;
+  base = blocks(lad, base_api);
+  over = blocks(lad, over_api);
+  lad->api = ladderinput(base, vmap(), over, vmap());
+  lad->sdk = ladderinput(base, blocks(lad, base_sdk), over, blocks(lad, over_sdk));
+}
+
+/* Plugin raises with a longjmp, so the frame holds nothing of station's:
+   NULL is a raise, and plugin_caught() says which. */
+static Value* tryoptions(Value* input) {
+  CatchFrame frame;
+  if (0 == PLUGIN_TRY(&frame)) {
+    Value* block = resolveoptions(input);
+    PLUGIN_END(&frame);
+    return block;
+  }
+  return NULL;
+}
+
+/* The block `ref` resolves to in `input`. Owned, or NULL + *err with
+   plugin's own message. */
+static vxstn_val* ladder_block(const ladder* lad, Value* input, const char* ref,
+                               vxstn_error** err) {
+  Value* block;
+  vset(input, "ref", vstr(ref));
+  block = tryoptions(input);
+  if (NULL == block) {
+    vxstn_seterr(err, "station_instance_api", plugin_caught()->message);
+    return NULL;
+  }
+  return taken(lad, block);
 }
 
 /* Defaults are applied ONCE, to the fully merged instance (3.3, 4.2).
@@ -1824,11 +1966,13 @@ static int checksecrets(const vxstn_val* sdk, const char* profile_name,
      base.api[<api>] + base.sdk[<ref>] + overlay.api[<api>] + overlay.sdk[<ref>]
 
    PROFILE SPECIFICITY OUTRANKS BLOCK SPECIFICITY, and this is ONE FLAT
-   LEFT-TO-RIGHT MERGE. It must not be reorganized into "collapse each
-   namespace, then put instance over api" - that lets every instance
-   value beat every api value, so a production `api.stripe.policy` would
-   fail to override a default profile's `sdk.stripe$test.policy`,
-   silently keeping the wider allowlist in production. */
+   LEFT-TO-RIGHT MERGE, which is voxgig/plugin's ladder: its `default`
+   and `instance` levels, then the same two of the one profile it is
+   given. It must not be reorganized into "collapse each namespace, then
+   put instance over api" - that lets every instance value beat every
+   api value, so a production `api.stripe.policy` would fail to override
+   a default profile's `sdk.stripe$test.policy`, silently keeping the
+   wider allowlist in production. */
 vxstn_val* vxstn_resolve_profile(const vxstn_val* config,
                                  const char* profile_name,
                                  vxstn_error** err) {
@@ -1841,13 +1985,26 @@ vxstn_val* vxstn_resolve_profile(const vxstn_val* config,
   vxstn_val* sdk;
   vxstn_val* out;
   char** keys;
+  char* faults;
   size_t nkeys, i;
+  ladder lad;
+  bool ok = true;
 
   if (NULL != err) {
     *err = NULL;
   }
   if (NULL == profile_name) {
     profile_name = "default";
+  }
+
+  /* Plugin raises its own error on a key outside the ref grammar, and a
+     profile resolved without validation must still refuse it as
+     station. */
+  faults = vxstn_key_faults(config);
+  if (NULL != faults) {
+    vxstn_seterr(err, "station_instance_api", faults);
+    free(faults);
+    return NULL;
   }
 
   base = vxstn_getk(profiles, "default");
@@ -1868,15 +2025,18 @@ vxstn_val* vxstn_resolve_profile(const vxstn_val* config,
   base_sdk = vxstn_getk(base, "sdk");
   over_sdk = vxstn_getk(overlay, "sdk");
 
+  ladder_init(&lad, base_api, base_sdk, over_api, over_sdk);
+
   /* The api-level defaults in effect for this profile. A REPORT, not an
      input to the instance merge below. */
   api = vxstn_map();
   keys = merged_keys(base_api, over_api, &nkeys);
-  for (i = 0; i < nkeys; i++) {
-    vxstn_val* merged = vxstn_map();
-    merge_into(merged, vxstn_map_get((vxstn_val*)base_api, keys[i]));
-    merge_into(merged, vxstn_map_get((vxstn_val*)over_api, keys[i]));
-    vxstn_map_set(api, keys[i], merged);
+  for (i = 0; ok && i < nkeys; i++) {
+    vxstn_val* merged = ladder_block(&lad, lad.api, keys[i], err);
+    ok = NULL != merged;
+    if (ok) {
+      vxstn_map_set(api, keys[i], merged);
+    }
   }
   free_keys(keys, nkeys);
 
@@ -1884,20 +2044,18 @@ vxstn_val* vxstn_resolve_profile(const vxstn_val* config,
      comes from the two `sdk` maps alone. */
   sdk = vxstn_map();
   keys = merged_keys(base_sdk, over_sdk, &nkeys);
-  for (i = 0; i < nkeys; i++) {
-    char* a = vxstn_refapi(keys[i]);
-    vxstn_val* merged = vxstn_map();
-    merge_into(merged, vxstn_map_get((vxstn_val*)base_api, a));
-    merge_into(merged, vxstn_map_get((vxstn_val*)base_sdk, keys[i]));
-    merge_into(merged, vxstn_map_get((vxstn_val*)over_api, a));
-    merge_into(merged, vxstn_map_get((vxstn_val*)over_sdk, keys[i]));
-    apply_block_defaults(merged);
-    vxstn_map_set(sdk, keys[i], merged);
-    free(a);
+  for (i = 0; ok && i < nkeys; i++) {
+    vxstn_val* merged = ladder_block(&lad, lad.sdk, keys[i], err);
+    ok = NULL != merged;
+    if (ok) {
+      apply_block_defaults(merged);
+      vxstn_map_set(sdk, keys[i], merged);
+    }
   }
   free_keys(keys, nkeys);
+  free((void*)lad.leaves);
 
-  if (!checksecrets(sdk, profile_name, err)) {
+  if (!ok || !checksecrets(sdk, profile_name, err)) {
     vxstn_val_free(api);
     vxstn_val_free(sdk);
     return NULL;

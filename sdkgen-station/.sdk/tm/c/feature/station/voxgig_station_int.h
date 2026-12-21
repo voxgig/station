@@ -71,6 +71,22 @@ bool vxstn_store_get(vxstn_store* s, const char* name, const char** out,
 void vxstn_store_refresh(vxstn_store* s);
 void vxstn_store_free(vxstn_store* s);
 
+/* The faults of a config's `api` and `sdk` keys (3.1), joined as
+ * vxstn_validate_config reports them. Owned, or NULL for none. */
+char* vxstn_key_faults(const vxstn_val* cfg);
+
+/* What voxgig/plugin's option ladder is told of a block: each key that
+ * holds a map, with `{"$MERGE": "replace"}`. Owned. */
+vxstn_val* vxstn_block_shape(void);
+
+/* How often voxgig/plugin's sort has been asked. Its C host holds what a
+ * call allocates until the process ends, so the feature order asks each
+ * question once; a test reads this to see that it does. */
+size_t vxstn_order_asks(void);
+
+/* Drops every answer kept, so each question is asked again. */
+void vxstn_order_forget(void);
+
 /* The joint ref grammar's rules, as every refusal words them (6.1). */
 #define VXSTN_NAME_RULE \
   "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024"

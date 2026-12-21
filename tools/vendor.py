@@ -44,6 +44,12 @@ sekreto's dart port has no `lib/`, and plugin's has no pubspec. One
 transform reaches the copy of plugin from the copy of sekreto. The plugin
 copy is compared with the plugin checkout as it stands, as the perl
 payload's is, because CI takes plugin unpinned.
+
+The c payload carries plugin too, in `plugin/`: the five files of its C
+host that station's ref grammar, feature order and option ladder call,
+compared with the checkout the same way. A generated SDK compiles plugin
+only for its own secrets feature, and the payload's kinds.mk compiles
+this copy where it does not.
 """
 
 import argparse
@@ -258,6 +264,37 @@ def plugin_dart_stamp(text, path):
         + text, path)
 
 
+# --- plugin's C host, the part station calls ------------------------
+
+# value and types are what ref, order and config are built on; the other
+# ten files of plugin's c/src are its instance host, which only sekreto
+# needs. `make -C c test` links the env-only build against these alone.
+PLUGIN_C_FILES = ('value', 'types', 'ref', 'order', 'config')
+CPLUGIN = os.path.join(TM, 'c', 'feature', 'station', 'plugin')
+
+
+def plugin_c_stamp(text, path):
+    return ('// VENDORED: voxgig/plugin (c/src/%s)\n'
+            '// Source: %s, as the checkout vendor-check reads it\n'
+            '// License: MIT (c) voxgig - see repository LICENSE. '
+            'Do not edit: run make vendor-refresh.\n'
+            % (os.path.basename(path), PLUGIN_REPO)) + text
+
+
+def plugin_c(home):
+    src = os.path.join(home, 'c', 'src')
+    out = []
+    for stem in PLUGIN_C_FILES:
+        for ext in ('.c', '.h'):
+            if not os.path.isfile(os.path.join(src, stem + ext)):
+                raise SystemExit('vendor: %s has no %s - the c payload '
+                                 "carries that part of plugin's C host."
+                                 % (src, stem + ext))
+            out.append((os.path.join(src, stem + ext),
+                        os.path.join(CPLUGIN, stem + ext), plugin_c_stamp))
+    return out
+
+
 def sekreto_dart(home):
     has_commit(home, SEKRETO_DART_COMMIT, 'dart/lib/src/vendor/sekreto')
     out = []
@@ -391,6 +428,12 @@ def pairs():
             out.append((os.path.join(csrc, name),
                         os.path.join(cdst, name), c_envonly))
 
+    # ... and the part of voxgig/plugin's C host it calls, which the
+    # payload carries for an SDK that compiles no plugin of its own.
+    home = plugin_home()
+    if home:
+        out.extend(plugin_c(home))
+
     # ... and the sekreto it resolves secrets through, from git.
     home = sekreto_home()
     if home:
@@ -500,8 +543,8 @@ def main():
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',
               file=sys.stderr)
-        print('vendor: the perl payload and the dart library carry plugin, '
-              'so a check without it would pass by looking at less.',
+        print('vendor: the perl and c payloads and the dart library carry '
+              'plugin, so a check without it would pass by looking at less.',
               file=sys.stderr)
         return 1
 

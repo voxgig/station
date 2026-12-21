@@ -1,9 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-16**. `main`'s last code change is W8.4's sixth
-part: rust takes voxgig/plugin directly, for its ref grammar, its
-feature order and its option ladder, as python, ruby, php, java and
-perl do. `rust/Cargo.toml` names it by a git pin at the commit its
+Snapshot, **2026-12-16**. `main`'s last code change is W8.4's seventh
+part: c takes voxgig/plugin's C host directly, for its ref grammar, its
+feature order and its option ladder, as python, ruby, php, java, perl
+and rust do. The port compiled the host already, for sekreto's core.
+Its sdkgen-station payload, built env-only in an SDK with no `secrets`
+feature, did not, so the payload carries the five files of the host
+that station calls and compiles them only where the SDK compiles none.
+The host frees nothing a call allocates, so c asks it each ordering
+question once and keeps the answer: a client made for each request
+holds no memory after the first. Its ladder still holds what one
+station's build allocates (`plugin-16`). Before it came
+W8.4's sixth part (voxgig/station#214), which did the same in
+rust. `rust/Cargo.toml` names plugin by a git pin at the commit its
 `[patch]` already gave sekreto's crates, so Cargo builds one crate for
 both, and with two commits the port does not compile. Before it came
 W8.4's fifth part (voxgig/station#213), which did the same in
@@ -483,6 +492,24 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W8.4's c part, run here on its branch.** `make -C c test` passes:
+  the link checks, the payload built in four SDK layouts, the unit
+  suite in both builds with twelve new tests, the corpus's sixteen
+  sections and the secret-store suite. `make -C c asan` and
+  `make -C c valgrind` pass. Twenty-nine deliberate breaks each fail
+  their check. On `main`, five of the seven tests that follow the
+  other ports pass: the key refusal is new, and there was no block
+  shape to read. Memory was read off glibc's `mallinfo2` over 2,000
+  calls: a `vxstn_create` holds 0 bytes a call, where asking plugin
+  each time held about 9 KB and `main` holds none; a station's build
+  holds about 23 KB for three instances and about 580 KB for 26 over
+  20 apis. Two C SDKs generated here with sdkgen 4.60.0, with and
+  without `secrets`, pass their own suites, 13 and 12 test binaries,
+  and each archive holds one plugin: the SDK's fifteen files, or the
+  payload's five. The unit suite also passes against the five files
+  as sdkgen 4.11.0, 4.16.0, 4.30.0, 4.44.0 and 4.75.0 vendor them.
+  `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
 - **W8.4's rust part, run here on its branch.** rust's whole suite
   passes, 158 tests where `main` passes 152, the corpus's nineteen
   sections among them, on plugin's rust port at `8605cdc`, whose source
@@ -1318,10 +1345,10 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W8.4 is under way**: python, ruby, php, java, perl and rust take
+**W8.4 is under way**: python, ruby, php, java, perl, rust and c take
 voxgig/plugin for their ref grammar, feature order and option ladder.
-c follows, then csharp, cpp, and swift, dart, elixir and lua.
-"What each part of W8.4 does", below, holds what the first six
+csharp follows, then cpp, and swift, dart, elixir and lua.
+"What each part of W8.4 does", below, holds what the first seven
 settled.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
@@ -1375,8 +1402,8 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W8.4**'s other ports, in its row's order: c,
-   then csharp, cpp, and swift, dart, elixir and lua; then W8.5, the
+1. **W8.4**'s other ports, in its row's order: csharp,
+   then cpp, and swift, dart, elixir and lua; then W8.5, the
    documents, once the ports have moved. One port to a pull request,
    as "What each part of W8.4 does" says. swift's part of W7.4 waits on
    `sekreto-4`.
@@ -1396,8 +1423,8 @@ Each lands in its own pull request, under D-2026-12-04-1.
 
 ## What each part of W8.4 does
 
-Six parts have landed: python, ruby, php, java, perl and rust. These
-hold for every port still to go, in the adoption note's §5 order
+Seven parts have landed: python, ruby, php, java, perl, rust and c.
+These hold for every port still to go, in the adoption note's §5 order
 (`docs/design/station-plugin-adoption.md`).
 
 - **Features go to plugin as positions, not names.** Each is `f<i>`,
@@ -1414,7 +1441,8 @@ hold for every port still to go, in the adoption note's §5 order
   fraction, so that a Java `Integer` is 0 too, in perl a scalar
   whose flags say number, so that an integer once used as text is 0,
   and in rust an `f64` with no fraction
-  (`plugin-15`). Count the rank by value. A rank keyed by the band
+  (`plugin-15`). Its C host alone reads any number, and c sends ranks
+  all the same. Count the rank by value. A rank keyed by the band
   breaks: a Ruby hash tells `0` from `0.0`, a PHP array key truncates a
   float, a Java map tells `0.0` from `-0.0`, as a rust `f64`'s bits
   do, and a Perl hash key is the
@@ -1460,6 +1488,24 @@ hold for every port still to go, in the adoption note's §5 order
   own maps were ordered: perl reads its features from the config as
   written, and a test holds a parsed config's order through the front
   door.
+- **Mind plugin's number.** plugin's C host holds a number as a double
+  alone, so an integer past 2^53 would come back changed. plugin
+  merges maps and replaces every other value whole, so c sends each
+  value that is no map as its index in a table, and reads it back from
+  there. Test the ladder with 9007199254740993.
+- **Mind what plugin's port holds on to.** plugin's C host allocates
+  every value from one arena for the process and frees it only whole,
+  and sekreto's chain lives there too, so station cannot free it
+  (`plugin-16`). Asked each time, the order held about 9 KB for each
+  client made with `vxstn_create`, which is the call for a client per
+  request. So c asks plugin each ordering question once and keeps the
+  answer. The question is each feature's rank and the places it goes
+  after and before, with no name in it, and the answer is places. Its
+  ladder runs once for each station built, and that memory stays: a
+  start-up cost `c/README.md` states. In a port whose plugin does not
+  collect its garbage, loop the per-request path and read the heap
+  before and after. plugin's C++ port holds a value by shared pointer
+  and has no arena (`cpp/src/value.hpp`), so cpp does not meet this.
 - **Five tests, as go's**:
   - a name outside the ref grammar orders, and a cycle is reported in
     station's terms;
@@ -1488,7 +1534,12 @@ hold for every port still to go, in the adoption note's §5 order
     asked of the scalar as given, and a feature's order read from the
     resolved block; rust's were a position not sent, a tag held to the
     name rule, and plugin named at another commit than sekreto is
-    given, which does not compile.
+    given, which does not compile; c's were a leaf taken through a
+    double, a block that is no map sent on, nine of the answers it
+    keeps (among them plugin asked every time, an answer recalled for
+    any question, and a question told apart by no rank), and six of
+    its payload (among them its plugin compiled beside the SDK's, and
+    plugin left out of the env-only link).
 
   A break nothing notices means a missing test: ruby's first run
   missed raw names until the first test gained `cache$eu`.
@@ -1504,7 +1555,19 @@ hold for every port still to go, in the adoption note's §5 order
   station's own name without it. rust's manifest names plugin by a git
   pin at the commit its `[patch]` gives sekreto's crates. Its `Json` is
   the `Value` of sekreto's plugin, so a second commit does not compile,
-  and `make rust-install-check` holds the pin to the `[patch]`.
+  and `make rust-install-check` holds the pin to the `[patch]`. c has
+  no manifest: it compiles the checkout it compiled for sekreto's
+  core.
+- **A payload is built where no sekreto is, so check that plugin is
+  there too.** c's payload is env-only in an SDK with no `secrets`
+  feature, and that SDK compiles no plugin. So the payload carries the
+  five files of plugin's C host that station calls, and its `kinds.mk`
+  compiles them only where the SDK compiles none: two copies do not
+  link, and a source compiled under another copy's headers is a
+  mismatch. `c/test/payload.sh` builds the payload in four layouts.
+  The rule needs sdkgen 4.11.0's C Makefile, older than the 4.48.0 a
+  C SDK already needs for its struct. cpp's payload meets the same
+  question, as the adoption note's §5 says.
 - **Each part's documents**:
   - the W8.4 row in `progress.md`, which gains a paragraph for the
     port and marks the part before it merged: its "is done, in the
@@ -1624,7 +1687,7 @@ is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-36`,
-`sekreto-13` to `sekreto-15`, `plugin-14` and `plugin-15`. Filing one
+`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-16`. Filing one
 is outward-facing, so ask the owner first. voxgig/station#67 is still
 open, and tracks work W4.2 finished.
 
@@ -1647,7 +1710,17 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W8.4's sixth part: rust takes voxgig/plugin** (2026-12-21), as
+- **W8.4's seventh part: c takes voxgig/plugin** (2026-12-21), as
+  python, ruby, php, java, perl and rust do. The payload carries five
+  files of plugin's C host for an SDK that compiles none. plugin's C
+  host frees nothing a
+  call allocates (`plugin-16`), so c asks each ordering question once
+  and keeps the answer, and a client made for each request holds no
+  memory after the first. The ladder's memory, once for each station
+  built, stays. c's source grew by some three hundred lines, where no
+  port before it moved by thirty.
+- **W8.4's sixth part: rust takes voxgig/plugin** (2026-12-21,
+  voxgig/station#214), as
   python, ruby, php, java and perl do. `rust/Cargo.toml` names it by a
   git pin at the commit its `[patch]` gave sekreto's crates, so Cargo
   builds one crate for both. plugin's rust port reads a band only when
@@ -2808,7 +2881,7 @@ git push origin --delete chore/comment-policy \
 ## Known to be stale, and left
 
 - 43 rows of `progress.md` say "the pull request that carries this
-  row" of a part that has since merged. W8.4's, of its rust part, is
+  row" of a part that has since merged. W8.4's, of its c part, is
   the 44th, and is true until that part merges.
 - voxgig/station#202's description names sdkgen 4.73.0, where the run
   used 4.60.0.
