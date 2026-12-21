@@ -1,11 +1,10 @@
 
+use voxgig_plugin::refs::{check_name, check_tag};
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::error::StationError;
 use crate::jsonx::{jget, jstr};
 use crate::profile::refapi;
-
-const REF_MAX: usize = 1024;
 
 pub const NAME_RULE: &str =
     "a name starts with a letter or `@` and uses `[a-zA-Z0-9.~_-/]`, max 1024";
@@ -13,37 +12,11 @@ pub const NAME_RULE: &str =
 pub const TAG_RULE: &str = "a tag uses `[a-zA-Z0-9.~_-]`, max 1024";
 
 pub fn check_instance_name(name: &str) -> bool {
-    if name.is_empty() || REF_MAX < name.chars().count() {
-        return false;
-    }
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(head) if head.is_ascii_alphabetic() || '@' == head => {}
-        _ => return false,
-    }
-    chars.all(namechar)
+    check_name(&Json::str(name))
 }
 
-fn namechar(head: char) -> bool {
-    head.is_ascii_alphanumeric()
-        || '.' == head
-        || '~' == head
-        || '_' == head
-        || '-' == head
-        || '/' == head
-}
-
-/// THE EMPTY TAG IS AN ORDINARY TAG: the single-instance case writes no
-/// tag and never learns tags exist.
 pub fn check_instance_tag(tag: &str) -> bool {
-    if tag.is_empty() {
-        return true;
-    }
-    if REF_MAX < tag.chars().count() {
-        return false;
-    }
-    tag.chars()
-        .all(|head| head.is_ascii_alphanumeric() || '.' == head || '~' == head || '_' == head || '-' == head)
+    check_tag(&Json::str(tag))
 }
 
 pub(crate) fn cutref(reference: &str) -> (&str, &str, bool) {
@@ -122,7 +95,6 @@ pub fn instance_ref(api: &str, fopts: &Json) -> Result<String, StationError> {
         return Ok(api.to_string());
     }
 
-    // `$`-less string, which is a real ambiguity because a bare name is
     let (_, _, tagged) = cutref(&as_tag);
     if !tagged {
         return check_ref(&format!("{}${}", api, as_tag));

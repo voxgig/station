@@ -20,6 +20,11 @@ voxgig_sekreto_plugins = { git = "https://github.com/voxgig/sekreto", rev = "32b
 # The config shape uses $NOF, which arrived in 0.2.0.
 voxgig-struct = "0.2.0"
 
+# The ref grammar, the feature order and the option ladder. The same source
+# and commit as the [patch] below, so Cargo builds one crate for station
+# and for sekreto.
+voxgig_plugin = { git = "https://github.com/voxgig/plugin", rev = "8605cdc5e68a691130ae9b585baf8c0091a66351" }
+
 # sekreto's crates name plugin by a path to a link that sekreto's own
 # `make deps` creates, so a git checkout of sekreto has no plugin there.
 [patch."https://github.com/voxgig/sekreto"]

@@ -1,11 +1,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use voxgig_plugin::order::{resolve_order as plugin_resolve_order, Binding as PluginBinding};
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::descriptor::canonical_serialize;
 use crate::error::StationError;
-use crate::jsonx::{jget, jmap, jtextof};
+use crate::jsonx::{jget, jmap, jobj, jtextof};
 
 // ---------------------------------------------------------------------
 // §8.3 - the merge
@@ -134,106 +135,102 @@ pub fn resolve_order(merged: &Json, declared: &[String]) -> Result<Vec<Ordered>,
         .filter(|name| active(&entries[name]))
         .collect();
 
-    let pos: BTreeMap<&str, usize> = names
+    let at: BTreeMap<&str, usize> = names
         .iter()
         .enumerate()
-        .map(|(at, name)| (name.as_str(), at))
+        .map(|(i, name)| (name.as_str(), i))
         .collect();
 
-    let mut band: BTreeMap<&str, f64> = BTreeMap::new();
-    for name in &names {
-        let explicit = jget(&entries[name], "order")
-            .and_then(|order| jget(order, "band"))
-            .and_then(|found| match found {
-                Json::Num(num) => Some(*num),
-                _ => None,
-            });
-        band.insert(name.as_str(), explicit.unwrap_or_else(|| default_band(name)));
-    }
-
-    // edges: from OUTER to INNER. `after: X` means "further in than X".
-    let mut inner: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for name in &names {
-        inner.insert(name.as_str(), BTreeSet::new());
-    }
-
-    for name in &names {
-        let order = match jget(&entries[name], "order") {
-            Some(order @ Json::Map(_)) => order,
-            _ => continue,
-        };
-        for other in listof(jget(order, "after")) {
-            if let Some(set) = inner.get_mut(other.as_str()) {
-                set.insert(name.as_str());
-            }
-        }
-        for other in listof(jget(order, "before")) {
-            // `names` owns the strings the edge sets borrow, so the
-            // target is looked up there rather than in `other`.
-            if let Some(target) = names.iter().find(|one| one.as_str() == other.as_str()) {
-                if let Some(set) = inner.get_mut(name.as_str()) {
-                    set.insert(target.as_str());
-                }
-            }
-        }
-    }
-
-    let mut indeg: BTreeMap<&str, usize> = names.iter().map(|name| (name.as_str(), 0)).collect();
-    for name in &names {
-        for one in &inner[name.as_str()] {
-            *indeg.get_mut(one).unwrap() += 1;
-        }
-    }
-
-    // Kahn, picking the LOWEST BAND first (outermost), then declaration
-    // position - so ties break the same way in every port.
-    let mut ready: Vec<&str> = names
+    let band: Vec<f64> = names
         .iter()
-        .map(|name| name.as_str())
-        .filter(|name| 0 == indeg[name])
+        .map(|name| match jget(&entries[name], "order").and_then(|order| jget(order, "band")) {
+            Some(Json::Num(num)) => *num,
+            _ => default_band(name),
+        })
         .collect();
-    let mut out: Vec<Ordered> = Vec::new();
+    let rank = ranks(&band);
 
-    while !ready.is_empty() {
-        ready.sort_by(|a, b| {
-            band[a]
-                .partial_cmp(&band[b])
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(pos[a].cmp(&pos[b]))
-        });
-        let name = ready.remove(0);
-        out.push(Ordered {
-            name: name.to_string(),
-            band: band[name],
-            entry: entries[name].clone(),
-        });
-        let kids: Vec<&str> = inner[name].iter().copied().collect();
-        for one in kids {
-            let deg = indeg.get_mut(one).unwrap();
-            *deg -= 1;
-            if 0 == *deg {
-                ready.push(one);
+    // Plugin orders refs and a feature name need not be one: send positions.
+    let positions = |val: Option<&Json>| {
+        Json::List(
+            listof(val)
+                .iter()
+                .filter_map(|other| at.get(other.as_str()))
+                .map(|i| Json::Str(format!("f{}", i)))
+                .collect(),
+        )
+    };
+
+    let bindings: Vec<PluginBinding> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let order = match jget(&entries[name], "order") {
+                Some(order @ Json::Map(_)) => Some(order),
+                _ => None,
+            };
+            PluginBinding {
+                eref: format!("f{}", i),
+                pos: i as f64,
+                order: jobj(vec![
+                    ("band", Json::Num(rank[i])),
+                    ("after", positions(order.and_then(|order| jget(order, "after")))),
+                    ("before", positions(order.and_then(|order| jget(order, "before")))),
+                ]),
             }
+        })
+        .collect();
+
+    let refs = match plugin_resolve_order(&bindings, &Json::Null) {
+        Ok(refs) => refs,
+        Err(err) if "plugin_order_cycle" == err.code => {
+            let mut stuck: Vec<String> = match jget(&err.details, "cycle") {
+                Some(Json::List(cycle)) => cycle
+                    .iter()
+                    .filter_map(|eref| eref.as_str().and_then(position))
+                    .map(|i| names[i].clone())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            stuck.sort();
+            return Err(StationError::new(
+                "station_feature_order",
+                format!(
+                    "feature ordering constraints form a cycle among [{}]",
+                    stuck.join(", ")
+                ),
+            ));
+        }
+        Err(err) => return Err(StationError::new("station_feature_order", err.message)),
+    };
+
+    Ok(refs
+        .iter()
+        .filter_map(|eref| position(eref))
+        .map(|i| Ordered {
+            name: names[i].clone(),
+            band: band[i],
+            entry: entries[&names[i]].clone(),
+        })
+        .collect())
+}
+
+fn position(eref: &str) -> Option<usize> {
+    eref[1..].parse().ok()
+}
+
+// Plugin's band is an integer and station's is any number, so each band
+// goes as its place among the distinct bands, counted by value.
+fn ranks(band: &[f64]) -> Vec<f64> {
+    let mut levels: Vec<f64> = Vec::new();
+    for one in band {
+        if !levels.iter().any(|seen| seen == one) {
+            levels.push(*one);
         }
     }
-
-    if out.len() != names.len() {
-        let mut stuck: Vec<String> = names
-            .iter()
-            .filter(|name| !out.iter().any(|row| &row.name == *name))
-            .cloned()
-            .collect();
-        stuck.sort();
-        return Err(StationError::new(
-            "station_feature_order",
-            format!(
-                "feature ordering constraints form a cycle among [{}]",
-                stuck.join(", ")
-            ),
-        ));
-    }
-
-    Ok(out)
+    band.iter()
+        .map(|one| levels.iter().filter(|level| *level < one).count() as f64)
+        .collect()
 }
 
 /// A `before`/`after` value: a single name or a list of them, stringified.

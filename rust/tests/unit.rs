@@ -8,11 +8,12 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use voxgig_station::{
-    bind, camelify, canonical_serialize, check_features, check_package, config_scope, config_shape,
-    config_shape_json, encode_query_value, find_config_file, jget, jobj, jstr, jtext,
-    normalize_config, normalize_descriptor, placeholder_for, provide, provided, reset_factories,
-    validate_config, BindSpec, ConfigSource, EventBuffer, Factory, Json, SecretBroker, Station,
-    StationEvent, StationOptions, MERGE_SENSITIVE,
+    bind, block_shape, camelify, canonical_serialize, check_features, check_package, config_scope,
+    config_shape, config_shape_json, encode_query_value, find_config_file, jget, jobj, jstr,
+    jtext, normalize_config, normalize_descriptor, placeholder_for, provide, provided,
+    reset_factories, resolve_order, resolve_profile, validate_config, BindSpec, ConfigSource,
+    EventBuffer, Factory, Json, SecretBroker, Station, StationEvent, StationOptions,
+    MERGE_SENSITIVE,
 };
 
 fn parse(text: &str) -> Json {
@@ -1892,4 +1893,248 @@ fn block_for_prefers_the_declared_instance_over_the_api() {
         canonical_serialize(jget(jget(&block, "policy").unwrap(), "hosts").unwrap())
     );
     Station::reset();
+}
+
+fn declared(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+fn ordered_names(merged: &str, names: &[&str]) -> Vec<String> {
+    resolve_order(&parse(merged), &declared(names))
+        .expect("an order")
+        .into_iter()
+        .map(|row| row.name)
+        .collect()
+}
+
+#[test]
+fn plugin_a_name_outside_the_ref_grammar_orders_like_any_other() {
+    assert_eq!(
+        ordered_names(
+            r#"{ "two words": { "order": { "after": "Cache!" } }, "Cache!": {},
+                 "retry": { "order": { "before": "two words" } } }"#,
+            &["two words", "Cache!", "retry"],
+        ),
+        ["Cache!", "retry", "two words"]
+    );
+
+    // A constraint names one feature, and not every ref that shares its name.
+    assert_eq!(
+        ordered_names(
+            r#"{ "cache$eu": {}, "log": { "order": { "before": "cache" } }, "cache": {} }"#,
+            &["cache$eu", "log", "cache"],
+        ),
+        ["cache$eu", "log", "cache"]
+    );
+
+    let err = resolve_order(
+        &parse(r#"{ "x y": { "order": { "after": "z!" } }, "z!": { "order": { "after": "x y" } } }"#),
+        &declared(&["x y", "z!"]),
+    )
+    .expect_err("a cycle");
+    assert_eq!("station_feature_order", err.code);
+    assert_eq!(
+        "feature ordering constraints form a cycle among [x y, z!]",
+        err.msg
+    );
+}
+
+#[test]
+fn plugin_a_band_orders_by_its_value_and_keeps_it() {
+    let mut merged = parse(
+        r#"{ "test": {}, "station": {}, "log": {}, "trace": { "order": { "band": 0 } },
+             "retry": { "order": { "band": 0.5 } }, "cache": { "order": { "band": -3 } },
+             "flat": { "order": { "band": 0.0 } }, "soon": { "order": { "band": 0.3 } },
+             "far": { "order": { "band": 1e12 } } }"#,
+    );
+    let band = |num: f64| jobj(vec![("order", jobj(vec![("band", Json::Num(num))]))]);
+    merged.set("late", band(0.1 + 0.2));
+    merged.set("minus", band(-0.0));
+
+    let rows = resolve_order(
+        &merged,
+        &declared(&[
+            "far", "test", "station", "retry", "late", "soon", "trace", "minus", "flat", "log",
+            "cache",
+        ]),
+    )
+    .expect("an order");
+    let got: Vec<(&str, f64)> = rows.iter().map(|row| (row.name.as_str(), row.band)).collect();
+    assert_eq!(
+        got,
+        [
+            ("cache", -3.0),
+            ("trace", 0.0),
+            ("minus", 0.0),
+            ("flat", 0.0),
+            ("log", 0.0),
+            ("soon", 0.3),
+            ("late", 0.1 + 0.2),
+            ("retry", 0.5),
+            ("station", 100.0),
+            ("test", 200.0),
+            ("far", 1e12),
+        ]
+    );
+    assert!(rows[2].band.is_sign_negative(), "minus keeps its own zero");
+    assert!(rows[5].band < rows[6].band, "0.3 is below 0.1 + 0.2");
+}
+
+#[test]
+fn plugin_a_feature_freed_late_takes_its_declared_place() {
+    // `first` waits for `early`, then goes ahead of `second`, declared after it.
+    assert_eq!(
+        ordered_names(
+            r#"{ "first": { "order": { "after": "early" } }, "second": {},
+                 "early": { "order": { "band": -1 } } }"#,
+            &["first", "second", "early"],
+        ),
+        ["early", "first", "second"]
+    );
+
+    let names: Vec<String> = (0..12).map(|i| format!("n{}", i)).collect();
+    let merged = Json::Map(
+        names
+            .iter()
+            .map(|name| (name.clone(), Json::Map(BTreeMap::new())))
+            .collect(),
+    );
+    let rows = resolve_order(&merged, &names).expect("an order");
+    assert_eq!(names, rows.into_iter().map(|row| row.name).collect::<Vec<_>>());
+}
+
+struct Greeter {
+    name: &'static str,
+}
+
+impl Greeter {
+    fn hello(&self) -> String {
+        format!("hi {}", self.name)
+    }
+}
+
+#[test]
+fn plugin_a_code_supplied_block_hands_the_sdk_its_values_as_given() {
+    Station::reset();
+    reset_factories();
+    provide("taskpad", fake_factory()).expect("provided");
+
+    let agent: Rc<dyn Any> = Rc::new(Greeter { name: "live" });
+    let base: Rc<dyn Any> = Rc::new(Greeter { name: "base" });
+    let count: Rc<dyn Any> = Rc::new(RefCell::new(0usize));
+    let options = |entries: Vec<(&str, Json)>| jobj(vec![("options", jobj(entries))]);
+    let config = jobj(vec![
+        ("station", Json::Num(1.0)),
+        (
+            "profiles",
+            jobj(vec![
+                (
+                    "default",
+                    jobj(vec![(
+                        "api",
+                        jobj(vec![("taskpad", options(vec![("agent", Json::Opaque(base))]))]),
+                    )]),
+                ),
+                (
+                    "live",
+                    jobj(vec![(
+                        "sdk",
+                        jobj(vec![(
+                            "taskpad",
+                            options(vec![
+                                ("agent", Json::Opaque(agent.clone())),
+                                ("count", Json::Opaque(count.clone())),
+                                ("nested", jobj(vec![("agent", Json::Opaque(agent.clone()))])),
+                            ]),
+                        )]),
+                    )]),
+                ),
+            ]),
+        ),
+    ]);
+
+    let station = created(StationOptions {
+        config: ConfigSource::Value(config),
+        profile: Some("live".to_string()),
+        ..Default::default()
+    });
+    let client = station.sdk("taskpad").expect("built");
+    let got = client.downcast_ref::<RefCell<Json>>().expect("options").borrow().clone();
+
+    let handed = |val: Option<&Json>| match val {
+        Some(Json::Opaque(found)) => found.clone(),
+        other => panic!("not the object given: {:?}", other),
+    };
+    let got_agent = handed(jget(&got, "agent"));
+    assert!(Rc::ptr_eq(&agent, &got_agent), "the overlay's agent, itself");
+    assert_eq!(
+        "hi live",
+        got_agent.downcast_ref::<Greeter>().expect("a greeter").hello()
+    );
+    assert!(Rc::ptr_eq(
+        &agent,
+        &handed(jget(&got, "nested").and_then(|nested| jget(nested, "agent")))
+    ));
+
+    let got_count = handed(jget(&got, "count"));
+    *got_count.downcast_ref::<RefCell<usize>>().expect("a counter").borrow_mut() += 1;
+    assert_eq!(1, *count.downcast_ref::<RefCell<usize>>().expect("a counter").borrow());
+
+    Station::reset();
+    reset_factories();
+}
+
+#[test]
+fn plugin_a_profile_resolved_without_validation_refuses_a_key_no_ref_can_be() {
+    for (kind, key) in [("sdk", "bad key"), ("api", "a b")] {
+        let config = parse(&format!(
+            r#"{{ "station": 1, "profiles": {{ "default": {{ "{}": {{ "{}": {{}} }} }} }} }}"#,
+            kind, key
+        ));
+        let err = resolve_profile(Some(&config), "default").expect_err("a refusal");
+        assert_eq!("station_instance_api", err.code);
+        let want = format!("profile \"default\" {} \"{}\"", kind, key);
+        assert!(err.msg.starts_with(&want), "{}", err.msg);
+    }
+}
+
+// Whether a shape node admits a map: `$MAP`, a literal map, or a `$NOF`
+// with such an alternative.
+fn mapish(node: &Json) -> bool {
+    match node {
+        Json::Str(text) => "`$MAP`" == text,
+        Json::Map(_) => true,
+        Json::List(items) => {
+            matches!(items.first(), Some(Json::Str(head)) if "`$NOF`" == head)
+                && items.iter().skip(2).any(mapish)
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn plugin_every_map_valued_block_key_replaces_and_only_those() {
+    let shape = parse(&std::fs::read_to_string(shapefile()).expect("spec shape readable"));
+    let block = ["profiles", "`$CHILD`", "sdk", "`$CHILD`"]
+        .iter()
+        .fold(&shape, |node, key| jget(node, key).expect("a shape node"));
+    let want: Vec<String> = match block {
+        Json::Map(entries) => entries
+            .iter()
+            .filter(|(_, node)| mapish(node))
+            .map(|(key, _)| key.clone())
+            .collect(),
+        _ => panic!("the block shape is a map"),
+    };
+
+    // Plugin merges a map deeply unless the shape says otherwise, so a
+    // map-valued key missing here would widen an overlay silently.
+    let got = match block_shape() {
+        Json::Map(entries) => entries,
+        _ => panic!("the shape is a map"),
+    };
+    assert_eq!(want, got.keys().cloned().collect::<Vec<_>>());
+    for (key, directive) in got.iter() {
+        assert_eq!(r#"{"$MERGE":"replace"}"#, canonical_serialize(directive), "{}", key);
+    }
 }
