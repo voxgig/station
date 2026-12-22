@@ -681,7 +681,7 @@ func (link *proxyLink) followLocked(s *proxySession) {
 	poll := &policyPoll{cancel: cancel}
 	s.poll = poll
 	version := s.binding.version
-	path := "/v1/policy/" + url.PathEscape(s.instance) + "?version=" + strconv.FormatFloat(version, 'f', -1, 64)
+	path := "/v1/policy/" + url.PathEscape(s.instance) + "?version=" + numberText(version)
 	go func() {
 		status, _, text, err := link.callWithin(ctx, "GET", path, nil, nil, PollTimeout)
 		cancel()
@@ -1042,10 +1042,45 @@ func jsonText(value any) (string, bool) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
-	if nil != encoder.Encode(value) {
+	if nil != encoder.Encode(jsonNumbers(value)) {
 		return "", false
 	}
 	return strings.TrimSuffix(out.String(), "\n"), true
+}
+
+// A number encoding/json writes as JSON.stringify does.
+type jsonNumber float64
+
+func (num jsonNumber) MarshalJSON() ([]byte, error) {
+	return []byte(numberJSON(float64(num))), nil
+}
+
+// The value with each number in a map or a list a jsonNumber.
+func jsonNumbers(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = jsonNumbers(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = jsonNumbers(item)
+		}
+		return out
+	}
+	if num, is := tonum(value); is {
+		return jsonNumber(num)
+	}
+	if items, is := listItems(value); is {
+		return jsonNumbers(items)
+	}
+	if entries, is := mapEntries(value); is {
+		return jsonNumbers(entries)
+	}
+	return value
 }
 
 func rawPairs(header http.Header) []string {

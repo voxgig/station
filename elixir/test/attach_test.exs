@@ -2346,6 +2346,43 @@ defmodule Voxgig.Station.AttachTest do
              Attach.envelope_of("http://h/", "get", %{"x-d" => 2.0, "x-l" => [1.0, "a"], "x-i" => 3}, nil)["headers"]
   end
 
+  test "an event reaches the proxy with each number as the canonical writes it" do
+    with_token(@token)
+    fake = fake()
+    st = station(%{"config" => nil, "proxy" => Fake.url(fake)})
+    until(fn -> attached?(st) end)
+    bound(st)
+    until(fn -> has_sessions?(st) end)
+
+    Station.emit(st, %{
+      "t" => 1,
+      "kind" => "station",
+      "plugin" => "acme",
+      "meta" => %{
+        "note" => "numbers",
+        "n" => 100.0,
+        "big" => 9_223_372_036_854_775_807,
+        "tiny" => 5.0e-324,
+        "list" => [1.0e21, 0.1],
+        "over" => -Integer.pow(2, 1024)
+      }
+    })
+
+    lines = fn ->
+      for x <- Fake.calls(fake, "/v1/events"),
+          line <- String.split(x.body, "\n", trim: true),
+          String.contains?(line, ~S("note":"numbers")),
+          do: line
+    end
+
+    until(fn -> [] != lines.() end)
+
+    assert [
+             ~S({"kind":"station","meta":{"big":9223372036854776000,"list":[1e+21,0.1],"n":100,) <>
+               ~S("note":"numbers","over":null,"tiny":5e-324},"plugin":"acme","t":1})
+           ] == lines.()
+  end
+
   # --- the real daemon ---
 
   defp free_port do

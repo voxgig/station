@@ -22,6 +22,7 @@ use Voxgig::Station::Attach qw(
   ATTACH_WAIT BACKOFF_MIN CALL_TIMEOUT CLOSE_WAIT FLUSH_DELAY FORWARD_TIMEOUT
   POLL_TIMEOUT PROBE_TIMEOUT QUEUE_MAX
 );
+use Voxgig::Station::Descriptor ();
 use Voxgig::Station::Struct ();
 
 # Refused before a byte left the process, so a direct send cannot repeat it.
@@ -56,9 +57,6 @@ my %PHRASES = (
 );
 
 my $MONOTONIC = eval { Time::HiRes::clock_gettime( Time::HiRes::CLOCK_MONOTONIC() ); 1 };
-
-my $JSON = JSON::PP->new->utf8->canonical->allow_nonref->allow_blessed->convert_blessed
-  ->allow_unknown;
 
 sub new {
     my ( $class, $proxy, $warn, $app ) = @_;
@@ -189,7 +187,7 @@ sub queue_event {
       if 'solo' eq $self->{state}
       && !Voxgig::Station::Attach::reprobes( $self->{mode}, $self->{ever} );
 
-    my $line = eval { $JSON->encode( _plain($event) ) };
+    my $line = eval { _json($event) };
     return unless defined $line;
     push @{ $self->{queue} }, [ $line, $ref ];
     while ( @{ $self->{queue} } > QUEUE_MAX ) {
@@ -246,7 +244,7 @@ sub close {
 # reading a relayed body.
 sub forward {
     my ( $self, $sess, $corr, $env, %opt ) = @_;
-    my $body = eval { $JSON->encode( _plain($env) ) };
+    my $body = eval { _json($env) };
     return { failed => 'the envelope is not JSON' } unless defined $body;
 
     my $headers = Voxgig::Station::Attach::forward_headers( $sess->{id}, $sess->{instance},
@@ -377,14 +375,12 @@ sub _session_start {
     return unless $known;
 
     my $body = eval {
-        $JSON->encode(
-            _plain(
-                {
-                    descriptor => $known->{descriptor},
-                    process    => { pid => $$ + 0, lang => 'perl', app => $self->{app} },
-                    instance   => $known->{instance},
-                }
-            )
+        _json(
+            {
+                descriptor => $known->{descriptor},
+                process    => { pid => $$ + 0, lang => 'perl', app => $self->{app} },
+                instance   => $known->{instance},
+            }
         );
     };
     return unless defined $body;
@@ -792,6 +788,14 @@ sub _header_map {
 sub _parse_json {
     my ($bytes) = @_;
     return eval { JSON::PP->new->allow_nonref->decode( Encode::decode( 'UTF-8', $bytes ) ) };
+}
+
+# The canonical writer's text as UTF-8: JSON::PP keeps 15 digits of a
+# number, and writes one that is not finite as no JSON at all.
+sub _json {
+    my $text = Voxgig::Station::Descriptor::canonical_serialize( _plain( $_[0] ) );
+    utf8::encode($text);
+    return $text;
 }
 
 # What goes on the wire as JSON: a byte string as the UTF-8 it holds, a

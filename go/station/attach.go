@@ -508,32 +508,68 @@ func envelopeHeaders(headers map[string]any) map[string]any {
 		case []any:
 			texts := make([]string, len(list))
 			for i, item := range list {
-				texts[i] = headerText(item)
+				texts[i] = stringText(item)
 			}
 			out[name] = texts
 		case []string:
 			out[name] = append([]string{}, list...)
 		default:
-			out[name] = headerText(raw)
+			out[name] = stringText(raw)
 		}
 	}
 	return out
 }
 
 // What String(value) gives in the canonical, for the values a header holds.
-func headerText(raw any) string {
+func stringText(raw any) string {
 	switch value := raw.(type) {
 	case string:
 		return value
-	case float64:
-		if value == math.Trunc(value) && math.Abs(value) < 1e21 {
-			return strconv.FormatFloat(value, 'f', -1, 64)
-		}
-		return strconv.FormatFloat(value, 'g', -1, 64)
 	case nil:
 		return "null"
 	}
+	if num, is := tonum(raw); is {
+		return numberText(num)
+	}
 	return fmt.Sprint(raw)
+}
+
+// ECMAScript's Number::toString of the double.
+func numberText(num float64) string {
+	switch {
+	case math.IsNaN(num):
+		return "NaN"
+	case math.IsInf(num, 1):
+		return "Infinity"
+	case math.IsInf(num, -1):
+		return "-Infinity"
+	case 0 == num:
+		return "0"
+	case num < 0:
+		return "-" + numberText(-num)
+	}
+	// The fewest digits that read back as num, and the point of 0.digits.
+	mantissa, exp, _ := strings.Cut(strconv.FormatFloat(num, 'e', -1, 64), "e")
+	digits := strings.Replace(mantissa, ".", "", 1)
+	point, _ := strconv.Atoi(exp)
+	point++
+	k := len(digits)
+	switch {
+	case k <= point && point <= 21:
+		return digits + strings.Repeat("0", point-k)
+	case 0 < point && point <= 21:
+		return digits[:point] + "." + digits[point:]
+	case -6 < point && point <= 0:
+		return "0." + strings.Repeat("0", -point) + digits
+	}
+	text := digits[:1]
+	if 1 < k {
+		text += "." + digits[1:]
+	}
+	if point < 1 {
+		return text + "e-" + strconv.Itoa(1-point)
+	}
+	return text + "e+" + strconv.Itoa(point-1)
 }
 
 func modulePath(file string) string {

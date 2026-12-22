@@ -97,7 +97,7 @@ sub bound_acme {
 }
 
 sub bound_named {
-    my ( $st, $slug ) = @_;
+    my ( $st, $slug, $config ) = @_;
     my @direct;
     my $base = sub {
         my ( $fctx, $fullurl, $fetchdef ) = @_;
@@ -106,7 +106,7 @@ sub bound_named {
             { status => 200, statusText => 'OK', headers => {}, json => sub { undef }, body => 'direct' },
             undef );
     };
-    return ( StationAttachKit::Harness->new( $st, $slug, $base ), \@direct );
+    return ( StationAttachKit::Harness->new( $st, $slug, $base, $config ), \@direct );
 }
 
 sub body_text {
@@ -279,7 +279,7 @@ sub _shown {
 package StationAttachKit::Harness;
 
 sub new {
-    my ( $class, $st, $slug, $fetcher ) = @_;
+    my ( $class, $st, $slug, $fetcher, $config ) = @_;
     my $client  = { mode => 'live', features => [] };
     my $utility = { fetcher => $fetcher };
     my $options = { apikey => '' };
@@ -288,7 +288,7 @@ sub new {
         client  => $client,
         utility => $utility,
         options => $options,
-        config  => StationAttachKit::sdk_config($slug),
+        config  => $config // StationAttachKit::sdk_config($slug),
         adapter => Voxgig::Station::Adapter::adapter_feature( $st, {} ),
     }, $class;
     push @{ $client->{features} }, $self->{adapter};

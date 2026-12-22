@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -122,17 +124,17 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 
 	version := "0.0.0"
 	if v, has := main["version"]; has && nil != v {
-		version = fmt.Sprint(v)
+		version = stringText(v)
 	}
 	target := "unknown"
 	if t, has := main["target"]; has && nil != t {
-		target = fmt.Sprint(t)
+		target = stringText(t)
 	}
 
 	server := []any{}
 	svr := asMap(options["server"])
 	for _, k := range sortedKeys(svr) {
-		server = append(server, map[string]any{"name": k, "value": fmt.Sprint(svr[k])})
+		server = append(server, map[string]any{"name": k, "value": stringText(svr[k])})
 	}
 
 	authActive := nil != options["auth"]
@@ -237,7 +239,7 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 			row["strict"] = strict
 		}
 		if transport, has := fdef["transport"]; has && nil != transport {
-			if text := fmt.Sprint(transport); "" != text {
+			if text := stringText(transport); "" != text {
 				row["transport"] = text
 			}
 		}
@@ -304,14 +306,67 @@ func canonicalWrite(out *strings.Builder, value any) {
 		}
 		out.WriteByte(']')
 	default:
-		out.WriteString(scalarJSON(value))
+		if num, is := tonum(value); is {
+			out.WriteString(numberJSON(num))
+		} else if items, is := listItems(value); is {
+			canonicalWrite(out, items)
+		} else if entries, is := mapEntries(value); is {
+			canonicalWrite(out, entries)
+		} else {
+			out.WriteString(scalarJSON(value))
+		}
 	}
 }
 
-// scalarJSON encodes a scalar with minimal escaping. encoding/json's
-// number formatting already matches JavaScript's (integers up to 2^53
-// print in full digits, floats shortest-round-trip); its HTML escaping
-// does not, so it is disabled.
+// JSON.stringify's text of the double: null when it is not finite.
+func numberJSON(num float64) string {
+	if math.IsNaN(num) || math.IsInf(num, 0) {
+		return "null"
+	}
+	return numberText(num)
+}
+
+var marshaler = reflect.TypeFor[json.Marshaler]()
+
+// A typed slice or array as a list of its items, except one encoding/json
+// writes otherwise: bytes, or a type with its own JSON.
+func listItems(value any) ([]any, bool) {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() || rv.Type().Implements(marshaler) {
+		return nil, false
+	}
+	switch rv.Kind() {
+	case reflect.Slice:
+		if rv.IsNil() || reflect.Uint8 == rv.Type().Elem().Kind() {
+			return nil, false
+		}
+	case reflect.Array:
+	default:
+		return nil, false
+	}
+	items := make([]any, rv.Len())
+	for i := range items {
+		items[i] = rv.Index(i).Interface()
+	}
+	return items, true
+}
+
+// A typed map with string keys as a map[string]any.
+func mapEntries(value any) (map[string]any, bool) {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() || reflect.Map != rv.Kind() || rv.IsNil() ||
+		reflect.String != rv.Type().Key().Kind() || rv.Type().Implements(marshaler) {
+		return nil, false
+	}
+	entries := make(map[string]any, rv.Len())
+	for iter := rv.MapRange(); iter.Next(); {
+		entries[iter.Key().String()] = iter.Value().Interface()
+	}
+	return entries, true
+}
+
+// scalarJSON encodes a string, a boolean or a value with its own JSON, with
+// minimal escaping: encoding/json's HTML escaping is not JavaScript's.
 func scalarJSON(value any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

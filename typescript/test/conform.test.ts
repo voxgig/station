@@ -398,3 +398,59 @@ describe('station-conform', () => {
     })
   }
 })
+
+test('canonical: a number is written as the canonical writes it', () => {
+  const cases: [number, string][] = [
+    [2 ** 63, '9223372036854776000'],
+    [Number(2n ** 63n - 1n), '9223372036854776000'],
+    [Number(2n ** 64n - 1n), '18446744073709552000'],
+    [2 ** 62, '4611686018427388000'],
+    [1e21, '1e+21'],
+    [1e20, '100000000000000000000'],
+    [1e-7, '1e-7'],
+    [0.000001, '0.000001'],
+    [-0, '0'],
+    [5e-324, '5e-324'],
+    [Number.MAX_VALUE, '1.7976931348623157e+308'],
+    [0.1 + 0.2, '0.30000000000000004'],
+    [100, '100'],
+    [-1234567.5, '-1234567.5'],
+    [2 ** -25, '2.9802322387695312e-8'],
+    [82575135323620.125, '82575135323620.12'],
+    [2 ** -44, '5.684341886080802e-14'],
+    [NaN, 'null'],
+    [Infinity, 'null'],
+    [-Infinity, 'null'],
+  ]
+  for (const [n, text] of cases) {
+    deepStrictEqual(canonicalSerialize(n), text, String(n))
+  }
+
+  deepStrictEqual(canonicalSerialize(parseConfig(
+    '{"tiny":5e-324,"limit":9223372036854775807,"over":1e400,"under":-1E+400,' +
+    '"u64":18446744073709551615,"big":99999999999999999999999,"negzero":-0}')),
+  '{"big":1e+23,"limit":9223372036854776000,"negzero":0,"over":null,' +
+    '"tiny":5e-324,"u64":18446744073709552000,"under":null}')
+
+  deepStrictEqual(envelopeOf('http://api.test/', 'GET', {
+    'x-big': 2 ** 63, 'x-small': 1e-7, 'x-zero': -0, 'x-nan': NaN,
+    'x-inf': Infinity, 'x-over': -Infinity, 'x-list': [1e21, 0.1 + 0.2],
+  }, null)?.headers, {
+    'x-big': '9223372036854776000', 'x-small': '1e-7', 'x-zero': '0', 'x-nan': 'NaN',
+    'x-inf': 'Infinity', 'x-over': '-Infinity', 'x-list': ['1e+21', '0.30000000000000004'],
+  })
+
+  const { descriptor } = normalizeDescriptor({
+    main: { name: 'acme', slug: 'acme', version: 100, target: 1e21 },
+    options: { server: { port: Number(2n ** 63n - 1n), scale: 2 ** 62, zero: -0, none: NaN } },
+    feature: { test: { transport: 1e-7 } },
+  })
+  deepStrictEqual([descriptor.version, descriptor.target], ['100', '1e+21'])
+  deepStrictEqual(descriptor.server, [
+    { name: 'none', value: 'NaN' },
+    { name: 'port', value: '9223372036854776000' },
+    { name: 'scale', value: '4611686018427388000' },
+    { name: 'zero', value: '0' },
+  ])
+  deepStrictEqual(descriptor.features.find((f: any) => 'test' === f.name)?.transport, '1e-7')
+})
