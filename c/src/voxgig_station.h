@@ -114,8 +114,7 @@ struct vxstn_val {
   vxstn_kind kind;
 
   bool b;
-  /* Numbers carry both reps: integer-shaped JSON stays exact in i
-   * (canonical printing of large ints depends on it). */
+  /* Numbers carry both reps: integer-shaped JSON stays exact in i. */
   bool isint;
   int64_t i;
   double num;

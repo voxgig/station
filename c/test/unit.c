@@ -19,6 +19,8 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,6 +184,103 @@ static void test_canonical(void) {
   CHECK_STR(out, "{\"n\":9007199254740991,\"s\":\"q\\\"\\\\\\n\\u0001é\"}");
   free(out);
   vxstn_val_free(m);
+}
+
+/* Each text is node's JSON.stringify of the number, or its String(). */
+static void test_canonical_a_number_is_written_as_the_canonical_writes_it(void) {
+  static const struct {
+    double num;
+    const char* text;
+  } doubles[] = {
+      {9223372036854775807.0, "9223372036854776000"},
+      {-9223372036854775808.0, "-9223372036854776000"},
+      {9007199254740991.0, "9007199254740991"},
+      {4611686018427387904.0, "4611686018427388000"},
+      {18446744073709551615.0, "18446744073709552000"},
+      {1e19, "10000000000000000000"},
+      {1e20, "100000000000000000000"},
+      {1e21, "1e+21"},
+      {9.5e21, "9.5e+21"},
+      {1.5e300, "1.5e+300"},
+      {1.7976931348623157e308, "1.7976931348623157e+308"},
+      {5e-324, "5e-324"},
+      {0x1p-44, "5.684341886080802e-14"},
+      {1e-7, "1e-7"},
+      {-2.5e-10, "-2.5e-10"},
+      {0.000001, "0.000001"},
+      {0.1 + 0.2, "0.30000000000000004"},
+      {123456.789, "123456.789"},
+      {-123.456, "-123.456"},
+      {1.5, "1.5"},
+      {100.0, "100"},
+      {0.0, "0"},
+      {-0.0, "0"},
+      {INFINITY, "null"},
+      {-INFINITY, "null"},
+      {NAN, "null"},
+  };
+  static const struct {
+    int64_t num;
+    const char* text;
+  } ints[] = {
+      {INT64_MAX, "9223372036854776000"},
+      {INT64_MIN, "-9223372036854776000"},
+      {9007199254740993LL, "9007199254740992"},
+      {-9007199254740991LL, "-9007199254740991"},
+      {100, "100"},
+  };
+  static const struct {
+    double num;
+    const char* text;
+  } strings[] = {
+      {INFINITY, "Infinity"},
+      {-INFINITY, "-Infinity"},
+      {NAN, "NaN"},
+      {0.1 + 0.2, "0.30000000000000004"},
+      {1234567.5, "1234567.5"},
+  };
+  size_t i;
+  char* err = NULL;
+  char* out;
+  vxstn_val* v;
+
+  for (i = 0; i < sizeof(doubles) / sizeof(doubles[0]); i++) {
+    v = vxstn_num(doubles[i].num);
+    out = vxstn_canonical(v);
+    CHECK_STR(out, doubles[i].text);
+    free(out);
+    vxstn_val_free(v);
+  }
+  for (i = 0; i < sizeof(ints) / sizeof(ints[0]); i++) {
+    v = vxstn_int(ints[i].num);
+    out = vxstn_canonical(v);
+    CHECK_STR(out, ints[i].text);
+    free(out);
+    vxstn_val_free(v);
+  }
+
+  v = vxstn_parse_json("{ \"least\": 5e-324, \"limit\": 9223372036854775807, \"over\": 1e400, "
+                       "\"past\": 18446744073709551615, \"huge\": 99999999999999999999999 }",
+                       &err);
+  CHECK(NULL == err);
+  out = vxstn_canonical(v);
+  CHECK_STR(out, "{\"huge\":1e+23,\"least\":5e-324,\"limit\":9223372036854776000,\"over\":null,"
+                 "\"past\":18446744073709552000}");
+  free(out);
+  vxstn_val_free(v);
+
+  for (i = 0; i < sizeof(strings) / sizeof(strings[0]); i++) {
+    v = vxstn_num(strings[i].num);
+    out = vxstn_val_to_string(v);
+    CHECK_STR(out, strings[i].text);
+    free(out);
+    vxstn_val_free(v);
+  }
+  v = vxstn_int(INT64_MAX);
+  out = vxstn_val_to_string(v);
+  CHECK_STR(out, "9223372036854776000");
+  free(out);
+  vxstn_val_free(v);
 }
 
 static void test_parse_json(void) {
@@ -1449,8 +1548,10 @@ static void test_plugin_order_keeps_a_cycle_and_names_this_call(void) {
   vxstn_error_free(err);
 }
 
-/* 2^53 + 1, the first integer a double cannot hold. */
+/* 2^53 + 1, the first integer a double cannot hold, and the double the
+ * canonical writes for it. */
 #define BEYOND_A_DOUBLE "9007199254740993"
+#define NEAREST_DOUBLE "9007199254740992"
 
 static void test_plugin_ladder_hands_a_value_back_as_given(void) {
   vxstn_error* err = NULL;
@@ -1466,14 +1567,19 @@ static void test_plugin_ladder_hands_a_value_back_as_given(void) {
   const vxstn_val* block = vxstn_map_get(vxstn_map_get(profile, "sdk"), "taskpad");
   const vxstn_val* options = vxstn_map_get(block, "options");
   const vxstn_val* big = vxstn_map_get(options, "big");
+  const vxstn_val* nested = vxstn_map_get(options, "nested");
+  const vxstn_val* minus = vxstn_map_get(nested, "big");
+  const vxstn_val* first = vxstn_list_get(vxstn_map_get(nested, "list"), 0);
   char* json = vxstn_canonical(options);
 
   CHECK(NULL == err);
   CHECK(NULL != big && VXSTN_NUM == big->kind && big->isint &&
         INT64_C(9007199254740993) == big->i);
+  CHECK(NULL != minus && minus->isint && -INT64_C(9007199254740993) == minus->i);
+  CHECK(NULL != first && first->isint && INT64_C(9007199254740993) == first->i);
   /* The overlay's options take the place of the base's, whole. */
-  CHECK_STR(json, "{\"big\":" BEYOND_A_DOUBLE ",\"nested\":{\"big\":-" BEYOND_A_DOUBLE
-                  ",\"list\":[" BEYOND_A_DOUBLE ",null,{\"half\":1.5}],\"none\":null}}");
+  CHECK_STR(json, "{\"big\":" NEAREST_DOUBLE ",\"nested\":{\"big\":-" NEAREST_DOUBLE
+                  ",\"list\":[" NEAREST_DOUBLE ",null,{\"half\":1.5}],\"none\":null}}");
   CHECK_STR(vxstn_strval(vxstn_map_get(block, "base")), "https://base.example");
   free(json);
 
@@ -2794,6 +2900,7 @@ int main(void) {
   test_substitute();
   test_scrub_forms();
   test_canonical();
+  test_canonical_a_number_is_written_as_the_canonical_writes_it();
   test_parse_json();
   test_events_ring();
   test_taps();
