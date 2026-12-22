@@ -16,7 +16,9 @@ package Voxgig::Station::Descriptor;
 use strict;
 use warnings;
 
+use B ();
 use JSON::PP ();
+use POSIX ();
 use Scalar::Util qw(blessed);
 
 use Exporter 'import';
@@ -282,7 +284,9 @@ sub canonical_serialize {
     my $r = ref $value;
 
     if ( '' eq $r ) {
-        return $SCALAR_JSON->encode($value);
+        return number_text($value) if created_as_number($value);
+        my $out = $SCALAR_JSON->encode($value);
+        return $out =~ /\A["tf]/ ? $out : number_text($value);
     }
 
     if ( 'ARRAY' eq $r ) {
@@ -307,6 +311,63 @@ sub canonical_serialize {
     # Everything else (code refs, bare scalar refs) is not data: null,
     # like the canonical port's fall-through.
     return 'null';
+}
+
+# JSON::PP's guess, which compares the number's text with its sum with 0,
+# takes some whole doubles past 2^53 for strings.
+sub created_as_number {
+    my $flags = B::svref_2object( \$_[0] )->FLAGS;
+    return $flags & ( B::SVf_IOK | B::SVf_NOK ) && !( $flags & B::SVf_POK );
+}
+
+# JSON.stringify's text of the double nearest the number. Perl's own text
+# keeps 15 digits, which can name another number.
+sub number_text {
+    my $num = unpack 'd', pack 'd', $_[0];
+    return 'null' if $num != $num || 0 != $num * 0;
+
+    my $sign = $num < 0 ? '-' : '';
+    my ( $digits, $point ) = shortest_digits( abs $num );
+    my $k = length $digits;
+
+    return $sign . $digits . '0' x ( $point - $k ) if $k <= $point && $point <= 21;
+    return $sign . substr( $digits, 0, $point ) . '.' . substr( $digits, $point )
+      if 0 < $point && $point <= 21;
+    return $sign . '0.' . '0' x -$point . $digits if -6 < $point && $point <= 0;
+
+    my $exp = $point - 1;
+    return $sign
+      . substr( $digits, 0, 1 )
+      . ( 1 < $k ? '.' . substr( $digits, 1 ) : '' )
+      . ( 0 <= $exp ? 'e+' : 'e-' )
+      . abs $exp;
+}
+
+# The fewest digits that read back as the number, and where the point
+# falls among them: number = 0.digits x 10^point.
+sub shortest_digits {
+    my ($num) = @_;
+    for my $places ( 0 .. 16 ) {
+        my ( $mantissa, $exp ) = split /e/, sprintf '%.*e', $places, $num;
+        ( my $digits = $mantissa ) =~ tr/.//d;
+        my $scale = $exp - $places;
+        my $read  = POSIX::strtod("${digits}e$scale");
+
+        # A power of two has a narrower gap below it than above, so its
+        # shortest digits can lie above it while the nearest lie below.
+        if ( $read < $num ) {
+            my $up = digits_up($digits);
+            ( $digits, $read ) = ( $up, $num ) if $num == POSIX::strtod("${up}e$scale");
+        }
+
+        return ( $digits, length($digits) + $scale ) if $read == $num;
+    }
+}
+
+sub digits_up {
+    my ($digits) = @_;
+    $digits =~ s/([0-8]?)(9*)\z/( '' eq $1 ? 1 : $1 + 1 ) . '0' x length $2/e;
+    return $digits;
 }
 
 1;

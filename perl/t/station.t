@@ -1428,6 +1428,58 @@ subtest 'the shape holds its documented properties' => sub {
     );
 };
 
+subtest 'canonical: a number is written as the canonical writes it' => sub {
+    my $inf = 9**9**9;
+    my @cases = (
+        [ 9223372036854775807.0,  '9223372036854776000' ],
+        [ -9223372036854775808.0, '-9223372036854776000' ],
+        [ 9007199254740991.0,     '9007199254740991' ],
+        [ 4611686018427387904.0,  '4611686018427388000' ],
+        [ 18446744073709551615.0, '18446744073709552000' ],
+        [ 1e19,                   '10000000000000000000' ],
+        [ 1e20,                   '100000000000000000000' ],
+        [ 1e21,                   '1e+21' ],
+        [ 9.5e21,                 '9.5e+21' ],
+        [ 1.5e300,                '1.5e+300' ],
+        [ 1.7976931348623157e308, '1.7976931348623157e+308' ],
+        [ 5e-324,                 '5e-324' ],
+        [ 2**-44,                 '5.684341886080802e-14' ],
+        [ 1e-7,                   '1e-7' ],
+        [ -2.5e-10,               '-2.5e-10' ],
+        [ 0.000001,               '0.000001' ],
+        [ 0.1 + 0.2,              '0.30000000000000004' ],
+        [ 123456.789,             '123456.789' ],
+        [ -123.456,               '-123.456' ],
+        [ 1.5,                    '1.5' ],
+        [ 100.0,                  '100' ],
+        [ 0.0,                    '0' ],
+        [ -0.0,                   '0' ],
+        [ $inf,                   'null' ],
+        [ -$inf,                  'null' ],
+        [ $inf - $inf,            'null' ],
+        [ 9223372036854775807,    '9223372036854776000' ],
+        [ -9223372036854775808,   '-9223372036854776000' ],
+        [ 18446744073709551615,   '18446744073709552000' ],
+        [ 9007199254740993,       '9007199254740992' ],
+        [ 100,                    '100' ],
+    );
+    is( Voxgig::Station::Descriptor::canonical_serialize( $_->[0] ), $_->[1], $_->[1] )
+      for @cases;
+
+    # JSON::PP alone takes some whole doubles past 2^53 for strings.
+    is( Voxgig::Station::Descriptor::canonical_serialize(1e16),
+        '10000000000000000', 'a whole double past 2^53 is a number' );
+
+    is(
+        Voxgig::Station::Descriptor::canonical_serialize(
+            Voxgig::Station::Profile::parse_config(
+                '{ "limit": 9223372036854775807, "over": 1e400, "near": 9007199254740993 }')
+        ),
+        '{"limit":9223372036854776000,"near":9007199254740992,"over":null}',
+        'the text of an int64 maximum, and 1e400, as the reader takes them'
+    );
+};
+
 # The normalized form is an input to VALIDATION and to nothing else, so
 # the raw config every other consumer reads must come back untouched.
 subtest 'normalize_config never mutates its input' => sub {

@@ -225,6 +225,53 @@ testcase('canonical', function()
   checkeq(st.canonical_serialize(st.map({ ['é'] = 1, e = 2 })), '{"e":2,"é":1}')
 end)
 
+testcase('canonical: a number is written as the canonical writes it', function()
+  for _, case in ipairs({
+    { 9223372036854775807.0, '9223372036854776000' },
+    { -9223372036854775808.0, '-9223372036854776000' },
+    { 9007199254740991.0, '9007199254740991' },
+    { 4611686018427387904.0, '4611686018427388000' },
+    { 18446744073709551615.0, '18446744073709552000' },
+    { 1e19, '10000000000000000000' },
+    { 1e20, '100000000000000000000' },
+    { 1e21, '1e+21' },
+    { 9.5e21, '9.5e+21' },
+    { 1.5e300, '1.5e+300' },
+    { 1.7976931348623157e308, '1.7976931348623157e+308' },
+    { 5e-324, '5e-324' },
+    { 2 ^ -44, '5.684341886080802e-14' },
+    { 1e-7, '1e-7' },
+    { -2.5e-10, '-2.5e-10' },
+    { 0.000001, '0.000001' },
+    { 0.1 + 0.2, '0.30000000000000004' },
+    { 123456.789, '123456.789' },
+    { -123.456, '-123.456' },
+    { 1.5, '1.5' },
+    { 100.0, '100' },
+    { 0.0, '0' },
+    { -0.0, '0' },
+    { math.huge, 'null' },
+    { -math.huge, 'null' },
+    { 0 / 0, 'null' },
+    { math.maxinteger, '9223372036854776000' },
+    { math.mininteger, '-9223372036854776000' },
+    { 9007199254740993, '9007199254740992' },
+    { 100, '100' },
+  }) do
+    checkeq(st.canonical_serialize(case[1]), case[2], case[2])
+  end
+
+  -- The text of an int64's maximum is an integer here, and 1e400 is infinity.
+  checkeq(st.canonical_serialize(st.parse_json('{ "limit": 9223372036854775807, "over": 1e400 }')),
+    '{"limit":9223372036854776000,"over":null}')
+
+  -- A header holds String(value), which spells out a number that is not finite.
+  checkeq(st.attach.header_text(math.huge), 'Infinity')
+  checkeq(st.attach.header_text(-math.huge), '-Infinity')
+  checkeq(st.attach.header_text(0 / 0), 'NaN')
+  checkeq(st.attach.header_text(2 ^ 63), '9223372036854776000')
+end)
+
 -- This port runs no `config` section yet, so the raw-text cases it
 -- carries are pinned here.
 testcase('config: an unpaired surrogate escape is refused', function()

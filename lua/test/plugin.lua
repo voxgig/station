@@ -269,7 +269,7 @@ testcase('plugin: a code-supplied block hands the SDK its values as given', func
   check(rawequal(options.tally, tally), 'an object goes as itself')
   checkeq(options.tally:count(), 3)
   checkeq(options.greet('pad'), 'hi pad')
-  checkeq(canon(options.nested), '{"m":{"a":false,"z":true},"third":0.3}')
+  checkeq(canon(options.nested), '{"m":{"a":false,"z":true},"third":0.30000000000000004}')
   checkeq(canon(options.empty), '{}')
 
   -- A map comes back as station's, which dkjson writes as an object
