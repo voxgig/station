@@ -2,7 +2,6 @@
 #
 # A port of typescript/src/descriptor.ts, which is canonical.
 
-import decimal
 import json
 import math
 import re
@@ -44,10 +43,15 @@ def number_text(value):
     if math.isinf(num):
         return 'Infinity' if 0 < num else '-Infinity'
     sign = '-' if num < 0 else ''
-    _, figures, exp = decimal.Decimal(repr(abs(num))).normalize().as_tuple()
-    digits = ''.join(map(str, figures))
+    # From repr's text: decimal arithmetic would round to the caller's context.
+    mantissa, _, exp = repr(abs(num)).partition('e')
+    whole, _, frac = mantissa.partition('.')
+    figures = (whole + frac).lstrip('0')
+    point = len(whole) + int(exp or 0) - (len(whole + frac) - len(figures))
+    digits = figures.rstrip('0')
+    if not digits:
+        return '0'
     k = len(digits)
-    point = k + exp
     if k <= point <= 21:
         return sign + digits + '0' * (point - k)
     if 0 < point <= 21:

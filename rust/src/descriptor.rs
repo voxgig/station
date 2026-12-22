@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
-use crate::jsonx::{jget, jobj, jtext, jtextof};
+use crate::jsonx::{jget, jobj, js_number, jtext, jtextof};
 
 pub fn envtoken(name: &str) -> String {
     let mut out = String::new();
@@ -283,14 +283,15 @@ pub fn canonical_serialize(val: &Json) -> String {
     }
 }
 
-/// Numbers the way JSON.stringify writes them: integers with no trailing
-/// `.0` (covering the full f64-exact range), everything else shortest
+/// JSON.stringify's text of a number: `null` for one that is not finite.
 fn canon_num(num: f64) -> String {
-    if num.is_finite() && num == num.trunc() && num.abs() < 9.0e18 {
-        return format!("{}", num as i64);
+    if num.is_finite() {
+        js_number(num)
+    } else {
+        "null".to_string()
     }
-    format!("{}", num)
 }
+
 
 /// Minimal JSON escaping, byte-for-byte what JSON.stringify emits: quote,
 /// backslash, the short escapes, `\u00xx` for remaining controls, and

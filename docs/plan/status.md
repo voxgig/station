@@ -1,16 +1,23 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.27's fourth
-part: python's, ruby's and php's canonical serializers write a number
-as the canonical's `JSON.stringify` does. python's and ruby's wrote a
-double as their language's shortest text of it, `1e+16` and
-`1.0e+16`, and php's as `json_encode` lays it out, `1.0e+19` and
-`-0`. Each wrote an integer by its own digits, ruby's and php's raised
-on a number that is not finite, and python's wrote `Infinity`, which
-is not JSON. php's text of a number as `String` gives it kept 14
-digits, so 0.1 + 0.2 came out as `0.3`. Each now writes what c and cpp
-write, and python's and ruby's links write through it. The other
-seven ports follow. Before it came the third part
+Snapshot, **2026-12-17**. `main`'s last code change is W2.27's fifth
+part: java's, rust's and dart's canonical serializers write a number
+as the canonical's `JSON.stringify` does. java's and rust's wrote a
+whole number through a 64-bit integer, so 2^62 as
+`4611686018427387904`, and any other as the language writes it, 1e20
+as `1.0E20` in java and 1e21 as twenty-two digits in rust; dart's
+wrote a whole double past 2^53 with `.0`. Each wrote a number that is
+not finite as text that is not JSON, `Infinity` or `inf`, and dart's
+link dropped an event holding one. java's text of a number as `String`
+gives it wrote some subnormals with a second digit, and rust's took
+the odd digit of a tie. Each now writes what c and cpp write, and
+python's serializer no longer reads its digits through the caller's
+decimal context. The other four ports follow. Before it came the
+fourth part (voxgig/station#226): python's, ruby's and php's
+serializers wrote many numbers in other text than the canonical's,
+`1e+16`, `1.0e+16` and `-0` among them, ruby's and php's raised on a
+number that is not finite, and php's `String` text kept 14 digits;
+each now writes what c and cpp write. Before it came the third part
 (voxgig/station#225): c's and cpp's serializers wrote many numbers in
 other text than the canonical's, `1e+19` and `1e-07` among them, c's
 wrote `inf`, and c's `String` text kept six digits; each now writes
@@ -585,6 +592,23 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.27's fifth part, run here on its branch**, on openjdk
+  21.0.13.1, rustc 1.97.0, Dart 3.14.4 and Python 3.13.18, with the
+  daemon built and the generated SDKs in `test/sdk`. `make -C java
+  test` passes StationTest's 90 tests and the attach suite's 76, one
+  more each than before, and the daemon suite's 5. `make -C rust test`
+  passes its attach suite's 87 tests, its unit suite's 70, one more
+  than before, and the corpus crate's 2. `make -C dart test` passes
+  199 tests with 1 skipped, two more than before; the skip is an IPv6
+  test whose `::1` this machine cannot bind. `make -C python test`
+  passes 238 tests with 16 skipped, one more than before. Against
+  `main`'s source the six new
+  tests fail. Forty deliberate breaks each fail their port's suite,
+  and four more are equivalent. Over 216,761 doubles and 36,661
+  integer texts, each port reads and writes what node does, by a
+  comparison not committed. `make comments comments-test version-check
+  omni-isolation vendor-check` pass, and every pending patch still
+  applies.
 - **W2.27's fourth part, run here on its branch**, on Python 3.13.18,
   ruby 3.3.6 and PHP 8.3.6. `make -C python test` passes 237 tests
   with 21 skipped, one more than before. `make -C ruby test` passes
@@ -1624,12 +1648,14 @@ what it does now, and name javascript as the exception, which W8.3's
 javascript part takes out.
 
 **W2.27 is under way**: swift's, csharp's, perl's, lua's, c's, cpp's,
-python's, ruby's and php's serializers write a number as the canonical
-does, so the number 2^63, which the text of the largest 64-bit integer
-parses to, no longer stops swift's process, comes out of csharp's
-negated, or comes out of perl's or lua's as another number, c writes
-no `inf` into canonical text, and ruby's and php's no longer raise on
-a number that is not finite. The other seven ports follow, and perl's link, then a ruling on
+python's, ruby's, php's, java's, rust's and dart's serializers write a
+number as the canonical does, so the number 2^63, which the text of
+the largest 64-bit integer parses to, no longer stops swift's process,
+comes out of csharp's negated, or comes out of perl's or lua's as
+another number, c, java, rust and dart write no `inf` or `Infinity`
+into canonical text, ruby's and php's no longer raise on a number
+that is not finite, and dart's link no longer drops an event holding
+one. The other four ports follow, and perl's link, then a ruling on
 whether the corpus pins the canonical's digits past 2^53.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
@@ -1684,11 +1710,11 @@ on sdkgen's side.
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W2.27**'s next part: a number as the canonical writes it in the
-   other seven ports' serializers, with a test in each, and in perl's
-   link. Each was run against node: go writes `-0`, and java, rust,
-   dart and elixir part from the canonical past 2^53 or on a number
-   that is not finite, as `progress.md`'s row says; typescript and
-   javascript are the canonical. It waits on no one.
+   other four ports' serializers, with a test in each, and in perl's
+   link. Each was run against node: go writes `-0`, elixir writes
+   `1.0e21`, and both readers refuse `1e400`, as `progress.md`'s row
+   says; typescript and javascript are the canonical. It waits on no
+   one.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -2174,8 +2200,19 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.27's fifth part: a number as the canonical writes it, in java,
+  rust and dart** (2026-12-22). java and rust wrote a whole number
+  through a 64-bit integer, so 2^62 as `4611686018427387904`, and any
+  other as the language writes it, `1.0E20` in java and twenty-two
+  digits for 1e21 in rust; dart wrote a whole double past 2^53 with
+  `.0`. Each wrote a number that is not finite as text that is not
+  JSON, java's `String` text gave some subnormals a second digit, and
+  rust's took the odd digit of a tie. Each now writes what c and cpp
+  write, and dart's link writes through it, so an event holding a
+  number that is not finite is no longer dropped. python's serializer
+  no longer reads its digits through the caller's decimal context.
 - **W2.27's fourth part: a number as the canonical writes it, in
-  python, ruby and php** (2026-12-22). python and ruby wrote a double
+  python, ruby and php** (2026-12-22, voxgig/station#226). python and ruby wrote a double
   as their language's shortest text of it, and php as `json_encode`
   lays it out, so many numbers came out in other text than the
   canonical's, `1e+16`, `1.0e+16`, `100.0` and `-0` among them. Each

@@ -83,7 +83,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   final main = _mget(config, 'main') ?? {};
   final options = _mget(config, 'options') ?? {};
 
-  final name = (_mget(main, 'name') ?? '').toString();
+  final name = _text(_mget(main, 'name') ?? '');
   var slug = _mget(main, 'slug');
   if (null == slug || '' == slug) {
     slug = _legacySlug(name);
@@ -94,10 +94,10 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   slug = slug.toString();
 
   final version = null != _mget(main, 'version')
-      ? _mget(main, 'version').toString()
+      ? _text(_mget(main, 'version'))
       : '0.0.0';
   final target = null != _mget(main, 'target')
-      ? _mget(main, 'target').toString()
+      ? _text(_mget(main, 'target'))
       : 'unknown';
 
   final server = <Map<String, dynamic>>[];
@@ -105,7 +105,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   if (svr is Map) {
     final skeys = svr.keys.map((k) => k.toString()).toList()..sort();
     for (final k in skeys) {
-      server.add(<String, dynamic>{'name': k, 'value': svr[k].toString()});
+      server.add(<String, dynamic>{'name': k, 'value': _text(svr[k])});
     }
   }
 
@@ -113,7 +113,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   final auth = <String, dynamic>{
     'active': authActive,
     'prefix':
-        authActive ? (_mget(_mget(options, 'auth'), 'prefix') ?? '').toString() : '',
+        authActive ? _text(_mget(_mget(options, 'auth'), 'prefix') ?? '') : '',
     'secretname': secretnameDefault(slug),
   };
   // sdkgen writes these only where they differ from a header named Authorization.
@@ -172,8 +172,8 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
                 }
               }
               final point = <String, dynamic>{
-                'method': (p['method'] ?? '').toString(),
-                'path': (p['orig'] ?? p['path'] ?? '').toString(),
+                'method': _text(p['method'] ?? ''),
+                'path': _text(p['orig'] ?? p['path'] ?? ''),
                 'params': params,
               };
               if (null != p['select']) {
@@ -215,8 +215,8 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
         row['strict'] = strict;
       }
       final transport = _mget(fdef, 'transport');
-      if (null != transport && '' != transport.toString()) {
-        row['transport'] = transport.toString();
+      if (null != transport && '' != _text(transport)) {
+        row['transport'] = _text(transport);
       }
       features.add(row);
     }
@@ -229,7 +229,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
     'envtoken': envtoken(slug),
     'version': version,
     'target': target,
-    'base': (_mget(options, 'base') ?? '').toString(),
+    'base': _text(_mget(options, 'base') ?? ''),
     'server': server,
     'auth': auth,
     'entities': entities,
@@ -251,18 +251,8 @@ String canonicalSerialize(dynamic value) {
   if (value is bool) {
     return value ? 'true' : 'false';
   }
-  if (value is int) {
-    return value.toString();
-  }
   if (value is num) {
-    // A whole double serializes as the integer it is, matching the
-    // reference JSON.stringify - the descriptor's numeric fields are
-    // integers by definition.
-    final d = value.toDouble();
-    if (d.isFinite && d == d.truncateToDouble() && d.abs() < 9007199254740992.0) {
-      return d.truncate().toString();
-    }
-    return value.toString();
+    return value.toDouble().isFinite ? numberText(value) : 'null';
   }
   if (value is String) {
     return _jsonString(value);
@@ -282,7 +272,22 @@ String canonicalSerialize(dynamic value) {
   return 'null';
 }
 
+// Number::toString's text of the double nearest the number. Below 1e21 dart
+// writes an integral double as javascript does, plus ".0".
+String numberText(num value) {
+  final d = value.toDouble();
+  if (d.isFinite && d == d.truncateToDouble() && d.abs() < 1e21) {
+    final text = (0 == d ? 0.0 : d).toString();
+    return text.substring(0, text.length - 2);
+  }
+  return d.toString();
+}
+
+// String(value) for a number, dart's own text for the rest.
+String _text(dynamic value) => value is num ? numberText(value) : value.toString();
+
 // Bytewise sort: compare UTF-8 byte sequences, not UTF-16 code units.
+
 int _bytewise(String a, String b) {
   final ab = utf8.encode(a);
   final bb = utf8.encode(b);

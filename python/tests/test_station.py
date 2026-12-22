@@ -7,6 +7,7 @@
 # miniature of the py SDK's seams. Integration against a REAL generated
 # SDK lives in the consumer validation flow, not here.
 
+import decimal
 import functools
 import importlib
 import json
@@ -1976,6 +1977,16 @@ class TestCanonicalNumber(unittest.TestCase):
         self.assertEqual(('100', '1e+21', '9223372036854776000'),
                          (descriptor['version'], descriptor['target'],
                           descriptor['server'][0]['value']))
+
+    def test_a_number_is_written_alike_under_any_decimal_context(self):
+        with decimal.localcontext() as ctx:
+            ctx.prec = 6
+            ctx.traps[decimal.Inexact] = True
+            self.assertEqual('123456.789', canonical_serialize(123456.789))
+            self.assertEqual('0.30000000000000004', _header_text(0.1 + 0.2))
+            self.assertEqual('{"amount":123456.789,"big":9223372036854776000}',
+                             proxylink._json_text({'amount': 123456.789, 'big': 2 ** 63}))
+
 
 
 if __name__ == '__main__':

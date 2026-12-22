@@ -1429,6 +1429,31 @@ public final class AttachTest {
       checkeq(Attach.json("\"\\\n\u0001"), "\"\\\"\\\\\\n\\u0001\"", "escapes");
     });
 
+    // Each text is node's String() of the number.
+    t.test("wire: a header's number and a version are String's text of it", () -> {
+      Object[][] strings = {
+        {Double.POSITIVE_INFINITY, "Infinity"},
+        {Double.NEGATIVE_INFINITY, "-Infinity"},
+        {Double.NaN, "NaN"},
+        {Long.MAX_VALUE, "9223372036854776000"},
+        {0.1 + 0.2, "0.30000000000000004"},
+        {1234567.5, "1234567.5"},
+        {1e21, "1e+21"},
+        {100.0, "100"},
+        {Double.MIN_VALUE, "5e-324"},
+        {0x1p-25, "2.9802322387695312e-8"},
+
+        {java.math.BigInteger.TEN.pow(400).negate(), "-Infinity"},
+      };
+      for (Object[] one : strings) {
+        checkeq(Attach.headerText(one[0]), one[1], "header " + one[1]);
+        checkeq(Attach.numberText((Number) one[0]), one[1], "version " + one[1]);
+      }
+      checkeq(Attach.envelopeHeaders(map("x-n", 1e21, "x-list", List.of(Long.MAX_VALUE, 0.5))),
+          map("x-n", "1e+21", "x-list", List.of("9223372036854776000", "0.5")),
+          "an envelope's headers");
+    });
+
     t.test("wire: strict json refuses what JSON.parse refuses", () -> {
       for (String bad : List.of("{\"a\":1,}", "[1,]", "01", "{'a':1}", "\"\\x\"", "1 2",
           "NaN", "\"\u0001\"")) {

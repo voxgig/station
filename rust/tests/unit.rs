@@ -2138,3 +2138,87 @@ fn plugin_every_map_valued_block_key_replaces_and_only_those() {
         assert_eq!(r#"{"$MERGE":"replace"}"#, canonical_serialize(directive), "{}", key);
     }
 }
+
+// Each text is node's JSON.stringify of the number, or its String().
+#[test]
+fn canonical_a_number_is_written_as_the_canonical_writes_it() {
+    let cases = [
+        (9223372036854775807.0, "9223372036854776000"),
+        (-9223372036854775808.0, "-9223372036854776000"),
+        (9007199254740991.0, "9007199254740991"),
+        (4611686018427387904.0, "4611686018427388000"),
+        (18446744073709551615.0, "18446744073709552000"),
+        (1e19, "10000000000000000000"),
+        (1e20, "100000000000000000000"),
+        (1e21, "1e+21"),
+        (9.5e21, "9.5e+21"),
+        (1.5e300, "1.5e+300"),
+        (f64::MAX, "1.7976931348623157e+308"),
+        (5e-324, "5e-324"),
+        (2f64.powi(-44), "5.684341886080802e-14"),
+        (2f64.powi(-25), "2.9802322387695312e-8"),
+        (82575135323620.125, "82575135323620.12"),
+        (1e-7, "1e-7"),
+        (-2.5e-10, "-2.5e-10"),
+        (0.000001, "0.000001"),
+        (0.1 + 0.2, "0.30000000000000004"),
+        (123456.789, "123456.789"),
+        (-123.456, "-123.456"),
+        (1.5, "1.5"),
+        (100.0, "100"),
+        (0.0, "0"),
+        (-0.0, "0"),
+        (f64::INFINITY, "null"),
+        (f64::NEG_INFINITY, "null"),
+        (f64::NAN, "null"),
+        (((1u64 << 53) + 1) as f64, "9007199254740992"),
+        (i64::MAX as f64, "9223372036854776000"),
+    ];
+    for (num, text) in cases {
+        assert_eq!(text, canonical_serialize(&Json::Num(num)), "{}", text);
+    }
+
+    let doc = voxgig_station::profile::parse_config(
+        r#"{ "least": 5e-324, "limit": 9223372036854775807, "over": 1e400,
+             "past": 18446744073709551615, "huge": 99999999999999999999999 }"#,
+        None,
+    )
+    .expect("a document");
+    assert_eq!(
+        r#"{"huge":1e+23,"least":5e-324,"limit":9223372036854776000,"over":null,"past":18446744073709552000}"#,
+        canonical_serialize(&doc)
+    );
+
+    // A header's number and the link's version.
+    let strings = [
+        (f64::INFINITY, "Infinity"),
+        (f64::NEG_INFINITY, "-Infinity"),
+        (f64::NAN, "NaN"),
+        (2f64.powi(63), "9223372036854776000"),
+        (0.1 + 0.2, "0.30000000000000004"),
+        (1234567.5, "1234567.5"),
+        (1e21, "1e+21"),
+        (100.0, "100"),
+        (2f64.powi(-25), "2.9802322387695312e-8"),
+        (82575135323620.125, "82575135323620.12"),
+    ];
+    for (num, text) in strings {
+        assert_eq!(text, voxgig_station::attach::js_string(&Json::Num(num)), "header {}", text);
+    }
+
+    let (descriptor, _warnings) = normalize_descriptor(
+        &parse(
+            r#"{ "main": { "name": "Pad", "slug": "pad", "version": 100.0, "target": 1e21 },
+                 "options": { "server": { "port": 9223372036854775808 } } }"#,
+        ),
+        &Json::Null,
+    );
+    let server = match jget(&descriptor, "server") {
+        Some(Json::List(items)) => items[0].clone(),
+        _ => panic!("a server list"),
+    };
+    assert_eq!(
+        ["100", "1e+21", "9223372036854776000"],
+        [jstr(&descriptor, "version"), jstr(&descriptor, "target"), jstr(&server, "value")]
+    );
+}

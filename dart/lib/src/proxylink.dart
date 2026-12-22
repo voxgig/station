@@ -160,7 +160,7 @@ class ProxyLink {
       {String? grant, List<String>? redact, String? credential}) async {
     final List<int> body;
     try {
-      body = utf8.encode(jsonEncode(env));
+      body = utf8.encode(jsonText(env));
     } catch (e) {
       return {'failed': e};
     }
@@ -247,7 +247,7 @@ class ProxyLink {
     }
     final String line;
     try {
-      line = jsonEncode(ev);
+      line = jsonText(ev);
     } catch (_) {
       return;
     }
@@ -397,7 +397,7 @@ class ProxyLink {
     }
     final List<int> body;
     try {
-      body = utf8.encode(jsonEncode({
+      body = utf8.encode(jsonText({
         'descriptor': known.descriptor,
         'process': {'pid': pid, 'lang': 'dart', 'app': _app},
         'instance': known.instance,

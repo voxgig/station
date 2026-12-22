@@ -10,7 +10,7 @@ use voxgig_sekreto::voxgig_plugin::value::{parse, Value as Json};
 use voxgig_sekreto_plugins::aws::crypto::{hex, hmac};
 
 use crate::error::is_known_code;
-use crate::jsonx::{jget, jobj, jtext};
+use crate::jsonx::{jget, jobj, js_number, jtext};
 use crate::secrets::{encode_query_value, substitute};
 
 pub const PROTOCOL: &str = "1";
@@ -608,46 +608,6 @@ pub fn js_string(value: &Json) -> String {
         Json::Null => "null".to_string(),
         Json::List(items) => items.iter().map(js_string).collect::<Vec<_>>().join(","),
         Json::Map(_) | Json::Opaque(_) => "[object Object]".to_string(),
-    }
-}
-
-// ECMAScript's Number::toString, from the shortest digits that round-trip.
-fn js_number(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if 0.0 == value {
-        return "0".to_string();
-    }
-    if value.is_infinite() {
-        return if 0.0 < value { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    if value < 0.0 {
-        return format!("-{}", js_number(-value));
-    }
-    let sci = format!("{:e}", value);
-    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let digits: String = mantissa.chars().filter(|c| '.' != *c).collect();
-    let k = digits.len() as i64;
-    let n = exponent.parse::<i64>().unwrap_or(0) + 1;
-    if k <= n && n <= 21 {
-        format!("{}{}", digits, "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{}", "0".repeat((-n) as usize), digits)
-    } else {
-        let mantissa = if 1 == k {
-            digits
-        } else {
-            format!("{}.{}", &digits[..1], &digits[1..])
-        };
-        format!(
-            "{}e{}{}",
-            mantissa,
-            if n - 1 < 0 { "-" } else { "+" },
-            (n - 1).abs()
-        )
     }
 }
 
