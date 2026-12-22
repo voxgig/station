@@ -100,7 +100,7 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
     $main = is_array($config['main'] ?? null) ? $config['main'] : [];
     $options = is_array($config['options'] ?? null) ? $config['options'] : [];
 
-    $name = (string) ($main['name'] ?? '');
+    $name = string_text($main['name'] ?? '');
     $slug = $main['slug'] ?? null;
     if (null === $slug || '' === $slug) {
         $slug = legacy_slug($name);
@@ -109,22 +109,22 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
     }
     $slug = (string) $slug;
 
-    $version = null === ($main['version'] ?? null) ? '0.0.0' : (string) $main['version'];
-    $target = null === ($main['target'] ?? null) ? 'unknown' : (string) $main['target'];
+    $version = null === ($main['version'] ?? null) ? '0.0.0' : string_text($main['version']);
+    $target = null === ($main['target'] ?? null) ? 'unknown' : string_text($main['target']);
 
     $server = [];
     $svr = is_array($options['server'] ?? null) ? $options['server'] : [];
     $skeys = array_map('strval', array_keys($svr));
     sort($skeys, SORT_STRING);
     foreach ($skeys as $k) {
-        $server[] = ['name' => $k, 'value' => (string) $svr[$k]];
+        $server[] = ['name' => $k, 'value' => string_text($svr[$k])];
     }
 
     $auth_active = null !== ($options['auth'] ?? null);
     $auth = [
         'active' => $auth_active,
         'prefix' => $auth_active && is_array($options['auth'])
-            ? (string) ($options['auth']['prefix'] ?? '') : '',
+            ? string_text($options['auth']['prefix'] ?? '') : '',
         'secretname' => secretname_default($slug),
     ];
     // sdkgen writes these only where they differ from a header named Authorization.
@@ -175,8 +175,8 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
                     }
                 }
                 $point = [
-                    'method' => (string) ($p['method'] ?? ''),
-                    'path' => (string) ($p['orig'] ?? $p['path'] ?? ''),
+                    'method' => string_text($p['method'] ?? ''),
+                    'path' => string_text($p['orig'] ?? $p['path'] ?? ''),
                     'params' => $params,
                 ];
                 if (null !== ($p['select'] ?? null)) {
@@ -228,7 +228,7 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
         }
         $transport = $fdef['transport'] ?? null;
         if (null !== $transport && '' !== $transport) {
-            $row['transport'] = (string) $transport;
+            $row['transport'] = string_text($transport);
         }
         $features[] = $row;
     }
@@ -240,7 +240,7 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
         'envtoken' => envtoken($slug),
         'version' => $version,
         'target' => $target,
-        'base' => (string) ($options['base'] ?? ''),
+        'base' => string_text($options['base'] ?? ''),
         'server' => $server,
         'auth' => $auth,
         'entities' => $entities,
@@ -248,6 +248,86 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
     ];
 
     return ['descriptor' => $descriptor, 'warnings' => $warnings];
+}
+
+function digits_up(string $digits): string
+{
+    $i = strlen($digits);
+    while (0 < $i && '9' === $digits[$i - 1]) {
+        $digits[--$i] = '0';
+    }
+    if (0 === $i) {
+        return '1' . $digits;
+    }
+    return substr($digits, 0, $i - 1) . ((int) $digits[$i - 1] + 1) . substr($digits, $i);
+}
+
+/**
+ * The fewest digits that read back as the number, and where the point
+ * falls among them: number = 0.digits x 10^point. PHP's own text of a
+ * number keeps as many digits as an ini setting says.
+ *
+ * @return array{0: string, 1: int}
+ */
+function shortest_digits(float $num): array
+{
+    $digits = '';
+    $scale = 0;
+    for ($places = 0; $places <= 16; $places++) {
+        [$mantissa, $exp] = explode('e', sprintf('%.' . $places . 'e', $num));
+        $digits = (string) preg_replace('/\D/', '', $mantissa);
+        $scale = (int) $exp - $places;
+        $back = (float) ($digits . 'e' . $scale);
+        // A power of two has a narrower gap below it than above, so its
+        // shortest digits can lie above it while the nearest lie below.
+        if ($back < $num) {
+            $up = digits_up($digits);
+            if ((float) ($up . 'e' . $scale) === $num) {
+                $digits = $up;
+                $back = $num;
+            }
+        }
+        if ($back === $num) {
+            break;
+        }
+    }
+    return [$digits, strlen($digits) + $scale];
+}
+
+/**
+ * Number::toString's text of the double nearest the number, which
+ * JSON.stringify writes for a finite one.
+ */
+function number_text(int|float $value): string
+{
+    $num = (float) $value;
+    if (is_nan($num)) {
+        return 'NaN';
+    }
+    if (is_infinite($num)) {
+        return 0 < $num ? 'Infinity' : '-Infinity';
+    }
+    $sign = $num < 0 ? '-' : '';
+    [$digits, $point] = shortest_digits(abs($num));
+    $k = strlen($digits);
+    if ($k <= $point && $point <= 21) {
+        return $sign . $digits . str_repeat('0', $point - $k);
+    }
+    if (0 < $point && $point <= 21) {
+        return $sign . substr($digits, 0, $point) . '.' . substr($digits, $point);
+    }
+    if (-6 < $point && $point <= 0) {
+        return $sign . '0.' . str_repeat('0', -$point) . $digits;
+    }
+    $exp = $point - 1;
+    return $sign . $digits[0] . (1 < $k ? '.' . substr($digits, 1) : '') .
+        (0 <= $exp ? 'e+' : 'e-') . abs($exp);
+}
+
+/** String(value) for a number, PHP's own text for the rest. */
+function string_text(mixed $value): string
+{
+    return is_int($value) || is_float($value) ? number_text($value) : (string) $value;
 }
 
 /**
@@ -264,8 +344,11 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
  */
 function canonical_serialize(mixed $value): string
 {
-    if (null === $value || is_bool($value) || is_int($value) || is_float($value)) {
+    if (null === $value || is_bool($value)) {
         return json_encode($value, JSON_THROW_ON_ERROR);
+    }
+    if (is_int($value) || is_float($value)) {
+        return is_finite((float) $value) ? number_text($value) : 'null';
     }
     if (is_string($value)) {
         // Minimal escaping: no \/ and no \uXXXX for non-ASCII, matching

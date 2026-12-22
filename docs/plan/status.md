@@ -1,15 +1,22 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.27's third
-part: c's and cpp's canonical serializers write a number as the
-canonical's `JSON.stringify` does. c's wrote `inf` for a number that
-is not finite, which is not JSON, kept six digits in its text of a
-number as `String` gives it, and read an integer text past 64 bits as
-the largest 64-bit integer; cpp's reader refused `1e400`. Both wrote
-many numbers in other text than the canonical's, `1e+19` and `1e-07`
-among them. Each now writes the fewest digits that read back as the
-number, laid out as `Number::toString` lays them out, and reads what
-`JSON.parse` reads. The other ten ports follow. Before it came the
+Snapshot, **2026-12-17**. `main`'s last code change is W2.27's fourth
+part: python's, ruby's and php's canonical serializers write a number
+as the canonical's `JSON.stringify` does. python's and ruby's wrote a
+double as their language's shortest text of it, `1e+16` and
+`1.0e+16`, and php's as `json_encode` lays it out, `1.0e+19` and
+`-0`. Each wrote an integer by its own digits, ruby's and php's raised
+on a number that is not finite, and python's wrote `Infinity`, which
+is not JSON. php's text of a number as `String` gives it kept 14
+digits, so 0.1 + 0.2 came out as `0.3`. Each now writes what c and cpp
+write, and python's and ruby's links write through it. The other
+seven ports follow. Before it came the third part
+(voxgig/station#225): c's and cpp's serializers wrote many numbers in
+other text than the canonical's, `1e+19` and `1e-07` among them, c's
+wrote `inf`, and c's `String` text kept six digits; each now writes
+the fewest digits that read back as the number, laid out as
+`Number::toString` lays them out, and reads what `JSON.parse` reads.
+Before it came the
 second part (voxgig/station#224): perl's and lua's serializers printed
 a double as their language's own text of it, 15 significant digits in
 perl and 14 in lua, so a number could come out as another, 2^63 among
@@ -578,6 +585,19 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.27's fourth part, run here on its branch**, on Python 3.13.18,
+  ruby 3.3.6 and PHP 8.3.6. `make -C python test` passes 237 tests
+  with 21 skipped, one more than before. `make -C ruby test` passes
+  each of its nine files, the station file's 106 runs one more than
+  before. `make -C php test` passes `run.php`'s 115 tests, one more
+  than before. ruby's and php's quickstart and retrofit tests, and
+  ruby's daemon tests, skip here, with no generated SDK or daemon.
+  Against `main`'s source the three new tests fail. Fifty deliberate
+  breaks each fail their port's suite, and two more are equivalent.
+  Over 216,761 doubles and 36,661 integer texts, each port reads and
+  writes what node does, by a comparison not committed. `make comments
+  comments-test version-check omni-isolation vendor-check` pass, and
+  every pending patch still applies.
 - **W2.27's third part, run here on its branch**, on gcc and g++
   13.3.0. `make -C c test` passes its unit suite with sekreto and
   env-only, its conformance suite's 17 sections, its secrets suite and
@@ -1603,12 +1623,13 @@ settled. cpp's part leaves a decision with the owner
 what it does now, and name javascript as the exception, which W8.3's
 javascript part takes out.
 
-**W2.27 is under way**: swift's, csharp's, perl's, lua's, c's and
-cpp's serializers write a number as the canonical does, so the number
-2^63, which the text of the largest 64-bit integer parses to, no longer
-stops swift's process, comes out of csharp's negated, or comes out of
-perl's or lua's as another number, and c writes no `inf` into canonical
-text. The other ten ports follow, and perl's link, then a ruling on
+**W2.27 is under way**: swift's, csharp's, perl's, lua's, c's, cpp's,
+python's, ruby's and php's serializers write a number as the canonical
+does, so the number 2^63, which the text of the largest 64-bit integer
+parses to, no longer stops swift's process, comes out of csharp's
+negated, or comes out of perl's or lua's as another number, c writes
+no `inf` into canonical text, and ruby's and php's no longer raise on
+a number that is not finite. The other seven ports follow, and perl's link, then a ruling on
 whether the corpus pins the canonical's digits past 2^53.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
@@ -1663,11 +1684,11 @@ on sdkgen's side.
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W2.27**'s next part: a number as the canonical writes it in the
-   other ten ports' serializers, with a test in each, and in perl's
-   link. Each was run against node: go writes `-0`, and seven more part
-   from the canonical past 2^53 or on a number that is not finite, as
-   `progress.md`'s row says; typescript and javascript are the
-   canonical. It waits on no one.
+   other seven ports' serializers, with a test in each, and in perl's
+   link. Each was run against node: go writes `-0`, and java, rust,
+   dart and elixir part from the canonical past 2^53 or on a number
+   that is not finite, as `progress.md`'s row says; typescript and
+   javascript are the canonical. It waits on no one.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -2153,8 +2174,18 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.27's fourth part: a number as the canonical writes it, in
+  python, ruby and php** (2026-12-22). python and ruby wrote a double
+  as their language's shortest text of it, and php as `json_encode`
+  lays it out, so many numbers came out in other text than the
+  canonical's, `1e+16`, `1.0e+16`, `100.0` and `-0` among them. Each
+  wrote an integer by its own digits, ruby and php raised on a number
+  that is not finite, python wrote `Infinity`, and php's `String` text
+  kept 14 digits. Each now writes what c and cpp write, and python's
+  and ruby's links write through it, so an event holding a number
+  that is not finite is no longer dropped.
 - **W2.27's third part: a number as the canonical writes it, in c and
-  cpp** (2026-12-22). c wrote a number that is not finite as `inf` in
+  cpp** (2026-12-22, voxgig/station#225). c wrote a number that is not finite as `inf` in
   canonical text, which is not JSON, kept six digits in its `String`
   text of a number, and read an integer text past 64 bits as the
   largest 64-bit integer; cpp's reader refused `1e400` and `5e-324`.

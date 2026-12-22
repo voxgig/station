@@ -72,7 +72,7 @@ module VoxgigStation
     main = config['main'].is_a?(Hash) ? config['main'] : {}
     options = config['options'].is_a?(Hash) ? config['options'] : {}
 
-    name = (main['name'] || '').to_s
+    name = string_text(main['name'] || '')
     slug = main['slug']
     if slug.nil? || '' == slug
       slug = legacy_slug(name)
@@ -80,19 +80,19 @@ module VoxgigStation
         slug + '" from the camel name - hyphens in the original name are lost')
     end
 
-    version = main['version'].nil? ? '0.0.0' : main['version'].to_s
-    target = main['target'].nil? ? 'unknown' : main['target'].to_s
+    version = main['version'].nil? ? '0.0.0' : string_text(main['version'])
+    target = main['target'].nil? ? 'unknown' : string_text(main['target'])
 
     server = []
     svr = options['server'].is_a?(Hash) ? options['server'] : {}
     svr.keys.sort.each do |k|
-      server << { 'name' => k, 'value' => svr[k].to_s }
+      server << { 'name' => k, 'value' => string_text(svr[k]) }
     end
 
     auth_active = !options['auth'].nil?
     auth = {
       'active' => auth_active,
-      'prefix' => auth_active ? (options['auth']['prefix'] || '').to_s : '',
+      'prefix' => auth_active ? string_text(options['auth']['prefix'] || '') : '',
       'secretname' => secretname_default(slug),
     }
     # sdkgen writes these only where they differ from a header named Authorization.
@@ -125,8 +125,8 @@ module VoxgigStation
           next unless p.is_a?(Hash)
 
           point = {
-            'method' => (p['method'] || '').to_s,
-            'path' => (p['orig'] || p['path'] || '').to_s,
+            'method' => string_text(p['method'] || ''),
+            'path' => string_text(p['orig'] || p['path'] || ''),
             'params' => (p['parts'].is_a?(Array) ? p['parts'] : [])
               .map { |s| descriptor_param_of(s) }.compact,
           }
@@ -167,7 +167,7 @@ module VoxgigStation
       row['optspec'] = fdef['optspec'] if fdef['optspec'].is_a?(Hash)
       row['strict'] = fdef['strict'] if true == fdef['strict'] || false == fdef['strict']
       if !fdef['transport'].nil? && '' != fdef['transport']
-        row['transport'] = fdef['transport'].to_s
+        row['transport'] = string_text(fdef['transport'])
       end
       features << row
     end
@@ -179,7 +179,7 @@ module VoxgigStation
       'envtoken' => envtoken(slug),
       'version' => version,
       'target' => target,
-      'base' => (options['base'] || '').to_s,
+      'base' => string_text(options['base'] || ''),
       'server' => server,
       'auth' => auth,
       'entities' => entities,
@@ -189,6 +189,54 @@ module VoxgigStation
     { descriptor: descriptor, warnings: warnings }
   end
 
+  # Number::toString's text of the double nearest the number, which
+  # JSON.stringify writes for a finite one. Float#to_s's digits are the
+  # fewest that read back as the double.
+  def number_text(value)
+    num = value.to_f
+    return 'NaN' if num.nan?
+    return num.positive? ? 'Infinity' : '-Infinity' if num.infinite?
+
+    mantissa, exp = num.abs.to_s.split('e')
+    whole, frac = mantissa.split('.')
+    figures = whole + frac.to_s
+    digits = figures.sub(/\A0+/, '')
+    point = whole.length + exp.to_i - (figures.length - digits.length)
+    digits = digits.sub(/0+\z/, '')
+    return '0' if digits.empty?
+
+    sign = num.negative? ? '-' : ''
+    k = digits.length
+    if k <= point && point <= 21
+      sign + digits + ('0' * (point - k))
+    elsif 0 < point && point <= 21
+      sign + digits[0, point] + '.' + digits[point..]
+    elsif -6 < point && point <= 0
+      sign + '0.' + ('0' * -point) + digits
+    else
+      sign + digits[0] + (1 < k ? '.' + digits[1..] : '') + (0 < point ? 'e+' : 'e-') + (point - 1).abs.to_s
+    end
+  end
+
+  # String(value) for a number, to_s for the rest.
+  def string_text(value)
+    value.is_a?(Integer) || value.is_a?(Float) ? number_text(value) : value.to_s
+  end
+
+  # JSON.stringify's text, each number as the canonical writes it.
+  def json_text(value)
+    case value
+    when Hash
+      '{' + value.map { |k, v| JSON.generate(k.to_s) + ':' + json_text(v) }.join(',') + '}'
+    when Array
+      '[' + value.map { |v| json_text(v) }.join(',') + ']'
+    when Integer, Float
+      canonical_serialize(value)
+    else
+      JSON.generate(value)
+    end
+  end
+
   # Canonical serialization (design station.md 4): UTF-8, object keys
   # sorted bytewise, no insignificant whitespace, minimal JSON escaping.
   # The proxy dedupes registrations by a hash of this, so every language
@@ -196,8 +244,10 @@ module VoxgigStation
   # the adversarial cases.
   def canonical_serialize(value)
     case value
-    when nil, true, false, Integer, Float, String
+    when nil, true, false, String
       JSON.generate(value)
+    when Integer, Float
+      value.to_f.finite? ? number_text(value) : 'null'
     when Array
       '[' + value.map { |v| canonical_serialize(v) }.join(',') + ']'
     when Hash

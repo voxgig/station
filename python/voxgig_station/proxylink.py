@@ -38,6 +38,7 @@ from .attach import (
     verdict,
     wire_headers,
 )
+from .descriptor import canonical_serialize, number_text
 from .readable import Readable, whole
 
 # Refused before a byte left the process, so a direct send cannot repeat it.
@@ -907,7 +908,7 @@ def _number(value):
 
 def _version_text(version):
     # As the canonical writes a number into the path.
-    return str(int(version)) if float(version).is_integer() else repr(version)
+    return number_text(version)
 
 
 def _unread(status, headers, body):
@@ -954,8 +955,16 @@ def _raw_pairs(resp):
 
 
 def _json_text(value):
-    return json.dumps(value, ensure_ascii=False, separators=(',', ':'),
-                      allow_nan=False)
+    # JSON.stringify's text, each number as the canonical writes it.
+    if isinstance(value, dict):
+        return '{' + ','.join(
+            json.dumps(str(k), ensure_ascii=False) + ':' + _json_text(v)
+            for k, v in value.items()) + '}'
+    if isinstance(value, (list, tuple)):
+        return '[' + ','.join(_json_text(v) for v in value) + ']'
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return canonical_serialize(value)
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _json_bytes(value):
