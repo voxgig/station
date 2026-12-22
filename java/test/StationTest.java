@@ -2341,6 +2341,80 @@ public final class StationTest {
       }
     });
 
+    // Each text is node's JSON.stringify of the number.
+    testcase("canonical: a number is written as the canonical writes it", () -> {
+      Object[][] cases = {
+        {9223372036854775807.0, "9223372036854776000"},
+        {-9223372036854775808.0, "-9223372036854776000"},
+        {9007199254740991.0, "9007199254740991"},
+        {4611686018427387904.0, "4611686018427388000"},
+        {18446744073709551615.0, "18446744073709552000"},
+        {1e19, "10000000000000000000"},
+        {1e20, "100000000000000000000"},
+        {1e21, "1e+21"},
+        {9.5e21, "9.5e+21"},
+        {1.5e300, "1.5e+300"},
+        {Double.MAX_VALUE, "1.7976931348623157e+308"},
+        {Double.MIN_VALUE, "5e-324"},
+        {0x1p-44, "5.684341886080802e-14"},
+        {0x1p-25, "2.9802322387695312e-8"},
+        {82575135323620.125, "82575135323620.12"},
+
+        {1e-7, "1e-7"},
+        {-2.5e-10, "-2.5e-10"},
+        {0.000001, "0.000001"},
+        {0.1 + 0.2, "0.30000000000000004"},
+        {123456.789, "123456.789"},
+        {-123.456, "-123.456"},
+        {1.5, "1.5"},
+        {100.0, "100"},
+        {0.0, "0"},
+        {-0.0, "0"},
+        {Double.POSITIVE_INFINITY, "null"},
+        {Double.NEGATIVE_INFINITY, "null"},
+        {Double.NaN, "null"},
+        {Long.MAX_VALUE, "9223372036854776000"},
+        {Long.MIN_VALUE, "-9223372036854776000"},
+        {9007199254740993L, "9007199254740992"},
+        {new java.math.BigInteger("18446744073709551615"), "18446744073709552000"},
+        {java.math.BigInteger.TEN.pow(400), "null"},
+        {new java.math.BigDecimal("0.1"), "0.1"},
+        {new java.math.BigDecimal("1e400"), "null"},
+        {0.1f, "0.10000000149011612"},
+        {100, "100"},
+        {(short) -7, "-7"},
+      };
+      for (Object[] one : cases) {
+        checkeq(Descriptor.canonicalSerialize(one[0]), one[1], one[1] + " (" + one[0] + ")");
+      }
+
+      Map<String, Object> doc = Profile.parseConfig("{ \"least\": 5e-324, "
+          + "\"limit\": 9223372036854775807, \"over\": 1e400, "
+          + "\"past\": 18446744073709551615, \"huge\": 99999999999999999999999 }", null);
+      checkeq(Descriptor.canonicalSerialize(doc), "{\"huge\":1e+23,\"least\":5e-324,"
+          + "\"limit\":9223372036854776000,\"over\":null,\"past\":18446744073709552000}",
+          "a parsed document");
+
+      // The link writes JSON.stringify's text, in the order it was given.
+      Map<String, Object> event = new LinkedHashMap<>();
+      event.put("t", 1e21);
+      event.put("none", Double.NaN);
+      event.put("big", Long.MAX_VALUE);
+      event.put("list", List.of(1e-6, Double.NEGATIVE_INFINITY));
+      checkeq(Attach.json(event),
+          "{\"t\":1e+21,\"none\":null,\"big\":9223372036854776000,\"list\":[0.000001,null]}",
+          "the link's text");
+
+      Map<String, Object> server = new LinkedHashMap<>();
+      server.put("port", Long.MAX_VALUE);
+      Map<String, Object> descriptor = Descriptor.normalizeDescriptor(map(
+          "main", map("name", "Pad", "slug", "pad", "version", 100.0, "target", 1e21),
+          "options", map("server", server)), null).descriptor;
+      checkeq(List.of(descriptor.get("version"), descriptor.get("target"),
+          ((Map<String, Object>) ((List<Object>) descriptor.get("server")).get(0)).get("value")),
+          List.of("100", "1e+21", "9223372036854776000"), "a descriptor's numbers as String text");
+    });
+
     System.out.println("\n" + passcount + " passed, " + failcount + " failed");
     System.exit(0 == failcount ? 0 : 1);
   }

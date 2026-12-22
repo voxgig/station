@@ -81,15 +81,15 @@ public final class Descriptor {
           + "\" from the camel name - hyphens in the original name are lost");
     }
 
-    String version = null == main.get("version") ? "0.0.0" : String.valueOf(main.get("version"));
-    String target = null == main.get("target") ? "unknown" : String.valueOf(main.get("target"));
+    String version = null == main.get("version") ? "0.0.0" : stringText(main.get("version"));
+    String target = null == main.get("target") ? "unknown" : stringText(main.get("target"));
 
     List<Object> server = new ArrayList<>();
     Map<String, Object> svr = asmap(options.get("server"));
     for (String key : new TreeMap<>(svr).keySet()) {
       Map<String, Object> entry = new LinkedHashMap<>();
       entry.put("name", key);
-      entry.put("value", String.valueOf(svr.get(key)));
+      entry.put("value", stringText(svr.get(key)));
       server.add(entry);
     }
 
@@ -147,7 +147,7 @@ public final class Descriptor {
             if (null == path) {
               path = getprop(p, "path");
             }
-            point.put("path", null == path ? "" : String.valueOf(path));
+            point.put("path", null == path ? "" : stringText(path));
 
             List<Object> params = new ArrayList<>();
             Object parts = getprop(p, "parts");
@@ -211,8 +211,8 @@ public final class Descriptor {
         feature.put("strict", fdef.get("strict"));
       }
       Object transport = fdef.get("transport");
-      if (null != transport && !"".equals(String.valueOf(transport))) {
-        feature.put("transport", String.valueOf(transport));
+      if (null != transport && !"".equals(stringText(transport))) {
+        feature.put("transport", stringText(transport));
       }
       features.add(feature);
     }
@@ -297,16 +297,15 @@ public final class Descriptor {
     out.append("null");
   }
 
-  // Integral numbers print without a decimal point or exponent, matching
-  // the canonical JSON.stringify behaviour (2^53-1 stays exact).
   static String numstr(Number value) {
-    double d = value.doubleValue();
-    if (d == Math.rint(d) && !Double.isInfinite(d)
-        && Long.MIN_VALUE <= d && d <= Long.MAX_VALUE) {
-      return String.valueOf((long) d);
-    }
-    return String.valueOf(d);
+    return Double.isFinite(value.doubleValue()) ? Attach.numberText(value) : "null";
   }
+
+  // String(value) for a number, String.valueOf for the rest.
+  static String stringText(Object value) {
+    return value instanceof Number ? Attach.numberText((Number) value) : String.valueOf(value);
+  }
+
 
   // Minimal JSON escaping: quote, backslash, and control characters only;
   // everything else (non-ASCII included) passes through as UTF-8.

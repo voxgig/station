@@ -1001,6 +1001,41 @@ void attachCases(void Function(String, FutureOr<void> Function()) testcase) {
         'only the envelope carries the value, and Station-Redact names it');
   });
 
+  attach('an event reaches the proxy with each number as the canonical writes it',
+      (s) async {
+    s.withToken(TOKEN);
+    final fake = await s.fake();
+    final st = s.station({'config': null, 'proxy': fake.url});
+    await until(() => attached(st));
+    bound(st);
+    await until(() => hasSessions(st));
+    st.emit(<String, dynamic>{
+      't': 1,
+      'kind': 'note',
+      'meta': {
+        'n': 100.0,
+        'big': 9223372036854775807,
+        'tiny': 5e-324,
+        'list': [1e21, 0.1],
+      },
+    });
+    st.emit(<String, dynamic>{
+      't': 2,
+      'kind': 'note',
+      'meta': {'none': double.nan, 'over': double.negativeInfinity},
+    });
+    await st.close();
+    deq([
+      for (final x in fake.calls('/v1/events'))
+        for (final l in x.body.split('\n'))
+          if (l.contains('"kind":"note"')) l
+    ], [
+      '{"t":1,"kind":"note","meta":{"n":100,"big":9223372036854776000,'
+          '"tiny":5e-324,"list":[1e+21,0.1]}}',
+      '{"t":2,"kind":"note","meta":{"none":null,"over":null}}',
+    ], 'each line is the text JSON.stringify writes');
+  });
+
   attach('without a token file the library is solo at once, warning at construction',
       (s) async {
     s.withToken(null);

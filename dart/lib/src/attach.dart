@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'descriptor.dart';
 import 'error.dart';
 import 'secrets.dart';
 
@@ -430,18 +431,22 @@ Map<String, dynamic> _envelopeHeaders(Map headers) {
 }
 
 // What String(value) gives in the canonical, for the values a header holds.
-// Below 1e21 dart prints an integral double as javascript does, plus ".0";
-// toInt() would clamp one past 2^63.
-String jsString(dynamic value) {
-  if (value is double &&
-      value.isFinite &&
-      value == value.truncateToDouble() &&
-      value.abs() < 1e21) {
-    final text = (0 == value ? 0.0 : value).toString();
-    return text.substring(0, text.length - 2);
+// String(value) for a number, dart's own text for the rest.
+String jsString(dynamic value) => value is num ? numberText(value) : '$value';
+
+// JSON.stringify's text, each number as the canonical writes it.
+String jsonText(dynamic value) {
+  if (value is Map) {
+    return '{' +
+        value.entries.map((e) => jsonEncode(e.key.toString()) + ':' + jsonText(e.value)).join(',') +
+        '}';
   }
-  return '$value';
+  if (value is List) {
+    return '[' + value.map(jsonText).join(',') + ']';
+  }
+  return value is num ? canonicalSerialize(value) : jsonEncode(value);
 }
+
 
 bool _sameText(String a, String b) {
   if (a.length != b.length) {

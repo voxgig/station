@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lib/voxgig_station.dart';
+import '../lib/src/attach.dart' show jsString, jsonText;
 
 // --- a minimal duck-typed slice of the generated SDK surface ---
 
@@ -792,7 +793,97 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         '"a\\u0001b\\nc"', 'escapes');
   });
 
+  // Each text is node's JSON.stringify of the number, or its String().
+  testcase('canonical: a number is written as the canonical writes it', () {
+    final cases = <List<Object>>[
+      [9223372036854775807.0, '9223372036854776000'],
+      [-9223372036854775808.0, '-9223372036854776000'],
+      [9007199254740991.0, '9007199254740991'],
+      [4611686018427387904.0, '4611686018427388000'],
+      [18446744073709551615.0, '18446744073709552000'],
+      [1e19, '10000000000000000000'],
+      [1e20, '100000000000000000000'],
+      [1e21, '1e+21'],
+      [9.5e21, '9.5e+21'],
+      [1.5e300, '1.5e+300'],
+      [double.maxFinite, '1.7976931348623157e+308'],
+      [5e-324, '5e-324'],
+      [1 / 17592186044416, '5.684341886080802e-14'],
+      [1 / 33554432, '2.9802322387695312e-8'],
+      [82575135323620.125, '82575135323620.12'],
+
+      [1e-7, '1e-7'],
+      [-2.5e-10, '-2.5e-10'],
+      [0.000001, '0.000001'],
+      [0.1 + 0.2, '0.30000000000000004'],
+      [123456.789, '123456.789'],
+      [-123.456, '-123.456'],
+      [1.5, '1.5'],
+      [100.0, '100'],
+      [0.0, '0'],
+      [-0.0, '0'],
+      [double.infinity, 'null'],
+      [double.negativeInfinity, 'null'],
+      [double.nan, 'null'],
+      [9223372036854775807, '9223372036854776000'],
+      [-9223372036854775808, '-9223372036854776000'],
+      [9007199254740993, '9007199254740992'],
+      [100, '100'],
+    ];
+    for (final c in cases) {
+      eq(canonicalSerialize(c[0]), c[1], '${c[1]}');
+    }
+
+    final doc = parseConfig('{ "least": 5e-324, "limit": 9223372036854775807, "over": 1e400, '
+        '"past": 18446744073709551615, "huge": 99999999999999999999999 }');
+    eq(
+        canonicalSerialize(doc),
+        '{"huge":1e+23,"least":5e-324,"limit":9223372036854776000,'
+        '"over":null,"past":18446744073709552000}',
+        'a parsed document');
+
+    // A header's number and the link's version.
+    final strings = <List<Object>>[
+      [double.infinity, 'Infinity'],
+      [double.negativeInfinity, '-Infinity'],
+      [double.nan, 'NaN'],
+      [9223372036854775807, '9223372036854776000'],
+      [0.1 + 0.2, '0.30000000000000004'],
+      [1234567.5, '1234567.5'],
+      [1e21, '1e+21'],
+      [100.0, '100'],
+      [9007199254740993, '9007199254740992'],
+    ];
+    for (final s in strings) {
+      eq(jsString(s[0]), s[1], 'String ${s[1]}');
+    }
+
+    // The link writes JSON.stringify's text, in the order it was given.
+    eq(
+        jsonText(<String, dynamic>{
+          't': 1e21,
+          'none': double.nan,
+          'big': 9223372036854775807,
+          'list': [1e-6, double.negativeInfinity, 100.0],
+        }),
+        '{"t":1e+21,"none":null,"big":9223372036854776000,"list":[0.000001,null,100]}',
+        "the link's text");
+
+    final descriptor = normalizeDescriptor(<String, dynamic>{
+      'main': {'name': 'Pad', 'slug': 'pad', 'version': 100.0, 'target': 1e21},
+      'options': {
+        'server': {'port': 9223372036854775807}
+      },
+    }).descriptor;
+    eq(
+        [descriptor['version'], descriptor['target'], descriptor['server'][0]['value']]
+            .join(' '),
+        '100 1e+21 9223372036854776000',
+        "a descriptor's numbers as String text");
+  });
+
   testcase('envtoken trims and collapses non-alphanumerics', () {
+
     eq(envtoken('gnarly-pets'), 'GNARLY_PETS', 'hyphen');
     eq(envtoken('Weird--Name..2'), 'WEIRD_NAME_2', 'runs collapse');
     eq(envtoken(null), '', 'null');

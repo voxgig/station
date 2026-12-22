@@ -8,6 +8,8 @@ package com.voxgig.station;
 import java.io.File;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
@@ -621,11 +623,9 @@ public final class Attach {
     return String.valueOf(raw);
   }
 
-  // The Number::toString of the canonical's language.
+  // The Number::toString of the canonical's language, of the double nearest
+  // the number.
   static String numberText(Number raw) {
-    if (!(raw instanceof Double || raw instanceof Float || raw instanceof BigDecimal)) {
-      return raw.toString();
-    }
     double value = raw.doubleValue();
     if (Double.isNaN(value)) {
       return "NaN";
@@ -636,17 +636,42 @@ public final class Attach {
     if (0 == value) {
       return "0";
     }
-    BigDecimal exact = BigDecimal.valueOf(value).stripTrailingZeros();
-    double size = Math.abs(value);
-    if (1e-6 <= size && size < 1e21) {
-      return exact.toPlainString();
+    BigDecimal shortest = shortestDecimal(Math.abs(value)).stripTrailingZeros();
+    String digits = shortest.unscaledValue().toString();
+    int k = digits.length();
+    int point = k - shortest.scale();
+    String sign = 0 > value ? "-" : "";
+    if (k <= point && point <= 21) {
+      return sign + digits + "0".repeat(point - k);
     }
-    String digits = exact.unscaledValue().abs().toString();
-    int exponent = digits.length() - 1 - exact.scale();
-    return (0 > value ? "-" : "") + digits.charAt(0)
-        + (1 < digits.length() ? "." + digits.substring(1) : "")
+    if (0 < point && point <= 21) {
+      return sign + digits.substring(0, point) + "." + digits.substring(point);
+    }
+    if (-6 < point && point <= 0) {
+      return sign + "0." + "0".repeat(-point) + digits;
+    }
+    int exponent = point - 1;
+    return sign + digits.charAt(0) + (1 < k ? "." + digits.substring(1) : "")
         + "e" + (0 <= exponent ? "+" : "-") + Math.abs(exponent);
   }
+
+  // The fewest digits that read back as the double, and of those the nearest,
+  // which Double.toString does not always give. At a power of two the gap
+  // below is half the gap above, so they can lie in the next decimal up.
+  private static BigDecimal shortestDecimal(double size) {
+    BigDecimal exact = new BigDecimal(size);
+    for (int places = 1; ; places++) {
+      BigDecimal near = exact.round(new MathContext(places, RoundingMode.HALF_EVEN));
+      if (size == near.doubleValue()) {
+        return near;
+      }
+      BigDecimal up = near.add(near.ulp());
+      if (0 > near.compareTo(exact) && size == up.doubleValue()) {
+        return up;
+      }
+    }
+  }
+
 
   static String rawHeader(List<String> raw, String name) {
     for (int i = 0; i + 1 < raw.size(); i += 2) {
