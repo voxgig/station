@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -59,6 +61,12 @@ type harness struct {
 func bindOne(t *testing.T, st *station.Station, slug string,
 	names []string, base station.TransportFunc, resident string, streams ...func(any) bool) *harness {
 	t.Helper()
+	return bindConfig(t, st, fakeConfig(slug, "FakeSDK", true), names, base, resident, streams...)
+}
+
+func bindConfig(t *testing.T, st *station.Station, config map[string]any,
+	names []string, base station.TransportFunc, resident string, streams ...func(any) bool) *harness {
+	t.Helper()
 
 	client := &fakeClient{mode: "live", fetcher: base}
 	options := map[string]any{"apikey": resident, "feature": map[string]any{}}
@@ -72,7 +80,7 @@ func bindOne(t *testing.T, st *station.Station, slug string,
 	inner := client.fetcher
 	spec := &station.BindSpec{
 		Client:       client,
-		Config:       fakeConfig(slug, "FakeSDK", true),
+		Config:       config,
 		SDKOptions:   options,
 		FeatureOpts:  fopts,
 		FeatureNames: names,
@@ -1026,5 +1034,84 @@ func TestDescriptorSurface(t *testing.T) {
 	plugins := st.Plugins()
 	if 1 != len(plugins) || "R1" != plugins[0].Rung {
 		t.Fatalf("plugins surface wrong: %+v", plugins)
+	}
+}
+
+func TestANumberIsWrittenAsTheCanonicalWritesIt(t *testing.T) {
+	negzero := math.Copysign(0, -1)
+	tenth := 0.1
+	sum := tenth + 0.2
+	for _, c := range []struct {
+		value any
+		text  string
+	}{
+		{math.Pow(2, 63), "9223372036854776000"},
+		{int64(math.MaxInt64), "9223372036854776000"},
+		{uint64(math.MaxUint64), "18446744073709552000"},
+		{math.Pow(2, 62), "4611686018427388000"},
+		{1e21, "1e+21"},
+		{1e20, "100000000000000000000"},
+		{1e19, "10000000000000000000"},
+		{1e-7, "1e-7"},
+		{0.000001, "0.000001"},
+		{negzero, "0"},
+		{5e-324, "5e-324"},
+		{math.MaxFloat64, "1.7976931348623157e+308"},
+		{sum, "0.30000000000000004"},
+		{100.0, "100"},
+		{-1234567.5, "-1234567.5"},
+		{math.Ldexp(1, -25), "2.9802322387695312e-8"},
+		{82575135323620.125, "82575135323620.12"},
+		{math.Ldexp(1, -44), "5.684341886080802e-14"},
+		{float32(0.1), "0.10000000149011612"},
+		{-42, "-42"},
+		{uint8(255), "255"},
+		{math.NaN(), "null"},
+		{math.Inf(1), "null"},
+		{math.Inf(-1), "null"},
+		{[]float64{negzero, math.NaN(), 1e21}, "[0,null,1e+21]"},
+		{[3]int64{1 << 62, math.MinInt64, 7}, "[4611686018427388000,-9223372036854776000,7]"},
+		{map[string]int64{"b": math.MaxInt64, "a": -1}, `{"a":-1,"b":9223372036854776000}`},
+		{map[string]any{"list": []uint64{math.MaxUint64}}, `{"list":[18446744073709552000]}`},
+	} {
+		if got := station.CanonicalSerialize(c.value); c.text != got {
+			t.Errorf("%#v: %s, not %s", c.value, got, c.text)
+		}
+	}
+
+	parsed, _, err := station.ParseConfig([]byte(`{"tiny":5e-324,"limit":9223372036854775807,`+
+		`"over":1e400,"under":-1e400,"u64":18446744073709551615,"big":99999999999999999999999,"negzero":-0}`), "")
+	if got := station.CanonicalSerialize(parsed); nil != err || `{"big":1e+23,"limit":9223372036854776000,"negzero":0,`+
+		`"over":null,"tiny":5e-324,"u64":18446744073709552000,"under":null}` != got {
+		t.Errorf("document: %s %v", got, err)
+	}
+
+	env := station.EnvelopeOf("http://api.test/", "GET", map[string]any{
+		"x-big": math.Pow(2, 63), "x-int": int64(math.MaxInt64), "x-small": 1e-7, "x-zero": negzero,
+		"x-nan": math.NaN(), "x-inf": math.Inf(1), "x-over": math.Inf(-1), "x-list": []any{1e21, sum},
+	}, nil, nil)
+	for name, want := range map[string]any{
+		"x-big": "9223372036854776000", "x-int": "9223372036854776000", "x-small": "1e-7", "x-zero": "0",
+		"x-nan": "NaN", "x-inf": "Infinity", "x-over": "-Infinity", "x-list": []string{"1e+21", "0.30000000000000004"},
+	} {
+		if !reflect.DeepEqual(want, env.Headers[name]) {
+			t.Errorf("header %s: %v, not %v", name, env.Headers[name], want)
+		}
+	}
+
+	config := fakeConfig("acme", "Acme", false)
+	config["main"].(map[string]any)["version"] = 1234567.5
+	config["main"].(map[string]any)["target"] = math.Pow(2, 62)
+	config["options"].(map[string]any)["server"] = map[string]any{
+		"port": int64(math.MaxInt64), "scale": math.Pow(2, 63), "zero": negzero}
+	config["feature"].(map[string]any)["test"] = map[string]any{"transport": 1e-7}
+	descriptor, _ := station.NormalizeDescriptor(config, nil)
+	canonical := station.CanonicalSerialize(descriptor)
+	for _, want := range []string{`"version":"1234567.5"`, `"target":"4611686018427388000"`,
+		`{"name":"port","value":"9223372036854776000"}`, `{"name":"scale","value":"9223372036854776000"}`,
+		`{"name":"zero","value":"0"}`, `"transport":"1e-7"`} {
+		if !strings.Contains(canonical, want) {
+			t.Errorf("descriptor lacks %s: %s", want, canonical)
+		}
 	}
 }

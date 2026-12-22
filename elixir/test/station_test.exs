@@ -13,6 +13,7 @@ defmodule Voxgig.StationTest do
 
   alias Voxgig.Station
   alias Voxgig.Station.Adapter
+  alias Voxgig.Station.Attach
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Events
@@ -106,6 +107,81 @@ defmodule Voxgig.StationTest do
   end
 
   # --- ambient instance (design station.md 10.2) ---
+
+  test "canonical: a number is written as the canonical writes it" do
+    past = Integer.pow(2, 1024)
+    least = past - Integer.pow(2, 970)
+
+    for {n, json, text} <- [
+          {:math.pow(2, 63), "9223372036854776000", nil},
+          {9_223_372_036_854_775_807, "9223372036854776000", nil},
+          {18_446_744_073_709_551_615, "18446744073709552000", nil},
+          {9_007_199_254_740_993, "9007199254740992", nil},
+          {30_272_411_405_892_761_599, "30272411405892760000", nil},
+          {:math.pow(2, 62), "4611686018427388000", nil},
+          {1.0e21, "1e+21", nil},
+          {1.0e20, "100000000000000000000", nil},
+          {1.0e-7, "1e-7", nil},
+          {0.000001, "0.000001", nil},
+          {-0.0, "0", nil},
+          {5.0e-324, "5e-324", nil},
+          {1.7976931348623157e308, "1.7976931348623157e+308", nil},
+          {0.1 + 0.2, "0.30000000000000004", nil},
+          {100.0, "100", nil},
+          {-1_234_567.5, "-1234567.5", nil},
+          {:math.pow(2, -25), "2.9802322387695312e-8", nil},
+          {82_575_135_323_620.125, "82575135323620.12", nil},
+          {:math.pow(2, -44), "5.684341886080802e-14", nil},
+          {-42, "-42", nil},
+          {least - 1, "1.7976931348623157e+308", nil},
+          {least, "null", "Infinity"},
+          {past, "null", "Infinity"},
+          {-past, "null", "-Infinity"}
+        ] do
+      assert json == Descriptor.canonical_serialize(n), inspect(n)
+      assert (text || json) == Attach.js_string(n), inspect(n)
+    end
+
+    config =
+      Profile.parse_config(
+        ~S({"tiny":5e-324,"limit":9223372036854775807,"over":1e400,"under":-1E+400,) <>
+          ~S("u64":18446744073709551615,"big":99999999999999999999999,"negzero":-0})
+      )
+
+    assert ~S({"big":1e+23,"limit":9223372036854776000,"negzero":0,"over":null,) <>
+             ~S("tiny":5e-324,"u64":18446744073709552000,"under":null}) ==
+             Descriptor.canonical_serialize(config)
+
+    assert {"Infinity", "-Infinity"} ==
+             {Attach.js_string(config["over"]), Attach.js_string(config["under"])}
+
+    err = assert_raise Error, fn -> Profile.parse_config(~S({"n": -.5})) end
+    assert err.msg =~ "[-.5]"
+
+    {descriptor, _} =
+      Descriptor.normalize(%{
+        "main" => %{"name" => "acme", "slug" => "acme", "version" => 100.0, "target" => 1.0e21},
+        "options" => %{
+          "server" => %{
+            "port" => 9_223_372_036_854_775_807,
+            "scale" => :math.pow(2, 62),
+            "zero" => -0.0
+          }
+        },
+        "feature" => %{"test" => %{"transport" => 1.0e-7}}
+      })
+
+    assert {"100", "1e+21"} == {descriptor["version"], descriptor["target"]}
+
+    assert [
+             %{"name" => "port", "value" => "9223372036854776000"},
+             %{"name" => "scale", "value" => "4611686018427388000"},
+             %{"name" => "zero", "value" => "0"}
+           ] == descriptor["server"]
+
+    assert [%{"name" => "test", "transport" => "1e-7"}] =
+             Enum.map(descriptor["features"], &Map.take(&1, ["name", "transport"]))
+  end
 
   test "open is idempotent; conflicting options are an error" do
     assert nil == Station.current()

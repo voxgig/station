@@ -4,14 +4,17 @@
 # or the built-in JSON module (Elixir 1.18+) so it adds no dependency and
 # runs on the same Elixir range the generated SDKs declare (~> 1.14) -
 # the omni runner's own reasoning, and its parser is the model for this
-# one. One deliberate difference: numbers without a fraction or exponent
-# parse as integers, so profile values round-trip through the canonical
-# serializer without a float detour.
+# one. Its deliberate differences: a number without a fraction or exponent
+# parses as an integer, held whole, and one past a double's range as an
+# integer past every double; the serializer writes each as the canonical
+# writes the double nearest it.
 #
 # Parses into plain Elixir values: string-keyed maps, lists, binaries,
 # integers, floats, booleans and nil.
 
 defmodule Voxgig.Station.Json do
+  @past Integer.pow(2, 1024)
+
   def parse(text) do
     {value, rest} = parse_value(skipws(text))
 
@@ -127,6 +130,7 @@ defmodule Voxgig.Station.Json do
          String.contains?(span, "E") do
       case Float.parse(span) do
         {value, ""} -> {value, rest}
+        :error -> {past_range(span), rest}
         _ -> raise "station: bad JSON number [#{span}]"
       end
     else
@@ -142,4 +146,13 @@ defmodule Voxgig.Station.Json do
        do: take_number(rest, [<<ch>> | out])
 
   defp take_number(text, out), do: {out, text}
+
+  # Float.parse refuses a number past a double's range, which JSON.parse
+  # reads as infinity and no BEAM float holds.
+  defp past_range(span) do
+    unless Regex.match?(~r/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/, span),
+      do: raise("station: bad JSON number [#{span}]")
+
+    if String.starts_with?(span, "-"), do: -@past, else: @past
+  end
 end

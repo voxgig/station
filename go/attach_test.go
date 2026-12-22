@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,7 @@ const (
 type seenCall struct {
 	method  string
 	path    string
+	query   string
 	headers http.Header
 	body    string
 }
@@ -189,7 +191,7 @@ func (fake *fakeProxy) handle(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	fake.mu.Lock()
 	fake.seen = append(fake.seen, seenCall{
-		method: r.Method, path: path, headers: r.Header.Clone(), body: string(raw)})
+		method: r.Method, path: path, query: r.URL.RawQuery, headers: r.Header.Clone(), body: string(raw)})
 	stalls := false
 	for _, one := range fake.opts.stall {
 		stalls = stalls || path == one
@@ -1674,6 +1676,29 @@ func TestAttachLosingTheProxyEndsTheHeldPoll(t *testing.T) {
 	until(t, "the poll is cut", 1000, func() bool { return 1 == len(fake.cuts()) })
 	if !reflect.DeepEqual([]string{"/v1/policy/acme"}, fake.cuts()) {
 		t.Fatalf("cut %v", fake.cuts())
+	}
+}
+
+func TestAttachARegistrationAndAPollCarryEachNumberAsTheCanonicalWritesIt(t *testing.T) {
+	withToken(t, attachToken)
+	fake := startFake(t, fakeOpts{
+		binding: always(map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300, "version": 1e21}),
+	}, 0)
+	st := attachStation(t, attachSetup{proxy: fake.url})
+	config := fakeConfig("acme", "FakeSDK", true)
+	config["feature"].(map[string]any)["test"] = map[string]any{"options": map[string]any{
+		"n": 100.0, "big": int64(math.MaxInt64), "tiny": 5e-324, "list": []any{1e21, 0.1},
+		"none": math.NaN(), "over": math.Inf(-1), "typed": []float64{math.Copysign(0, -1), 1e-7},
+	}}
+	bindConfig(t, st, config, []string{"station"}, okResponse(), "")
+	until(t, "a poll", 3000, func() bool { return 1 == len(fake.calls("/v1/policy/acme")) })
+	want := `"options":{"big":9223372036854776000,"list":[1e+21,0.1],"n":100,"none":null,` +
+		`"over":null,"tiny":5e-324,"typed":[0,1e-7]}`
+	if body := fake.calls("/v1/register")[0].body; !strings.Contains(body, want) {
+		t.Fatalf("registration %s", body)
+	}
+	if query := fake.calls("/v1/policy/acme")[0].query; "version=1e+21" != query {
+		t.Fatalf("poll %s", query)
 	}
 }
 

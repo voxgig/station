@@ -10,7 +10,7 @@
 # about the SDKs' struct nodes (Voxgig.Station.Adapter converts).
 
 defmodule Voxgig.Station.Descriptor do
-  alias Voxgig.Station.Secrets
+  alias Voxgig.Station.{Attach, Secrets}
 
   # The ONLY way to build an env-var token in station, mirroring sdkgen's
   # packageMeta envToken exactly: 'gnarly-pets' -> 'GNARLY_PETS'. The
@@ -63,8 +63,8 @@ defmodule Voxgig.Station.Descriptor do
            ]}
       end
 
-    version = if nil != main["version"], do: to_string(main["version"]), else: "0.0.0"
-    target = if nil != main["target"], do: to_string(main["target"]), else: "unknown"
+    version = if nil != main["version"], do: text(main["version"]), else: "0.0.0"
+    target = if nil != main["target"], do: text(main["target"]), else: "unknown"
 
     svr = mmap(options["server"])
 
@@ -73,7 +73,7 @@ defmodule Voxgig.Station.Descriptor do
       |> Map.keys()
       |> Enum.map(&to_string/1)
       |> Enum.sort()
-      |> Enum.map(fn k -> %{"name" => k, "value" => to_string(svr[k])} end)
+      |> Enum.map(fn k -> %{"name" => k, "value" => text(svr[k])} end)
 
     auth_active = is_map(options["auth"])
 
@@ -143,9 +143,12 @@ defmodule Voxgig.Station.Descriptor do
     case fdef["transport"] do
       nil -> row
       "" -> row
-      transport -> Map.put(row, "transport", to_string(transport))
+      transport -> Map.put(row, "transport", text(transport))
     end
   end
+
+  defp text(v) when is_number(v), do: Attach.js_string(v)
+  defp text(v), do: to_string(v)
 
   defp entity_view(e) do
     fields =
@@ -201,9 +204,8 @@ defmodule Voxgig.Station.Descriptor do
   # section carries the adversarial cases.
   #
   # Elixir binary comparison IS a bytewise comparison, so a plain sort of
-  # the (string) keys gives the pinned order; numbers render JS-style -
-  # an integral float prints without its fraction, exactly as the ts
-  # reference's doubles do.
+  # the (string) keys gives the pinned order; a number renders as
+  # JSON.stringify writes the double nearest it.
   def canonical_serialize(value) do
     cond do
       is_nil(value) ->
@@ -213,7 +215,7 @@ defmodule Voxgig.Station.Descriptor do
         if value, do: "true", else: "false"
 
       is_number(value) ->
-        js_number(value)
+        Attach.json_number(value)
 
       is_binary(value) ->
         json_string(value)
@@ -237,18 +239,6 @@ defmodule Voxgig.Station.Descriptor do
 
       true ->
         "null"
-    end
-  end
-
-  defp js_number(n) when is_integer(n), do: Integer.to_string(n)
-
-  defp js_number(n) when is_float(n) do
-    t = trunc(n)
-
-    if t * 1.0 == n and abs(n) < 9.007199254740992e15 do
-      Integer.to_string(t)
-    else
-      Float.to_string(n)
     end
   end
 

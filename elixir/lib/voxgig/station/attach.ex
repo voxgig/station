@@ -11,6 +11,9 @@ defmodule Voxgig.Station.Attach do
   @default_url "http://127.0.0.1:8299"
   @backoff_min 1000
   @backoff_max 30000
+  @exact Integer.pow(2, 53)
+  # The least integer that rounds to infinity: the tie halfway to 2^1024.
+  @infinite Integer.pow(2, 1024) - Integer.pow(2, 970)
 
   def protocol, do: @protocol
   def default_url, do: @default_url
@@ -373,7 +376,13 @@ defmodule Voxgig.Station.Attach do
 
   # What String(value) gives in the canonical, for the values a header holds.
   def js_string(v) when is_binary(v), do: v
-  def js_string(v) when is_integer(v), do: Integer.to_string(v)
+  def js_string(v) when is_integer(v) and abs(v) <= @exact, do: Integer.to_string(v)
+  def js_string(v) when is_integer(v) and v >= @infinite, do: "Infinity"
+  def js_string(v) when is_integer(v) and v <= -@infinite, do: "-Infinity"
+
+  # :erlang.float/1 can miss the nearest double; the decimal reader cannot.
+  def js_string(v) when is_integer(v),
+    do: js_string(:erlang.binary_to_float(Integer.to_string(v) <> ".0"))
 
   def js_string(v) when is_float(v) and v == 0, do: "0"
   def js_string(v) when is_float(v) and v < 0, do: "-" <> js_string(-v)
@@ -403,6 +412,10 @@ defmodule Voxgig.Station.Attach do
 
   def js_string(v) when is_atom(v), do: Atom.to_string(v)
   def js_string(v), do: inspect(v)
+
+  # How JSON.stringify writes a number: null for one past a double's range.
+  def json_number(v) when is_integer(v) and abs(v) >= @infinite, do: "null"
+  def json_number(v), do: js_string(v)
 
   # The digits of the shortest decimal that reads back as v, and where the
   # point goes: v is 0.digits times 10 to the n.

@@ -222,6 +222,68 @@ attach_case 'events reach the proxy in a batch while the station is open' => sub
     is( $st->status->{mode}, 'attached', 'still attached' );
 };
 
+attach_case 'a registration and an event carry each number as the canonical writes it' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake();
+    my $st   = attach_station( proxy => $fake->url );
+    attached($st);
+    my $inf    = 9**9**9;
+    my $config = sdk_config('acme');
+    $config->{feature}{test} = {
+        options => {
+            n    => 100.0,
+            big  => 2**63,
+            max  => 9223372036854775807,
+            tiny => 5e-324,
+            list => [ 1e21, 0.1 + 0.2 ],
+            none => $inf - $inf,
+            over => -$inf,
+        },
+    };
+    my ( $h, $direct ) = bound_named( $st, 'acme', $config );
+    is( must( $h, 'http://api.test/x' )->{status}, 201, 'through the proxy' );
+    is( scalar @$direct, 0, 'nothing goes direct' );
+    my $reg = nth_call( $fake, '/v1/register', 0 )->body;
+    ok(
+        0 <= index(
+            $reg,
+            '"options":{"big":9223372036854776000,"list":[1e+21,0.30000000000000004],'
+              . '"max":9223372036854776000,"n":100,"none":null,"over":null,"tiny":5e-324}'
+        ),
+        'the registration'
+    ) or diag $reg;
+
+    $st->_emit(
+        {
+            t      => 1,
+            kind   => 'station',
+            plugin => 'acme',
+            meta   => {
+                note  => 'numbers',
+                big   => 2**63,
+                tiny  => 5e-324,
+                list  => [ 1e21, 0.1 + 0.2 ],
+                over  => $inf,
+                bytes => "caf\xc3\xa9",
+                chars => "\x{2603}",
+                bad   => "caf\xe9",
+            },
+        }
+    );
+    my $lines = sub {
+        [ grep { /"note":"numbers"/ } map { split /\n/, $_->body } $fake->calls('/v1/events') ];
+    };
+    ok( wait_until( 'the event', 3000, sub { scalar @{ $lines->() } } ), 'the event is sent' );
+    is_deeply(
+        $lines->(),
+        [     '{"kind":"station","meta":{"bad":"caf' . "\xef\xbf\xbd" . '","big":9223372036854776000,'
+            . '"bytes":"caf' . "\xc3\xa9" . '","chars":"' . "\xe2\x98\x83" . '",'
+            . '"list":[1e+21,0.30000000000000004],"note":"numbers","over":null,"tiny":5e-324},"plugin":"acme","t":1}'
+        ],
+        'the event'
+    );
+};
+
 attach_case 'a batch the proxy answers 404 registers its session again' => sub {
     with_token(ATTACH_TOKEN);
     my $fake = start_fake(

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 )
 
 // Order carries the key order of one JSON node, and of every node below
@@ -51,6 +52,7 @@ func (order *Order) At(path ...string) *Order {
 
 func ParseOrdered(text []byte) (any, *Order, error) {
 	dec := json.NewDecoder(bytes.NewReader(text))
+	dec.UseNumber()
 	value, order, err := parseordered(dec)
 	if nil != err {
 		return nil, nil, err
@@ -68,6 +70,14 @@ func parseordered(dec *json.Decoder) (any, *Order, error) {
 	token, err := dec.Token()
 	if nil != err {
 		return nil, nil, err
+	}
+	// A number past a double's range is infinity, as JSON.parse reads it.
+	if num, is := token.(json.Number); is {
+		value, err := strconv.ParseFloat(string(num), 64)
+		if nil != err && !errors.Is(err, strconv.ErrRange) {
+			return nil, nil, err
+		}
+		return value, nil, nil
 	}
 
 	delim, isdelim := token.(json.Delim)
