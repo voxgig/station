@@ -28,6 +28,8 @@
 
 #include "config.h"
 
+#include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -240,8 +242,8 @@ vxstn_val* vxstn_int(int64_t i) {
 vxstn_val* vxstn_num(double n) {
   vxstn_val* v = val_new(VXSTN_NUM);
   v->num = n;
-  /* An integral double within exact range keeps the integer rep, so
-   * canonical printing never invents a fraction. */
+  /* An integral double within exact range keeps the integer rep, which
+   * validation reads as an integer. */
   if (n == (double)(int64_t)n && -9007199254740992.0 < n && n < 9007199254740992.0) {
     v->isint = true;
     v->i = (int64_t)n;
@@ -407,6 +409,110 @@ const char** vxstn_sortedkeys(const vxstn_val* map, size_t* n_out) {
   return keys;
 }
 
+static void digits_up(char* digits) {
+  size_t n = strlen(digits);
+  size_t i = n;
+  while (0 < i && '9' == digits[i - 1]) {
+    digits[--i] = '0';
+  }
+  if (0 == i) {
+    memmove(digits + 1, digits, n + 1);
+    digits[0] = '1';
+  } else {
+    digits[i - 1]++;
+  }
+}
+
+/* The fewest digits that read back as the number, and where the point
+ * falls among them: number = 0.digits x 10^point. */
+static int shortest_digits(double num, char digits[24]) {
+  char text[40];
+  char probe[40];
+  char up[24];
+  int places;
+  int scale = 0;
+  for (places = 0; places <= 16; places++) {
+    const char* e;
+    const char* p;
+    char* out = digits;
+    double back;
+    snprintf(text, sizeof(text), "%.*e", places, num);
+    e = strchr(text, 'e');
+    for (p = text; p < e; p++) {
+      if ('0' <= *p && *p <= '9') {
+        *out++ = *p;
+      }
+    }
+    *out = '\0';
+    scale = atoi(e + 1) - places;
+    snprintf(probe, sizeof(probe), "%se%d", digits, scale);
+    back = strtod(probe, NULL);
+    /* A power of two has a narrower gap below it than above, so its
+     * shortest digits can lie above it while the nearest lie below. */
+    if (back < num) {
+      memcpy(up, digits, strlen(digits) + 1);
+      digits_up(up);
+      snprintf(probe, sizeof(probe), "%se%d", up, scale);
+      if (strtod(probe, NULL) == num) {
+        memcpy(digits, up, strlen(up) + 1);
+        back = num;
+      }
+    }
+    if (back == num) {
+      break;
+    }
+  }
+  return (int)strlen(digits) + scale;
+}
+
+/* Number::toString's text of the number, which JSON.stringify writes for
+ * a finite one. */
+static void number_text(vxstn_sb* sb, double num) {
+  char digits[24];
+  int point;
+  int k;
+  int exp;
+  int i;
+  if (isnan(num)) {
+    vxstn_sb_put(sb, "NaN");
+    return;
+  }
+  if (num < 0) {
+    vxstn_sb_putc(sb, '-');
+    num = -num;
+  }
+  if (isinf(num)) {
+    vxstn_sb_put(sb, "Infinity");
+    return;
+  }
+  point = shortest_digits(num, digits);
+  k = (int)strlen(digits);
+  if (k <= point && point <= 21) {
+    vxstn_sb_put(sb, digits);
+    for (i = k; i < point; i++) {
+      vxstn_sb_putc(sb, '0');
+    }
+  } else if (0 < point && point <= 21) {
+    vxstn_sb_putn(sb, digits, (size_t)point);
+    vxstn_sb_putc(sb, '.');
+    vxstn_sb_put(sb, digits + point);
+  } else if (-6 < point && point <= 0) {
+    vxstn_sb_put(sb, "0.");
+    for (i = point; i < 0; i++) {
+      vxstn_sb_putc(sb, '0');
+    }
+    vxstn_sb_put(sb, digits);
+  } else {
+    exp = point - 1;
+    vxstn_sb_putc(sb, digits[0]);
+    if (1 < k) {
+      vxstn_sb_putc(sb, '.');
+      vxstn_sb_put(sb, digits + 1);
+    }
+    vxstn_sb_putf(sb, "e%c%d", 0 <= exp ? '+' : '-', 0 <= exp ? exp : -exp);
+  }
+}
+
 /* String() of a scalar config value (descriptor normalization). Owned. */
 char* vxstn_val_to_string(const vxstn_val* v) {
   vxstn_sb sb;
@@ -420,11 +526,7 @@ char* vxstn_val_to_string(const vxstn_val* v) {
     return vxstn_sdup(v->b ? "true" : "false");
   case VXSTN_NUM:
     vxstn_sb_init(&sb);
-    if (v->isint) {
-      vxstn_sb_putf(&sb, "%lld", (long long)v->i);
-    } else {
-      vxstn_sb_putf(&sb, "%g", v->num);
-    }
+    number_text(&sb, v->num);
     return sb.buf;
   default:
     return vxstn_sdup("");
@@ -619,8 +721,11 @@ static vxstn_val* jp_number(jparse* jp) {
   memcpy(buf, jp->text + start, jp->pos - start);
   buf[jp->pos - start] = '\0';
   if (isint) {
+    char* end;
     long long i;
-    if (1 == sscanf(buf, "%lld", &i)) {
+    errno = 0;
+    i = strtoll(buf, &end, 10);
+    if (0 == errno && '\0' == *end) {
       free(buf);
       return vxstn_int((int64_t)i);
     }
@@ -944,22 +1049,12 @@ static void canon_escape(vxstn_sb* sb, const char* s) {
   }
 }
 
-/* Shortest round-trip double, matching JSON number printing closely
- * enough for descriptor duty (integer-shaped values never come here). */
 static void canon_number(vxstn_sb* sb, const vxstn_val* v) {
-  char tmp[40];
-  int prec;
-  if (v->isint) {
-    vxstn_sb_putf(sb, "%lld", (long long)v->i);
-    return;
+  if (isfinite(v->num)) {
+    number_text(sb, v->num);
+  } else {
+    vxstn_sb_put(sb, "null");
   }
-  for (prec = 1; prec <= 17; prec++) {
-    snprintf(tmp, sizeof(tmp), "%.*g", prec, v->num);
-    if (strtod(tmp, NULL) == v->num) {
-      break;
-    }
-  }
-  vxstn_sb_put(sb, tmp);
 }
 
 static void canon_val(vxstn_sb* sb, const vxstn_val* v) {

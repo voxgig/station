@@ -900,6 +900,61 @@ int main(int argc, char** argv) {
             "unknown instance code");
   });
 
+  // Each text is node's JSON.stringify of the number, or its String().
+  testcase("canonical: a number is written as the canonical writes it", [] {
+    const std::vector<std::pair<double, std::string>> cases = {
+        {9223372036854775807.0, "9223372036854776000"},
+        {-9223372036854775808.0, "-9223372036854776000"},
+        {9007199254740991.0, "9007199254740991"},
+        {9007199254740993.0, "9007199254740992"},
+        {4611686018427387904.0, "4611686018427388000"},
+        {18446744073709551615.0, "18446744073709552000"},
+        {1e19, "10000000000000000000"},
+        {1e20, "100000000000000000000"},
+        {1e21, "1e+21"},
+        {9.5e21, "9.5e+21"},
+        {1.5e300, "1.5e+300"},
+        {1.7976931348623157e308, "1.7976931348623157e+308"},
+        {5e-324, "5e-324"},
+        {0x1p-44, "5.684341886080802e-14"},
+        {1e-7, "1e-7"},
+        {-2.5e-10, "-2.5e-10"},
+        {0.000001, "0.000001"},
+        {0.1 + 0.2, "0.30000000000000004"},
+        {123456.789, "123456.789"},
+        {-123.456, "-123.456"},
+        {1.5, "1.5"},
+        {100.0, "100"},
+        {0.0, "0"},
+        {-0.0, "0"},
+        {INFINITY, "null"},
+        {-INFINITY, "null"},
+        {NAN, "null"},
+    };
+    for (const auto& c : cases) {
+      checkeq(vs::canonical_serialize(vs::Jval::num(c.first)), c.second, c.second);
+    }
+
+    checkeq(vs::canonical_serialize(vs::parse_json(
+                R"({ "least": 5e-324, "limit": 9223372036854775807, "over": 1e400, )"
+                R"("past": 18446744073709551615, "huge": 99999999999999999999999 })")),
+            R"({"huge":1e+23,"least":5e-324,"limit":9223372036854776000,"over":null,)"
+            R"("past":18446744073709552000})",
+            "a parsed document");
+
+    const std::vector<std::pair<double, std::string>> strings = {
+        {INFINITY, "Infinity"},
+        {-INFINITY, "-Infinity"},
+        {NAN, "NaN"},
+        {9223372036854775807.0, "9223372036854776000"},
+        {0.1 + 0.2, "0.30000000000000004"},
+        {1234567.5, "1234567.5"},
+    };
+    for (const auto& c : strings) {
+      checkeq(vs::scalar_str(vs::Jval::num(c.first)), c.second, "String() " + c.second);
+    }
+  });
+
   testcase("register-secret-name-precedence", [] {
     vs::StationOptions o1;
     o1.has_config = true;

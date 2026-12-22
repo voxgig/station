@@ -1,15 +1,19 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.27's second
-part: perl's and lua's canonical serializers write a number as the
-canonical's `JSON.stringify` does. Each printed a double as its
-language's own text of it, which keeps 15 significant digits in perl
-and 14 in lua, so a number could come out as another, 2^63 among them,
-and lua's raised on a number that is not finite. perl's also took some
-whole doubles between 2^53 and 2^62 for strings. Both now write the
-fewest digits that read back as the number, laid out as
-`Number::toString` lays them out, and `null` for a number that is not
-finite. The other twelve ports follow. Before it came W8.5
+Snapshot, **2026-12-17**. `main`'s last code change is W2.27's third
+part: c's and cpp's canonical serializers write a number as the
+canonical's `JSON.stringify` does. c's wrote `inf` for a number that
+is not finite, which is not JSON, kept six digits in its text of a
+number as `String` gives it, and read an integer text past 64 bits as
+the largest 64-bit integer; cpp's reader refused `1e400`. Both wrote
+many numbers in other text than the canonical's, `1e+19` and `1e-07`
+among them. Each now writes the fewest digits that read back as the
+number, laid out as `Number::toString` lays them out, and reads what
+`JSON.parse` reads. The other ten ports follow. Before it came the
+second part (voxgig/station#224): perl's and lua's serializers printed
+a double as their language's own text of it, 15 significant digits in
+perl and 14 in lua, so a number could come out as another, 2^63 among
+them, and they now write it as c and cpp do. Before it came W8.5
 (voxgig/station#223): the documents that said station builds natively
 say what it does now, that every port calls plugin's port of its
 language but javascript, whose grammar and order wait on its CI lane.
@@ -574,6 +578,19 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.27's third part, run here on its branch**, on gcc and g++
+  13.3.0. `make -C c test` passes its unit suite with sekreto and
+  env-only, its conformance suite's 17 sections, its secrets suite and
+  its payload check. `make -C cpp test` passes 58 tests env-only and 65
+  with sekreto, one more each than before, each build's conformance
+  suite's 17 sections, and its payload check in its four layouts.
+  Against `main`'s source the two new tests fail, and so does c's
+  ladder test, which now expects the canonical's digits. Thirty
+  deliberate breaks each fail their port's suite. Over 216,761 doubles
+  and 36,661 integer texts, each port reads and writes what node does,
+  by a comparison not committed. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W2.27's second part, run here on its branch**, on perl 5.38.2 with
   JSON::PP 4.16, and Lua 5.4.6 with luasocket 3.0.0. `make -C perl
   test` passes 202 tests in 11 files, one more than before. `make -C
@@ -1586,13 +1603,13 @@ settled. cpp's part leaves a decision with the owner
 what it does now, and name javascript as the exception, which W8.3's
 javascript part takes out.
 
-**W2.27 is under way**: swift's, csharp's, perl's and lua's
-serializers write a number as the canonical does, so the number 2^63,
-which the text of the largest 64-bit integer parses to, no longer stops
-swift's process, comes out of csharp's negated, or comes out of perl's
-or lua's as another number. The other twelve ports follow, and perl's
-link, then a ruling on whether the corpus pins the canonical's digits
-past 2^53.
+**W2.27 is under way**: swift's, csharp's, perl's, lua's, c's and
+cpp's serializers write a number as the canonical does, so the number
+2^63, which the text of the largest 64-bit integer parses to, no longer
+stops swift's process, comes out of csharp's negated, or comes out of
+perl's or lua's as another number, and c writes no `inf` into canonical
+text. The other ten ports follow, and perl's link, then a ruling on
+whether the corpus pins the canonical's digits past 2^53.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1646,12 +1663,11 @@ on sdkgen's side.
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
 1. **W2.27**'s next part: a number as the canonical writes it in the
-   other twelve ports' serializers, with a test in each, and in perl's
-   link. Each was run against node: go writes `-0`, and nine more part
+   other ten ports' serializers, with a test in each, and in perl's
+   link. Each was run against node: go writes `-0`, and seven more part
    from the canonical past 2^53 or on a number that is not finite, as
    `progress.md`'s row says; typescript and javascript are the
-   canonical. c's reader also takes an integer text past 64 bits as
-   `9223372036854775807`. It waits on no one.
+   canonical. It waits on no one.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -2137,8 +2153,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.27's third part: a number as the canonical writes it, in c and
+  cpp** (2026-12-22). c wrote a number that is not finite as `inf` in
+  canonical text, which is not JSON, kept six digits in its `String`
+  text of a number, and read an integer text past 64 bits as the
+  largest 64-bit integer; cpp's reader refused `1e400` and `5e-324`.
+  Both wrote many numbers in other text than the canonical's. Each now
+  writes the fewest digits that read back as the number, as perl and
+  lua do, and reads what `JSON.parse` reads.
 - **W2.27's second part: a number as the canonical writes it, in perl
-  and lua** (2026-12-22). Each printed a double as its language's own
+  and lua** (2026-12-22, voxgig/station#224). Each printed a double as its language's own
   text of it, 15 digits in perl and 14 in lua, so 2^63 and 0.1 + 0.2
   came out as other numbers, and perl quoted some whole doubles
   between 2^53 and 2^62. Both now write the fewest digits that read

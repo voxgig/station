@@ -483,24 +483,81 @@ inline std::string escape_json_string(const std::string& s) {
   return out;
 }
 
-// JSON.stringify semantics for a double: integral within the exact range
-// prints as an integer token; non-finite is null; anything else the
-// shortest round-trip decimal.
-inline std::string serialize_number(double v) {
-  if (!std::isfinite(v)) {
-    return "null";
+inline std::string digits_up(std::string digits) {
+  size_t i = digits.size();
+  while (0 < i && '9' == digits[i - 1]) {
+    digits[--i] = '0';
   }
-  if (v == std::floor(v) && std::fabs(v) < 9007199254740992.0) {
-    return std::to_string(static_cast<long long>(v));
+  if (0 == i) {
+    return "1" + digits;
   }
-  char buf[40];
-  for (int prec = 15; prec <= 17; prec++) {
-    std::snprintf(buf, sizeof(buf), "%.*g", prec, v);
-    if (std::strtod(buf, nullptr) == v) {
+  digits[i - 1]++;
+  return digits;
+}
+
+// The fewest digits that read back as the number, and where the point
+// falls among them: number = 0.digits x 10^point.
+inline int shortest_digits(double num, std::string& digits) {
+  int scale = 0;
+  for (int places = 0; places <= 16; places++) {
+    char text[40];
+    std::snprintf(text, sizeof(text), "%.*e", places, num);
+    const char* e = std::strchr(text, 'e');
+    digits.clear();
+    for (const char* p = text; p < e; p++) {
+      if ('0' <= *p && *p <= '9') {
+        digits += *p;
+      }
+    }
+    scale = std::atoi(e + 1) - places;
+    std::string exp = "e" + std::to_string(scale);
+    double back = std::strtod((digits + exp).c_str(), nullptr);
+    // A power of two has a narrower gap below it than above, so its
+    // shortest digits can lie above it while the nearest lie below.
+    if (back < num) {
+      std::string up = digits_up(digits);
+      if (std::strtod((up + exp).c_str(), nullptr) == num) {
+        digits = up;
+        back = num;
+      }
+    }
+    if (back == num) {
       break;
     }
   }
-  return std::string(buf);
+  return static_cast<int>(digits.size()) + scale;
+}
+
+// Number::toString's text of the number, which JSON.stringify writes for a
+// finite one.
+inline std::string number_text(double v) {
+  if (std::isnan(v)) {
+    return "NaN";
+  }
+  std::string sign = v < 0 ? "-" : "";
+  double num = std::fabs(v);
+  if (std::isinf(num)) {
+    return sign + "Infinity";
+  }
+  std::string digits;
+  int point = shortest_digits(num, digits);
+  int k = static_cast<int>(digits.size());
+  if (k <= point && point <= 21) {
+    return sign + digits + std::string(point - k, '0');
+  }
+  if (0 < point && point <= 21) {
+    return sign + digits.substr(0, point) + "." + digits.substr(point);
+  }
+  if (-6 < point && point <= 0) {
+    return sign + "0." + std::string(-point, '0') + digits;
+  }
+  int exp = point - 1;
+  return sign + digits.substr(0, 1) + (1 < k ? "." + digits.substr(1) : "") +
+         (0 <= exp ? "e+" : "e-") + std::to_string(0 <= exp ? exp : -exp);
+}
+
+inline std::string serialize_number(double v) {
+  return std::isfinite(v) ? number_text(v) : "null";
 }
 
 // Canonical serialization (design station.md 4): UTF-8, object keys
@@ -792,11 +849,14 @@ inline Jval parsenum(const std::string& text, size_t& pos) {
     }
   }
   std::string span = text.substr(start, pos - start);
-  try {
-    return Jval::num(std::stod(span));
-  } catch (const std::exception&) {
+  // std::stod refuses a number past a double's normal range, which
+  // JSON.parse reads as infinity, a subnormal or zero.
+  char* end = nullptr;
+  double num = std::strtod(span.c_str(), &end);
+  if (end == span.c_str()) {
     throw StationError("station_protocol", "bad JSON number [" + span + "]");
   }
+  return Jval::num(num);
 }
 
 inline Jval parseval(const std::string& text, size_t& pos) {
@@ -849,7 +909,7 @@ struct Normalized {
 // Stringify a scalar the way ts String(v) reads in the config cases.
 inline std::string scalar_str(const Jval& v) {
   if (v.isstr()) return v.sval;
-  if (v.isnum()) return serialize_number(v.nval);
+  if (v.isnum()) return number_text(v.nval);
   if (v.isbool()) return v.bval ? "true" : "false";
   if (v.isnull()) return "null";
   return "";
