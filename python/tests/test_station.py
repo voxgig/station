@@ -63,7 +63,11 @@ from voxgig_station import (  # noqa: E402
     provided,
     reset_factories,
 )
+from voxgig_station import proxylink  # noqa: E402
+from voxgig_station.attach import _header_text  # noqa: E402
+from voxgig_station.descriptor import canonical_serialize  # noqa: E402
 from voxgig_station.events import EventBuffer  # noqa: E402
+from voxgig_station.profile import parse_config  # noqa: E402
 from voxgig_station.secrets import SecretBroker  # noqa: E402
 from voxgig_station.structhome import structmod  # noqa: E402
 
@@ -1902,6 +1906,76 @@ class TestLoadConfig(unittest.TestCase):
     def test_well_formed_json_still_loads(self):
         self._write('{ "station": 1 }')
         self.assertEqual({'station': 1}, load_config(self._dir))
+
+
+class TestCanonicalNumber(unittest.TestCase):
+    # Each text is node's JSON.stringify of the number, or its String().
+
+    def test_a_number_is_written_as_the_canonical_writes_it(self):
+        nan = float('nan')
+        inf = float('inf')
+        cases = [
+            (9223372036854775807.0, '9223372036854776000'),
+            (-9223372036854775808.0, '-9223372036854776000'),
+            (9007199254740991.0, '9007199254740991'),
+            (4611686018427387904.0, '4611686018427388000'),
+            (18446744073709551615.0, '18446744073709552000'),
+            (1e19, '10000000000000000000'),
+            (1e20, '100000000000000000000'),
+            (1e21, '1e+21'),
+            (9.5e21, '9.5e+21'),
+            (1.5e300, '1.5e+300'),
+            (1.7976931348623157e308, '1.7976931348623157e+308'),
+            (5e-324, '5e-324'),
+            (2.0 ** -44, '5.684341886080802e-14'),
+            (1e-7, '1e-7'),
+            (-2.5e-10, '-2.5e-10'),
+            (0.000001, '0.000001'),
+            (0.1 + 0.2, '0.30000000000000004'),
+            (123456.789, '123456.789'),
+            (-123.456, '-123.456'),
+            (1.5, '1.5'),
+            (100.0, '100'),
+            (0.0, '0'),
+            (-0.0, '0'),
+            (inf, 'null'),
+            (-inf, 'null'),
+            (nan, 'null'),
+            (2 ** 63 - 1, '9223372036854776000'),
+            (-2 ** 63, '-9223372036854776000'),
+            (2 ** 64 - 1, '18446744073709552000'),
+            (2 ** 53 + 1, '9007199254740992'),
+            (10 ** 400, 'null'),
+            (100, '100'),
+        ]
+        for num, text in cases:
+            self.assertEqual(text, canonical_serialize(num), text)
+
+        doc = parse_config('{ "least": 5e-324, "limit": 9223372036854775807, "over": 1e400, '
+                           '"past": 18446744073709551615, "huge": 99999999999999999999999 }')
+        self.assertEqual('{"huge":1e+23,"least":5e-324,"limit":9223372036854776000,'
+                         '"over":null,"past":18446744073709552000}', canonical_serialize(doc))
+
+        strings = [(inf, 'Infinity'), (-inf, '-Infinity'), (nan, 'NaN'),
+                   (2 ** 63, '9223372036854776000'), (0.1 + 0.2, '0.30000000000000004'),
+                   (1234567.5, '1234567.5'), (1e21, '1e+21'), (100.0, '100'),
+                   (-10 ** 400, '-Infinity')]
+        for num, text in strings:
+            self.assertEqual(text, _header_text(num), 'header ' + text)
+            self.assertEqual(text, proxylink._version_text(num), 'version ' + text)
+
+        # The link writes JSON.stringify's text, in the order it was given.
+        self.assertEqual('{"t":1e+21,"none":null,"big":9223372036854776000,"list":[0.000001,null]}',
+                         proxylink._json_text({'t': 1e21, 'none': nan, 'big': 2 ** 63,
+                                               'list': [1e-6, -inf]}))
+
+        descriptor = normalize_descriptor({
+            'main': {'name': 'Pad', 'slug': 'pad', 'version': 100.0, 'target': 1e21},
+            'options': {'server': {'port': 2 ** 63}},
+        })[0]
+        self.assertEqual(('100', '1e+21', '9223372036854776000'),
+                         (descriptor['version'], descriptor['target'],
+                          descriptor['server'][0]['value']))
 
 
 if __name__ == '__main__':

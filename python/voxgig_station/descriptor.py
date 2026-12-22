@@ -2,7 +2,9 @@
 #
 # A port of typescript/src/descriptor.ts, which is canonical.
 
+import decimal
 import json
+import math
 import re
 
 _ENVTOKEN_RE = re.compile(r'[^A-Z0-9]+')
@@ -22,6 +24,45 @@ def secretname_default(slug):
     yields exactly the env var the SDK's README documents:
     gnarly_pets.apikey -> GNARLY_PETS_APIKEY."""
     return envtoken(slug).lower() + '.apikey'
+
+
+def _double(value):
+    # The double nearest the number, as JSON.parse reads its text.
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
+
+
+def number_text(value):
+    """Number::toString's text of the double nearest the number, which
+    JSON.stringify writes for a finite one. repr's digits are the fewest
+    that read back as the double."""
+    num = _double(value)
+    if math.isnan(num):
+        return 'NaN'
+    if math.isinf(num):
+        return 'Infinity' if 0 < num else '-Infinity'
+    sign = '-' if num < 0 else ''
+    _, figures, exp = decimal.Decimal(repr(abs(num))).normalize().as_tuple()
+    digits = ''.join(map(str, figures))
+    k = len(digits)
+    point = k + exp
+    if k <= point <= 21:
+        return sign + digits + '0' * (point - k)
+    if 0 < point <= 21:
+        return sign + digits[:point] + '.' + digits[point:]
+    if -6 < point <= 0:
+        return sign + '0.' + '0' * -point + digits
+    return (sign + digits[0] + ('.' + digits[1:] if 1 < k else '') +
+            ('e+' if 0 < point else 'e-') + str(abs(point - 1)))
+
+
+def _text(value):
+    # String(value) for a number, str for the rest.
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return number_text(value)
+    return str(value)
 
 
 def _legacy_slug(name):
@@ -68,7 +109,7 @@ def normalize_descriptor(config, active_features=None):
     main = config.get('main') or {}
     options = config.get('options') or {}
 
-    name = str(main.get('name') or '')
+    name = _text(main.get('name') or '')
     slug = main.get('slug')
     if slug is None or '' == slug:
         slug = _legacy_slug(name)
@@ -76,18 +117,18 @@ def normalize_descriptor(config, active_features=None):
             'descriptor: legacy config has no main.slug; derived "' + slug +
             '" from the camel name - hyphens in the original name are lost')
 
-    version = str(main['version']) if main.get('version') is not None else '0.0.0'
-    target = str(main['target']) if main.get('target') is not None else 'unknown'
+    version = _text(main['version']) if main.get('version') is not None else '0.0.0'
+    target = _text(main['target']) if main.get('target') is not None else 'unknown'
 
     server = []
     svr = options.get('server') or {}
     for k in sorted(svr.keys()):
-        server.append({'name': k, 'value': str(svr[k])})
+        server.append({'name': k, 'value': _text(svr[k])})
 
     auth_active = options.get('auth') is not None
     auth = {
         'active': auth_active,
-        'prefix': str(options['auth'].get('prefix') or '') if auth_active else '',
+        'prefix': _text(options['auth'].get('prefix') or '') if auth_active else '',
         'secretname': secretname_default(slug),
     }
     # sdkgen writes these only where they differ from a header named Authorization.
@@ -117,8 +158,8 @@ def normalize_descriptor(config, active_features=None):
                 if p is None:
                     continue
                 point = {
-                    'method': str(p.get('method') or ''),
-                    'path': str(p.get('orig') or p.get('path') or ''),
+                    'method': _text(p.get('method') or ''),
+                    'path': _text(p.get('orig') or p.get('path') or ''),
                     'params': [name for name in map(_param_of, p.get('parts') or [])
                                if name is not None],
                 }
@@ -161,7 +202,7 @@ def normalize_descriptor(config, active_features=None):
                 row['strict'] = fdef['strict']
             transport = fdef.get('transport')
             if transport is not None and '' != transport:
-                row['transport'] = str(transport)
+                row['transport'] = _text(transport)
         features.append(row)
 
     descriptor = {
@@ -171,7 +212,7 @@ def normalize_descriptor(config, active_features=None):
         'envtoken': envtoken(slug),
         'version': version,
         'target': target,
-        'base': str(options.get('base') or ''),
+        'base': _text(options.get('base') or ''),
         'server': server,
         'auth': auth,
         'entities': entities,
@@ -194,7 +235,7 @@ def canonical_serialize(value):
         # JSON.stringify's minimal escaping in the reference.
         return json.dumps(value, ensure_ascii=False)
     if isinstance(value, (int, float)):
-        return json.dumps(value)
+        return number_text(value) if math.isfinite(_double(value)) else 'null'
     if isinstance(value, (list, tuple)):
         return '[' + ','.join(canonical_serialize(v) for v in value) + ']'
     if isinstance(value, dict):

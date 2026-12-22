@@ -304,9 +304,7 @@ module VoxgigStation
     def header_text(value)
       return value if value.is_a?(String)
       return 'null' if value.nil?
-      if value.is_a?(Float) && value.finite? && value == value.floor && value.abs < 1e21
-        return value.to_i.to_s
-      end
+      return VoxgigStation.number_text(value) if value.is_a?(Integer) || value.is_a?(Float)
 
       value.to_s
     end

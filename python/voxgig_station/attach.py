@@ -15,6 +15,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
+from .descriptor import number_text
 from .error import is_known_code
 from .secrets import encode_query_value, substitute
 
@@ -328,8 +329,8 @@ def _header_text(value):
         return 'true' if value else 'false'
     if value is None:
         return 'null'
-    if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
-        return str(int(value))
+    if isinstance(value, (int, float)):
+        return number_text(value)
     return str(value)
 
 

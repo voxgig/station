@@ -50,6 +50,7 @@ use function Voxgig\Station\known_code;
 use function Voxgig\Station\merge_features;
 use function Voxgig\Station\normalize_config;
 use function Voxgig\Station\normalize_descriptor;
+use function Voxgig\Station\number_text;
 use function Voxgig\Station\parse_config;
 use function Voxgig\Station\placeholder_for;
 use function Voxgig\Station\provide;
@@ -3055,6 +3056,63 @@ testcase('plugin_station_takes_the_copy_an_sdk_carries', function () {
             @rmdir($dir);
         }
     }
+});
+
+// Each text is node's JSON.stringify of the number, or its String().
+testcase('a_number_is_written_as_the_canonical_writes_it', function () {
+    $cases = [
+        [9223372036854775807.0, '9223372036854776000'],
+        [-9223372036854775808.0, '-9223372036854776000'],
+        [9007199254740991.0, '9007199254740991'],
+        [4611686018427387904.0, '4611686018427388000'],
+        [18446744073709551615.0, '18446744073709552000'],
+        [1e19, '10000000000000000000'],
+        [1e20, '100000000000000000000'],
+        [1e21, '1e+21'],
+        [9.5e21, '9.5e+21'],
+        [1.5e300, '1.5e+300'],
+        [1.7976931348623157e308, '1.7976931348623157e+308'],
+        [5e-324, '5e-324'],
+        [2.0 ** -44, '5.684341886080802e-14'],
+        [1e-7, '1e-7'],
+        [-2.5e-10, '-2.5e-10'],
+        [0.000001, '0.000001'],
+        [0.1 + 0.2, '0.30000000000000004'],
+        [123456.789, '123456.789'],
+        [-123.456, '-123.456'],
+        [1.5, '1.5'],
+        [100.0, '100'],
+        [0.0, '0'],
+        [-0.0, '0'],
+        [INF, 'null'],
+        [-INF, 'null'],
+        [NAN, 'null'],
+        [PHP_INT_MAX, '9223372036854776000'],
+        [PHP_INT_MIN, '-9223372036854776000'],
+        [9007199254740993, '9007199254740992'],
+        [100, '100'],
+    ];
+    foreach ($cases as [$num, $text]) {
+        eq($text, canonical_serialize($num), $text);
+    }
+
+    $doc = parse_config('{ "station": 1, "least": 5e-324, "limit": 9223372036854775807, "over": 1e400, '
+        . '"past": 18446744073709551615, "huge": 99999999999999999999999 }');
+    eq('{"huge":1e+23,"least":5e-324,"limit":9223372036854776000,'
+        . '"over":null,"past":18446744073709552000,"station":1}', canonical_serialize($doc));
+
+    $strings = [[INF, 'Infinity'], [-INF, '-Infinity'], [NAN, 'NaN'],
+        [PHP_INT_MAX, '9223372036854776000'], [0.1 + 0.2, '0.30000000000000004'],
+        [1234567.5, '1234567.5'], [1e21, '1e+21'], [100.0, '100']];
+    foreach ($strings as [$num, $text]) {
+        eq($text, number_text($num), $text);
+    }
+
+    $d = normalize_descriptor([
+        'main' => ['name' => 'Pad', 'slug' => 'pad', 'version' => 100.0, 'target' => 1e21],
+        'options' => ['server' => ['port' => PHP_INT_MAX]],
+    ])['descriptor'];
+    eq(['100', '1e+21', '9223372036854776000'], [$d['version'], $d['target'], $d['server'][0]['value']]);
 });
 
 echo "\npass: $pass, fail: $fail\n";

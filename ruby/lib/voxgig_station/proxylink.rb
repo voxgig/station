@@ -851,7 +851,7 @@ module VoxgigStation
       return { 'aborted' => true } if ProxyLink.signalled?(signal)
 
       begin
-        body = JSON.generate(env)
+        body = VoxgigStation.json_text(env)
       rescue StandardError => e
         return { 'failed' => e }
       end
@@ -1046,11 +1046,11 @@ module VoxgigStation
       return nil if known.nil?
 
       begin
-        body = JSON.generate({
-                               'descriptor' => known['descriptor'],
-                               'process' => { 'pid' => Process.pid, 'lang' => 'ruby', 'app' => @app },
-                               'instance' => known['instance'],
-                             })
+        body = VoxgigStation.json_text({
+                                         'descriptor' => known['descriptor'],
+                                         'process' => { 'pid' => Process.pid, 'lang' => 'ruby', 'app' => @app },
+                                         'instance' => known['instance'],
+                                       })
       rescue StandardError
         return nil
       end
@@ -1130,7 +1130,7 @@ module VoxgigStation
 
     # As the canonical writes a number into the path.
     def version_text(version)
-      version.is_a?(Float) && version == version.floor ? version.to_i.to_s : version.to_s
+      VoxgigStation.number_text(version)
     end
 
     # The events that waited for this instance's session, which a close ends at once.
@@ -1342,10 +1342,10 @@ module VoxgigStation
 
     # An event is not lost for its text: bytes no encoding reads go as U+FFFD.
     def event_line(event)
-      JSON.generate(event)
+      VoxgigStation.json_text(event)
     rescue StandardError
       begin
-        JSON.generate(scrubbed(event))
+        VoxgigStation.json_text(scrubbed(event))
       rescue StandardError
         nil
       end
