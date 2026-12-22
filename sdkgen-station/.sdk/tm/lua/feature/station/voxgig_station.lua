@@ -330,24 +330,69 @@ local function escape_string(s)
   end))
 end
 
-local function serialize_number(v)
-  if math.type(v) == 'integer' then
+local function digits_up(digits)
+  local head, nines = string.match(digits, '^(%d-)(9*)$')
+  local last = string.sub(head, -1)
+  local raised = last == '' and '1' or string.sub(head, 1, -2) .. (tonumber(last) + 1)
+  return raised .. string.rep('0', #nines)
+end
+
+-- The fewest digits that read back as the number, and where the point
+-- falls among them: number = 0.digits x 10^point.
+local function shortest_digits(num)
+  for places = 0, 16 do
+    local mantissa, exp = string.match(string.format('%.' .. places .. 'e', num), '^(.-)e(.+)$')
+    local digits = string.gsub(mantissa, '%D', '')
+    local scale = tonumber(exp) - places
+    local read = tonumber(digits .. 'e' .. scale)
+    -- A power of two has a narrower gap below it than above, so its
+    -- shortest digits can lie above it while the nearest lie below.
+    if read < num then
+      local up = digits_up(digits)
+      if tonumber(up .. 'e' .. scale) == num then
+        digits, read = up, num
+      end
+    end
+    if read == num then
+      return digits, #digits + scale
+    end
+  end
+end
+
+-- Number::toString's text of the double nearest the number, which
+-- JSON.stringify writes for a finite one. Lua's own text keeps 14 digits,
+-- which can name another number.
+local function number_text(v)
+  if math.type(v) == 'integer' and -2 ^ 53 <= v and v <= 2 ^ 53 then
     return string.format('%d', v)
   end
+  local num = v + 0.0
+  if num ~= num then
+    return 'NaN'
+  elseif num == math.huge or num == -math.huge then
+    return num < 0 and '-Infinity' or 'Infinity'
+  end
+
+  local sign = num < 0 and '-' or ''
+  local digits, point = shortest_digits(math.abs(num))
+  local k = #digits
+  if k <= point and point <= 21 then
+    return sign .. digits .. string.rep('0', point - k)
+  elseif 0 < point and point <= 21 then
+    return sign .. string.sub(digits, 1, point) .. '.' .. string.sub(digits, point + 1)
+  elseif -6 < point and point <= 0 then
+    return sign .. '0.' .. string.rep('0', -point) .. digits
+  end
+  local exp = point - 1
+  return sign .. string.sub(digits, 1, 1) .. (1 < k and '.' .. string.sub(digits, 2) or '')
+    .. (0 <= exp and 'e+' or 'e-') .. math.abs(exp)
+end
+
+local function serialize_number(v)
   if v ~= v or v == math.huge or v == -math.huge then
-    error('station: cannot serialize non-finite number', 0)
+    return 'null'
   end
-  -- An integral float prints as an integer, matching JSON.stringify
-  -- (via tointeger; '%.0f' as the fallback for double-only VMs whose
-  -- tointeger range is narrow - '%d' on a float is refused by some).
-  if v == math.floor(v) and math.abs(v) < 2 ^ 53 then
-    local i = math.tointeger(v)
-    if i ~= nil then
-      return string.format('%d', i)
-    end
-    return string.format('%.0f', v)
-  end
-  return tostring(v)
+  return number_text(v)
 end
 
 -- Canonical serialization (design station.md 4): UTF-8, object keys
@@ -4527,7 +4572,7 @@ function A.header_text(value)
     return value and 'true' or 'false'
   end
   if type(value) == 'number' then
-    return serialize_number(value)
+    return number_text(value)
   end
   return tostring(value)
 end

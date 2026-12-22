@@ -1,10 +1,20 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last change is W8.5: the documents
-that said station builds natively say what it does now, that every port
-calls plugin's port of its language but javascript, whose grammar and
-order wait on its CI lane. Its last code change is W8.4's thirteenth
-and last part (voxgig/station#222): lua takes voxgig/plugin's
+Snapshot, **2026-12-17**. `main`'s last code change is W2.27's second
+part: perl's and lua's canonical serializers write a number as the
+canonical's `JSON.stringify` does. Each printed a double as its
+language's own text of it, which keeps 15 significant digits in perl
+and 14 in lua, so a number could come out as another, 2^63 among them,
+and lua's raised on a number that is not finite. perl's also took some
+whole doubles between 2^53 and 2^62 for strings. Both now write the
+fewest digits that read back as the number, laid out as
+`Number::toString` lays them out, and `null` for a number that is not
+finite. The other twelve ports follow. Before it came W8.5
+(voxgig/station#223): the documents that said station builds natively
+say what it does now, that every port calls plugin's port of its
+language but javascript, whose grammar and order wait on its CI lane.
+Before it came W8.4's thirteenth and last part (voxgig/station#222):
+lua takes voxgig/plugin's
 lua port directly,
 for its ref grammar, its feature order and its option ladder, as
 python, ruby, php, java, perl, rust, c, csharp, cpp, swift, dart and
@@ -564,6 +574,18 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.27's second part, run here on its branch**, on perl 5.38.2 with
+  JSON::PP 4.16, and Lua 5.4.6 with luasocket 3.0.0. `make -C perl
+  test` passes 202 tests in 11 files, one more than before. `make -C
+  lua test` passes its unit, declarative and plugin suites with
+  sekreto, 54, 46 and 12, and with `STATION_SEKRETO=off`, 52, 39 and
+  12, its conformance suite's 21 and its attach suites' 77 and 5. On
+  `main` the two new tests fail, and so does lua's plugin test, which
+  expected `0.3` for 0.1 + 0.2. Twenty-one deliberate breaks each fail
+  their port's suite. Over 216,761 numbers, each port's serializer
+  writes what node's `JSON.stringify` writes, by a comparison not
+  committed. `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
 - **W8.5, run here on its branch.** It changes documents alone. What
   it says of the ports rests on `progress.md`'s W8 rows, and of
   javascript on its source too, which names no plugin-js; sdkgen's
@@ -1564,12 +1586,13 @@ settled. cpp's part leaves a decision with the owner
 what it does now, and name javascript as the exception, which W8.3's
 javascript part takes out.
 
-**W2.27 is under way**: swift's and csharp's serializers write a
-number as the canonical does, so the number 2^63, which the text of
-the largest 64-bit integer parses to, no longer stops swift's process
-or comes out of csharp's negated. The other fourteen ports follow,
-then a ruling on whether the corpus pins the canonical's digits past
-2^53.
+**W2.27 is under way**: swift's, csharp's, perl's and lua's
+serializers write a number as the canonical does, so the number 2^63,
+which the text of the largest 64-bit integer parses to, no longer stops
+swift's process, comes out of csharp's negated, or comes out of perl's
+or lua's as another number. The other twelve ports follow, and perl's
+link, then a ruling on whether the corpus pins the canonical's digits
+past 2^53.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1622,10 +1645,13 @@ on sdkgen's side.
 
 In this order. The hold of D-2026-11-19-1 lifted with the checkpoint.
 
-1. **W2.27**'s next part: a number at 2^63 in the other fourteen
-   ports' serializers, with a test in each. Of those only java's was
-   run, and it writes `9223372036854775807`, which reads back as the
-   number. It waits on no one.
+1. **W2.27**'s next part: a number as the canonical writes it in the
+   other twelve ports' serializers, with a test in each, and in perl's
+   link. Each was run against node: go writes `-0`, and nine more part
+   from the canonical past 2^53 or on a number that is not finite, as
+   `progress.md`'s row says; typescript and javascript are the
+   canonical. c's reader also takes an integer text past 64 bits as
+   `9223372036854775807`. It waits on no one.
 2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
@@ -2111,6 +2137,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.27's second part: a number as the canonical writes it, in perl
+  and lua** (2026-12-22). Each printed a double as its language's own
+  text of it, 15 digits in perl and 14 in lua, so 2^63 and 0.1 + 0.2
+  came out as other numbers, and perl quoted some whole doubles
+  between 2^53 and 2^62. Both now write the fewest digits that read
+  back as the number, as `Number::toString` lays them out, and `null`
+  for one that is not finite, where lua raised. lua's link and header
+  text write through the same function.
 - **W8.5: the documents say what station does** (2026-12-21).
   `station-and-plugin.md`, `station-and-plugin-plan.md`,
   `station-declarative-config.md` and the root `README.md` said
