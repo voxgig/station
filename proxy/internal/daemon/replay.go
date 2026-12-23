@@ -479,7 +479,8 @@ func setPathParam(rawURL string, desc *mcpDescriptor, name string, value string)
 	if at < 0 {
 		return "", fmt.Errorf("no point of the descriptor places a path parameter %q in %s", name, path)
 	}
-	return rawURL[:start+at] + url.PathEscape(value) + rawURL[start+to:], nil
+	text, err := pathText(name, value)
+	return rawURL[:start+at] + text + rawURL[start+to:], err
 }
 
 // pathSpan is where the path of a raw absolute URL starts and ends.
