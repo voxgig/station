@@ -15,10 +15,11 @@ try:
     import voxgig_sekreto  # noqa: F401
 except ImportError:
     for name in ('plugin', 'sekreto'):
-        for cand in (os.path.join(_HERE, '..', '..', '..', name),
+        for cand in (os.environ.get(name.upper() + '_HOME'),
+                     os.path.join(_HERE, '..', '..', '..', name),
                      os.path.join(_HERE, '..', '..', '..', '..', name),
                      '/workspace/' + name, '/home/user/' + name):
-            if os.path.isdir(os.path.join(cand, 'python')):
+            if cand and os.path.isdir(os.path.join(cand, 'python')):
                 sys.path.insert(0, os.path.abspath(os.path.join(cand, 'python')))
                 break
 

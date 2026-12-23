@@ -1,15 +1,18 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.28's fifth
-part: the daemon reads and writes JSON as JavaScript does. It asked for
-planet 1234567 as `/planet/1.234567e+06`, sent an agent's `data` with
-its names sorted, and searched and answered in text with `&`, `<` and
-`>` escaped. Its scrub also passed a credential that an upstream's JSON
-echoed with escapes, `a\/b` for `a/b`, into a full capture and to the
-agent, and finds it now. Before it came W2.28's fourth part
-(voxgig/station#234): every port writes JSON as `JSON.stringify` does,
-in its canonical text, on its link and in the messages that show a
-value. go and php
+Snapshot, **2026-12-17**. `main`'s last code change is W2.31: the
+daemon refuses a path parameter of `.` or `..`, as a generated SDK does.
+An agent that asked for planet `..` had it ask the API for `/planet/..`,
+which a server reads as another route. Before it came W2.28's fifth part
+(voxgig/station#236): the daemon reads and writes JSON as JavaScript
+does. It asked for planet 1234567 as `/planet/1.234567e+06`, sent an
+agent's `data` with its names sorted, and searched and answered in text
+with `&`, `<` and `>` escaped. Its scrub also passed a credential that
+an upstream's JSON echoed with escapes, `a\/b` for `a/b`, into a full
+capture and to the agent, and finds it now. Before it came W2.28's
+fourth part (voxgig/station#234): every port writes JSON as
+`JSON.stringify` does, in its canonical text, on its link and in the
+messages that show a value. go and php
 escaped U+2028 and U+2029, java, csharp, dart and python wrote a
 surrogate with no partner raw, and twelve ports showed a refused secret
 name or feature option in their own way. python's, ruby's and rust's
@@ -1848,9 +1851,9 @@ number or a boolean, every port but javascript writes some of them
 otherwise than the canonical, which writes `String(value)`. Its row
 lists each.
 
-**W2.31 is not started**: the daemon's `station_call` and
-`station_replay` send a path parameter of `.` or `..`, which a generated
-SDK refuses, since a server reads the path as another route.
+**W2.31 is done**: the daemon's `station_call` and `station_replay`
+refuse a path parameter of `.` or `..`, as a generated SDK does, since a
+server reads the path as another route.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1901,15 +1904,14 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. W2.31, W2.28 and
-W2.30 wait on nobody. The rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 and W2.30
+wait on nobody. The rest waits on the owner.
 
-1. **W2.31**, a path parameter of `.` or `..` in the daemon.
-2. **W2.28**, what is left of every port's JSON against JavaScript's:
+1. **W2.28**, what is left of every port's JSON against JavaScript's:
    what the links' readers refuse, and text that is not UTF-8, port by
    port in its row.
-3. **W2.30**, a number or a boolean in a descriptor's text fields.
-4. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+2. **W2.30**, a number or a boolean in a descriptor's text fields.
+3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -1917,8 +1919,8 @@ W2.30 wait on nobody. The rest waits on the owner.
    starts it, and what a write scope is (below). csharp's, elixir's
    and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W2.27, W2.29, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4
-   but its config reload.
+   W2.26, W2.27, W2.29, W2.31, W8.7, W4.2, W3.12, W4.6, W6.2 and all of
+   W6.4 but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 

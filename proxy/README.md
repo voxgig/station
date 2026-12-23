@@ -252,9 +252,11 @@ registered descriptor (canonical point) and sends it through the same
 policy, injection, and capture path as library traffic — no language
 runtime involved. A path parameter or query value is a string, a number
 or a boolean, written as the SDK writes it, so `1234567` stays
-`1234567`; a null is left out. `data` goes out as it was given. The
-canonical point is the op's first point that is not an action route
-(`select.$action`), else its first. Under
+`1234567`; a null is left out. A path parameter of `.` or `..` is
+refused, as the SDK refuses it, since a server reads such a path as
+another route. `data` goes out as it was given. The canonical point is
+the op's first point that is not an action route (`select.$action`),
+else its first. Under
 `resolve: proxy` the credential goes where the descriptor's `auth`
 says, as the SDK places it: raw in the query parameter or cookie that
 `auth.in` and `auth.name` name, or in the header `auth.name` names
@@ -304,8 +306,9 @@ replay minted scrubbed from its error. `set` changes
 `query.<name>`, `params.<name>`, the path segment that the descriptor's
 point templates place it in, or `body.<path>`, a dotted path into a
 JSON body whose keys keep their order. It never changes the method,
-the host, the path's root or the credential's own query parameter. The
-replay is a new capture, corr `replay:<id>`, which the result names.
+the host, the path's root or the credential's own query parameter, and
+a path segment of `.` or `..` is refused, as `station_call` refuses it.
+The replay is a new capture, corr `replay:<id>`, which the result names.
 
 ## Error shape and codes
 

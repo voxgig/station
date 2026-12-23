@@ -316,8 +316,9 @@ every language, and can ship in 0.3.x:
   a descriptor's text field holds a number or a boolean, every port but
   javascript writes some of them otherwise than the canonical (W2.30).
 - Found while W2.28's daemon part was prepared, with no issue: the
-  daemon sends a path parameter of `.` or `..`, which a generated SDK
-  refuses, so that a server reads the path as another route (W2.31).
+  daemon sent a path parameter of `.` or `..`, which a generated SDK
+  refuses, so that a server read the path as another route. It refuses
+  one now (W2.31).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

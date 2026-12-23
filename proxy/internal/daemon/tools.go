@@ -591,11 +591,16 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	}
 	path := point.Path
 	var missing string
+	var refused error
 	path = pathParamRe.ReplaceAllStringFunc(path, func(token string) string {
 		name := token[1 : len(token)-1]
 		if value, has := query[name]; has {
+			text, err := pathText(name, value)
+			if refused == nil {
+				refused = err
+			}
 			delete(query, name)
-			return url.PathEscape(value)
+			return text
 		}
 		if missing == "" {
 			missing = name
@@ -605,6 +610,9 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	if missing != "" {
 		return nil, &toolError{Code: CodeForwardInvalid,
 			Message: fmt.Sprintf("op %q needs path parameter %q - pass it in query", opName, missing)}
+	}
+	if refused != nil {
+		return nil, &toolError{Code: CodeForwardInvalid, Message: fmt.Sprintf("op %q: %v", opName, refused)}
 	}
 
 	target, err := url.Parse(strings.TrimRight(base, "/") + path)
@@ -740,6 +748,15 @@ func callQuery(args map[string]any) (map[string]string, *toolError) {
 		}
 	}
 	return query, nil
+}
+
+// pathText is a path parameter's value as a path holds it. A whole . or ..
+// is a dot segment, which a server reads as another route.
+func pathText(name string, value string) (string, error) {
+	if value == "." || value == ".." {
+		return "", fmt.Errorf("path parameter %q cannot be %q", name, value)
+	}
+	return url.PathEscape(value), nil
 }
 
 // callData is a call's data as it was given, less the space between tokens.
