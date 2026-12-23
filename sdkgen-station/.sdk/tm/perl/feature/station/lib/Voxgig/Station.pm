@@ -32,7 +32,9 @@ use utf8;
 
 use File::Basename ();
 use File::Spec ();
+use Hash::Util::FieldHash ();
 use JSON::PP ();
+use MIME::Base64 ();
 use Scalar::Util qw(blessed refaddr reftype weaken);
 use Time::HiRes ();
 
@@ -152,6 +154,10 @@ BEGIN {
     }
 }
 
+use Voxgig::Station::Allow qw(allow_check allow_refusal op_of);
+use Voxgig::Station::Construct qw(
+  classify credential_options option_value place_of rung_of strip switched_off
+);
 use Voxgig::Station::Error ();
 use Voxgig::Station::Events ();
 use Voxgig::Station::Descriptor qw(
@@ -168,7 +174,7 @@ use Voxgig::Station::Profile qw(
   block_of config_scope instance_options load_config refapi resolve_profile
   select_profile
 );
-use Voxgig::Station::Secrets qw(placeholder_for substitute);
+use Voxgig::Station::Secrets qw(fill holds placeholder_for substitute);
 use Voxgig::Station::Shape qw(normalize_config validate_config);
 use Voxgig::Station::Struct qw(mapkeys ordered_map);
 use Voxgig::Station::Adapter ();
@@ -180,6 +186,11 @@ our @EXPORT_OK = qw(check_instance_name check_instance_tag instance_ref named_re
 
 my $AMBIENT;
 my $AMBIENT_OPTS;
+
+# What each construction took out of the options it was given, by the
+# handle its activation entry carries, until registration names the
+# instance (design station.md 3.6). Out of every dump of a station.
+Hash::Util::FieldHash::fieldhash( my %PENDING );
 
 # Validate a ref against the joint grammar and return its CANONICAL
 # spelling: a trailing `$` (empty tag) is never kept, so `stripe$` and
@@ -442,7 +453,7 @@ sub connect {
 
 # adopt(SDK, opts): the retrofit path - construction-time sugar, not
 # post-hoc attachment (3.1). In perl it is the same construction as
-# connect; a resident options apikey is hoisted by the adapter.
+# connect, which takes a resident credential out of the options.
 sub adopt {
     my ( $self, $sdk_class, $opts ) = @_;
     return $self->_construct( $sdk_class, $opts );
@@ -456,47 +467,68 @@ sub _construct {
     }
 
     $opts = {} unless ref($opts) eq 'HASH';
-    my %named = %{ _station_entry_of( $opts->{feature} ) };
-    $named{as}       = $opts->{as}       if defined $opts->{as};
-    $named{instance} = $opts->{instance} if defined $opts->{instance};
-    my $ref = named_ref( \%named );
-    $opts = instance_options( $self->block_for($ref), $opts ) if defined $ref;
-    my $options = { %$opts };
+    my %names;
+    $names{as}       = $opts->{as}       if defined $opts->{as};
+    $names{instance} = $opts->{instance} if defined $opts->{instance};
+    my $ref = named_ref( { %{ _station_entry_of( $opts->{feature} ) }, %names } );
 
-    # 6.1: `as` is a TAG, resolved against the api in _register - the api
-    # comes from the SDK being passed and is not knowable here until that
-    # SDK's config has been normalized.
-    my %ident;
-    $ident{as} = $opts->{as} if defined $opts->{as};
-    $ident{instance} = $opts->{instance} if defined $opts->{instance};
-    delete @$options{qw(as instance)};
-    $options->{feature} = $self->_activation( $options->{feature}, $opts, \%ident );
+    my $client = $sdk_class->new( $self->_assemble( $ref, \%names, $opts, 1 ) );
+    $self->_warn_unapplied( $client, $opts ) unless defined $ref;
+    return $client;
+}
+
+# 3.6: what a construction path hands the SDK's constructor. The values
+# it takes out wait for the registration that names them.
+sub _assemble {
+    my ( $self, $ref, $names, $given, $carry ) = @_;
+    my %sdkopts =
+      %{ defined $ref ? instance_options( $self->block_for($ref), $given ) : $given };
+    delete @sdkopts{qw(as instance)};
+    my $factory = defined $ref ? factory_for( refapi($ref) ) : undef;
+    my $auth =
+      ref($factory) eq 'HASH' && ref( $factory->{descriptor} ) eq 'HASH'
+      ? $factory->{descriptor}{auth}
+      : undef;
+    my $stripped = strip( $auth, defined $auth ? 1 : 0, \%sdkopts,
+        defined $ref ? placeholder_for($ref) : '' );
+    my $options    = $stripped->{options};
+    my $calleropts = $stripped->{calleropts};
+
+    my $handle = $self->_handle;
+    $PENDING{$handle} = { taken => $stripped->{taken}, named => defined $ref ? 1 : 0 };
+
+    # 6.1: `as` is a TAG, resolved against the SDK's api in _register.
+    my %out = %$options;
+    $out{feature} = _activation( $options->{feature},
+        { active => 1, station => $handle, calleropts => $calleropts, %$names } );
 
     # The carried adapter rides extend for SDKs generated WITHOUT the
     # station feature; when the generated class exists the constructor
     # uses it and the extend copy's bind is made inert by _bound_entry
     # (both delegate to feature_binding, so behavior is identical).
-    my $extend = ref( $opts->{extend} ) eq 'ARRAY' ? $opts->{extend} : [];
-    $options->{extend} =
-      [ @$extend, Voxgig::Station::Adapter::adapter_feature( $self, _keyless($opts) ) ];
-
-    my $client = $sdk_class->new($options);
-    $self->_warn_unapplied( $client, $options ) unless defined $ref;
-    return $client;
+    if ($carry) {
+        my $extend = ref( $options->{extend} ) eq 'ARRAY' ? $options->{extend} : [];
+        $out{extend} =
+          [ @$extend, Voxgig::Station::Adapter::adapter_feature( $handle, $calleropts ) ];
+    }
+    return \%out;
 }
 
 # An unnamed connect learns its api from the SDK's config during
-# construction: too late for the block's options to reach the SDK.
+# construction: too late for the block's options or base to reach the SDK.
 sub _warn_unapplied {
-    my ( $self, $client, $options ) = @_;
+    my ( $self, $client, $given ) = @_;
     my $entry = $self->_bound_entry($client);
     return unless defined $entry;
 
-    my $block    = $self->block_for( $entry->{name} );
-    my $declared = ref($block) eq 'HASH' ? $block->{options} : undef;
-    return unless ref($declared) eq 'HASH';
+    my $block = $self->block_for( $entry->{name} );
+    return unless ref($block) eq 'HASH';
+    my %declared = map { $_ => 1 } (
+        ( ref( $block->{options} ) eq 'HASH' ? keys %{ $block->{options} } : () ),
+        ( defined $block->{base} ? 'base' : () ),
+    );
 
-    my @missed = sort grep { !exists $options->{$_} } keys %$declared;
+    my @missed = sort grep { !exists $given->{$_} } keys %declared;
     return unless @missed;
 
     $self->_emit(
@@ -516,10 +548,8 @@ sub _warn_unapplied {
     return;
 }
 
-# Inverted binding (design station.md 3.1): build the plain options map a
-# generated constructor already accepts - the handle and the activation
-# entry; the profile's per-plugin base is applied by the adapter at init
-# (caller opts still win).
+# Inverted binding (design station.md 3.1): the plain options map a
+# generated constructor already accepts, built as connect builds it.
 # 6.1: `options($instance_name?, $extra?)`. The name is OPTIONAL AND
 # LEADING, so every existing `options({...})` call is unchanged - the
 # inverted binding is the statically typed languages' path and they need
@@ -527,30 +557,28 @@ sub _warn_unapplied {
 sub options {
     my ( $self, $a, $b ) = @_;
     my $named = defined $a && !ref $a;
-    my $extra = $named ? $b : $a;
-    $extra = {} unless ref($extra) eq 'HASH';
+    my $given = $named ? $b : $a;
+    $given = {} unless ref($given) eq 'HASH';
 
-    my %ident;
+    my %names;
     for my $key (qw(as instance)) {
-        $ident{$key} = $extra->{$key} if defined $extra->{$key};
+        $names{$key} = $given->{$key} if defined $given->{$key};
     }
-    $ident{instance} = $a if $named;
-    my %named = ( %{ _station_entry_of( $extra->{feature} ) }, %ident );
-    my $ref = named_ref( \%named );
-    $extra = instance_options( $self->block_for($ref), $extra ) if defined $ref;
-
-    my %out = %$extra;
-    delete @out{qw(as instance)};
-    return {
-        %out,
-        feature => $self->_activation( $extra->{feature}, $extra, \%ident ),
-    };
+    $names{instance} = $a if $named;
+    my $ref = named_ref( { %{ _station_entry_of( $given->{feature} ) }, %names } );
+    return $self->_assemble( $ref, \%names, $given, 0 );
 }
 
-# The activation entry. The station handle rides the options as a CODEREF
-# closure: the generated make_options deep-clones its options, and a
-# blessed hash object would be flattened to a plain map on the way
-# through - a coderef passes by reference, so the handle survives.
+# The station handle rides the options as a CODEREF closure: the
+# generated make_options deep-clones its options, and a blessed hash
+# object would be flattened to a plain map on the way through - a coderef
+# passes by reference, so the handle survives, and names one construction.
+sub _handle {
+    my ($self) = @_;
+    my $station = $self;
+    return sub { return $station };
+}
+
 # Copy a map, KEEPING INSERTION ORDER when the source has one. build()
 # hands _activation the composed feature map, which is ordered because
 # 8.4 resolved it; an imperative connect() hands it a plain perl hash,
@@ -565,28 +593,11 @@ sub _copymap {
     return $out;
 }
 
-# The activation entry rides in the SDK's options, which an app may dump:
-# it keeps no caller key.
-sub _keyless {
-    my ($opts) = @_;
-    return $opts unless ref($opts) eq 'HASH';
-    my %copy = %$opts;
-    delete $copy{apikey};
-    return \%copy;
-}
-
 sub _activation {
-    my ( $self, $feature, $calleropts, $ident ) = @_;
-    my $station = $self;
-    my %own = (
-        active     => 1,
-        station    => sub { return $station },
-        calleropts => _keyless($calleropts),
-        %{ ref($ident) eq 'HASH' ? $ident : {} },
-    );
-    return _with_station( $feature, \%own ) if ref($feature) eq 'ARRAY';
+    my ( $feature, $own ) = @_;
+    return _with_station( $feature, $own ) if ref($feature) eq 'ARRAY';
     my $fmap = _copymap($feature);
-    $fmap->{station} = { %{ _station_entry_of($fmap) }, %own };
+    $fmap->{station} = { %{ _station_entry_of($fmap) }, %$own };
     return $fmap;
 }
 
@@ -727,6 +738,9 @@ sub _register {
     }
 
     my $profile_plugin = $self->block_for($name);
+    my $block = ref($profile_plugin) eq 'HASH' ? $profile_plugin : {};
+    my $auth  = $descriptor->{auth};
+    my $rung  = rung_of( $auth, switched_off($options), $block->{resolve} );
 
     # Secret name precedence: the feature option (in-code, design
     # station.md 9 config.options.secret) beats the profile block, which
@@ -743,27 +757,26 @@ sub _register {
     # The descriptor's own `auth.secretname` stays the API-level default
     # and is NOT used here (7.4): one descriptor is shared by every
     # instance of an api and cannot hold two instance-derived names.
-    my $secretname =
-      _first_non_empty( $fopts->{secret},
-        ref($profile_plugin) eq 'HASH' ? $profile_plugin->{secret} : undef );
-    $secretname = secretname_default( $self->declared_ref($name) )
-      unless defined $secretname;
+    my $declared = $self->declared_ref($name);
+    my @secretnames =
+      'none' eq $rung
+      ? ()
+      : map {
+        0 == $_
+          ? _first_non_empty( $fopts->{secret}, $block->{secret} )
+          // secretname_default($declared)
+          : secretname_default( $declared, $_ )
+      } 0 .. $#{ $auth->{credential} };
 
-    my $auth_active = $descriptor->{auth}{active} ? 1 : 0;
-    my $via_proxy =
-         ref($profile_plugin) eq 'HASH'
-      && defined $profile_plugin->{resolve}
-      && 'proxy' eq $profile_plugin->{resolve};
-    my $rung = !$auth_active ? 'none' : $via_proxy ? 'R2' : 'R1';
-    my $binding     = {
+    my $binding = {
         plugin => $name,
         api    => $api,
 
         # 7.2: two live instances of one api MUST have distinct
         # placeholders or the injection seam cannot tell which credential
         # a header wants.
-        placeholder => $auth_active ? placeholder_for($name) : undef,
-        secretname  => $auth_active ? $secretname : undef,
+        placeholder => 'none' eq $rung ? undef : placeholder_for($name),
+        secretname  => $secretnames[0],
         rung        => $rung,
     };
 
@@ -776,9 +789,11 @@ sub _register {
         client     => $client,
         warnings   => $warnings,
 
-        # THE EFFECTIVE NAME, resolved once and read from here at the
+        # THE EFFECTIVE NAMES, resolved once and read from here at the
         # transport seam with NO FALLBACK.
-        secretname => $auth_active ? $secretname : undef,
+        secretname  => $secretnames[0],
+        secretnames => \@secretnames,
+        place       => place_of( $auth, $options, $rung ),
     };
     push @{ $self->{order} }, $name;
     $self->{link}->bind( $name, $descriptor, $self->declared_ref($name) ) if $self->{link};
@@ -794,6 +809,7 @@ sub _register {
             }
         );
     }
+    $self->_settle_credentials( $name, $api, $auth, $options, $rung, $fopts );
     $self->_emit(
         {
             t      => _now_ms(),
@@ -812,22 +828,134 @@ sub _register {
 }
 
 sub _hoist {
-    my ( $self, $name, $value ) = @_;
-    $self->{broker}->hoist( $name, $value );
-    $self->_emit(
-        {
-            t      => _now_ms(),
-            kind   => 'station',
-            plugin => $name,
-            api    => refapi($name),
-            meta   => {
-                warn => 'a resident credential was hoisted into the broker '
-                  . 'and replaced by the placeholder; prefer configuring the '
-                  . 'secret name and letting sekreto resolve it',
-            },
-        }
-    );
+    my ( $self, $name, $value, $index ) = @_;
+    $self->{broker}->hoist( $name, $value, $index );
     return;
+}
+
+# What construction took out, now that the instance is known, and what
+# the SDK's options still hold: one warning for each (3.6).
+sub _settle_credentials {
+    my ( $self, $name, $api, $auth, $options, $rung, $fopts ) = @_;
+    my $handle  = $fopts->{station};
+    my $pending = ref($handle) eq 'CODE' ? $PENDING{$handle} : undef;
+    my $sorted  = classify( $auth, defined $pending ? $pending->{taken} : {},
+        $options, placeholder_for($name), $rung );
+    my @ids  = credential_options($auth);
+    my $warn = sub {
+        $self->_emit(
+            {
+                t      => _now_ms(),
+                kind   => 'station',
+                plugin => $name,
+                api    => $api,
+                meta   => { warn => $_[0] },
+            }
+        );
+    };
+
+    my @took = sort keys %{ $sorted->{hoisted} };
+    for my $option (@took) {
+        my ($index) = grep { $ids[$_] eq $option } 0 .. $#ids;
+        $self->{broker}->hoist( $name, $sorted->{hoisted}{$option}, $index );
+    }
+    $warn->( 'a resident credential ['
+          . join( ', ', @took )
+          . '] was hoisted out of the SDK\'s options into the broker, for instance "'
+          . $name
+          . '", which places it on each request; prefer configuring the secret '
+          . 'name and letting sekreto resolve it' )
+      if @took;
+
+    my @kept = @{ $sorted->{kept} };
+    $self->{broker}->hold( '' . option_value( $options, $_ ) ) for @kept;
+    my @found;
+    push @found,
+        'the SDK\'s options ['
+      . join( ', ', @kept )
+      . '] hold a credential station did not put there, which the SDK places itself '
+      . 'and station holds only to scrub'
+      . ( 'hmac' eq ( $auth->{kind} // '' ) ? ', since station does not hold an hmac key' : '' )
+      if @kept;
+    push @found,
+        'construction took ['
+      . join( ', ', @{ $sorted->{dropped} } )
+      . '] out of the SDK\'s options, and instance "'
+      . $name
+      . '" does not use them'
+      if @{ $sorted->{dropped} };
+    return unless @found;
+    my $fix =
+        !defined $pending ? '; construct the SDK through station to have it hold the credential'
+      : $pending->{named} ? ''
+      :   '; pass { instance: "' . $name . '" } to name the instance before construction';
+    $warn->( join( '; ', @found ) . $fix );
+    return;
+}
+
+# 16: an entity operation the allowlist does not admit, refused before its
+# request.
+sub _denied {
+    my ( $self, $name, $opctx ) = @_;
+    my $block = $self->block_for($name);
+    my $policy =
+      ref($block) eq 'HASH' && ref( $block->{policy} ) eq 'HASH' ? $block->{policy}{allow} : undef;
+    my $op = op_of($opctx);
+    return undef unless defined $policy && defined $op && defined $op->{entity};
+    my $code = allow_check( $policy, $op, undef );
+    return undef if 'ok' eq $code;
+    my $err = $self->_op_error_from( $opctx, allow_refusal( $code, $name, $op, undef ) );
+    $self->_emit_err( $name, $opctx, $err );
+    return $err;
+}
+
+# A Basic credential is placed as one value, its second empty where no
+# store has it (5.3).
+sub _credential_of {
+    my ( $self, $name, $entry ) = @_;
+    my $first = $self->{broker}->value( $name, $entry->{secretnames}[0], 0 );
+    return $first unless 'basic' eq ( $entry->{descriptor}{auth}{kind} // '' );
+    my $second = '';
+    if ( defined $entry->{secretnames}[1] ) {
+        my $got = eval { $self->{broker}->value( $name, $entry->{secretnames}[1], 1 ) };
+        if ( my $err = $@ ) {
+            die $err
+              unless blessed($err)
+              && $err->can('code')
+              && 'station_secret_no_value' eq $err->code;
+        }
+        else {
+            $second = $got;
+        }
+    }
+    my $pair = $first . ':' . $second;
+    utf8::encode($pair) if utf8::is_utf8($pair);
+    my $composite = MIME::Base64::encode_base64( $pair, '' );
+    $self->{broker}->hold($composite);
+    return $composite;
+}
+
+# A request whose SDK placed its own credential needs no value (3.6).
+sub _carries {
+    my ( $placeholder, $url, $def ) = @_;
+    $def = {} unless ref($def) eq 'HASH';
+    return holds( $url, $def->{headers}, $placeholder )
+      || ( defined $def->{url} && !ref $def->{url} && holds( $def->{url}, undef, $placeholder ) )
+      ? 1
+      : 0;
+}
+
+# 5.3: the placeholder where the SDK placed no credential, in the copy.
+sub _filled {
+    my ( $self, $name, $entry, $url, $def ) = @_;
+    return ( $url, $def )
+      if !defined $entry || 'none' eq $entry->{rung} || ref( $entry->{place} ) ne 'HASH';
+    my $base   = ref($def) eq 'HASH' ? $def : {};
+    my $defurl = defined $base->{url} && !ref $base->{url} ? $base->{url} : undef;
+    my $out    = fill( $entry->{place}, placeholder_for($name), $url, $defurl, $base->{headers} );
+    my %next   = ( %$base, headers => $out->{headers} );
+    $next{url} = $out->{defurl} if defined $defurl;
+    return ( $out->{url}, \%next );
 }
 
 # --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -842,12 +970,6 @@ sub _transport {
     my $rung  = defined $entry ? $entry->{rung} : 'none';
     my $live  = _live($fctx);
 
-    # Fail-closed means traffic (2.1): under `require` every operation
-    # waits, bounded, for attachment - the operation path, never the
-    # constructor.
-    return ( undef, $self->_no_proxy_require( $name, $fctx ) )
-      if $self->{require_proxy} && defined $self->_routed( $rung, $live )->{raise};
-
     # ONE RULE, ONE PLACE (7.5): the seam asks block_for, exactly as
     # registration did, so an imperative tagged instance gets its api's
     # policy rather than none at all.
@@ -856,6 +978,26 @@ sub _transport {
       ref($profile_plugin) eq 'HASH' && ref( $profile_plugin->{policy} ) eq 'HASH'
       ? $profile_plugin->{policy}
       : {};
+
+    # 16: the allowlist, in every mode, before every other check.
+    if ( defined $policy->{allow} ) {
+        my $op = op_of($fctx);
+        my $method =
+          ref($fetchdef) eq 'HASH' && $fetchdef->{method} ? "$fetchdef->{method}" : 'GET';
+        my $code = allow_check( $policy->{allow}, $op, $method );
+        if ( 'ok' ne $code ) {
+            my $err =
+              $self->_op_error_from( $fctx, allow_refusal( $code, $name, $op, $method ) );
+            $self->_emit_err( $name, $fctx, $err );
+            return ( undef, $err );
+        }
+    }
+
+    # Fail-closed means traffic (2.1): under `require` every operation
+    # waits, bounded, for attachment - the operation path, never the
+    # constructor.
+    return ( undef, $self->_no_proxy_require( $name, $fctx ) )
+      if $self->{require_proxy} && defined $self->_routed( $rung, $live )->{raise};
 
     # Policy mode (design station.md 16): `block` is the kill switch, and
     # record, replay and mock need a proxy that serves them, so each fails
@@ -977,8 +1119,9 @@ sub _direct {
       if $live && defined $entry && 'R2' eq $entry->{rung};
 
     my $placeholder = placeholder_for($name);
-    my $sendurl     = $fullurl;
-    my $placed      = 0;
+    my $sendurl;
+    ( $sendurl, $senddef ) = $self->_filled( $name, $entry, $fullurl, $senddef );
+    my $placed = 0;
 
     # Injection: at the last boundary, below every recording feature, and
     # never into mock transports (3.3) - in test/mock modes the
@@ -986,45 +1129,33 @@ sub _direct {
     # enter in-memory mock stores. Copy-on-inject: fetchdef headers IS
     # spec headers and ctrl.explain holds the fetchdef by reference, so
     # the fetchdef and its headers map are duplicated before the swap -
-    # the object graph reachable from ctx/spec/ctrl keeps the
-    # placeholder, ever (5.3).
-    if ( $live && defined $entry && 'R1' eq $entry->{rung} ) {
-
-        # 7.4: THE EFFECTIVE NAME, resolved once at registration and
-        # stored on the entry. Re-deriving it here got the precedence
-        # right and the FALLBACK wrong: `descriptor.auth.secretname` is
-        # the API-level default, and one descriptor is shared by every
-        # instance of an api - so a tagged instance with no explicit
-        # `secret` read `stripe.apikey` where registration had recorded
-        # `stripe_test.apikey`. Either the request fails despite the
-        # credential being configured, or it succeeds with a sibling's.
-        #
-        # NO FALLBACK: this branch is guarded by 'R1' eq rung, which is
-        # set only when the descriptor's auth is active - the same
-        # condition under which `entry->{secretname}` is populated.
-        my $secretname = $entry->{secretname};
-
-        my $value = eval { $self->{broker}->value( $name, $secretname ) };
+    # the object graph reachable from ctx/spec/ctrl keeps what the SDK
+    # put there (5.3).
+    #
+    # 7.4: the names read are THE EFFECTIVE ONES, resolved once at
+    # registration and stored on the entry, with NO FALLBACK to the
+    # descriptor's, which one descriptor shares between every instance of
+    # an api: a tagged instance would read a sibling's credential.
+    if (   $live
+        && defined $entry
+        && 'R1' eq $entry->{rung}
+        && _carries( $placeholder, $sendurl, $senddef ) ) {
+        my $value = eval { $self->_credential_of( $name, $entry ) };
         if ( my $err = $@ ) {
             $err = $self->_op_error_from( $fctx, $err );
             $self->_emit_err( $name, $fctx, $err );
             return ( undef, $err );
         }
 
-        my $sent = substitute( $fullurl,
-            ref($senddef) eq 'HASH' ? $senddef->{headers} : undef,
-            $placeholder, $value );
-        $sendurl = $sent->{url};
-        $senddef = {
-            %{ ref($senddef) eq 'HASH' ? $senddef : {} },
-            headers => $sent->{headers},
-        };
-        $placed = $sendurl ne $fullurl;
+        my $sent = substitute( $sendurl, $senddef->{headers}, $placeholder, $value );
         my $defurl = $senddef->{url};
+        $senddef = { %$senddef, headers => $sent->{headers} };
         if ( defined $defurl && !ref $defurl ) {
             $senddef->{url} = substitute( $defurl, undef, $placeholder, $value )->{url};
-            $placed ||= $senddef->{url} ne $defurl;
+            $placed = 1 if $senddef->{url} ne $defurl;
         }
+        $placed = 1 if $sent->{url} ne $sendurl;
+        $sendurl = $sent->{url};
     }
 
     my $corr    = _corr_of($fctx);
@@ -1091,7 +1222,8 @@ sub _via_proxy {
     my ( $self, $link, $name, $entry, $inner, $fctx, $fullurl, $senddef ) = @_;
     my $rung = defined $entry ? $entry->{rung} : 'none';
     my $r2   = 'R2' eq $rung;
-    my $def  = ref($senddef) eq 'HASH' ? $senddef : {};
+    ( $fullurl, $senddef ) = $self->_filled( $name, $entry, $fullurl, $senddef );
+    my $def = ref($senddef) eq 'HASH' ? $senddef : {};
 
     my $sideways = sub {
         my ($why) = @_;
@@ -1110,8 +1242,8 @@ sub _via_proxy {
       unless $session;
 
     my $value = '';
-    if ( 'R1' eq $rung ) {
-        $value = eval { $self->{broker}->value( $name, $entry->{secretname} ) };
+    if ( 'R1' eq $rung && _carries( placeholder_for($name), $fullurl, $def ) ) {
+        $value = eval { $self->_credential_of( $name, $entry ) };
         if ( my $err = $@ ) {
             $err = $self->_op_error_from( $fctx, $err );
             $self->_emit_err( $name, $fctx, $err );
@@ -1497,17 +1629,12 @@ sub build {
     # feature and skips the extend copy by name, and both delegate to
     # feature_binding, whose _bound_entry check no-ops a second arrival
     # for the same client.
-    my $extend = ref( $opts->{extend} ) eq 'ARRAY' ? $opts->{extend} : [];
-    my $with_adapter = {
-        %$opts,
-        extend =>
-          [ @$extend, Voxgig::Station::Adapter::adapter_feature( $self, _keyless($opts) ) ],
-    };
-
+    #
     # The instance name reaches the adapter the same way it does on the
     # imperative path, so registration has one spelling (7.5).
-    return $entry->{construct}
-      ->( $self->options( defined $as ? $as : $name, $with_adapter ) );
+    my %names = ( instance => defined $as ? $as : $name );
+    my $ref = named_ref( { %{ _station_entry_of($feature) }, %names } );
+    return $entry->{construct}->( $self->_assemble( $ref, \%names, $opts, 1 ) );
 }
 
 # 6.2's three paths, in order of preference: self-registration,

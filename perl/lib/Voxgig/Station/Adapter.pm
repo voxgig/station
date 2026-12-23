@@ -8,8 +8,9 @@ package Voxgig::Station::Adapter;
 #    retrofit for SDKs generated without the feature) is a thin shell over
 #    the same call.
 # Registration at init, wrap position verified, transport wrapped with
-# copy-on-inject, hooks bridged to op events. Anything changed here
-# changes both paths - which is the point.
+# copy-on-inject, hooks bridged to op events, nothing written into the
+# SDK's options. Anything changed here changes both paths - which is the
+# point.
 #
 # A port of typescript/src/adapter.ts, which is canonical.
 
@@ -57,12 +58,17 @@ sub _is_station_wrap {
     # the api slug, exactly as before (design station.md 7.1).
     sub slug { return $_[0]->{slug} }
 
+    # 16: an operation the allowlist refuses ends through the SDK's own
+    # short-circuit, an error of its own class in out.point.
     sub PrePoint {
         my ( $self, $ctx ) = @_;
         $ctx->{'station$'} = {
             corr  => 'c' . ( ++$CORR_SEQ ),
             start => int( Time::HiRes::time() * 1000 ),
         };
+        my $refused = $self->{station}->_denied( $self->{slug}, $ctx );
+        $ctx->{out}{point} = $refused
+          if defined $refused && ref( $ctx->{out} ) && 'HASH' eq Scalar::Util::reftype( $ctx->{out} );
         return;
     }
 
@@ -116,7 +122,6 @@ sub feature_binding {
     return undef if defined $station->_bound_entry($client);
 
     my $utility    = $ctx->{utility};
-    my $options    = $ctx->{options};
     my $calleropts = $fopts->{calleropts};
 
     # Position guard (design station.md 3.3): the wrap must sit
@@ -157,68 +162,17 @@ sub feature_binding {
     # Registration is driven by station now: `fopts->{instance}` is where
     # station puts the instance name it knew before construction began,
     # and _register falls back to the descriptor slug, which is today's
-    # behaviour for a bare connect(SDK).
-    my ( $binding, $profile_plugin ) =
-      $station->_register( $client, $ctx->{config}, $options, $calleropts, $fopts );
+    # behaviour for a bare connect(SDK). It reads the SDK's options and
+    # writes nothing into them: an SDK reads its options once, before any
+    # feature inits (design station.md 3.6).
+    my ($binding) =
+      $station->_register( $client, $ctx->{config}, $ctx->{options}, $calleropts, $fopts );
 
     # The INSTANCE name, not the api slug. Everything below keys on it -
     # the placeholder, the transport wrap, the op events - because two
     # live instances of one api must be distinguishable at each
     # (design station.md 7.1, 7.3).
     my $name = $binding->{plugin};
-
-    # Base URL precedence (design station.md 3.5): caller opts (7) beat
-    # the profile (4), which beats the SDK's config default (1) already
-    # in the options base. calleropts is knowable on every binding form
-    # (connect/adopt and st->options both pass it).
-    if (   ref($calleropts) eq 'HASH'
-        && !defined $calleropts->{base}
-        && ref($profile_plugin) eq 'HASH'
-        && defined $profile_plugin->{base} ) {
-        $options->{base} = $profile_plugin->{base};
-    }
-
-    # Policy allowlists (design station.md 16): `allow.op` / `allow.method`
-    # are the same vocabulary the SDKs already enforce through their own
-    # `options.allow`, so station sets those SDK options FROM POLICY and
-    # enforcement stays in the SDK's own pipeline. The SDK's option form
-    # is a comma-separated string, so the policy's list joins into it.
-    # Applied at binding time, on BOTH entry paths, because connect/adopt
-    # and the declarative build both delegate here. Unlike `base` above,
-    # which is a DEFAULT the caller may override, an allowlist is
-    # ENFORCEMENT: policy wins on exactly the keys it sets.
-    my $ppolicy =
-      ref($profile_plugin) eq 'HASH' && ref( $profile_plugin->{policy} ) eq 'HASH'
-      ? $profile_plugin->{policy}
-      : undef;
-    my $pallow = defined $ppolicy ? $ppolicy->{allow} : undef;
-    if ( ref($pallow) eq 'HASH' ) {
-        my $allow =
-          { %{ ref( $options->{allow} ) eq 'HASH' ? $options->{allow} : {} } };
-        $allow->{op} = join( ',', @{ $pallow->{op} } )
-          if ref( $pallow->{op} ) eq 'ARRAY';
-        $allow->{method} = join( ',', @{ $pallow->{method} } )
-          if ref( $pallow->{method} ) eq 'ARRAY';
-        $options->{allow} = $allow;
-    }
-
-    if ( 'none' ne $binding->{rung} ) {
-        my $placeholder = $binding->{placeholder};
-
-        # A real credential already resident in the options is hoisted
-        # into the broker and replaced by the placeholder before
-        # construction completes (design station.md 3.1 adopt) -
-        # options_map and prepare output become placeholder-safe from
-        # here on.
-        my $resident = $options->{apikey};
-        if (   defined $resident
-            && !ref $resident
-            && '' ne $resident
-            && $placeholder ne $resident ) {
-            $station->_hoist( $name, $resident );
-        }
-        $options->{apikey} = $placeholder;
-    }
 
     # Wrap the transport. Copy-on-inject (design station.md 5.3) happens
     # inside Voxgig::Station::_transport; auth-inactive plugins skip
@@ -243,8 +197,8 @@ sub feature_binding {
 # whose init/hooks delegate to feature_binding - it exists so
 # connect/adopt work on any regenerated SDK, and it must stay
 # behaviorally identical to the generated feature template in
-# sdkgen-station. The station handle rides on the adapter object itself
-# (never through the options, whose deep clone would flatten it).
+# sdkgen-station. The station handle - the station, or the closure its
+# construction made - rides on the adapter object itself.
 {
 
     package Voxgig::Station::AdapterFeature;

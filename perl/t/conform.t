@@ -77,6 +77,8 @@ use Voxgig::Omni::Util qw(NULLMARK islist ismap);
 # voxgig/struct the same way, lazily.
 use Voxgig::Station qw(instance_ref);
 use Voxgig::Station::Adapter qw(adapter_feature);
+use Voxgig::Station::Allow qw(allow_check);
+use Voxgig::Station::Construct qw(construct);
 use Voxgig::Station::Descriptor qw(
   canonical_serialize envtoken normalize_descriptor secretname_default
 );
@@ -87,7 +89,7 @@ use Voxgig::Station::Feature qw(
 );
 use Voxgig::Station::Profile
   qw(block_of instance_options parse_config resolve_profile);
-use Voxgig::Station::Secrets qw(placeholder_for substitute);
+use Voxgig::Station::Secrets qw(fill placeholder_for substitute);
 use Voxgig::Station::Shape qw(normalize_config validate_config);
 use Voxgig::Station::Struct qw(struct_parse);
 
@@ -262,13 +264,15 @@ sub events_of {
     return \@shown;
 }
 
-# One request through a fake SDK's transport, its credential resident in
-# options->{apikey}: what the inner transport is handed, and what the SDK's
-# own fetchdef and options hold after the request.
+# One request through a fake SDK's transport, the instance's credentials
+# held by the broker before it binds: what the inner transport is handed,
+# and what the SDK's own fetchdef and options hold after the request.
 sub inject_of {
     my ($vin)   = @_;
     my $station = Voxgig::Station->new( { config => undef } );
-    my $options = { apikey => $vin->{apikey}, feature => { station => { active => 1 } } };
+    my $i       = 0;
+    $station->_hoist( $vin->{plugin}, $_, $i++ ) for @{ $vin->{held} };
+    my $options = $vin->{options};
     my $client  = { mode => $vin->{mode}, features => [], options => $options };
     my $sent;
     my $utility = {
@@ -280,12 +284,10 @@ sub inject_of {
             return ( { status => 200, headers => { 'content-length' => '0' } }, undef );
         }
     };
-    my $sdkopts = { server => {} };
-    $sdkopts->{auth} = { prefix => 'Bearer' } if $vin->{auth};
     my $config = {
+        %{ $vin->{config} },
         main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
         feature => {},
-        options => $sdkopts,
         entity  => {},
     };
     my $ctx =
@@ -300,9 +302,9 @@ sub inject_of {
     return {
         sent => $sent,
         kept => {
-            apikey  => $options->{apikey},
-            url     => $fetchdef->{url},
             headers => $fetchdef->{headers},
+            options => $ctx->{options},
+            url     => $fetchdef->{url},
         },
     };
 }
@@ -394,7 +396,7 @@ sub order_of {
 }
 
 # A text through the scrub, the held values hoisted; or one request through a
-# fake SDK's transport, its credential resident in options.apikey, that fails
+# fake SDK's transport, its credential hoisted before it binds, that fails
 # quoting the URLs it was handed or answers: the error the SDK sees, the http
 # and error events, and whether every event reads clean.
 sub scrub_of {
@@ -407,8 +409,9 @@ sub scrub_of {
         $station->close;
         return $out;
     }
-    my $answer  = $vin->{answer};
-    my $options = { apikey => $vin->{apikey}, feature => { station => { active => 1 } } };
+    my $answer = $vin->{answer};
+    $station->_hoist( $vin->{plugin}, $vin->{apikey} );
+    my $options = { feature => { station => { active => 1 } } };
     my $client  = { mode => 'live', features => [], options => $options };
     my $utility = {
         fetcher => sub {
@@ -482,8 +485,13 @@ sub solo_of {
         options => $vin->{auth} ? { server => {}, auth => { prefix => 'Bearer' } } : { server => {} },
         entity  => {},
     };
-    my $ctx =
-      { client => $client, utility => $utility, options => $options, config => $config };
+    my $ctx = {
+        client  => $client,
+        utility => $utility,
+        options => $options,
+        config  => $config,
+        ( defined $vin->{op} ? ( op => $vin->{op} ) : () ),
+    };
     my $feature = adapter_feature( $station, {} );
     push @{ $client->{features} }, $feature;
     $feature->init( $ctx, { active => 1 } );
@@ -511,7 +519,7 @@ my @DRIVERS = (
     [
         secretname => sub {
             my ($vin) = @_;
-            my $secretname = secretname_default( $vin->{slug} );
+            my $secretname = secretname_default( $vin->{slug}, $vin->{index} );
             return {
                 envtoken   => envtoken( $vin->{slug} ),
                 secretname => $secretname,
@@ -527,6 +535,26 @@ my @DRIVERS = (
             my ($vin) = @_;
             return substitute( $vin->{url}, $vin->{headers}, $vin->{placeholder},
                 $vin->{value} );
+        }
+    ],
+
+    [
+        construct =>
+          sub { return construct( denull( $_[0] ), placeholder_for( $_[0]{plugin} ) ) }
+    ],
+
+    [
+        fill => sub {
+            my ($vin) = @_;
+            return fill( denull( $vin->{place} ), $vin->{placeholder}, $vin->{url},
+                $vin->{defurl}, denull( $vin->{headers} ) );
+        }
+    ],
+
+    [
+        allow => sub {
+            my ($vin) = @_;
+            return allow_check( denull( $vin->{allow} ), $vin->{op}, $vin->{method} );
         }
     ],
 
