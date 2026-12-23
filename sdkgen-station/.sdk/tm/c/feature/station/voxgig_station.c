@@ -972,32 +972,39 @@ static long unpaired_surrogate(const char* text, size_t n, size_t* len) {
   return -1;
 }
 
-/* RFC 8259 8.1 asks for UTF-8, read strictly: no overlong form, no
-   surrogate, nothing past U+10FFFF. */
-static bool valid_utf8(const char* text, size_t n) {
+/* The bytes of the character `p` starts with, or 0. UTF-8 is read strictly,
+   as RFC 8259 8.1 asks: no overlong form, no surrogate, nothing past
+   U+10FFFF. The NUL that ends the text ends a character cut short. */
+static size_t utf8_char(const char* p) {
   static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
-  size_t i = 0;
-  while (i < n) {
-    unsigned char lead = (unsigned char)text[i];
-    size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
-                : 0xF0 == (lead & 0xF8) ? 3 : 4;
-    uint32_t cp;
-    size_t k;
-    if (4 == more || i + more >= n) {
+  unsigned char lead = (unsigned char)*p;
+  size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
+              : 0xF0 == (lead & 0xF8) ? 3 : 4;
+  uint32_t cp;
+  size_t k;
+  if (4 == more) {
+    return 0;
+  }
+  cp = 0 == more ? lead : (uint32_t)(lead & (0x3F >> more));
+  for (k = 1; k <= more; k++) {
+    unsigned char next = (unsigned char)p[k];
+    if (0x80 != (next & 0xC0)) {
+      return 0;
+    }
+    cp = (cp << 6) | (next & 0x3F);
+  }
+  if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
+    return 0;
+  }
+  return more + 1;
+}
+
+static bool valid_utf8(const char* text) {
+  size_t took;
+  for (; *text; text += took) {
+    if (0 == (took = utf8_char(text))) {
       return false;
     }
-    cp = 0 == more ? lead : (uint32_t)(lead & (0x3F >> more));
-    for (k = 1; k <= more; k++) {
-      unsigned char next = (unsigned char)text[i + k];
-      if (0x80 != (next & 0xC0)) {
-        return false;
-      }
-      cp = (cp << 6) | (next & 0x3F);
-    }
-    if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
-      return false;
-    }
-    i += more + 1;
   }
   return true;
 }
@@ -1017,7 +1024,7 @@ vxstn_val* vxstn_parse_config(const char* text, vxstn_error** err) {
   vxstn_sb_init(&msg);
   /* A byte order mark is valid UTF-8 and stays in the text, where the
      JSON parse refuses it. */
-  if (!valid_utf8(src, n)) {
+  if (!valid_utf8(src)) {
     vxstn_seterr(err, "station_config_invalid", "station.json is not UTF-8");
   } else if (-1 != at) {
     vxstn_sb_put(&msg, "station.json has an unpaired surrogate escape in ");
@@ -1070,8 +1077,10 @@ static void canon_escape(vxstn_sb* sb, const char* s) {
       if (c < 0x20) {
         vxstn_sb_putf(sb, "\\u%04x", (unsigned)c);
       } else {
-        /* Minimal escaping: UTF-8 bytes ride through verbatim. */
-        vxstn_sb_putn(sb, (const char*)p, 1);
+        /* A byte of no character is U+FFFD, as a reader would have it. */
+        size_t took = utf8_char((const char*)p);
+        vxstn_sb_putn(sb, 0 == took ? "\xEF\xBF\xBD" : (const char*)p, 0 == took ? 3 : took);
+        p += 0 == took ? 0 : took - 1;
       }
     }
   }

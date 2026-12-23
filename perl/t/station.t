@@ -1534,6 +1534,34 @@ subtest 'canonical: a number is written as the canonical writes it' => sub {
     );
 };
 
+subtest 'canonical: a surrogate with no partner is escaped' => sub {
+    no warnings 'surrogate';
+    is(
+        Voxgig::Station::Descriptor::canonical_serialize( { "a\x{d800}" => "\x{dfff}b\x{ffff}" } ),
+        qq({"a\\ud800":"\\udfffb\x{ffff}"}), 'in a name and in a value'
+    );
+};
+
+subtest 'an answer is read as JSON.parse reads it' => sub {
+    for (
+        [ '\ud83d'               => "\x{fffd}" ],
+        [ '\uDE00x\ud83d\ud83d'  => "\x{fffd}x\x{fffd}\x{fffd}" ],
+        [ '\ud83d\ude00'         => "\x{1f600}" ],
+        [ '\\\\ud83d'             => '\ud83d' ],
+        [ "\xef\xbf\xbf"        => "\x{ffff}" ],
+        [ "\xed\xa0\x80\xc3\xa9" => "\x{fffd}\x{e9}" ],
+        [ "\xf4\x90\x80\x80"     => "\x{fffd}" ],
+      )
+    {
+        my ( $held, $text ) = @$_;
+        my $failure =
+          Voxgig::Station::Attach::wire_error( '{"error":{"code":"c","message":"' . $held . '"}}' );
+        is( $failure->{message}, $text, unpack 'H*', $held );
+    }
+    is( Voxgig::Station::Attach::wire_error('{"error":{"code":"c","message":"\ud8zz"}}'),
+        undef, 'an escape that is no hex' );
+};
+
 # The normalized form is an input to VALIDATION and to nothing else, so
 # the raw config every other consumer reads must come back untouched.
 subtest 'normalize_config never mutates its input' => sub {

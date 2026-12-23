@@ -399,7 +399,7 @@ sub _registered {
     return if $epoch != $self->{epoch} || 'attached' ne $self->{state};
 
     return $self->_lose( 'lost: ' . _describe( $ex->{error} ) ) if $ex->{error};
-    my $parsed = _parse_json( $ex->{body} );
+    my $parsed = Voxgig::Station::Attach::read_json( $ex->{body} );
     my $sid    = ref($parsed) eq 'HASH' ? $parsed->{session} : undef;
     if (   200 != $ex->{status}
         || !defined $sid
@@ -479,7 +479,7 @@ sub _polled {
     delete $sess->{poll}
       if $sess->{poll} && Scalar::Util::refaddr( $sess->{poll} ) == Scalar::Util::refaddr($ex);
     return if $ex->{error} || 200 != $ex->{status};
-    my $parsed   = _parse_json( $ex->{body} );
+    my $parsed   = Voxgig::Station::Attach::read_json( $ex->{body} );
     my $answered = ref($parsed) eq 'HASH' ? $parsed->{version} : undef;
     return
       if !_number($answered)
@@ -785,11 +785,6 @@ sub _header_map {
     return \%out;
 }
 
-sub _parse_json {
-    my ($bytes) = @_;
-    return eval { JSON::PP->new->allow_nonref->decode( Encode::decode( 'UTF-8', $bytes ) ) };
-}
-
 # The canonical writer's text as UTF-8: JSON::PP keeps 15 digits of a
 # number, and writes one that is not finite as no JSON at all.
 sub _json {
@@ -803,16 +798,11 @@ sub _json {
 sub _plain {
     my ($v) = @_;
     my $type = ref $v;
-    return { map { _text($_) => _plain( $v->{$_} ) } keys %$v } if 'HASH' eq $type;
+    return { map { Voxgig::Station::Attach::lossy_text($_) => _plain( $v->{$_} ) } keys %$v }
+      if 'HASH' eq $type;
     return [ map { _plain($_) } @$v ] if 'ARRAY' eq $type;
     return $v if $type || !defined $v || !Voxgig::Station::Attach::is_string($v);
-    return _text($v);
-}
-
-sub _text {
-    my ($s) = @_;
-    return $s if utf8::is_utf8($s) || $s !~ /[\x80-\xff]/;
-    return Encode::decode( 'UTF-8', $s );
+    return Voxgig::Station::Attach::lossy_text($v);
 }
 
 sub _unanswered {

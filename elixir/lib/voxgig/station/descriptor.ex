@@ -244,7 +244,7 @@ defmodule Voxgig.Station.Descriptor do
 
   defp json_string(s) do
     inner =
-      for <<c::utf8 <- s>>, into: "" do
+      for <<c::utf8 <- Attach.lossy_text(s)>>, into: "" do
         case c do
           ?" -> "\\\""
           ?\\ -> "\\\\"

@@ -968,6 +968,20 @@ attach_case 'a session polls its policy from the binding\'s version and register
     is_deeply( [ $fake->cuts ], ['/v1/policy/acme'], 'close ends the held poll' );
 };
 
+attach_case 'an answer that escapes a surrogate with no partner is read' => sub {
+    with_token(ATTACH_TOKEN);
+    my $fake = start_fake(
+        member  => '"x":"\ud83d"',
+        binding => sub {
+            return { state => 'approved', resolve => 'library', ttlSeconds => 300, version => $_[0] };
+        },
+        policy => sub { return 1 == $_[2] ? { version => 2 } : undef },
+    );
+    bound_acme( attach_station( proxy => $fake->url ) );
+    wait_until( 'two polls', 3000, sub { 2 == count_of( $fake, '/v1/policy/acme' ) } );
+    is_deeply( polls_from($fake), [ 1, 2 ], 'the registration and the policy are read' );
+};
+
 for my $failed ( [ 'refused', { status => 500 } ], [ 'cut short', { cut => 1 } ] ) {
     my ( $how, $answer ) = @$failed;
     attach_case "a poll answered at the same version is held again, and one $how waits for the heartbeat" => sub {

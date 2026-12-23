@@ -611,10 +611,9 @@ func rawHeader(raw []string, name string) (string, bool) {
 }
 
 func wireError(body []byte) (string, string, bool) {
+	// The error for a number past the largest double leaves the rest read.
 	var parsed any
-	if nil == body || nil != json.Unmarshal(body, &parsed) {
-		return "", "", false
-	}
+	_ = json.Unmarshal(body, &parsed)
 	failure, _ := asMap(parsed)["error"].(map[string]any)
 	code, is := failure["code"].(string)
 	if !is {

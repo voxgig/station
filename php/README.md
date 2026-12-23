@@ -267,6 +267,11 @@ W5.8 gives this port its wire client.
   `canonical_serialize` carries the same variance: an empty map that
   arrived as a PHP array emits `[]`, while a deliberate `(object)[]`
   keeps `{}`.
+- **A `station.json` with a name that starts with `\u0000` is refused.**
+  `JSON.parse` takes it, but PHP refuses an object a property of such a
+  name, and struct's validation makes an object of each map. `open()`
+  answers `station_config_invalid` instead of PHP's own `Error`. Such a
+  character anywhere else in a name, or in a value, is taken.
 - Value semantics also make copy-on-inject (design station.md 5.3) hold
   by construction - the middleware still swaps only its own copy.
 - **The loader (design 6.3) resolves through CLASS AUTOLOADING**, which

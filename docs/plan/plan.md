@@ -307,7 +307,10 @@ every language, and can ship in 0.3.x:
   refused value in their own way, where each writes the canonical's
   text now. The daemon wrote a numeric id of a million or more in
   exponent form, and kept a credential that an upstream's JSON echoed
-  with escapes; it does neither now (W2.28).
+  with escapes; it does neither now. Seven links refused or misread
+  some of a proxy's answers, and six ports' canonical text broke, or was
+  not UTF-8, where a value was not; each is read and written as
+  JavaScript would now (W2.28).
 - Found while W2.28's c and cpp part was prepared, with no issue: with
   the machine's language set to Turkish, java, lua and cpp built the
   wrong credential names, and with it set to German, c and cpp read

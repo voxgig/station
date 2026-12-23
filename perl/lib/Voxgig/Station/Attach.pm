@@ -283,7 +283,7 @@ sub answer_of {
     if ( $status < 200 || $status > 599 ) {
         return {
             refused => 'station_upstream',
-            message => 'upstream status ' . _text($status_text) . ' cannot be carried',
+            message => 'upstream status ' . lossy_text($status_text) . ' cannot be carried',
         };
     }
 
@@ -398,10 +398,22 @@ sub text_of {
     return $text;
 }
 
+# An escaped pair, an escaped surrogate with no partner, or another escape.
+my $HEX2    = qr/[0-9a-fA-F]{2}/;
+my $ESCAPED = qr/(\\(?:u[dD][89abAB]$HEX2\\u[dD][c-fC-F]$HEX2|(u[dD][89a-fA-F]$HEX2)|.))/s;
+
+# The value, or undef for text that is not JSON. JSON::PP refuses a
+# surrogate with no partner, which reads as U+FFFD here.
+sub read_json {
+    my $text = lossy_text( $_[0] );
+    $text =~ s/$ESCAPED/defined $2 ? '\ufffd' : $1/ge;
+    return eval { JSON::PP->new->allow_nonref->decode($text) };
+}
+
 sub wire_error {
     my ($body) = @_;
     return undef unless defined $body && !ref $body;
-    my $parsed = eval { JSON::PP->new->allow_nonref->decode( _text($body) ) };
+    my $parsed = read_json($body);
     return undef unless ref($parsed) eq 'HASH';
     my $failure = $parsed->{error};
     return undef
@@ -457,11 +469,14 @@ sub _bytes {
 }
 
 # Bytes read as UTF-8, a malformed sequence replaced, as a reader would.
-sub _text {
+# Encode's strict UTF-8 replaces noncharacters too, which are text.
+sub lossy_text {
     my ($s) = @_;
     my $text = defined $s ? "$s" : '';
     return $text if utf8::is_utf8($text);
-    return Encode::decode( 'UTF-8', $text );
+    $text = Encode::decode( 'utf8', $text );
+    $text =~ s/[\x{D800}-\x{DFFF}]|[^\x{0}-\x{10FFFF}]/\x{FFFD}/g;
+    return $text;
 }
 
 sub _same {
