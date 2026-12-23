@@ -42,9 +42,9 @@ orientation; that directory is the authority.
 | Ruby | `ruby/` | sekreto rb | unit, corpus (22 sections) | full declarative front door |
 | PHP | `php/` | sekreto php | unit, corpus (19 of 22 sections) | full declarative front door |
 | Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (22 sections) | full declarative front door |
-| Java | `java/` | sekreto java | unit, corpus (19 sections) | full declarative front door |
+| Java | `java/` | sekreto java | unit, corpus (22 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
-| C# | `csharp/` | sekreto csharp | unit, corpus (19 sections) | full declarative front door |
+| C# | `csharp/` | sekreto csharp | unit, corpus (22 sections) | full declarative front door |
 | Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
 | Dart | `dart/` | sekreto dart, vendored with the plugin library it imports, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
 | Elixir | `elixir/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
