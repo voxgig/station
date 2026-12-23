@@ -100,13 +100,14 @@ subtest 'the caller\'s own key does not ride the activation entry' => sub {
     Voxgig::Station->reset;
 };
 
-subtest 'inverted binding: the activation entry holds neither' => sub {
+subtest 'inverted binding: the options hold neither' => sub {
     Voxgig::Station->reset;
     my $st      = Voxgig::Station->open( { config => undef } );
     my $options = $st->options( { apikey => $SECRET } );
 
-    is( $options->{apikey}, $SECRET, 'the SDK still gets the key it is given' );
-    unlike( shows( $options->{feature}{station} ), qr/\Q$SECRET\E/, 'the entry' );
+    ok( !exists $options->{apikey}, 'construction takes the key out' );
+    unlike( shows($options), qr/\Q$SECRET\E/, 'the options' );
+    unlike( shows($st),      qr/\Q$SECRET\E/, 'the station' );
     ok( !reaches_station($options), 'the options reach no Station' );
     $st->close;
     Voxgig::Station->reset;

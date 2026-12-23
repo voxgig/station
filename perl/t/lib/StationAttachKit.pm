@@ -23,6 +23,7 @@ use Time::HiRes ();
 
 use Voxgig::Station;
 use Voxgig::Station::Adapter ();
+use Voxgig::Station::Secrets ();
 
 use constant {
     ATTACH_TOKEN => 'token-attach-5f1e2d3c4b5a6978',
@@ -275,14 +276,15 @@ sub _shown {
 }
 
 # One SDK bound to the station as the carried adapter binds it, sending as
-# the SDK's pipeline does: the placeholder in its auth header.
+# the SDK's pipeline does: the placeholder in its auth header, as station's
+# construction plants it.
 package StationAttachKit::Harness;
 
 sub new {
     my ( $class, $st, $slug, $fetcher, $config ) = @_;
     my $client  = { mode => 'live', features => [] };
     my $utility = { fetcher => $fetcher };
-    my $options = { apikey => '' };
+    my $options = { apikey => Voxgig::Station::Secrets::placeholder_for($slug) };
     $client->{options} = $options;
     my $self = bless {
         client  => $client,

@@ -2,7 +2,7 @@
 # RUN-SOME: perl -Ilib -It t/station.t
 #
 # Focused unit tests for the parts the corpus cannot express without an
-# SDK: the binding (wrap position, placeholder planting, hoist), the
+# SDK: construction and the binding (wrap position, what each holds), the
 # transport middleware (copy-on-inject, mock skip, status-0 mapping,
 # hosts policy + manual redirects, require-proxy fail-closed, secret
 # miss), and the event surface. A miniature duck-typed SDK stands in for
@@ -81,6 +81,7 @@ sub bind_client {
         apikey  => defined $opts->{apikey} ? $opts->{apikey} : '',
         base    => 'http://localhost:8903',
         feature => { station => { active => 1 } },
+        %{ $opts->{extra} || {} },
     };
     $client->{options} = $options;
 
@@ -97,7 +98,7 @@ sub bind_client {
     push @{ $client->{features} }, $feature;
     push @{ $client->{features} }, @{ $opts->{post_features} || [] };
 
-    my $fopts = { %{ $options->{feature}{station} } };
+    my $fopts = { %{ $options->{feature}{station} }, %{ $opts->{fopts} || {} } };
     $feature->init( $ctx, $fopts );
 
     return {
@@ -112,6 +113,13 @@ sub bind_client {
 sub events_of {
     my ( $station, $kind ) = @_;
     return [ grep { $kind eq $_->{kind} } @{ $station->events } ];
+}
+
+# The station warnings, less the solo-mode notice.
+sub credential_warns {
+    my ($station) = @_;
+    return [ map { $_->{meta}{warn} }
+          grep { 0 != index( $_->{meta}{warn} // '', 'proxy ' ) } @{ events_of( $station, 'station' ) } ];
 }
 
 sub reset_env {
@@ -134,6 +142,9 @@ sub reset_env {
 {
 
     package StubSDK;
+
+    # The transport a test reads what was sent from.
+    our $INNER;
 
     our $CONFIG = {
         main => {
@@ -168,7 +179,7 @@ sub reset_env {
         }, $class;
 
         $self->{utility} =
-          { fetcher => sub { return ( main::okres(), undef ) } };
+          { fetcher => $StubSDK::INNER // sub { return ( main::okres(), undef ) } };
         $self->{ctx} = {
             client  => $self,
             utility => $self->{utility},
@@ -278,13 +289,21 @@ subtest 'close resets ambient and warns of what no instance used' => sub {
 
 # --- binding (design station.md 3) ---
 
-subtest 'binding plants placeholder and registers' => sub {
+subtest 'binding registers and writes nothing into options' => sub {
     reset_env();
     local $ENV{GNARLY_PETS_APIKEY} = 'k-123';
     my $st = Voxgig::Station->new( { config => undef } );
     my $b = bind_client( $st, sub { return ( okres(), undef ) } );
 
-    is( $b->{options}{apikey}, $PLACEHOLDER, 'placeholder planted' );
+    is_deeply(
+        $b->{options},
+        {
+            apikey  => '',
+            base    => 'http://localhost:8903',
+            feature => { station => { active => 1 } },
+        },
+        'the options are as the SDK was given them'
+    );
     is( scalar @{ $st->plugins }, 1, 'one plugin' );
     is( $st->plugins->[0]{slug}, 'gnarly-pets', 'slug' );
     is( $st->plugins->[0]{rung}, 'R1',          'rung' );
@@ -292,7 +311,7 @@ subtest 'binding plants placeholder and registers' => sub {
     is( $st->descriptor_of('gnarly-pets')->{target}, 'perl', 'descriptor target' );
 };
 
-subtest 'binding hoists a resident credential' => sub {
+subtest 'binding holds a credential the SDK places itself' => sub {
     reset_env();
     my $st = Voxgig::Station->new( { config => undef } );
     my $seen;
@@ -306,26 +325,87 @@ subtest 'binding hoists a resident credential' => sub {
         { apikey => 'r7' }
     );
 
-    is( $b->{options}{apikey}, $PLACEHOLDER, 'placeholder planted over resident' );
-    my @warns = grep {
-        'station' eq $_->{kind}
-          && 0 <= index( ( $_->{meta}{warn} || '' ), 'hoisted' )
-    } @{ $st->events };
-    is( scalar @warns, 1, 'hoist warning' );
+    is( $b->{options}{apikey}, 'r7', 'the options keep it' );
+    is_deeply(
+        credential_warns($st),
+        [     'the SDK\'s options [apikey] hold a credential station did not put there, '
+            . 'which the SDK places itself and station holds only to scrub; construct the '
+            . 'SDK through station to have it hold the credential' ],
+        'one warning, naming the remedy'
+    );
 
-    # The hoisted value is injected on the wire without any store.
+    # The SDK's own credential goes out as it placed it, resolving nothing.
     my ( $res, $err ) = $b->{utility}{fetcher}->(
         $b->{ctx},
+        'http://localhost:8903/x',
+        { method => 'GET', headers => { authorization => 'Bearer r7' } }
+    );
+    is( $err, undef, 'no error' );
+    is( $res->{status}, 200, 'ok' );
+    is( $seen, 'Bearer r7', 'sent as the SDK placed it' );
+
+    # ...and the scrub covers it, whatever its length (no 4-char floor -
+    # sekreto's own redact would leave a 2-char value in place).
+    is( $st->redact('r7'), '[redacted]', 'exact-value scrub, no floor' );
+};
+
+subtest 'construction hoists a resident credential' => sub {
+    reset_env();
+    provide( 'gnarly-pets', stub_factory() );
+    my $seen;
+    local $StubSDK::INNER = sub { $seen = $_[2]{headers}{authorization}; return ( okres(), undef ) };
+    my $st = Voxgig::Station->new( { config => undef } );
+    my $sdk = $st->connect( 'StubSDK', { instance => 'gnarly-pets', apikey => 'resident-1' } );
+    is( $sdk->{options}{apikey}, $PLACEHOLDER, 'constructed with the placeholder' );
+    is_deeply(
+        credential_warns($st),
+        [     'a resident credential [apikey] was hoisted out of the SDK\'s options into the '
+            . 'broker, for instance "gnarly-pets", which places it on each request; prefer '
+            . 'configuring the secret name and letting sekreto resolve it' ],
+        'the hoist warning'
+    );
+
+    my ( $res, $err ) = $sdk->{utility}{fetcher}->(
+        $sdk->{ctx},
         'http://localhost:8903/x',
         { method => 'GET', headers => { authorization => 'Bearer ' . $PLACEHOLDER } }
     );
     is( $err, undef, 'no error' );
     is( $res->{status}, 200, 'ok' );
-    is( $seen, 'Bearer r7', 'hoisted value injected' );
+    is( $seen, 'Bearer resident-1', 'the hoisted value goes in its place' );
+    is( $st->redact('resident-1'), '[redacted]', 'held for the scrub' );
+};
 
-    # ...and the scrub covers it, whatever its length (no 4-char floor -
-    # sekreto's own redact would leave a 2-char value in place).
-    is( $st->redact('r7'), '[redacted]', 'exact-value scrub, no floor' );
+subtest 'an unnamed construction strips the key and says how to hold it' => sub {
+    reset_env();
+    provide( 'gnarly-pets', stub_factory() );
+    local $ENV{GNARLY_PETS_APIKEY} = 'from-env';
+    my $seen;
+    local $StubSDK::INNER = sub { $seen = $_[2]{headers}{authorization}; return ( okres(), undef ) };
+    my $st = Voxgig::Station->new( { config => undef } );
+    my $sdk = $st->connect( 'StubSDK', { apikey => 'resident-1', token => 'other' } );
+
+    ok( !exists $sdk->{options}{apikey}, 'the key is taken out' );
+    ok( !exists $sdk->{options}{token},  'every credential name is' );
+    is_deeply(
+        credential_warns($st),
+        [
+                'a resident credential [apikey] was hoisted out of the SDK\'s options into the '
+              . 'broker, for instance "gnarly-pets", which places it on each request; prefer '
+              . 'configuring the secret name and letting sekreto resolve it',
+            'construction took [token] out of the SDK\'s options, and instance "gnarly-pets" '
+              . 'does not use them; pass { instance: "gnarly-pets" } to name the instance '
+              . 'before construction'
+        ],
+        'what was hoisted, and what was dropped'
+    );
+
+    # The SDK places nothing, so the transport places the placeholder and
+    # the hoisted value goes in its place.
+    my ( undef, $err ) = $sdk->{utility}{fetcher}
+      ->( $sdk->{ctx}, 'http://localhost:8903/x', { method => 'GET', headers => {} } );
+    is( $err,  undef,               'no error' );
+    is( $seen, 'Bearer resident-1', 'placed by the transport' );
 };
 
 subtest 'wrap order guard ignores inert base strays' => sub {
@@ -335,10 +415,9 @@ subtest 'wrap order guard ignores inert base strays' => sub {
     # The generated feature factory falls back to a base feature for
     # unknown names (a pre-station SDK given an active station entry) -
     # the stray can never wrap, so the guard excludes it.
-    my $b = bind_client( $st, sub { return ( okres(), undef ) },
+    bind_client( $st, sub { return ( okres(), undef ) },
         { pre_features => [ { name => 'base' } ] } );
     is( scalar @{ $st->plugins }, 1, 'bound' );
-    is( $b->{options}{apikey}, $PLACEHOLDER, 'placeholder planted' );
 };
 
 subtest 'second bind of same client is inert' => sub {
@@ -377,17 +456,13 @@ subtest 'profile base applied unless caller base wins' => sub {
         },
     };
     my $st = Voxgig::Station->new( { config => $config } );
-    my $b = bind_client( $st, sub { return ( okres(), undef ) },
-        { calleropts => {} } );
-    is( $b->{options}{base}, 'http://profile:9', 'profile base applied' );
+    is( $st->options( 'gnarly-pets', {} )->{base}, 'http://profile:9', 'profile base applied' );
+    is( $st->options( 'gnarly-pets', { base => 'http://caller:7' } )->{base},
+        'http://caller:7', 'caller base wins' );
 
-    my $st2 = Voxgig::Station->new( { config => $config } );
-    my $b2  = bind_client(
-        $st2,
-        sub { return ( okres(), undef ) },
-        { calleropts => { base => 'http://caller:7' } }
-    );
-    is( $b2->{options}{base}, 'http://localhost:8903', 'caller base wins' );
+    # Binding writes nothing: the base reaches an SDK only by construction.
+    my $b = bind_client( $st, sub { return ( okres(), undef ) }, { calleropts => {} } );
+    is( $b->{options}{base}, 'http://localhost:8903', 'binding leaves the base' );
 };
 
 # --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -2180,7 +2255,98 @@ subtest 'sekreto own redact cannot hide an encoded form' => sub {
     is( $broker->scrub('k=abcd%21x'), 'k=[redacted]', 'sekreto runs second' );
 };
 
-subtest 'policy allowlists reach the SDK own options' => sub {
+sub allow_station {
+    my ($allow) = @_;
+    return Voxgig::Station->new(
+        {
+            config => {
+                station  => 1,
+                profiles =>
+                  { default => { sdk => { 'gnarly-pets' => { policy => { allow => $allow } } } } },
+            }
+        }
+    );
+}
+
+# An entity operation's context, as the pipeline hands it to PrePoint.
+sub opctx {
+    my ( $client, $entity, $name, $reqmatch ) = @_;
+    return {
+        client   => $client,
+        op       => { entity => $entity, name => $name, input => 'match' },
+        reqmatch => $reqmatch // {},
+        out      => {},
+    };
+}
+
+subtest 'policy allow leaves the SDK own options allow' => sub {
+    reset_env();
+    my $own = { op => 'create,load,list', method => 'GET,POST' };
+    my $b   = bind_client(
+        allow_station( { op => [ 'load', 'list' ], method => ['GET'] } ),
+        sub { return ( okres(), undef ) },
+        { extra => { allow => {%$own} } }
+    );
+    my $c = bind_client( allow_station( { op => ['load'] } ), sub { return ( okres(), undef ) } );
+    is_deeply( $b->{options}{allow}, $own, 'policy writes nothing into the SDK\'s allow' );
+    ok( !exists $c->{options}{allow}, 'nor adds one' );
+};
+
+subtest 'policy allow refuses an entity op at PrePoint' => sub {
+    reset_env();
+    my $st = allow_station( { op => [ 'load', 'planet.list' ] } );
+    my $b = bind_client( $st, sub { return ( okres(), undef ) } );
+
+    my $refused = opctx( $b->{client}, 'planet', 'create' );
+    $b->{feature}->PrePoint($refused);
+    is( $refused->{out}{point}->code, 'station_op_allow', 'refused in out.point' );
+    is( "$refused->{out}{point}",
+        'station_op_allow: operation "planet.create" denied by the allow.op policy of plugin '
+          . '"gnarly-pets"',
+        'naming the operation'
+    );
+
+    for my $pair ( [ 'planet', 'load' ], [ 'planet', 'list' ] ) {
+        my $admitted = opctx( $b->{client}, @$pair );
+        $b->{feature}->PrePoint($admitted);
+        ok( !exists $admitted->{out}{point}, join( '.', @$pair ) );
+    }
+
+    my $acted = opctx( $b->{client}, 'planet', 'create', { '$action' => 'launch' } );
+    $b->{feature}->PrePoint($acted);
+    is( "$acted->{out}{point}",
+        'station_op_allow: operation "planet.create:launch" denied by the allow.op policy of '
+          . 'plugin "gnarly-pets"',
+        'an action names its key'
+    );
+
+    is_deeply( [ map { $_->{err}{code} } @{ events_of( $st, 'error' ) } ],
+        [ 'station_op_allow', 'station_op_allow' ], 'an error event for each' );
+};
+
+subtest 'policy allow meets each request in the transport, in test mode too' => sub {
+    reset_env();
+    my $st = allow_station( { op => [ 'planet.load', 'direct' ], method => ['get'] } );
+    my $sent = 0;
+    my $b = bind_client( $st, sub { $sent++; return ( okres(), undef ) } );
+    $b->{client}{mode} = 'test';
+    my $send = sub {
+        my ( $op, $method ) = @_;
+        my $ctx = { %{ $b->{ctx} }, ( defined $op ? ( op => $op ) : () ) };
+        return $b->{utility}{fetcher}->( $ctx, 'https://api.x.com/v1', { method => $method } );
+    };
+
+    is( ( $send->( { entity => 'planet', name => 'load' }, 'GET' ) )[0]{status}, 200, 'load' );
+    is( ( $send->( { entity => '', name => 'direct' }, 'GET' ) )[0]{status}, 200, 'direct' );
+    is( ( $send->( { entity => 'planet', name => 'remove' }, 'GET' ) )[1]->code,
+        'station_op_allow', 'remove' );
+    is( ( $send->( { entity => '_', name => 'direct' }, 'POST' ) )[1]->code,
+        'station_method_allow', 'a POST' );
+    is( ( $send->( undef, 'DELETE' ) )[1]->code, 'station_method_allow', 'no operation' );
+    is( $sent, 2, 'only the admitted reach the transport' );
+};
+
+subtest 'policy allow at the api level reaches a tagged instance' => sub {
     reset_env();
     my $st = Voxgig::Station->new(
         {
@@ -2188,27 +2354,22 @@ subtest 'policy allowlists reach the SDK own options' => sub {
                 station  => 1,
                 profiles => {
                     default => {
-                        sdk => {
-                            'gnarly-pets' => {
-                                policy => {
-                                    allow => {
-                                        op     => [ 'find', 'list' ],
-                                        method => ['GET'],
-                                    }
-                                }
-                            }
-                        }
+                        api => { 'gnarly-pets' => { policy => { allow => { method => ['GET'] } } } },
+                        sdk => { 'gnarly-pets$eu' => {} },
                     }
                 },
             }
         }
     );
-    my $b = bind_client( $st, sub { return ( okres(), undef ) } );
-
-    # Unlike `base`, which is a DEFAULT the caller may override, an
-    # allowlist is ENFORCEMENT: policy wins on exactly the keys it sets.
-    is( $b->{options}{allow}{op},     'find,list', 'op allowlist applied' );
-    is( $b->{options}{allow}{method}, 'GET',       'method allowlist applied' );
+    my $b = bind_client( $st, sub { return ( okres(), undef ) },
+        { fopts => { as => 'eu' } } );
+    my ( undef, $err ) =
+      $b->{utility}{fetcher}->( $b->{ctx}, 'https://api.x.com/v1', { method => 'POST' } );
+    is( "$err",
+        'station_method_allow: method "POST" denied by the allow.method policy of plugin '
+          . '"gnarly-pets$eu"',
+        'refused under the instance'
+    );
 };
 
 subtest 'the descriptor carries a feature option schema and role' => sub {

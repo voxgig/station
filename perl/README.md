@@ -31,9 +31,22 @@ $station->tap(sub { print Voxgig::Station::Descriptor::canonical_serialize($_[0]
 Inverted binding and the retrofit path work the same way:
 
 ```perl
-my $sdk = TaskpadSDK->new($station->options());     # inverted binding
+my $sdk = TaskpadSDK->new($station->options('taskpad'));          # inverted binding
 my $sdk = $station->adopt('TaskpadSDK', { apikey => $resident });  # hoists
 ```
+
+An SDK reads its options once, when it is constructed (design 3.6), so
+what station gives it goes into those options and nowhere later. Naming
+the instance, here or with `{ instance => 'taskpad' }` on `connect()`,
+lets the profile's options and base reach the constructor, and so does
+the placeholder at each credential option of an API key or bearer
+instance whose SDK has registered. Unnamed, the SDK is constructed with
+no credential, and the transport puts the placeholder where the SDK put
+none. Either way the credential options the caller passed are taken
+out, and the binding holds what the instance uses. Nothing writes into
+the SDK's options after it is constructed: a perl SDK of sdkgen 4.80.1
+or 5.0.0 has read them into its option table by then, so a write during
+feature init reaches nothing it does.
 
 ## The declarative front door
 
@@ -121,7 +134,9 @@ Vendoring.
 | `lib/Voxgig/Station/Attach.pm` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `lib/Voxgig/Station/ProxyLink.pm` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, each an exchange on a socket that never blocks |
 | `lib/Voxgig/Station/Ref.pm` | the ref grammar, which is plugin's, and the wording of its two rules |
-| `lib/Voxgig/Station/Adapter.pm` | `feature_binding` (both entry paths) + the carried adapter |
+| `lib/Voxgig/Station/Adapter.pm` | `feature_binding` (both entry paths), the carried adapter, the `PrePoint` refusal |
+| `lib/Voxgig/Station/Construct.pm` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design 3.6) |
+| `lib/Voxgig/Station/Allow.pm` | the allowlist station enforces itself, at `PrePoint` and in its transport (design 16) |
 | `lib/Voxgig/Station/Descriptor.pm` | normalizer + canonical serializer + `envtoken`/`secretname_default` |
 | `lib/Voxgig/Station/Shape.pm` | `normalize_config`, `validate_config`, the defaults tables, and each `api` and `sdk` key held to what its map is keyed by |
 | `lib/Voxgig/Station/Feature.pm` | the feature merge, the feature order, on plugin's sort, the descriptor-derived checker |
@@ -131,7 +146,7 @@ Vendoring.
 | `lib/Voxgig/Station/Error.pm` | `StationError` + the pinned code catalog |
 | `lib/Voxgig/Station/Events.pm` | the bounded ring buffer + tap |
 | `lib/Voxgig/Station/Profile.pm` | `station.json` lookup, config scope, profile resolution, on plugin's option ladder |
-| `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto` |
+| `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto`, a credential per position, and where the transport puts the placeholder when the SDK put none |
 | `t/conform.t` | the shared conformance corpus, via voxgig/omni |
 | `t/station.t` | focused unit tests (binding, injection, policy, events, the declarative surface) |
 | `t/attach.t` | attaching, against a fake proxy that speaks the wire (`t/lib/StationAttachKit.pm`), and the wire's framing, against a server written by hand |
@@ -174,7 +189,7 @@ file every port runs — through the Perl
 (and `PLUGIN_HOME`, `SEKRETO_HOME`, `STRUCT_HOME`) if the checkouts are
 not siblings of this repository.
 
-The suite runs all nineteen of the corpus's sections, and WHICH ones is
+The suite runs all twenty-two of the corpus's sections, and WHICH ones is
 not a matter of what happens to be written out by hand: `t/conform.t`
 declares a `@DRIVERS` table (section name -> subject) and a `@PENDING`
 table (section name -> the reason it is not run), REGISTERS the
@@ -269,7 +284,17 @@ something rather than the design:
   rather than concurrently.
 - **`options` takes an optional LEADING instance name**
   (`$station->options($name, $extra)`), so every existing
-  `$station->options({...})` call is unchanged.
+  `$station->options({...})` call is unchanged, and constructs an SDK
+  that is not named.
+- **What construction took waits in a `Hash::Util::FieldHash`**, keyed
+  by the station handle: the closure the station feature's options
+  carry, which the generated `make_options` copies by reference. The
+  record goes when the closure does.
+- **A refused operation is the SDK's own error.** A generated perl SDK
+  ends an operation at `PrePoint` only when `$ctx->{out}{point}` holds
+  an error of its own class, and reads anything else as the point, so
+  the binding hands it `$ctx->make_error()` with station's code and
+  message, and the error event carries station's error.
 - **Construction options are snake_case** here, matching the rest of the
   port: `repo_scoped`, not `repoScoped`.
 - **The link has no thread.** Every exchange with the proxy is a

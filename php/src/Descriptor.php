@@ -15,6 +15,8 @@ declare(strict_types=1);
 
 namespace Voxgig\Station;
 
+require_once __DIR__ . '/Kind.php';
+
 /**
  * The ONLY way to build an env-var token in station, mirroring sdkgen's
  * packageMeta envToken exactly: 'gnarly-pets' -> 'GNARLY_PETS'. The
@@ -32,11 +34,12 @@ function envtoken(mixed $name): string
  * The default sekreto name for a plugin (design station.md 5.1):
  * envtoken(slug) lowercased, plus '.apikey'. sekreto's envkey() then
  * yields exactly the env var the SDK's README documents:
- * gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
+ * gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential, Basic's
+ * password, takes '.secret'.
  */
-function secretname_default(string $slug): string
+function secretname_default(string $slug, ?int $index = null): string
 {
-    return strtolower(envtoken($slug)) . '.apikey';
+    return strtolower(envtoken($slug)) . (1 === $index ? '.secret' : '.apikey');
 }
 
 /**
@@ -93,6 +96,89 @@ function descriptor_kind_of(mixed $type): string
     return '';
 }
 
+/**
+ * sdkgen writes `auth.name` and `auth.in` only where they differ from a
+ * header named Authorization, and its newer configs `in` on the scheme alone.
+ *
+ * @param array<string, mixed> $config
+ * @return array<string, mixed>
+ */
+function descriptor_auth(array $config, string $slug): array
+{
+    $given = $config['options']['auth'] ?? null;
+    $opts = is_map($given) ? map_entries($given) : null;
+    $active = null !== $opts && false !== ($opts['active'] ?? null);
+    $auth = [
+        'active' => $active,
+        'prefix' => null !== $opts ? string_text($opts['prefix'] ?? '') : '',
+        'secretname' => secretname_default($slug),
+        'credential' => [],
+    ];
+    if (!$active) {
+        return $auth;
+    }
+
+    $primary = descriptor_primary_scheme($config);
+    if (descriptor_nonempty($opts['name'] ?? null)) {
+        $auth['name'] = $opts['name'];
+    }
+    $pauth = is_map($primary['auth'] ?? null) ? map_entries($primary['auth']) : [];
+    $where = descriptor_nonempty($opts['in'] ?? null) ? $opts['in'] : ($pauth['in'] ?? null);
+    if (descriptor_nonempty($where)) {
+        $auth['in'] = $where;
+    }
+
+    $auth['kind'] = descriptor_credential_kind($primary['kind'] ?? null, $opts, $where);
+
+    $needs = $config['needs'] ?? null;
+    $options = is_listv($needs) && 0 < count($needs)
+        ? array_map(fn($n) => string_text($n), array_slice($needs, 0, 2))
+        : ('basic' === $auth['kind'] ? ['apikey', 'secret'] : ['apikey']);
+    foreach ($options as $i => $option) {
+        $auth['credential'][] = ['option' => $option, 'secretname' => secretname_default($slug, $i)];
+    }
+    return $auth;
+}
+
+/**
+ * The scheme whose `needs` are the config's, else the first.
+ *
+ * @param array<string, mixed> $config
+ * @return array<string, mixed>
+ */
+function descriptor_primary_scheme(array $config): array
+{
+    $schemes = [];
+    foreach (is_listv($config['schemes'] ?? null) ? $config['schemes'] : [] as $s) {
+        if (is_map($s)) {
+            $schemes[] = map_entries($s);
+        }
+    }
+    $needs = $config['needs'] ?? null;
+    foreach ($schemes as $s) {
+        if (is_listv($s['needs'] ?? null) && $s['needs'] === $needs) {
+            return $s;
+        }
+    }
+    return $schemes[0] ?? [];
+}
+
+/** @param array<string, mixed> $opts */
+function descriptor_credential_kind(mixed $declared, array $opts, mixed $where): string
+{
+    if (in_array($declared, ['apikey', 'bearer', 'basic', 'hmac'], true)) {
+        return $declared;
+    }
+    if (true === ($opts['basic'] ?? null)) {
+        return 'basic';
+    }
+    $prefix = $opts['prefix'] ?? '';
+    if ('bearer' === strtolower(is_string($prefix) ? $prefix : '') && (null === $where || 'header' === $where)) {
+        return 'bearer';
+    }
+    return 'apikey';
+}
+
 function normalize_descriptor(mixed $config, mixed $active_features = null): array
 {
     $warnings = [];
@@ -113,28 +199,16 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
     $target = null === ($main['target'] ?? null) ? 'unknown' : string_text($main['target']);
 
     $server = [];
-    $svr = is_array($options['server'] ?? null) ? $options['server'] : [];
+    $variable = $options['server']['variable'] ?? null;
+    $svr = is_map($variable) ? map_entries($variable)
+        : (is_array($options['server'] ?? null) ? $options['server'] : []);
     $skeys = array_map('strval', array_keys($svr));
     sort($skeys, SORT_STRING);
     foreach ($skeys as $k) {
         $server[] = ['name' => $k, 'value' => string_text($svr[$k])];
     }
 
-    $auth_active = null !== ($options['auth'] ?? null);
-    $auth = [
-        'active' => $auth_active,
-        'prefix' => $auth_active && is_array($options['auth'])
-            ? string_text($options['auth']['prefix'] ?? '') : '',
-        'secretname' => secretname_default($slug),
-    ];
-    // sdkgen writes these only where they differ from a header named Authorization.
-    if ($auth_active && is_array($options['auth'])) {
-        foreach (['name', 'in'] as $key) {
-            if (descriptor_nonempty($options['auth'][$key] ?? null)) {
-                $auth[$key] = $options['auth'][$key];
-            }
-        }
-    }
+    $auth = descriptor_auth($config, $slug);
 
     $entities = [];
     $entdefs = is_array($config['entity'] ?? null) ? $config['entity'] : [];

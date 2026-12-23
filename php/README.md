@@ -139,8 +139,20 @@ Inverted binding (design station.md 3.1) works on the constructor the
 SDK already generates:
 
 ```php
-$pad = new TaskpadSDK($station->options(['base' => $base]));
+$pad = new TaskpadSDK($station->options('taskpad', ['base' => $base]));
 ```
+
+An SDK reads its options once, when it is constructed (design 3.6), so
+what station gives it goes into those options and nowhere later. Naming
+the instance, here or with `['instance' => 'taskpad']` on `connect()`,
+lets the profile's options and base reach the constructor, and so does
+the placeholder at each credential option of an API key or bearer
+instance whose SDK has registered. Unnamed, the SDK is constructed with
+no credential, and the transport puts the placeholder where the SDK put
+none. Either way the credential options the caller passed are taken
+out, and the binding holds what the instance uses. Nothing writes into
+the SDK's options after it is constructed, which sdkgen 5.0.0 makes a
+readonly property.
 
 ## The declarative front door (design station.md 6)
 
@@ -196,9 +208,11 @@ byte, since an installed station has no `spec/` above it:
 | File | Contents |
 |---|---|
 | `src/Station.php` | the core: ambient instance, instance-keyed registry, transport middleware, binding forms, the declarative front door |
-| `src/Adapter.php` | `feature_binding` (the ONE binding path), the carried adapter, the wrap marker, the policy allowlist |
+| `src/Adapter.php` | `feature_binding` (the ONE binding path), the carried adapter, the wrap marker, the `PrePoint` refusal |
+| `src/Construct.php` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design 3.6) |
+| `src/Allow.php` | the allowlist station enforces itself, at `PrePoint` and in its transport (design 16) |
 | `src/Descriptor.php` | descriptor normalizer + canonical serializer, envtoken/secretname rules |
-| `src/Secrets.php` | the secret broker over sekreto: placeholder, miss-vs-error, exact-value scrub |
+| `src/Secrets.php` | the secret broker over sekreto: placeholder, where the transport puts it when the SDK put none, miss-vs-error, exact-value scrub |
 | `src/Profile.php` | station.json lookup, config scope, profile selection + wholesale-providers resolution, and the option ladder, which is plugin's |
 | `src/Shape.php` | `normalize_config` / `validate_config`: the defaults tables, the struct run, the 4.4 and 5.2 scans, and each `api` and `sdk` key held to what its map is keyed by |
 | `src/Ref.php` | the ref grammar, which is plugin's, and the wording of its two rules |
@@ -238,7 +252,7 @@ reason written down. The per-section tests are registered by iterating
 `sections-covered` test reads `spec/station.json` directly and asserts
 that the two tables' keys exactly cover the corpus's own. A section
 added upstream and not picked up here fails loudly; so does a stale
-driver or a stale pin. Sixteen of the corpus's nineteen sections run.
+driver or a stale pin. Nineteen of the corpus's twenty-two sections run.
 `$PENDING` holds the wire's three, `degrade`, `envelope` and `redact`,
 which pin what a library decides when it attaches to the proxy, until
 W5.8 gives this port its wire client.
@@ -269,6 +283,11 @@ W5.8 gives this port its wire client.
   keeps `{}`.
 - Value semantics also make copy-on-inject (design station.md 5.3) hold
   by construction - the middleware still swaps only its own copy.
+- **A refused operation is the SDK's own error.** A generated php SDK
+  ends an operation at `PrePoint` only when `$ctx->out['point']` holds
+  an error of its own class, and reads anything else as the point, so
+  the binding hands it `$ctx->make_error()` with station's code and
+  message, and the error event carries station's error.
 - **The loader (design 6.3) resolves through CLASS AUTOLOADING**, which
   is php's "ordinary resolution from the application root": there is no
   runtime module import, so `api.<slug>.package` names the SDK

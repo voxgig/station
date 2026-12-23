@@ -1,8 +1,8 @@
 # RUN: perl -It t/quickstart.t
 #
 # The (station.md 11) walkthroughs, run for real: the two-line quickstart
-# against a live test API, injection at the transport seam,
-# placeholder-safe options_map/prepare, and the event stream. The SDK is
+# against a live test API, injection at the transport seam, options and
+# prepare that never hold the key, the allowlist, and the event stream. The SDK is
 # a REAL generated SDK (taskpad, built by sdkgen from an OpenAPI spec
 # with the station feature installed) served by the taskpad test server -
 # nothing here is mocked. Mirrors typescript/test/quickstart.test.ts and
@@ -111,6 +111,22 @@ sub events_json {
       ->allow_unknown(1)->encode( $station->events );
 }
 
+sub shows {
+    return JSON::PP->new->allow_blessed(1)->allow_unknown(1)->canonical->encode( $_[0] );
+}
+
+# 5.0.0 renamed options_map to options.
+sub sdk_options {
+    my ($sdk) = @_;
+    return $sdk->can('options_map') ? $sdk->options_map : $sdk->options;
+}
+
+sub hoist_warns {
+    my ($station) = @_;
+    return [ grep { 'station' eq $_->{kind} && 0 <= index( ( $_->{meta}{warn} || '' ), 'hoisted' ) }
+          @{ $station->events } ];
+}
+
 subtest 'two lines, secret from the documented env var' => sub {
     reset_env();
     local $ENV{TASKPAD_APIKEY} = $APIKEY;
@@ -137,22 +153,18 @@ subtest 'two lines, secret from the documented env var' => sub {
     $station->close;
 };
 
-subtest 'options_map and prepare are placeholder-safe (R1)' => sub {
+subtest 'the options and prepare never hold the key (R1)' => sub {
     reset_env();
     local $ENV{TASKPAD_APIKEY} = $APIKEY;
 
     my $station = Voxgig::Station->open( { config => undef } );
     my $pad = $station->connect( 'TaskpadSDK', { base => $BASE } );
 
-    # The key is out of app code's way: options_map never exposes the
-    # value, prepare output is safe to hand to an agent (5.3, 11).
-    is( $pad->options_map->{apikey}, $PLACEHOLDER, 'options placeholder-safe' );
-
+    # An unnamed connect hands the SDK no credential, and the transport
+    # places it (3.6): neither the options nor prepare output hold it.
+    ok( 0 > index( shows( sdk_options($pad) ), $APIKEY ), 'the options never hold the key' );
     my $fetchdef = $pad->prepare( { path => '/api/todo', method => 'GET' } );
-    my $headers_json = JSON::PP->new->allow_unknown(1)->allow_blessed(1)
-      ->encode( $fetchdef->{headers} );
-    ok( 0 <= index( $headers_json, $PLACEHOLDER ), 'prepare carries placeholder' );
-    ok( 0 > index( $headers_json, $APIKEY ), 'prepare never carries the key' );
+    ok( 0 > index( shows($fetchdef), $APIKEY ), 'prepare never carries the key' );
 
     # And the wire still gets the real value.
     my $result = $pad->Todo->list;
@@ -164,22 +176,35 @@ subtest 'options_map and prepare are placeholder-safe (R1)' => sub {
     $station->close;
 };
 
+subtest 'a named instance is constructed with the placeholder (R1)' => sub {
+    reset_env();
+    local $ENV{TASKPAD_APIKEY} = $APIKEY;
+
+    my $station = Voxgig::Station->open( { config => undef } );
+    my $pad = $station->connect( 'TaskpadSDK', { instance => 'taskpad', base => $BASE } );
+
+    is( sdk_options($pad)->{apikey}, $PLACEHOLDER, 'constructed with the placeholder' );
+    my $fetchdef = $pad->prepare( { path => '/api/todo', method => 'GET' } );
+    ok( 0 <= index( shows( $fetchdef->{headers} ), $PLACEHOLDER ), 'prepare carries the placeholder' );
+    ok( 0 > index( shows($fetchdef), $APIKEY ), 'and never the key' );
+
+    is( ref $pad->Todo->list, 'ARRAY', 'live call ok' );
+    ok( 0 > index( events_json($station), $APIKEY ), 'no key in events' );
+
+    $station->close;
+};
+
 subtest 'adopt hoists a resident credential' => sub {
     reset_env();
 
     my $station = Voxgig::Station->open( { config => undef } );
     my $pad = $station->adopt( 'TaskpadSDK', { apikey => $APIKEY, base => $BASE } );
 
-    is( $pad->options_map->{apikey}, $PLACEHOLDER, 'resident replaced' );
+    ok( 0 > index( shows( sdk_options($pad) ), $APIKEY ), 'the options never hold the key' );
 
     my $result = $pad->Todo->list;
     is( ref $result, 'ARRAY', 'live call ok on hoisted value' );
-
-    my @warns = grep {
-        'station' eq $_->{kind}
-          && 0 <= index( ( $_->{meta}{warn} || '' ), 'hoisted' )
-    } @{ $station->events };
-    is( scalar @warns, 1, 'one hoist warning' );
+    is( scalar @{ hoist_warns($station) }, 1, 'one hoist warning' );
 
     $station->close;
 };
@@ -273,6 +298,58 @@ subtest 'a failed operation emits one op event' => sub {
     $station->close;
 };
 
+# The SDK's own PrePoint short-circuit ends a refused operation before its
+# point is chosen; the method is met in the transport.
+subtest 'the allowlist refuses before the request' => sub {
+    reset_env();
+    my $st = Voxgig::Station->open(
+        {
+            config => {
+                station  => 1,
+                profiles => {
+                    default => {
+                        sdk => {
+                            taskpad => {
+                                policy => { allow => { op => [ 'load', 'create' ], method => ['GET'] } }
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    );
+    my $pad = $st->connect(
+        'TaskpadSDK',
+        {
+            instance => 'taskpad',
+            feature  => {
+                test => { active => 1, entity => { todo => { t1 => { id => 't1', title => 'mock' } } } }
+            },
+        }
+    );
+
+    my $refused = sub {
+        my ($call) = @_;
+        local $@;
+        return eval { $call->(); 1 } ? '' : "$@";
+    };
+    my $list = $refused->( sub { $pad->Todo->list } );
+    ok( 0 <= index( $list, 'station_op_allow: operation "todo.list" denied by the allow.op policy of '
+              . 'plugin "taskpad"' ), 'the op is refused' )
+      or diag $list;
+    my $create = $refused->( sub { $pad->Todo->create( { title => 'new' } ) } );
+    ok( 0 <= index( $create, 'station_method_allow: method "POST" denied by the allow.method policy '
+              . 'of plugin "taskpad"' ), 'the method is refused' )
+      or diag $create;
+    is( $pad->Todo->load( { id => 't1' } )->data_get->{title}, 'mock', 'the load is admitted' );
+
+    is_deeply( [ map { $_->{err}{code} } @{ events_of( $st, 'error' ) } ],
+        [ 'station_op_allow', 'station_method_allow' ], 'an error event for each' );
+    is( scalar @{ events_of( $st, 'http' ) }, 1, 'only the load is sent' );
+
+    $st->close;
+};
+
 subtest 'inverted binding: SDK->new($station->options)' => sub {
     reset_env();
     local $ENV{TASKPAD_APIKEY} = $APIKEY;
@@ -282,9 +359,9 @@ subtest 'inverted binding: SDK->new($station->options)' => sub {
     # The generated constructor, station-built options - the primary
     # binding form for static languages (3.1), exercised here so the
     # GENERATED feature (not the carried adapter) makes the binding.
-    my $pad = TaskpadSDK->new( $st->options( { base => $BASE } ) );
+    my $pad = TaskpadSDK->new( $st->options( 'taskpad', { base => $BASE } ) );
 
-    is( $pad->options_map->{apikey}, $PLACEHOLDER, 'placeholder planted' );
+    is( sdk_options($pad)->{apikey}, $PLACEHOLDER, 'placeholder planted' );
 
     my $result = $pad->Todo->list;
     is( ref $result, 'ARRAY', 'live call ok' );
@@ -295,6 +372,21 @@ subtest 'inverted binding: SDK->new($station->options)' => sub {
     is( scalar @$op,   1, 'one op event' );
     is( $http->[0]{corr}, $op->[0]{corr}, 'correlated' );
     is( $op->[0]{op}{outcome}, 'ok', 'outcome' );
+
+    $st->close;
+};
+
+# The generated feature alone binds here, so this reads the pending record
+# back through the SDK's own option handling.
+subtest 'inverted binding hoists a resident credential' => sub {
+    reset_env();
+    my $st  = Voxgig::Station->open( { config => undef } );
+    my $pad = TaskpadSDK->new( $st->options( 'taskpad', { apikey => $APIKEY, base => $BASE } ) );
+
+    is( sdk_options($pad)->{apikey}, $PLACEHOLDER, 'placeholder planted' );
+    is( scalar @{ hoist_warns($st) }, 1, 'one hoist warning' );
+    is( ref $pad->Todo->list, 'ARRAY', 'live call ok' );
+    ok( 0 > index( events_json($st), $APIKEY ), 'no key in events' );
 
     $st->close;
 };
