@@ -149,7 +149,17 @@ static void bind_taskpad(vxstn_station* st, const char* secret) {
   if (NULL == st) {
     return;
   }
-  binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, secret, &err);
+  {
+    vxstn_val* fopts = vxstn_map();
+    char* fjson;
+    if (NULL != secret) {
+      vxstn_map_set(fopts, "secret", vxstn_str(secret));
+    }
+    fjson = vxstn_canonical(fopts);
+    binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, fjson, &err);
+    free(fjson);
+    vxstn_val_free(fopts);
+  }
   CHECK(NULL != binding && NULL == err);
   vxstn_binding_free(binding);
   vxstn_error_free(err);

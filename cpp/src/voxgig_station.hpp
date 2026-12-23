@@ -48,9 +48,11 @@
 // `options.extend` (no extend-list-in-Value), so connect()/adopt() do
 // not exist here and regeneration with the station feature is the only
 // retrofit. Binding is st->options() (inverted) or a hand-written
-// feature.station.active entry; the generated StationFeature binds to
-// the AMBIENT station only - a C++ options map cannot carry an instance
-// handle through the generated clone/merge/validate pipeline.
+// feature.station.active entry. A C++ options map cannot carry an
+// instance handle through the generated clone/merge/validate pipeline,
+// so the entry carries a string token instead: the generated
+// StationFeature binds to the live station it names, else to the
+// AMBIENT one.
 //
 // VENDORED: generated C++ SDKs receive this file vendored at
 // feature/station/voxgig_station.hpp via the sdkgen-station package
@@ -82,6 +84,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -335,6 +338,10 @@ inline const std::vector<std::string>& known_codes() {
       "station_feature_unknown",
       "station_feature_option",
       "station_feature_order",
+
+      // The allowlist station enforces itself (design §16).
+      "station_op_allow",
+      "station_method_allow",
   };
   return CODES;
 }
@@ -382,15 +389,15 @@ inline std::string envtoken(const std::string& name) {
   return out;
 }
 
-// The default sekreto name for a plugin (design station.md 5.1):
-// envtoken(slug) lowercased, plus '.apikey'. envkey() then yields
-// exactly the env var the SDK's README documents:
-// gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-inline std::string secretname_default(const std::string& slug) {
+// The default sekreto name for a plugin's credential at `index` (design
+// station.md 5.1): envtoken(slug) lowercased, plus '.apikey', or
+// '.secret' for the second. envkey() then yields exactly the env var
+// the SDK's README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
+inline std::string secretname_default(const std::string& slug, size_t index = 0) {
   std::string out = envtoken(slug);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return out + ".apikey";
+  return out + (1 == index ? ".secret" : ".apikey");
 }
 
 // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -951,6 +958,111 @@ inline std::string kind_of(const Jval& type) {
   return "";
 }
 
+// ts `String(v || '')`.
+inline std::string truthy_text(const Jval& v) {
+  if (v.isnone() || (v.isbool() && !v.bval) || (v.isnum() && !(v.nval < 0 || 0 < v.nval)) ||
+      (v.isstr() && v.sval.empty())) {
+    return "";
+  }
+  return v.islist() || v.ismap() ? canonical_serialize(v) : scalar_str(v);
+}
+
+// The scheme whose `needs` are the config's, else the first.
+inline Jval primary_scheme(const Jval& config) {
+  Jval schemes = config.get("schemes");
+  Jval needs = config.get("needs");
+  Jval first;
+  if (!schemes.islist()) {
+    return first;
+  }
+  for (const auto& scheme : schemes.lval) {
+    if (!scheme.ismap()) {
+      continue;
+    }
+    if (first.isabsent()) {
+      first = scheme;
+    }
+    if (needs.islist() && scheme.get("needs").islist() &&
+        canonical_serialize(scheme.get("needs")) == canonical_serialize(needs)) {
+      return scheme;
+    }
+  }
+  return first;
+}
+
+// apikey, bearer, basic or hmac: the scheme's declared kind where it is
+// one, else what sdkgen 4's options say.
+inline std::string credential_kind(const Jval& declared, const Jval& opts, const Jval& where) {
+  for (const char* kind : {"apikey", "bearer", "basic", "hmac"}) {
+    if (declared.isstr() && kind == declared.sval) {
+      return kind;
+    }
+  }
+  if (opts.get("basic").isbool() && opts.get("basic").bval) {
+    return "basic";
+  }
+  std::string prefix = truthy_text(opts.get("prefix"));
+  for (auto& c : prefix) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  if ("bearer" == prefix && (where.isnone() || (where.isstr() && "header" == where.sval))) {
+    return "bearer";
+  }
+  return "apikey";
+}
+
+// The descriptor's auth (design 4): the SDK's options say whether it is
+// active and how it is placed, its primary scheme what it is. sdkgen
+// writes `name` and `in` only where they differ from a header named
+// Authorization, and its newer configs `in` on the scheme alone.
+inline Jval auth_of(const Jval& config, const std::string& slug) {
+  Jval opts = config.get("options").get("auth");
+  Jval activev = opts.get("active");
+  bool active = opts.ismap() && !(activev.isbool() && !activev.bval);
+  Jval auth = Jval::map();
+  auth.set("active", Jval::boolean(active));
+  auth.set("prefix", Jval::str(opts.ismap() ? truthy_text(opts.get("prefix")) : ""));
+  auth.set("secretname", Jval::str(secretname_default(slug)));
+  Jval credential = Jval::list();
+  if (active) {
+    Jval primary = primary_scheme(config);
+    Jval name = opts.get("name");
+    if (name.isstr() && !name.sval.empty()) {
+      auth.set("name", name);
+    }
+    Jval in = opts.get("in");
+    Jval where = in.isstr() && !in.sval.empty() ? in : primary.get("auth").get("in");
+    if (where.isstr() && !where.sval.empty()) {
+      auth.set("in", where);
+    }
+    std::string kind = credential_kind(primary.get("kind"), opts, where);
+    auth.set("kind", Jval::str(kind));
+
+    std::vector<std::string> ids;
+    Jval needs = config.get("needs");
+    if (needs.islist() && !needs.lval.empty()) {
+      for (size_t i = 0; i < needs.lval.size() && i < 2; i++) {
+        const Jval& need = needs.lval[i];
+        ids.push_back(need.islist() || need.ismap() ? canonical_serialize(need)
+                                                    : scalar_str(need));
+      }
+    } else {
+      ids.push_back("apikey");
+      if ("basic" == kind) {
+        ids.push_back("secret");
+      }
+    }
+    for (size_t i = 0; i < ids.size(); i++) {
+      Jval one = Jval::map();
+      one.set("option", Jval::str(ids[i]));
+      one.set("secretname", Jval::str(secretname_default(slug, i)));
+      credential.push(one);
+    }
+  }
+  auth.set("credential", credential);
+  return auth;
+}
+
 inline Normalized normalize_descriptor(const Jval& config, const Jval& active_features) {
   Normalized out;
 
@@ -975,9 +1087,12 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   Jval tv = main.get("target");
   std::string target = tv.isnone() ? "unknown" : scalar_str(tv);
 
-  // server: sorted server-variable names.
+  // server: sorted server-variable names, under `variable` from sdkgen 5.
   Jval server = Jval::list();
   Jval svr = options.get("server");
+  if (svr.get("variable").ismap()) {
+    svr = svr.get("variable");
+  }
   if (svr.ismap()) {
     std::vector<std::string> keys;
     for (const auto& entry : svr.mval) keys.push_back(entry.first);
@@ -990,20 +1105,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
     }
   }
 
-  // ts: authActive = null != options.auth (present and not null).
-  bool auth_active = !options.get("auth").isnone();
-  Jval auth = Jval::map();
-  auth.set("active", Jval::boolean(auth_active));
-  auth.set("prefix",
-           Jval::str(auth_active ? options.get("auth").get("prefix").str_or("") : ""));
-  auth.set("secretname", Jval::str(secretname_default(slug)));
-  // sdkgen writes these only where they differ from a header named Authorization.
-  if (auth_active) {
-    for (const char* key : {"name", "in"}) {
-      std::string text = first_truthy_str(options.get("auth").get(key), Jval::absent());
-      if (!text.empty()) auth.set(key, Jval::str(text));
-    }
-  }
+  Jval auth = auth_of(config, slug);
 
   // entities: sorted entity names; fields list -> map; ops sorted with
   // the points array kept (an op can multiplex routes - design 4).
@@ -3876,6 +3978,404 @@ class EventBuffer {
 };
 
 // ---------------------------------------------------------------------
+// What station hands an SDK's constructor (design station.md 3.6, the
+// `construct` corpus section). Nothing is written into an SDK's options
+// after this.
+// ---------------------------------------------------------------------
+
+// The names any sdkgen SDK has used for a credential option.
+inline const std::vector<std::string>& credential_option_names() {
+  static const std::vector<std::string> NAMES = {"apikey", "token", "username", "password",
+                                                 "secret"};
+  return NAMES;
+}
+
+namespace detail {
+
+inline bool active_auth(const Jval& auth) {
+  return auth.get("active").isbool() && auth.get("active").bval;
+}
+
+inline bool kind_is(const Jval& auth, const char* kind) {
+  return auth.get("kind").isstr() && kind == auth.get("kind").sval;
+}
+
+inline bool listed(const std::vector<std::string>& names, const std::string& name) {
+  return names.end() != std::find(names.begin(), names.end(), name);
+}
+
+inline std::vector<std::string> dotted(const std::string& id) {
+  std::vector<std::string> keys;
+  size_t start = 0;
+  for (;;) {
+    size_t dot = id.find('.', start);
+    keys.push_back(id.substr(start, std::string::npos == dot ? std::string::npos : dot - start));
+    if (std::string::npos == dot) {
+      return keys;
+    }
+    start = dot + 1;
+  }
+}
+
+inline Jval take_key(Jval& map, const std::string& key) {
+  for (auto it = map.mval.begin(); it != map.mval.end(); ++it) {
+    if (it->first == key) {
+      Jval value = it->second;
+      map.mval.erase(it);
+      return value;
+    }
+  }
+  return Jval::absent();
+}
+
+// Takes the value at keys[at..] out of map, removing each nested map the
+// removal leaves empty; false when the path is absent.
+inline bool take_out(Jval& map, const std::vector<std::string>& keys, size_t at, Jval& value) {
+  if (!map.ismap() || !map.has(keys[at])) {
+    return false;
+  }
+  if (at + 1 == keys.size()) {
+    value = take_key(map, keys[at]);
+    return true;
+  }
+  for (auto& entry : map.mval) {
+    if (entry.first != keys[at]) {
+      continue;
+    }
+    if (!take_out(entry.second, keys, at + 1, value)) {
+      return false;
+    }
+    if (entry.second.ismap() && entry.second.mval.empty()) {
+      take_key(map, keys[at]);
+    }
+    return true;
+  }
+  return false;
+}
+
+inline bool take_id(Jval& map, const std::string& id, Jval& value) {
+  return take_out(map, dotted(id), 0, value);
+}
+
+inline void put_in(Jval& map, const std::vector<std::string>& keys, size_t at,
+                   const Jval& value) {
+  if (!map.ismap()) {
+    map = Jval::map();
+  }
+  if (at + 1 == keys.size()) {
+    map.set(keys[at], value);
+    return;
+  }
+  Jval inner = map.get(keys[at]);
+  put_in(inner, keys, at + 1, value);
+  map.set(keys[at], inner);
+}
+
+inline bool held_value(const Jval& v, const std::string& placeholder) {
+  return v.isstr() && !v.sval.empty() && placeholder != v.sval;
+}
+
+}  // namespace detail
+
+inline std::vector<std::string> credential_options(const Jval& auth) {
+  std::vector<std::string> ids;
+  if (!detail::active_auth(auth) || !auth.get("credential").islist()) {
+    return ids;
+  }
+  for (const auto& one : auth.get("credential").lval) {
+    if (one.get("option").isstr()) {
+      ids.push_back(one.get("option").sval);
+    }
+  }
+  return ids;
+}
+
+// Auth is switched off where the options' `auth` is null or not active.
+inline bool switched_off(const Jval& opts) {
+  Jval auth = opts.get("auth");
+  return opts.ismap() &&
+         (auth.isnull() ||
+          (auth.ismap() && auth.get("active").isbool() && !auth.get("active").bval));
+}
+
+inline Jval option_value(const Jval& options, const std::string& id) {
+  Jval at = options;
+  for (const auto& key : detail::dotted(id)) {
+    if (!at.ismap() || !at.has(key)) {
+      return Jval::absent();
+    }
+    at = at.get(key);
+  }
+  return at;
+}
+
+// The options construction takes out of the SDK's options, those it
+// takes out of calleropts, and those that get the placeholder.
+struct StripNames {
+  std::vector<std::string> take;
+  std::vector<std::string> callers;
+  std::vector<std::string> plant;
+};
+
+inline StripNames strip_names(const Jval& auth, bool known, bool switched) {
+  std::vector<std::string> ids = credential_options(auth);
+  bool signs = detail::kind_is(auth, "hmac");
+  StripNames out;
+  out.take = credential_option_names();
+  if (known) {
+    for (const auto& id : ids) {
+      if (!detail::listed(out.take, id)) {
+        out.take.push_back(id);
+      }
+    }
+    std::sort(out.take.begin(), out.take.end());
+    if (signs) {
+      out.take.erase(std::remove_if(out.take.begin(), out.take.end(),
+                                    [&ids](const std::string& name) {
+                                      return detail::listed(ids, name);
+                                    }),
+                     out.take.end());
+    }
+  }
+  out.callers = credential_option_names();
+  out.callers.push_back("key");
+  if (known) {
+    out.callers.insert(out.callers.end(), ids.begin(), ids.end());
+  }
+  if (known && detail::active_auth(auth) && !switched &&
+      (detail::kind_is(auth, "apikey") || detail::kind_is(auth, "bearer"))) {
+    out.plant = ids;
+  }
+  return out;
+}
+
+struct Stripped {
+  Jval options;
+  Jval calleropts;
+  // Every credential option taken out, whatever its value.
+  Jval taken;
+};
+
+// The credential options taken out of `opts`, the options without them,
+// and, for a known API key or bearer token, the placeholder at each.
+inline Stripped strip(const Jval& auth, bool known, const Jval& opts,
+                      const std::string& placeholder) {
+  StripNames names = strip_names(auth, known, switched_off(opts));
+  Stripped out;
+  out.options = opts.ismap() ? opts : Jval::map();
+  out.taken = Jval::map();
+  for (const auto& name : names.take) {
+    Jval value;
+    if (detail::take_id(out.options, name, value)) {
+      out.taken.set(name, value);
+    }
+  }
+  out.calleropts = out.options;
+  for (const auto& name : names.callers) {
+    Jval ignored;
+    detail::take_id(out.calleropts, name, ignored);
+  }
+  for (const auto& id : names.plant) {
+    detail::put_in(out.options, detail::dotted(id), 0, Jval::str(placeholder));
+  }
+  return out;
+}
+
+inline std::string rung_of(const Jval& auth, bool switched, const std::string& resolve) {
+  if (!auth.ismap() || !detail::active_auth(auth) || detail::kind_is(auth, "hmac") || switched) {
+    return "none";
+  }
+  return "proxy" == resolve ? "R2" : "R1";
+}
+
+struct Classified {
+  // option -> value
+  Jval hoisted;
+  std::vector<std::string> dropped;
+  std::vector<std::string> kept;
+};
+
+// What became of the values construction took out, once the instance's
+// auth is known, and which credential options the SDK still holds.
+inline Classified classify(const Jval& auth, const Jval& taken, const Jval& options,
+                           const std::string& placeholder, const std::string& rung) {
+  std::vector<std::string> ids = credential_options(auth);
+  Classified out;
+  out.hoisted = Jval::map();
+  std::vector<std::string> names;
+  for (const auto& kv : taken.mval) {
+    names.push_back(kv.first);
+  }
+  std::sort(names.begin(), names.end());
+  for (const auto& name : names) {
+    Jval value = taken.get(name);
+    if (!detail::held_value(value, placeholder)) {
+      continue;
+    }
+    if ("none" != rung && detail::listed(ids, name)) {
+      out.hoisted.set(name, value);
+    } else {
+      out.dropped.push_back(name);
+    }
+  }
+  for (const auto& id : ids) {
+    if (detail::held_value(option_value(options, id), placeholder)) {
+      out.kept.push_back(id);
+    }
+  }
+  std::sort(out.kept.begin(), out.kept.end());
+  return out;
+}
+
+// Where the transport wrap puts the placeholder the SDK did not: false,
+// or { in, name, prefix }.
+inline Jval place_of(const Jval& auth, const Jval& opts, const std::string& rung) {
+  if ("none" == rung || auth.isnone()) {
+    return Jval::boolean(false);
+  }
+  Jval own = opts.get("auth").ismap() ? opts.get("auth") : Jval::map();
+  std::string where =
+      detail::lowercase(auth.get("in").isnone() ? "header" : truthy_text(auth.get("in")));
+  std::string at = "query" == where || "cookie" == where ? where : "header";
+  std::string name = first_truthy_str(own.get("name"), auth.get("name"), "Authorization");
+  if ("header" == at) {
+    name = detail::lowercase(name);
+  }
+  Jval prefix = auth.get("prefix");
+  Jval place = Jval::map();
+  place.set("in", Jval::str(at));
+  place.set("name", Jval::str(name));
+  place.set("prefix", Jval::str(own.get("prefix").isstr() ? own.get("prefix").sval
+                                : prefix.isnone()           ? ""
+                                : prefix.islist() || prefix.ismap()
+                                    ? canonical_serialize(prefix)
+                                    : scalar_str(prefix)));
+  return place;
+}
+
+// The whole construction step, as the corpus states it.
+inline Jval construct(const Jval& spec, const std::string& placeholder) {
+  Jval auth = spec.get("auth");
+  Jval opts = spec.get("opts");
+  bool known = spec.get("known").isbool() && spec.get("known").bval;
+  Stripped stripped = strip(auth, known, opts, placeholder);
+  std::string rung = rung_of(auth, switched_off(opts), spec.get("resolve").str_or(""));
+  Classified classed = classify(auth, stripped.taken, stripped.options, placeholder, rung);
+  Jval dropped = Jval::list();
+  for (const auto& name : classed.dropped) {
+    dropped.push(Jval::str(name));
+  }
+  Jval kept = Jval::list();
+  for (const auto& name : classed.kept) {
+    kept.push(Jval::str(name));
+  }
+  Jval out = Jval::map();
+  out.set("calleropts", stripped.calleropts);
+  out.set("dropped", dropped);
+  out.set("hoisted", classed.hoisted);
+  out.set("kept", kept);
+  out.set("options", stripped.options);
+  out.set("place", place_of(auth, stripped.options, rung));
+  out.set("rung", Jval::str(rung));
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// The allowlist, as station enforces it (design station.md 16, the
+// `allow` corpus section): the keys a generated SDK checks against its
+// own `allow.op`.
+// ---------------------------------------------------------------------
+
+// An operation. An empty entity or action is absent.
+struct OpRef {
+  std::string entity;
+  std::string name;
+  std::string action;
+};
+
+// The keys an operation is admitted by, most specific first. Raw access
+// is admitted by its own name alone.
+inline std::vector<std::string> op_keys(const OpRef& op) {
+  if (op.entity.empty() && ("direct" == op.name || "graphql" == op.name)) {
+    return {op.name};
+  }
+  std::vector<std::string> keys;
+  if (!op.entity.empty()) {
+    std::string base = op.entity + "." + op.name;
+    if (!op.action.empty()) {
+      keys.push_back(base + ":" + op.action);
+    }
+    keys.push_back(base);
+  }
+  keys.push_back(op.name);
+  keys.push_back("*");
+  return keys;
+}
+
+namespace detail {
+
+inline std::string upper(std::string text) {
+  for (auto& c : text) {
+    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  }
+  return text;
+}
+
+inline std::set<std::string> allow_entries(const Jval& list) {
+  std::set<std::string> out;
+  for (const auto& entry : list.lval) {
+    if (!entry.isstr()) {
+      continue;
+    }
+    size_t start = entry.sval.find_first_not_of(" \t\n\v\f\r");
+    if (std::string::npos != start) {
+      size_t end = entry.sval.find_last_not_of(" \t\n\v\f\r");
+      out.insert(upper(entry.sval.substr(start, end - start + 1)));
+    }
+  }
+  return out;
+}
+
+}  // namespace detail
+
+// "ok", station_op_allow or station_method_allow. A null op or method is
+// not checked.
+inline std::string allow_check(const Jval& policy, const std::optional<OpRef>& op,
+                               const std::optional<std::string>& method) {
+  if (!policy.ismap()) {
+    return "ok";
+  }
+  if (op && policy.get("op").islist()) {
+    std::set<std::string> admitted = detail::allow_entries(policy.get("op"));
+    bool any = false;
+    for (const auto& key : op_keys(*op)) {
+      any = any || 0 < admitted.count(detail::upper(key));
+    }
+    if (!any) {
+      return "station_op_allow";
+    }
+  }
+  if (method && policy.get("method").islist() &&
+      0 == detail::allow_entries(policy.get("method")).count(detail::upper(*method))) {
+    return "station_method_allow";
+  }
+  return "ok";
+}
+
+inline StationError allow_refusal(const std::string& code, const std::string& plugin,
+                                  const std::optional<OpRef>& op,
+                                  const std::optional<std::string>& method) {
+  if ("station_op_allow" == code) {
+    return StationError(code, "operation \"" + op_keys(op ? *op : OpRef())[0] +
+                                  "\" denied by the allow.op policy of plugin \"" + plugin +
+                                  "\"");
+  }
+  return StationError(code, "method \"" + detail::upper(method ? *method : "") +
+                                "\" denied by the allow.method policy of plugin \"" + plugin +
+                                "\"");
+}
+
+// ---------------------------------------------------------------------
 // Secrets (design station.md 5): sekreto resolves, station places. The
 // broker holds resolved values privately; the SDK sees only the
 // placeholder.
@@ -3956,6 +4456,35 @@ inline std::string encode_query_value(const std::string& value) {
   return out;
 }
 
+namespace detail {
+
+inline std::string base64(const std::string& text) {
+  static const char ALPHABET[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  size_t i = 0;
+  for (; i + 2 < text.size(); i += 3) {
+    unsigned a = static_cast<unsigned char>(text[i]);
+    unsigned b = static_cast<unsigned char>(text[i + 1]);
+    unsigned c = static_cast<unsigned char>(text[i + 2]);
+    out += ALPHABET[a >> 2];
+    out += ALPHABET[((a & 3) << 4) | (b >> 4)];
+    out += ALPHABET[((b & 15) << 2) | (c >> 6)];
+    out += ALPHABET[c & 63];
+  }
+  if (i < text.size()) {
+    unsigned a = static_cast<unsigned char>(text[i]);
+    unsigned b = i + 1 < text.size() ? static_cast<unsigned char>(text[i + 1]) : 0;
+    out += ALPHABET[a >> 2];
+    out += ALPHABET[((a & 3) << 4) | (b >> 4)];
+    out += i + 1 < text.size() ? ALPHABET[(b & 15) << 2] : '=';
+    out += '=';
+  }
+  return out;
+}
+
+}  // namespace detail
+
 struct Substituted {
   std::string url;
   Jval headers;
@@ -4006,6 +4535,169 @@ inline Substituted substitute(const std::string& url, const Jval& headers,
     }
   }
   out.url = url.substr(0, q + 1) + query + url.substr(end);
+  return out;
+}
+
+// Whether the placeholder is already in a string header value or in the
+// URL query.
+inline bool holds(const std::string& url, const Jval& headers, const std::string& placeholder) {
+  if (placeholder.empty()) {
+    return false;
+  }
+  if (headers.ismap()) {
+    for (const auto& entry : headers.mval) {
+      if (entry.second.isstr() && std::string::npos != entry.second.sval.find(placeholder)) {
+        return true;
+      }
+    }
+  }
+  size_t q = url.find('?');
+  size_t hash = url.find('#');
+  if (std::string::npos == q || (std::string::npos != hash && hash < q)) {
+    return false;
+  }
+  size_t end = std::string::npos == hash ? url.size() : hash;
+  for (size_t i = q + 1; i < end; i++) {
+    if (0 < detail::query_match(url, i, end, placeholder)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+namespace detail {
+
+// As decodeURIComponent after `+` becomes a space; nothing where it
+// would throw.
+inline std::optional<std::string> form_decode(const std::string& text) {
+  std::string out;
+  for (size_t i = 0; i < text.size(); i++) {
+    if ('%' == text[i]) {
+      if (i + 2 >= text.size() || 0 > hexdigit(text[i + 1]) || 0 > hexdigit(text[i + 2])) {
+        return std::nullopt;
+      }
+      out += static_cast<char>(hexdigit(text[i + 1]) * 16 + hexdigit(text[i + 2]));
+      i += 2;
+    } else {
+      out += '+' == text[i] ? ' ' : text[i];
+    }
+  }
+  if (!valid_utf8(out)) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+// The query parameter `name` holding the placeholder, appended where the
+// query names no such parameter as a form decoder reads it.
+inline std::string fill_query(const std::string& url, const std::string& name,
+                              const std::string& placeholder) {
+  size_t hash = url.find('#');
+  size_t end = std::string::npos == hash ? url.size() : hash;
+  size_t q = url.substr(0, end).find('?');
+  if (std::string::npos != q) {
+    for (size_t start = q + 1;;) {
+      size_t amp = url.find('&', start);
+      size_t stop = std::string::npos == amp || amp > end ? end : amp;
+      std::string pair = url.substr(start, stop - start);
+      size_t cut = pair.find('=');
+      auto key = form_decode(std::string::npos == cut ? pair : pair.substr(0, cut));
+      if (key && name == *key) {
+        return url;
+      }
+      if (end == stop) {
+        break;
+      }
+      start = stop + 1;
+    }
+  }
+  std::string sep = std::string::npos == q ? "?" : q + 1 == end ? "" : "&";
+  return url.substr(0, end) + sep + encode_query_value(name) + "=" +
+         encode_query_value(placeholder) + url.substr(end);
+}
+
+inline std::string trim_space(const std::string& text) {
+  size_t start = text.find_first_not_of(" \t\n\v\f\r");
+  if (std::string::npos == start) {
+    return "";
+  }
+  return text.substr(start, text.find_last_not_of(" \t\n\v\f\r") - start + 1);
+}
+
+inline bool cookie_named(const std::string& jar, const std::string& name) {
+  for (size_t start = 0;;) {
+    size_t semi = jar.find(';', start);
+    std::string cookie =
+        trim_space(jar.substr(start, std::string::npos == semi ? std::string::npos : semi - start));
+    if (name == cookie.substr(0, cookie.find('='))) {
+      return true;
+    }
+    if (std::string::npos == semi) {
+      return false;
+    }
+    start = semi + 1;
+  }
+}
+
+}  // namespace detail
+
+// The request as the transport sends it: `defurl` only when the fetchdef
+// had a url.
+struct Filled {
+  std::string url;
+  std::optional<std::string> defurl;
+  Jval headers;
+};
+
+// The placeholder where the SDK placed no credential, by the proxy's
+// rules: a request that holds one keeps what it holds. The headers are
+// a copy.
+inline Filled fill(const Jval& place, const std::string& placeholder, const std::string& url,
+                   const std::optional<std::string>& defurl, const Jval& headers) {
+  Filled out{url, defurl, headers.ismap() ? headers : Jval::map()};
+  if (!place.ismap() || holds(url, out.headers, placeholder) ||
+      (defurl && holds(*defurl, Jval::absent(), placeholder))) {
+    return out;
+  }
+  std::string in = place.get("in").str_or("");
+  std::string name = place.get("name").str_or("");
+
+  if ("query" == in) {
+    out.url = detail::fill_query(url, name, placeholder);
+    if (defurl) {
+      out.defurl = detail::fill_query(*defurl, name, placeholder);
+    }
+    return out;
+  }
+
+  if ("cookie" == in) {
+    std::string pair = name + "=" + placeholder;
+    for (auto& entry : out.headers.mval) {
+      if ("cookie" == detail::lowercase(entry.first)) {
+        std::string jar = entry.second.str_or("");
+        if (!detail::cookie_named(jar, name)) {
+          entry.second = Jval::str(jar.empty() ? pair : jar + "; " + pair);
+        }
+        return out;
+      }
+    }
+    out.headers.set("cookie", Jval::str(pair));
+    return out;
+  }
+
+  std::string lowered = detail::lowercase(name);
+  auto same = [&lowered](const std::pair<std::string, Jval>& entry) {
+    return lowered == detail::lowercase(entry.first);
+  };
+  for (const auto& entry : out.headers.mval) {
+    if (same(entry) && entry.second.isstr() && !entry.second.sval.empty()) {
+      return out;
+    }
+  }
+  auto& mval = out.headers.mval;
+  mval.erase(std::remove_if(mval.begin(), mval.end(), same), mval.end());
+  std::string prefix = place.get("prefix").str_or("");
+  out.headers.set(lowered, Jval::str(prefix.empty() ? placeholder : prefix + " " + placeholder));
   return out;
 }
 
@@ -4123,16 +4815,26 @@ class SecretBroker {
   }
 
   // A hoisted credential belongs to the ONE CLIENT it was resident in,
-  // so the override is keyed by INSTANCE (design 5.3).
-  void hoist(const std::string& instance, const std::string& value) {
+  // so the override is keyed by INSTANCE and position (design 3.6, 5.3).
+  void hoist(const std::string& instance, const std::string& value, size_t index = 0) {
     std::lock_guard<std::mutex> lock(mutex_);
-    overrides_[instance] = value;
-    held_.push_back(value);
+    auto& held = overrides_[instance];
+    if (held.size() <= index) {
+      held.resize(index + 1);
+    }
+    held[index] = value;
+    hold_locked(value);
   }
 
-  bool hoisted(const std::string& instance) const {
+  bool hoisted(const std::string& instance, size_t index = 0) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return 0 != overrides_.count(instance);
+    return nullptr != override_locked(instance, index);
+  }
+
+  // A value the scrub keeps out of events and errors, never placed.
+  void hold(const std::string& value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    hold_locked(value);
   }
 
   // Resolve the value for an INSTANCE's secret name. A miss and a store
@@ -4147,13 +4849,13 @@ class SecretBroker {
   // instances sharing one api-level `secret` cost one lookup rather
   // than one each. At 26 instances over 20 apis, keying the cache by
   // instance turns one store round-trip into 26.
-  std::string value(const std::string& instance, const std::string& name) {
+  std::string value(const std::string& instance, const std::string& name, size_t index = 0) {
     uint64_t refreshes = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      auto ov = overrides_.find(instance);
-      if (ov != overrides_.end()) {
-        return ov->second;
+      const std::string* override_ = override_locked(instance, index);
+      if (nullptr != override_) {
+        return *override_;
       }
       auto cached = cache_.find(name);
       if (cached != cache_.end()) {
@@ -4173,7 +4875,7 @@ class SecretBroker {
     if (refreshes == refreshes_) {
       cache_[name] = *found;
     }
-    held_.push_back(*found);
+    hold_locked(*found);
     return *found;
   }
 
@@ -4232,6 +4934,20 @@ class SecretBroker {
   }
 
  private:
+  const std::string* override_locked(const std::string& instance, size_t index) const {
+    auto held = overrides_.find(instance);
+    if (held == overrides_.end() || held->second.size() <= index || !held->second[index]) {
+      return nullptr;
+    }
+    return &*held->second[index];
+  }
+
+  void hold_locked(const std::string& value) {
+    if (!value.empty() && held_.end() == std::find(held_.begin(), held_.end(), value)) {
+      held_.push_back(value);
+    }
+  }
+
   // envkey(name) refuses a malformed name before any store is asked.
   std::optional<std::string> lookup(const std::string& name) const {
 #ifdef VXSTN_SEKRETO
@@ -4271,11 +4987,70 @@ class SecretBroker {
 #ifdef VXSTN_SEKRETO
   std::shared_ptr<sekreto::Sekreto> sekreto_;
 #endif
-  std::map<std::string, std::string> overrides_;
+  std::map<std::string, std::vector<std::optional<std::string>>> overrides_;
   std::map<std::string, std::string> cache_;
   uint64_t refreshes_ = 0;
   std::vector<std::string> held_;
 };
+
+#if defined(SDK_CORE_TYPES_HPP)
+// Convert an SDK Value into the library's own value model at the seam.
+// Function-typed values (injectors, json thunks) have no JSON meaning
+// and convert to absent, which the serializer drops.
+inline Jval to_jval(const ::sdk::Value& v) {
+  if (v.is_null()) {
+    return Jval::null();
+  }
+  if (v.is_bool()) {
+    return Jval::boolean(v.as_bool());
+  }
+  if (v.is_number()) {
+    return Jval::num(v.as_double());
+  }
+  if (v.is_string()) {
+    return Jval::str(v.as_string());
+  }
+  if (v.is_list()) {
+    Jval out = Jval::list();
+    for (const auto& item : *v.as_list()) {
+      out.push(to_jval(item));
+    }
+    return out;
+  }
+  if (v.is_map()) {
+    Jval out = Jval::map();
+    for (const auto& kv : *v.as_map()) {
+      Jval conv = to_jval(kv.second);
+      if (!conv.isabsent()) {
+        out.set(kv.first, conv);
+      }
+    }
+    return out;
+  }
+  return Jval::absent();
+}
+
+namespace detail {
+
+template <typename T, typename = void>
+struct options_method : std::false_type {};
+
+template <typename T>
+struct options_method<T, std::void_t<decltype(std::declval<const T&>().options())>>
+    : std::true_type {};
+
+}  // namespace detail
+
+// A context's options: a method from sdkgen 5, a field before.
+template <typename Ctx>
+::sdk::Value sdk_options(const Ctx& ctx) {
+  if constexpr (detail::options_method<Ctx>::value) {
+    return ctx.options();
+  } else {
+    return ctx.options;
+  }
+}
+#endif  // SDK_CORE_TYPES_HPP
 
 // ---------------------------------------------------------------------
 // The Station (design D1: the in-process hub, solo mode)
@@ -4349,7 +5124,7 @@ inline long long next_corr() {
 }
 }  // namespace detail
 
-class Station {
+class Station : public std::enable_shared_from_this<Station> {
  public:
   // One registered INSTANCE. The registry is keyed by instance name,
   // not api slug: two clients of one api is the NORMAL case now, and
@@ -4366,7 +5141,19 @@ class Station {
     std::string rung;  // 'R1' | 'R2' | 'none'
     const void* client = nullptr;
     std::string secretname;
+    // One per credential option, empty at rung "none" (design 3.6).
+    std::vector<std::string> secretnames;
+    // Where the transport puts the placeholder the SDK did not: false, or
+    // { in, name, prefix }.
+    Jval place;
     std::vector<std::string> warnings;
+  };
+
+  // What a construction took out of the SDK's options, waiting for the
+  // registration its token names (design 3.6).
+  struct Pending {
+    Jval taken;
+    bool named = false;
   };
 
   // What _register hands back to the binding (design station.md 3 item 1).
@@ -4479,6 +5266,31 @@ class Station {
     detail::ambient_key_ref().clear();
   }
 
+  // The live station a construction token names (design 3.1): the token
+  // rides the SDK's options as a string, where a closure cannot. A
+  // station no shared_ptr owns is referenced without being owned, so it
+  // must outlive the clients it builds; one being destroyed names none.
+  static std::shared_ptr<Station> token_station(const std::string& token) {
+    static const std::string PREFIX = "vstation:";
+    if (0 != token.compare(0, PREFIX.size(), PREFIX)) {
+      return nullptr;
+    }
+    unsigned long long serial = std::strtoull(token.c_str() + PREFIX.size(), nullptr, 10);
+    std::lock_guard<std::mutex> lock(live_mutex());
+    auto found = live().find(serial);
+    if (live().end() == found) {
+      return nullptr;
+    }
+    std::weak_ptr<Station> weak = found->second->weak_from_this();
+    std::shared_ptr<Station> owned = weak.lock();
+    if (nullptr != owned) {
+      return owned;
+    }
+    std::weak_ptr<Station> none;
+    bool unowned = !weak.owner_before(none) && !none.owner_before(weak);
+    return unowned ? std::shared_ptr<Station>(std::shared_ptr<Station>(), found->second) : nullptr;
+  }
+
   // The config as it was written, KEPT FOR PROVENANCE: the resolved
   // profile has already collapsed the levels that provenance has to
   // name, and featuresOf() reads these levels directly.
@@ -4551,7 +5363,20 @@ class Station {
     }
 
     warn_packages();
+
+    std::lock_guard<std::mutex> lock(live_mutex());
+    static unsigned long long serials = 0;
+    serial_ = ++serials;
+    live()[serial_] = this;
   }
+
+  ~Station() {
+    std::lock_guard<std::mutex> lock(live_mutex());
+    live().erase(serial_);
+  }
+
+  Station(const Station&) = delete;
+  Station& operator=(const Station&) = delete;
 
   // --- registration (design station.md 3 item 1, called by the binding) ---
 
@@ -4635,8 +5460,9 @@ class Station {
   // before construction begins and passes it through there, so
   // registration has one spelling on both entry paths; a bare build
   // with no name falls back to the api slug, which is today's behaviour
-  // and why the single-instance case is unchanged.
-  Reg _register(const void* client, const Jval& config, const Jval& fopts) {
+  // and why the single-instance case is unchanged. `options` are the
+  // SDK's own, which registration reads and never writes (design 3.6).
+  Reg _register(const void* client, const Jval& config, const Jval& options, const Jval& fopts) {
     Normalized norm = describe(config);
     std::string api = norm.descriptor.get("slug").str_or("");
     std::string name = instance_ref(api, fopts);
@@ -4652,6 +5478,8 @@ class Station {
     }
 
     Jval block = block_for(name);
+    Jval auth = norm.descriptor.get("auth");
+    std::string rung = rung_of(auth, switched_off(options), block.get("resolve").str_or(""));
 
     // Secret name precedence: the feature option (in-code, design
     // station.md 9 config.options.secret) beats the profile block,
@@ -4663,25 +5491,28 @@ class Station {
     // the API-level default and is NOT used here (design 6.11): one
     // descriptor is shared by every instance of an api and cannot hold
     // two instance-derived names.
+    std::string declared = declared_ref(name);
     std::string secretname = fopts.get("secret").str_or("");
     if (secretname.empty()) {
       secretname = block.get("secret").str_or("");
     }
     if (secretname.empty()) {
-      secretname = secretname_default(declared_ref(name));
+      secretname = secretname_default(declared);
     }
-
-    Jval authactive = norm.descriptor.get("auth").get("active");
-    bool auth = authactive.isbool() && authactive.bval;
+    std::vector<std::string> secretnames;
+    if ("none" != rung) {
+      for (size_t i = 0; i < auth.get("credential").lval.size(); i++) {
+        secretnames.push_back(0 == i ? secretname : secretname_default(declared, i));
+      }
+    }
 
     Reg reg;
     reg.name = name;
     reg.api = api;
     reg.slug = api;
-    bool via_proxy = "proxy" == block.get("resolve").str_or("");
-    reg.rung = auth ? (via_proxy ? "R2" : "R1") : "none";
-    reg.placeholder = auth ? placeholder_for(name) : "";
-    reg.secretname = auth ? secretname : "";
+    reg.rung = rung;
+    reg.placeholder = "none" == rung ? "" : placeholder_for(name);
+    reg.secretname = "none" == rung ? "" : secretname;
     reg.block = block;
 
     PluginEntry entry;
@@ -4689,13 +5520,15 @@ class Station {
     entry.api = api;
     entry.slug = api;
     entry.descriptor = norm.descriptor;
-    entry.rung = reg.rung;
+    entry.rung = rung;
     entry.client = client;
     // Stored ON THE ENTRY and read from there at the transport seam
     // with NO FALLBACK: re-deriving it there is how a tagged instance
     // with no explicit `secret` reads `stripe.apikey` where
     // registration recorded `stripe_test.apikey`.
     entry.secretname = secretname;
+    entry.secretnames = secretnames;
+    entry.place = place_of(auth, options, rung);
     entry.warnings = norm.warnings;
 
     {
@@ -4707,6 +5540,7 @@ class Station {
     for (const auto& w : norm.warnings) {
       emit_warn(name, w);
     }
+    settle_credentials(name, api, auth, options, rung, fopts);
 
     Jval ev = Jval::map();
     ev.set("t", Jval::num(static_cast<double>(now_ms())));
@@ -4716,34 +5550,15 @@ class Station {
     Jval meta = Jval::map();
     meta.set("name", norm.descriptor.get("name"));
     meta.set("version", norm.descriptor.get("version"));
-    meta.set("rung", Jval::str(reg.rung));
+    meta.set("rung", Jval::str(rung));
     ev.set("meta", meta);
     emit(ev);
 
     return reg;
   }
 
-  void _hoist(const std::string& name, const std::string& value) {
-    broker_.hoist(name, value);
-    emit_warn(name,
-              "a resident credential was hoisted into the broker and replaced by "
-              "the placeholder; prefer configuring the secret name and letting "
-              "the environment resolve it");
-  }
-
-  // The resolved secret value for a registered INSTANCE (throws
-  // StationError on a miss - design station.md 5.2).
-  std::string _secret_value(const std::string& name) {
-    std::string secretname;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      auto it = registry_.find(name);
-      if (it == registry_.end()) {
-        throw StationError("station_no_plugin", "unknown instance \"" + name + "\"");
-      }
-      secretname = it->second.secretname;
-    }
-    return broker_.value(name, secretname);
+  void _hoist(const std::string& name, const std::string& value, size_t index = 0) {
+    broker_.hoist(name, value, index);
   }
 
   bool _at_rung(const std::string& name, const std::string& rung) const {
@@ -4752,49 +5567,84 @@ class Station {
     return it != registry_.end() && rung == it->second.rung;
   }
 
-  bool _at_r1(const std::string& name) const { return _at_rung(name, "R1"); }
-
-  // At R1 or R2, hoists a real resident credential and returns the
-  // placeholder the SDK's options.apikey then holds; empty at "none".
-  std::string _plant(const std::string& name, const std::string& resident) {
-    if (!_at_r1(name) && !_at_rung(name, "R2")) {
-      return "";
-    }
-    std::string placeholder = placeholder_for(name);
-    if (!resident.empty() && resident != placeholder) {
-      _hoist(name, resident);
-    }
-    return placeholder;
-  }
-
-  // Copy-on-inject (design station.md 5.3): live and at R1, what to send
-  // in place of the arguments, which are never written. Nothing when no
-  // value is injected; StationError when the broker has none.
+  // What the transport sends in place of the request's own (design 5.3):
+  // the placeholder filled where the SDK placed none, in any mode, and,
+  // live at R1 where the request carries it, the credential in its place.
+  // The arguments are never written. Nothing at rung "none";
+  // StationError when the broker has no value.
   std::optional<Injected> _inject(const std::string& name, bool live, const std::string& url,
                                   const Jval& headers, const Jval& defurl) {
-    if (!live || !_at_r1(name)) {
-      return std::nullopt;
+    PluginEntry entry;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto it = registry_.find(name);
+      if (registry_.end() == it || "none" == it->second.rung) {
+        return std::nullopt;
+      }
+      entry = it->second;
     }
-    std::string value = _secret_value(name);
     std::string placeholder = placeholder_for(name);
-    Substituted sent = substitute(url, headers, placeholder, value);
-    Injected out{sent.url, sent.headers, Jval::absent(), sent.url != url};
+    std::optional<std::string> def;
     if (defurl.isstr()) {
-      std::string sentdef = substitute(defurl.sval, Jval::map(), placeholder, value).url;
-      out.placed = out.placed || sentdef != defurl.sval;
+      def = defurl.sval;
+    }
+    Filled filled = fill(entry.place, placeholder, url, def, headers);
+    Injected out{filled.url, filled.headers,
+                 filled.defurl ? Jval::str(*filled.defurl) : Jval::absent(), false};
+    if (!live || "R1" != entry.rung ||
+        !(holds(filled.url, filled.headers, placeholder) ||
+          (filled.defurl && holds(*filled.defurl, Jval::absent(), placeholder)))) {
+      return out;
+    }
+    std::string value = credential_of(name, entry);
+    Substituted sent = substitute(filled.url, filled.headers, placeholder, value);
+    out.url = sent.url;
+    out.headers = sent.headers;
+    out.placed = sent.url != filled.url;
+    if (filled.defurl) {
+      std::string sentdef = substitute(*filled.defurl, Jval::map(), placeholder, value).url;
+      out.placed = out.placed || sentdef != *filled.defurl;
       out.defurl = Jval::str(sentdef);
     }
     return out;
   }
 
+  // An entity operation the allowlist does not admit, refused at
+  // PrePoint before its request (design 16).
+  std::optional<StationError> _refused(const std::string& name, const std::string& corr,
+                                       const std::optional<OpRef>& op) {
+    Jval policy = block_for(name).get("policy").get("allow");
+    if (policy.isnone() || !op || op->entity.empty()) {
+      return std::nullopt;
+    }
+    std::string code = allow_check(policy, op, std::nullopt);
+    if ("ok" == code) {
+      return std::nullopt;
+    }
+    StationError err = allow_refusal(code, name, op, std::nullopt);
+    emit_err(name, corr, err.code(), err.what());
+    return err;
+  }
+
   // Every refusal a solo station makes before a request goes out, in
-  // the canonical order: `require` in any mode, then, for a live
-  // request, the policy mode, the hosts allowlist, and an R2 instance
-  // (design 14), which never falls back to this process's own chain.
-  // `hosts` says whether a hosts policy governs the request.
+  // the canonical order: the allowlist and `require` in any mode, then,
+  // for a live request, the policy mode, the hosts allowlist, and an R2
+  // instance (design 14, 16), which never falls back to this process's
+  // own chain. `hosts` says whether a hosts policy governs the request.
   std::optional<StationError> _solo_refusal(const std::string& name, bool live,
-                                            const std::string& fullurl, bool& hosts) const {
+                                            const std::string& fullurl,
+                                            const std::optional<OpRef>& op,
+                                            const std::string& method, bool& hosts) const {
     hosts = false;
+    Jval block = block_for(name);
+    Jval policy = block.get("policy").get("allow");
+    if (!policy.isnone()) {
+      std::string verb = method.empty() ? "GET" : method;
+      std::string code = allow_check(policy, op, verb);
+      if ("ok" != code) {
+        return allow_refusal(code, name, op, verb);
+      }
+    }
     if (require_proxy_) {
       return StationError("station_no_proxy",
                           "proxy: \"require\" is set and no proxy is attached");
@@ -4802,7 +5652,6 @@ class Station {
     if (!live) {
       return std::nullopt;
     }
-    Jval block = block_for(name);
     std::string msg;
     std::string code = mode_refusal(block, name, msg);
     if (!code.empty()) {
@@ -5234,26 +6083,61 @@ class Station {
   // optional argument the way the canonical `options(instanceName?,
   // extra?)` does, so the name gets its own entry point and every
   // existing options({...}) call is unchanged.
+  //
+  // Design 3.6: the credentials come out of the options here, and wait
+  // under a token in station's entry for the registration that names
+  // them. A named instance whose factory is provided gets its
+  // placeholder in their place.
   Jval options_for(const std::string& instance, const Jval& extra) const {
-    // calleropts snapshots what the CALLER passed - never the built
-    // options map, which would make feature.station.calleropts a cycle
-    // the SDK's own deep clone cannot survive - less its key: the entry
-    // rides in options an app may print.
-    Jval calleropts = extra.ismap() ? extra : Jval::map();
-    calleropts.mval.erase(
-        std::remove_if(calleropts.mval.begin(), calleropts.mval.end(),
-                       [](const std::pair<std::string, Jval>& kv) { return "apikey" == kv.first; }),
-        calleropts.mval.end());
-    Jval out = extra.ismap() ? extra : Jval::map();
-
-    Jval sopts = station_entry_of(out.get("feature"));
-    sopts.set("active", Jval::boolean(true));
-    sopts.set("calleropts", calleropts);
-    if (!instance.empty()) {
-      sopts.set("instance", Jval::str(instance));
+    Jval entry = station_entry_of(extra.get("feature"));
+    Jval given = Jval::map();
+    if (extra.ismap()) {
+      for (const auto& kv : extra.mval) {
+        ("as" == kv.first || "instance" == kv.first ? entry : given).set(kv.first, kv.second);
+      }
     }
-    out.set("feature", with_station(out.get("feature"), sopts));
-    return out;
+    if (!instance.empty()) {
+      entry.set("instance", Jval::str(instance));
+    }
+    std::string ref = named_ref_of(entry);
+    Jval auth = auth_for(ref);
+    Stripped stripped =
+        strip(auth, !auth.isnone(), ref.empty() ? given : instance_options(block_for(ref), given),
+              ref.empty() ? "" : placeholder_for(ref));
+
+    entry.set("active", Jval::boolean(true));
+    entry.set("station", Jval::str(pending_add(stripped.taken, !ref.empty())));
+    // The caller's options without a credential: the entry rides in
+    // options an app may print.
+    entry.set("calleropts", stripped.calleropts);
+    stripped.options.set("feature", with_station(stripped.options.get("feature"), entry));
+    return stripped.options;
+  }
+
+  // The ref an entry names before construction: an explicit instance, or
+  // an `as` that is a full ref. A bare tag needs the SDK's api, and an
+  // invalid name is left for registration to refuse.
+  static std::string named_ref_of(const Jval& entry) {
+    std::string name = entry.get("instance").str_or("");
+    std::string as = entry.get("as").str_or("");
+    if (name.empty() && std::string::npos != as.find('$')) {
+      name = as;
+    }
+    if (name.empty()) {
+      return "";
+    }
+    try {
+      return check_ref(name);
+    } catch (const StationError&) {
+      return "";
+    }
+  }
+
+  // The auth of a named instance's api where its factory is provided
+  // before construction, else absent.
+  static Jval auth_for(const std::string& ref) {
+    std::shared_ptr<const FactoryEntry> entry = ref.empty() ? nullptr : factory_for(refapi(ref));
+    return nullptr == entry ? Jval::absent() : entry->descriptor.get("auth");
   }
 
   // The shared construction path behind sdk() and create(). `as` is the
@@ -5806,10 +6690,9 @@ class Station {
   // -------------------------------------------------------------------
 
   // Inverted binding (design station.md 3.1): build the plain options
-  // map the generated constructor already accepts - the activation
-  // entry plus the caller's own opts carried as data (`calleropts`) for
-  // the design 3.5 base-precedence rule. The binding itself is to the
-  // AMBIENT station (see the header comment's design delta).
+  // map the generated constructor already accepts - the caller's own,
+  // without a credential (design 3.6), and the activation entry, whose
+  // token names this station to the feature the SDK builds.
   ::sdk::Value options(const ::sdk::Value& extra = ::sdk::Value()) const {
     return options(std::string(), extra);
   }
@@ -5956,10 +6839,30 @@ class Station {
         }
       }
     }
+
+    // options_for's strip, on the SDK's own values: a function option
+    // has no Jval form.
+    Jval auth = auth_for(ref);
+    Jval image = to_jval(out);
+    StripNames names = strip_names(auth, !auth.isnone(), switched_off(image));
+    Jval taken = Jval::map();
+    for (const auto& name : names.take) {
+      Jval value = option_value(image, name);
+      if (_take_path(out, detail::dotted(name), 0)) {
+        taken.set(name, value.isabsent() ? Jval::null() : value);
+      }
+    }
+    ::sdk::Value callers = ::sdk::Struct::clone(out);
+    for (const auto& name : names.callers) {
+      _take_path(callers, detail::dotted(name), 0);
+    }
+    for (const auto& id : names.plant) {
+      _put_path(out, detail::dotted(id), 0, ::sdk::Value(placeholder_for(ref)));
+    }
+
     ::sdk::Value entry = _station_slot(out);
     ::sdk::map_put(entry, "active", ::sdk::Value(true));
-    ::sdk::Value callers = extra.is_map() ? ::sdk::Struct::clone(extra) : ::sdk::vmap();
-    ::sdk::map_remove(callers, "apikey");
+    ::sdk::map_put(entry, "station", ::sdk::Value(pending_add(taken, !ref.empty())));
     ::sdk::map_put(entry, "calleropts", callers);
     for (const char* key : {"as", "instance"}) {
       if (::sdk::map_contains(extra, key)) {
@@ -5970,6 +6873,56 @@ class Station {
       ::sdk::map_put(entry, "instance", ::sdk::Value(instance));
     }
     return out;
+  }
+
+  // detail::take_out on an SDK map, whose maps are shared by reference.
+  static bool _take_path(const ::sdk::Value& map, const std::vector<std::string>& keys,
+                         size_t at) {
+    if (!map.is_map() || !::sdk::map_contains(map, keys[at])) {
+      return false;
+    }
+    if (at + 1 == keys.size()) {
+      ::sdk::map_remove(map, keys[at]);
+      return true;
+    }
+    ::sdk::Value inner = ::sdk::getp(map, keys[at]);
+    if (!_take_path(inner, keys, at + 1)) {
+      return false;
+    }
+    if (inner.is_map() && inner.as_map()->empty()) {
+      ::sdk::map_remove(map, keys[at]);
+    }
+    return true;
+  }
+
+  static void _put_path(const ::sdk::Value& map, const std::vector<std::string>& keys, size_t at,
+                        const ::sdk::Value& value) {
+    if (at + 1 == keys.size()) {
+      ::sdk::map_put(map, keys[at], value);
+      return;
+    }
+    ::sdk::Value inner = ::sdk::getp(map, keys[at]);
+    if (!inner.is_map()) {
+      inner = ::sdk::vmap();
+      ::sdk::map_put(map, keys[at], inner);
+    }
+    _put_path(inner, keys, at + 1, value);
+  }
+
+  // The operation the allowlist judges (design 16): an SDK names no
+  // entity, action or operation as "" or "_".
+  static std::optional<OpRef> _op_of(const ::sdk::CtxPtr& ctx) {
+    auto named = [](const std::string& v) { return !v.empty() && "_" != v; };
+    if (!ctx || !ctx->op || !named(ctx->op->name)) {
+      return std::nullopt;
+    }
+    ::sdk::Value req = "data" == ctx->op->input ? ctx->reqdata : ctx->reqmatch;
+    ::sdk::Value action = ::sdk::getp(req, "$action");
+    OpRef op;
+    op.entity = named(ctx->op->entity) ? ctx->op->entity : "";
+    op.name = ctx->op->name;
+    op.action = action.is_string() ? action.as_string() : "";
+    return op;
   }
 
   // The per-op correlation slot, id-guarded so direct()/graphql()
@@ -6019,12 +6972,18 @@ class Station {
     std::string corr = _corr_of(fctx);
     bool live = nullptr != fctx->client && "live" == fctx->client->mode;
     bool has_hosts = false;
+    std::string method = ::sdk::as_str(::sdk::getp(fetchdef, "method"), "GET");
+    if (method.empty()) {
+      method = "GET";
+    }
 
-    // Every solo refusal is the core's (design 2.1, 14, 16): `require`
-    // fails the operation path, never the constructor, and a live
-    // request meets the policy mode, the hosts allowlist and a
-    // `resolve: proxy` instance, none of which solo can serve.
-    if (std::optional<StationError> refusal = _solo_refusal(name, live, fullurl, has_hosts)) {
+    // Every solo refusal is the core's (design 2.1, 14, 16): the
+    // allowlist in every mode, `require` on the operation path, never
+    // the constructor, and a live request meets the policy mode, the
+    // hosts allowlist and a `resolve: proxy` instance, none of which
+    // solo can serve. direct() and graphql() reach here as `direct`.
+    if (std::optional<StationError> refusal =
+            _solo_refusal(name, live, fullurl, _op_of(fctx), method, has_hosts)) {
       emit_err(name, corr, refusal->code(), refusal->what());
       throw fctx->makeError(refusal->code(), refusal->what());
     }
@@ -6058,28 +7017,27 @@ class Station {
       ::sdk::map_put(senddef, "redirect", ::sdk::Value(std::string("manual")));
     }
 
-    // Injection: at the last boundary, below every recording feature,
-    // and never into mock transports (design 3.3) - in test/mock modes
-    // the placeholder rides through untouched, so real credentials
-    // never enter in-memory mock stores. Copy-on-inject (design 5.3):
-    // the generated request machinery shares references -
+    // The placeholder is filled where the SDK placed none, in any mode;
+    // the credential replaces it at the last boundary, below every
+    // recording feature, and never in mock transports (design 3.3), so
+    // real credentials never enter in-memory mock stores. Copy-on-inject
+    // (design 5.3): the generated request machinery shares references -
     // fetchdef.headers IS spec.headers, and ctrl.explain holds the
     // fetchdef - so the fetchdef and its headers map are duplicated
-    // before the swap; the object graph reachable from ctx/spec/ctrl
-    // holds only the placeholder, ever.
+    // before either change; the object graph reachable from ctx/spec/ctrl
+    // holds only the placeholder, ever. The plan reads string headers
+    // alone, so any other value stands in as null and is kept as it was.
     ::sdk::Value oldheaders = ::sdk::Helpers::toMapAny(::sdk::getp(senddef, "headers"));
-    Jval strings = Jval::map();
+    Jval view = Jval::map();
     if (oldheaders.is_map()) {
       for (const auto& kv : *oldheaders.as_map()) {
-        if (kv.second.is_string()) {
-          strings.set(kv.first, Jval::str(kv.second.as_string()));
-        }
+        view.set(kv.first, kv.second.is_string() ? Jval::str(kv.second.as_string()) : Jval::null());
       }
     }
     ::sdk::Value defurl = ::sdk::getp(senddef, "url");
     std::optional<Injected> plan;
     try {
-      plan = _inject(name, live, fullurl, strings,
+      plan = _inject(name, live, fullurl, view,
                      defurl.is_string() ? Jval::str(defurl.as_string()) : Jval::absent());
     } catch (const StationError& e) {
       emit_err(name, corr, e.code(), e.what());
@@ -6090,12 +7048,10 @@ class Station {
       sendurl = plan->url;
       placed = plan->placed;
       ::sdk::Value headers = ::sdk::vmap();
-      if (oldheaders.is_map()) {
-        for (const auto& kv : *oldheaders.as_map()) {
-          Jval swapped = plan->headers.get(kv.first);
-          ::sdk::map_put(headers, kv.first,
-                         swapped.isstr() ? ::sdk::Value(swapped.sval) : kv.second);
-        }
+      for (const auto& kv : plan->headers.mval) {
+        ::sdk::map_put(headers, kv.first,
+                       kv.second.isstr() ? ::sdk::Value(kv.second.sval)
+                                         : ::sdk::getp(oldheaders, kv.first));
       }
       ::sdk::map_put(senddef, "headers", headers);
       if (plan->defurl.isstr()) {
@@ -6103,7 +7059,6 @@ class Station {
       }
     }
 
-    std::string method = ::sdk::as_str(::sdk::getp(senddef, "method"), "GET");
     long long started = now_ms();
 
     ::sdk::Value res;
@@ -6177,6 +7132,114 @@ class Station {
 #endif  // SDK_CORE_TYPES_HPP
 
  private:
+  static std::mutex& live_mutex() {
+    static std::mutex mutex;
+    return mutex;
+  }
+
+  // Every station alive in the process, by serial.
+  static std::map<unsigned long long, Station*>& live() {
+    static std::map<unsigned long long, Station*> stations;
+    return stations;
+  }
+
+  std::string pending_add(const Jval& taken, bool named) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string token =
+        "vstation:" + std::to_string(serial_) + ":" + std::to_string(++pending_seq_);
+    pending_[token] = Pending{taken, named};
+    return token;
+  }
+
+  // A token is read by the first registration that names it.
+  std::optional<Pending> pending_take(const Jval& token) {
+    if (!token.isstr()) {
+      return std::nullopt;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = pending_.find(token.sval);
+    if (pending_.end() == found) {
+      return std::nullopt;
+    }
+    Pending out = found->second;
+    pending_.erase(found);
+    return out;
+  }
+
+  // What construction took out, now that the instance is known, and what
+  // the SDK's options still hold: one warning for each (design 3.6).
+  void settle_credentials(const std::string& name, const std::string& api, const Jval& auth,
+                          const Jval& options, const std::string& rung, const Jval& fopts) {
+    std::optional<Pending> pending = pending_take(fopts.get("station"));
+    std::string placeholder = placeholder_for(name);
+    Classified classed =
+        classify(auth, pending ? pending->taken : Jval::map(), options, placeholder, rung);
+    std::vector<std::string> ids = credential_options(auth);
+
+    std::vector<std::string> took;
+    for (const auto& kv : classed.hoisted.mval) {
+      size_t index = std::find(ids.begin(), ids.end(), kv.first) - ids.begin();
+      broker_.hoist(name, kv.second.sval, index);
+      took.push_back(kv.first);
+    }
+    if (!took.empty()) {
+      emit_warn(name, api,
+                "a resident credential [" + join_strings(took, ", ") +
+                    "] was hoisted out of the SDK's options into the broker, for instance \"" +
+                    name +
+                    "\", which places it on each request; prefer configuring the secret name "
+                    "and letting sekreto resolve it");
+    }
+
+    for (const auto& option : classed.kept) {
+      broker_.hold(option_value(options, option).str_or(""));
+    }
+    std::vector<std::string> found;
+    if (!classed.kept.empty()) {
+      found.push_back("the SDK's options [" + join_strings(classed.kept, ", ") +
+                      "] hold a credential station did not put there, which the SDK places "
+                      "itself and station holds only to scrub" +
+                      (detail::kind_is(auth, "hmac") ? ", since station does not hold an hmac key"
+                                                     : ""));
+    }
+    if (!classed.dropped.empty()) {
+      found.push_back("construction took [" + join_strings(classed.dropped, ", ") +
+                      "] out of the SDK's options, and instance \"" + name +
+                      "\" does not use them");
+    }
+    if (found.empty()) {
+      return;
+    }
+    std::string fix = !pending ? "; construct the SDK through station to have it hold the credential"
+                      : pending->named
+                          ? ""
+                          : "; pass { instance: \"" + name +
+                                "\" } to name the instance before construction";
+    emit_warn(name, api, join_strings(found, "; ") + fix);
+  }
+
+  // A Basic credential is placed as one value, its second empty where no
+  // store has it (design 5.3).
+  std::string credential_of(const std::string& name, const PluginEntry& entry) {
+    std::string first = broker_.value(name, entry.secretnames.at(0), 0);
+    if (!detail::kind_is(entry.descriptor.get("auth"), "basic")) {
+      return first;
+    }
+    std::string second;
+    if (1 < entry.secretnames.size()) {
+      try {
+        second = broker_.value(name, entry.secretnames[1], 1);
+      } catch (const StationError& err) {
+        if ("station_secret_no_value" != err.code()) {
+          throw;
+        }
+      }
+    }
+    std::string composite = detail::base64(first + ":" + second);
+    broker_.hold(composite);
+    return composite;
+  }
+
   mutable std::mutex mutex_;
   StationOptions opts_;
   // DECLARATION ORDER IS INITIALIZATION ORDER: raw_ (which validates)
@@ -6200,6 +7263,10 @@ class Station {
   std::set<std::string> open_ops_;
   bool require_proxy_ = false;
   bool closed_ = false;
+  unsigned long long serial_ = 0;
+  // construction token -> what it took (design 3.6).
+  mutable std::map<std::string, Pending> pending_;
+  mutable unsigned long long pending_seq_ = 0;
 };
 
 inline std::vector<Station::FeatureRow> Station::features() const {
@@ -6224,42 +7291,6 @@ inline Station::FeatureFilter Station::FeatureFilter::of(const std::string& text
 // does not exist for C++ - no extend seam; see the header comment.)
 // ---------------------------------------------------------------------
 
-// Convert an SDK Value into the library's own value model at the seam.
-// Function-typed values (injectors, json thunks) have no JSON meaning
-// and convert to absent, which the serializer drops.
-inline Jval to_jval(const ::sdk::Value& v) {
-  if (v.is_null()) {
-    return Jval::null();
-  }
-  if (v.is_bool()) {
-    return Jval::boolean(v.as_bool());
-  }
-  if (v.is_number()) {
-    return Jval::num(v.as_double());
-  }
-  if (v.is_string()) {
-    return Jval::str(v.as_string());
-  }
-  if (v.is_list()) {
-    Jval out = Jval::list();
-    for (const auto& item : *v.as_list()) {
-      out.push(to_jval(item));
-    }
-    return out;
-  }
-  if (v.is_map()) {
-    Jval out = Jval::map();
-    for (const auto& kv : *v.as_map()) {
-      Jval conv = to_jval(kv.second);
-      if (!conv.isabsent()) {
-        out.set(kv.first, conv);
-      }
-    }
-    return out;
-  }
-  return Jval::absent();
-}
-
 // The hook bridge handed back to the generated feature (design
 // station.md 3 item 3): operation semantics correlated with the HTTP
 // events via a per-operation id on the SDK's own ctx (the `station$`
@@ -6273,15 +7304,24 @@ class FeatureBinding {
   // events all key on it (design 6.3).
   const std::string& name() const { return name_; }
 
+  // An operation the allowlist refuses short-circuits here, before its
+  // request, as the SDK's own PrePoint features do (design 16).
   void PrePoint(const ::sdk::CtxPtr& ctx) {
-    if (!ctx || !ctx->shared.is_map()) {
+    if (!ctx) {
       return;
     }
-    ::sdk::Value st = ::sdk::vmap();
-    ::sdk::map_put(st, "id", ::sdk::Value(ctx->id));
-    ::sdk::map_put(st, "corr", ::sdk::Value(station_->open_op()));
-    ::sdk::map_put(st, "start", ::sdk::Value(static_cast<int64_t>(now_ms())));
-    ::sdk::map_put(ctx->shared, "station$", st);
+    std::string corr = station_->open_op();
+    if (ctx->shared.is_map()) {
+      ::sdk::Value st = ::sdk::vmap();
+      ::sdk::map_put(st, "id", ::sdk::Value(ctx->id));
+      ::sdk::map_put(st, "corr", ::sdk::Value(corr));
+      ::sdk::map_put(st, "start", ::sdk::Value(static_cast<int64_t>(now_ms())));
+      ::sdk::map_put(ctx->shared, "station$", st);
+    }
+    if (std::optional<StationError> refused =
+            station_->_refused(name_, corr, Station::_op_of(ctx))) {
+      ctx->out.pointError = ctx->makeError(refused->code(), refused->what());
+    }
   }
 
   void PreDone(const ::sdk::CtxPtr& ctx) {
@@ -6310,13 +7350,19 @@ class FeatureBinding {
   std::string name_;
 };
 
-// Resolve the station this activation binds to: the ambient instance
-// (C++ options cannot carry an instance handle - header comment). No
-// station open -> null: an activated feature with no opened station is
-// an inert no-op that emits nothing and fails nothing (design 3.1).
+// Resolve the station this activation binds to: the one whose options
+// built the SDK, named by the token in station's entry while it lives,
+// else the ambient instance. No station -> null: an activated feature
+// with no station is an inert no-op that emits nothing and fails
+// nothing (design 3.1).
 inline std::shared_ptr<FeatureBinding> feature_binding(const ::sdk::CtxPtr& ctx,
                                                        const ::sdk::Value& fopts) {
-  std::shared_ptr<Station> station = Station::current();
+  ::sdk::Value token = ::sdk::getp(fopts, "station");
+  std::shared_ptr<Station> station =
+      token.is_string() ? Station::token_station(token.as_string()) : nullptr;
+  if (nullptr == station) {
+    station = Station::current();
+  }
   if (nullptr == station || !ctx || nullptr == ctx->client) {
     return nullptr;
   }
@@ -6330,7 +7376,6 @@ inline std::shared_ptr<FeatureBinding> feature_binding(const ::sdk::CtxPtr& ctx,
   }
 
   ::sdk::UtilityPtr utility = ctx->utility;
-  ::sdk::Value options = ctx->options;
 
   // Position guard (design station.md 3.3): the wrap must sit
   // immediately outside the base transport - inside retry/cache/
@@ -6347,75 +7392,26 @@ inline std::shared_ptr<FeatureBinding> feature_binding(const ::sdk::CtxPtr& ctx,
   }
 
   // Registration (design station.md 3 item 1): descriptor from the
-  // embedded config, converted at the seam.
+  // embedded config, converted at the seam. It reads the SDK's options
+  // and writes nothing into them: an SDK reads its options once, before
+  // any feature inits (design 3.6).
   //
   // `fopts` is the station feature's own option map, and station put
   // the INSTANCE NAME there before construction began (design 6.1), so
   // registration has one spelling on both entry paths. A bare build
   // with no name falls back to the api slug, which is today's
   // behaviour and why the single-instance case is unchanged.
+  Jval options = to_jval(sdk_options(*ctx));
+  for (const char* key : {"feature", "system"}) {
+    detail::take_key(options, key);
+  }
   Station::Reg reg;
   try {
-    reg = station->_register(client, to_jval(ctx->config), to_jval(fopts));
+    reg = station->_register(client, to_jval(ctx->config), options, to_jval(fopts));
   } catch (const StationError& e) {
     throw ctx->makeError(e.code(), e.what());
   }
   const std::string& name = reg.name;
-
-  // Base URL precedence (design station.md 3.5): caller opts (7) beat
-  // the profile (4), which beats the SDK's config default (1) already
-  // in options.base. calleropts rides the activation entry as data
-  // (Station::options() puts it there).
-  ::sdk::Value calleropts = ::sdk::Helpers::toMapAny(::sdk::getp(fopts, "calleropts"));
-  if (calleropts.is_map()) {
-    ::sdk::Value cbase = ::sdk::getp(calleropts, "base");
-    Jval pbase = reg.block.get("base");
-    if (::sdk::is_nullish(cbase) && !pbase.isnone() && !pbase.isabsent()) {
-      ::sdk::map_put(options, "base", ::sdk::Value(pbase.str_or("")));
-    }
-  }
-
-  // Policy allowlists (design station.md 16): `allow.op` / `allow.method`
-  // are the same vocabulary the SDKs already enforce through
-  // `options.allow`, so station sets those SDK options from policy and
-  // enforcement stays in the SDK's own pipeline. The SDK's option form
-  // is a comma-separated string, so the policy's list joins into it.
-  //
-  // Unlike `base` above, which is a DEFAULT the caller may override, an
-  // allowlist is ENFORCEMENT: policy wins over whatever the options
-  // carry, on exactly the keys it sets. Applied at binding time, which
-  // is inside the constructor, and on the one path both entry points
-  // delegate to.
-  Jval pallow = reg.block.get("policy").get("allow");
-  if (pallow.ismap()) {
-    ::sdk::Value allow = ::sdk::Helpers::toMapAny(::sdk::getp(options, "allow"));
-    if (!allow.is_map()) {
-      allow = ::sdk::vmap();
-    }
-    for (const char* key : {"op", "method"}) {
-      Jval list = pallow.get(key);
-      if (!list.islist()) {
-        continue;
-      }
-      std::vector<std::string> parts;
-      for (const auto& item : list.lval) {
-        parts.push_back(scalar_str(item));
-      }
-      ::sdk::map_put(allow, key, ::sdk::Value(join_strings(parts, ",")));
-    }
-    ::sdk::map_put(options, "allow", allow);
-  }
-
-  // From here on optionsMap() and prepare() output hold only the
-  // placeholder (design station.md 5.3).
-  {
-    ::sdk::Value resident = ::sdk::getp(options, "apikey");
-    std::string planted =
-        station->_plant(name, resident.is_string() ? resident.as_string() : "");
-    if (!planted.empty()) {
-      ::sdk::map_put(options, "apikey", ::sdk::Value(planted));
-    }
-  }
 
   // Wrap the transport. Copy-on-inject (design station.md 5.3) happens
   // inside Station::_transport; auth-inactive plugins skip credential

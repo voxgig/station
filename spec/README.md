@@ -25,11 +25,9 @@ since their part of W11.2 to W11.4: `typescript`, the canonical port,
 `javascript`, `go`, `python`, `ruby`, `java`, `perl`, `swift`, `dart`,
 `csharp`, `elixir`, `rust` and `lua`. `php` runs nineteen, the three new
 ones among them, and pins the wire's three as pending until W5.8 gives
-it a wire client. `c` and `cpp` run the sixteen that need no wire
-client, and pin the wire's three as pending for all of v1, since tier C
-has no wire client (§8); until their W11 rows land, their suites fail
-on the three new sections and on `inject` (`docs/plan/progress.md`,
-W11). All sixteen carry a COMPLETENESS
+it a wire client. `c` and `cpp` run nineteen too, the three new ones
+among them, and pin the wire's three as pending for all of v1, since
+tier C has no wire client (§8). All sixteen carry a COMPLETENESS
 GUARD - a test asserting that the sections it runs, plus any it explicitly pins as pending, are exactly the
 sections this file carries, so a section added here cannot silently go
 untested. In `typescript`, the canonical port, the section tests are

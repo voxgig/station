@@ -119,8 +119,10 @@ static omni_result subject_secretname(omni_subject *self, omni_json **args, size
   omni_result out = {NULL, NULL};
   const omni_json *vin = 0 < nargs ? args[0] : NULL;
   const char *slug = omni_strval(omni_map_get(vin, "slug"));
+  omni_json *index = omni_map_get(vin, "index");
   char *envtoken = vxstn_envtoken(slug);
-  char *secretname = vxstn_secretname_default(slug);
+  char *secretname = vxstn_secretname_default_at(
+      slug, NULL != index && OMNI_NUM == index->type ? (size_t)index->numval : 0);
   vxstn_error *err = NULL;
   char *envkey = vxstn_envkey(secretname, &err);
   omni_json *res;
@@ -471,53 +473,55 @@ static omni_result subject_event(omni_subject *self, omni_json **args, size_t na
   return out;
 }
 
-/* design 5.3 at the seam the generated adapter calls: vxstn_plant at
-   bind, vxstn_inject at send. The fetchdef goes in as const arguments,
-   so what the SDK keeps is the input itself. */
+/* design 5.1 and 5.3 at the seams the generated adapter calls: the
+   held values hoisted by position before binding, the SDK's options
+   handed to vxstn_register, vxstn_inject at send. The fetchdef and the
+   options go in as const arguments, so what the SDK keeps is the input
+   itself. */
 static omni_result subject_inject(omni_subject *self, omni_json **args, size_t nargs) {
   omni_result out = {NULL, NULL};
   omni_json *vin = 0 < nargs ? args[0] : NULL;
   omni_json *fetchdef = omni_map_get(vin, "fetchdef");
-  omni_json *authin = omni_map_get(vin, "auth");
+  omni_json *held = omni_map_get(vin, "held");
   const char *plugin = omni_strval(omni_map_get(vin, "plugin"));
-  const char *resident = omni_strval(omni_map_get(vin, "apikey"));
   const char *mode = omni_strval(omni_map_get(vin, "mode"));
   const char *url = omni_strval(omni_map_get(vin, "url"));
   const char *defurl = omni_strval(omni_map_get(fetchdef, "url"));
   vxstn_val *headers = to_station(omni_map_get(fetchdef, "headers"));
-  vxstn_val *config = vxstn_map();
+  vxstn_val *options = to_station(omni_map_get(vin, "options"));
+  vxstn_val *config = to_station(omni_map_get(vin, "config"));
   vxstn_val *main_ = vxstn_map();
-  vxstn_val *options = vxstn_map();
   vxstn_open_opts opts;
   vxstn_station *st;
   vxstn_binding *binding;
   vxstn_val *plan = NULL;
   vxstn_error *err = NULL;
   char *config_json;
-  char *planted = NULL;
+  char *options_json;
   int client = 0;
+  size_t i;
   (void)self;
 
+  if (!vxstn_is_map(config)) {
+    vxstn_val_free(config);
+    config = vxstn_map();
+  }
   vxstn_map_set(main_, "name", vxstn_str(plugin));
   vxstn_map_set(main_, "slug", vxstn_str(plugin));
   vxstn_map_set(main_, "version", vxstn_str("1.0.0"));
   vxstn_map_set(config, "main", main_);
-  vxstn_map_set(options, "server", vxstn_map());
-  if (NULL != authin && OMNI_BOOL == authin->type && authin->boolval) {
-    vxstn_val *auth = vxstn_map();
-    vxstn_map_set(auth, "prefix", vxstn_str("Bearer"));
-    vxstn_map_set(options, "auth", auth);
-  }
-  vxstn_map_set(config, "options", options);
   vxstn_map_set(config, "entity", vxstn_map());
   config_json = vxstn_canonical(config);
+  options_json = vxstn_canonical(options);
 
   memset(&opts, 0, sizeof(opts));
   opts.proxy = "off";
   st = vxstn_station_new(&opts, NULL);
-  binding = vxstn_register(st, &client, config_json, NULL, NULL, &err);
+  for (i = 0; NULL != held && OMNI_LIST == held->type && i < held->listlen; i++) {
+    vxstn_hoist_at(st, plugin, omni_strval(held->list[i]), i);
+  }
+  binding = vxstn_register(st, &client, config_json, options_json, NULL, &err);
   if (NULL != binding) {
-    planted = vxstn_plant(st, binding->plugin, resident);
     plan = vxstn_inject(st, binding->plugin, NULL != mode && 0 == strcmp(mode, "live"), url,
                         headers, defurl, &err);
   }
@@ -533,9 +537,9 @@ static omni_result subject_inject(omni_subject *self, omni_json **args, size_t n
                  omni_str(POOL,
                           NULL == plan ? defurl : vxstn_strval(vxstn_map_get(plan, "defurl"))));
     omni_map_set(sent, "headers", to_omni(NULL == plan ? headers : vxstn_map_get(plan, "headers")));
-    omni_map_set(kept, "apikey", omni_str(POOL, NULL == planted ? resident : planted));
-    omni_map_set(kept, "url", omni_str(POOL, defurl));
     omni_map_set(kept, "headers", to_omni(headers));
+    omni_map_set(kept, "options", to_omni(options));
+    omni_map_set(kept, "url", omni_str(POOL, defurl));
     out.val = omni_map(POOL);
     omni_map_set(out.val, "sent", sent);
     omni_map_set(out.val, "kept", kept);
@@ -543,12 +547,64 @@ static omni_result subject_inject(omni_subject *self, omni_json **args, size_t n
 
   vxstn_error_free(err);
   vxstn_val_free(plan);
-  free(planted);
   vxstn_binding_free(binding);
   vxstn_station_free(st);
   free(config_json);
+  free(options_json);
   vxstn_val_free(config);
+  vxstn_val_free(options);
   vxstn_val_free(headers);
+  return out;
+}
+
+/* design 3.6: what construction hands an SDK's constructor. */
+static omni_result subject_construct(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  vxstn_val *spec = to_station(0 < nargs ? args[0] : NULL);
+  const char *plugin = vxstn_strval(vxstn_map_get(spec, "plugin"));
+  char *placeholder = vxstn_placeholder(plugin);
+  vxstn_val *made = vxstn_construct(spec, placeholder);
+  (void)self;
+  out.val = to_omni(made);
+  vxstn_val_free(made);
+  free(placeholder);
+  vxstn_val_free(spec);
+  return out;
+}
+
+/* design 5.1: where the transport fills the placeholder. */
+static omni_result subject_fill(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  omni_json *vin = 0 < nargs ? args[0] : NULL;
+  omni_json *defurl = omni_map_get(vin, "defurl");
+  vxstn_val *place = to_station(omni_map_get(vin, "place"));
+  vxstn_val *headers = to_station(omni_map_get(vin, "headers"));
+  vxstn_val *filled = vxstn_fill(place, omni_strval(omni_map_get(vin, "placeholder")),
+                                 omni_strval(omni_map_get(vin, "url")),
+                                 NULL != defurl && OMNI_STR == defurl->type ? defurl->strval : NULL,
+                                 headers);
+  (void)self;
+  out.val = to_omni(filled);
+  vxstn_val_free(filled);
+  vxstn_val_free(headers);
+  vxstn_val_free(place);
+  return out;
+}
+
+/* design 16: the allowlist as station enforces it. */
+static omni_result subject_allow(omni_subject *self, omni_json **args, size_t nargs) {
+  omni_result out = {NULL, NULL};
+  omni_json *vin = 0 < nargs ? args[0] : NULL;
+  omni_json *method = omni_map_get(vin, "method");
+  vxstn_val *policy = to_station(omni_map_get(vin, "allow"));
+  vxstn_val *op = to_station(omni_map_get(vin, "op"));
+  (void)self;
+  out.val = omni_str(POOL, vxstn_allow_check(policy, op,
+                                             NULL != method && OMNI_STR == method->type
+                                                 ? method->strval
+                                                 : NULL));
+  vxstn_val_free(op);
+  vxstn_val_free(policy);
   return out;
 }
 
@@ -712,7 +768,6 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   vxstn_error *err = NULL;
   omni_json *shown;
   char *config_json;
-  char *planted;
   char *every;
   char *scrubbed;
   bool placed = false;
@@ -755,8 +810,9 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   config_json = vxstn_canonical(config);
   headers = to_station(omni_map_get(fetchdef, "headers"));
 
+  vxstn_hoist(st, omni_strval(omni_map_get(vin, "plugin")),
+              omni_strval(omni_map_get(vin, "apikey")));
   binding = vxstn_register(st, &client, config_json, NULL, NULL, &err);
-  planted = vxstn_plant(st, binding->plugin, omni_strval(omni_map_get(vin, "apikey")));
   plan = vxstn_inject(st, binding->plugin, true, url, headers, defurl, &err);
   if (NULL != plan) {
     const vxstn_val *placedv = vxstn_map_get(plan, "placed");
@@ -821,7 +877,6 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   vxstn_val_free(events);
   vxstn_error_free(err);
   vxstn_val_free(plan);
-  free(planted);
   vxstn_binding_free(binding);
   vxstn_station_free(st);
   free(config_json);
@@ -902,8 +957,20 @@ static omni_result subject_solo(omni_subject *self, omni_json **args, size_t nar
   }
 
   out.val = omni_map(POOL);
-  refusal = vxstn_solo_refusal(st, binding->plugin, NULL != mode && 0 == strcmp(mode, "live"),
-                               url, &has_policy);
+  {
+    omni_json *opin = omni_map_get(vin, "op");
+    omni_json *entity = omni_map_get(opin, "entity");
+    omni_json *action = omni_map_get(opin, "action");
+    vxstn_val *op =
+        NULL == opin || OMNI_MAP != opin->type
+            ? NULL
+            : vxstn_op_ref(NULL != entity && OMNI_STR == entity->type ? entity->strval : NULL,
+                           omni_strval(omni_map_get(opin, "name")),
+                           NULL != action && OMNI_STR == action->type ? action->strval : NULL);
+    refusal = vxstn_solo_refusal(st, binding->plugin, NULL != mode && 0 == strcmp(mode, "live"),
+                                 url, op, "GET", &has_policy);
+    vxstn_val_free(op);
+  }
   if (NULL != refusal) {
     vxstn_emit_err(st, binding->plugin, NULL, refusal->code, refusal->message);
     omni_map_set(out.val, "err", omni_str(POOL, refusal->message));
@@ -985,6 +1052,9 @@ static const driver_row DRIVERS[] = {
     {"order", subject_order},
     {"scrub", subject_scrub},
     {"solo", subject_solo},
+    {"construct", subject_construct},
+    {"fill", subject_fill},
+    {"allow", subject_allow},
 };
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))

@@ -50,13 +50,13 @@ orientation; that directory is the authority.
 | Elixir | `elixir/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached | unit, corpus (22 sections) | full declarative front door |
 | Lua | `lua/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached (vendored into SDKs) | unit, corpus (22 sections) | full declarative front door |
 | Rust | `rust/` | sekreto rust | unit, corpus (22 sections) | full declarative front door |
-| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (16), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
-| C++ (tier C) | `cpp/` | the sekreto a generated SDK compiles with its `secrets` feature; env-only without it (vendored) | unit, corpus (16) | full declarative front door |
+| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (19 of 22 sections), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
+| C++ (tier C) | `cpp/` | the sekreto a generated SDK compiles with its `secrets` feature; env-only without it (vendored) | unit, corpus (19 of 22 sections) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises
 this table. All sixteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
-feature management) and run the sixteen sections of the conformance
+feature management) and run the nineteen sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
 Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua, which attach
 to the proxy, also run the wire's three; the other three pin them as

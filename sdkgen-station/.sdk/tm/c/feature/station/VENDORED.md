@@ -18,6 +18,8 @@ wildcard compiles it - the same vendoring precedent as
 | `voxgig_station_feature.c` | voxgig/station `c/src/voxgig_station_feature.c` | byte-identical |
 | `voxgig_station_shape.c` | voxgig/station `c/src/voxgig_station_shape.c` | byte-identical |
 | `voxgig_station_secrets.c` | voxgig/station `c/src/voxgig_station_secrets.c` | byte-identical |
+| `voxgig_station_construct.c` | voxgig/station `c/src/voxgig_station_construct.c` | byte-identical |
+| `voxgig_station_allow.c` | voxgig/station `c/src/voxgig_station_allow.c` | byte-identical |
 | `plugin/value.{c,h}`, `plugin/types.{c,h}`, `plugin/ref.{c,h}`, `plugin/order.{c,h}`, `plugin/config.{c,h}` | voxgig/plugin `c/src/`, in the checkout `vendor-check` reads | byte-identical, under a three-line stamp |
 | `kinds.mk` | none: the build wiring the SDK's Makefile reads | written here, by hand |
 
