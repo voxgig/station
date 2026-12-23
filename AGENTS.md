@@ -184,6 +184,16 @@ sdkgen's own shipped fragments are still `.aontu` as of **sdkgen 4.5.3**
 to `.aon` would break the package against every sdkgen in the field, and the
 extension is sdkgen's call, not station's. Leave it alone until sdkgen moves.
 
+## JSON is JavaScript's, in every language
+
+Where station reads or writes JSON, a port does what JavaScript's
+`JSON.parse` and `JSON.stringify` do, whatever its own language's library
+does. The owner ruled it (D-2026-12-23-1, `docs/design/decisions.md`), and
+the record names the few places where station's own rules stand instead. So
+check a new reader or writer against node, not against the library. The
+ports do not all keep the rule yet: W2.28 in `docs/plan/progress.md` lists
+where each still parts from it.
+
 ## Release and publish
 
 **Every port shares one version: the one in `VERSION`.** Every port but go

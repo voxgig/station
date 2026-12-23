@@ -291,6 +291,16 @@ every language, and can ship in 0.3.x:
   elixir's now do, and elixir's station joins what each lookup learned
   to the broker as it then stands, where it wrote back the broker the
   lookup began from and undid a refresh.
+- Found during W8.4's swift part, with no issue: swift's canonical
+  serializer stopped the process on the number 2^63, csharp's wrote it
+  negated, and every port but typescript and javascript wrote some
+  number in other text than the canonical's (W2.27). Each now writes
+  the text `JSON.stringify` writes, and the corpus pins it past 2^53
+  (D-2026-12-23-1).
+- Found by comparing the ports' JSON with node's for that record, with
+  no issue: swift refuses a `station.json` with Windows line endings,
+  nine ports read texts `JSON.parse` refuses, and go and php escape
+  two characters `JSON.stringify` does not (W2.28).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

@@ -40,6 +40,83 @@
       "out": "{\"n\":9007199254740991}"
      },
      {
+      "id": "canonical#integer-no-double-holds",
+      "in": {
+       "n": 9007199254740993
+      },
+      "out": "{\"n\":9007199254740992}"
+     },
+     {
+      "id": "canonical#largest-64-bit-integer",
+      "in": {
+       "n": 9223372036854775807
+      },
+      "out": "{\"n\":9223372036854776000}"
+     },
+     {
+      "id": "canonical#least-64-bit-integer",
+      "in": {
+       "n": -9223372036854775808
+      },
+      "out": "{\"n\":-9223372036854776000}"
+     },
+     {
+      "id": "canonical#no-exponent-below-1e21",
+      "in": {
+       "n": 1e20
+      },
+      "out": "{\"n\":100000000000000000000}"
+     },
+     {
+      "id": "canonical#exponent-from-1e21",
+      "in": {
+       "n": 1e21
+      },
+      "out": "{\"n\":1e+21}"
+     },
+     {
+      "id": "canonical#largest-double",
+      "in": {
+       "n": 1.7976931348623157e308
+      },
+      "out": "{\"n\":1.7976931348623157e+308}"
+     },
+     {
+      "id": "canonical#fewest-digits-that-read-back",
+      "in": {
+       "n": 0.30000000000000004
+      },
+      "out": "{\"n\":0.30000000000000004}"
+     },
+     {
+      "id": "canonical#no-exponent-from-1e-6",
+      "in": {
+       "n": 0.000001
+      },
+      "out": "{\"n\":0.000001}"
+     },
+     {
+      "id": "canonical#exponent-below-1e-6",
+      "in": {
+       "n": 1e-7
+      },
+      "out": "{\"n\":1e-7}"
+     },
+     {
+      "id": "canonical#negative-zero",
+      "in": {
+       "n": -0.0
+      },
+      "out": "{\"n\":0}"
+     },
+     {
+      "id": "canonical#whole-double-has-no-point",
+      "in": {
+       "n": 100.0
+      },
+      "out": "{\"n\":100}"
+     },
+     {
       "in": "plain \"quoted\" text",
       "out": "\"plain \\\"quoted\\\" text\""
      },
