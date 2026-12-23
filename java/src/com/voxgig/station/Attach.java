@@ -787,7 +787,7 @@ public final class Attach {
   }
 
   // JSON.stringify's escapes, a lone surrogate included.
-  private static void quote(String text, StringBuilder out) {
+  static void quote(String text, StringBuilder out) {
     out.append('"');
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);

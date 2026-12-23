@@ -38,7 +38,7 @@ from .attach import (
     verdict,
     wire_headers,
 )
-from .descriptor import canonical_serialize, number_text
+from .descriptor import json_text, number_text, parse_json
 from .readable import Readable, whole
 
 # Refused before a byte left the process, so a direct send cannot repeat it.
@@ -199,7 +199,7 @@ class ProxyLink:
             if 'solo' == self.state and not reprobes(self._mode, self._ever):
                 return
             try:
-                line = _json_text(ev)
+                line = json_text(ev)
             except (TypeError, ValueError):
                 return
             self._queue.append((line, ref))
@@ -449,7 +449,7 @@ class ProxyLink:
             return None
         text = text.decode('utf-8', 'replace')
         try:
-            parsed = json.loads(text)
+            parsed = parse_json(text)
         except ValueError:
             parsed = None
         sid = parsed.get('session') if isinstance(parsed, dict) else None
@@ -496,7 +496,7 @@ class ProxyLink:
                 status, _raw, text = self._call('GET', path, {}, None,
                                                 POLL_TIMEOUT, poll.started)
                 if 200 == status:
-                    answered = _number(json.loads(text.decode('utf-8')).get('version'))
+                    answered = _number(parse_json(text.decode('utf-8')).get('version'))
             except Exception:
                 pass
             with self._locked():
@@ -587,7 +587,7 @@ class ProxyLink:
             status, _raw, _text = self._call(
                 'POST', '/v1/events',
                 {'station-session': sid, 'content-type': 'application/x-ndjson'},
-                body.encode('utf-8', 'backslashreplace'), CALL_TIMEOUT)
+                body.encode('utf-8'), CALL_TIMEOUT)
         except Exception:
             with self._locked():
                 self._drops += len(lines)
@@ -954,22 +954,8 @@ def _raw_pairs(resp):
     return [text for pair in resp.getheaders() for text in pair]
 
 
-def _json_text(value):
-    # JSON.stringify's text, each number as the canonical writes it.
-    if isinstance(value, dict):
-        return '{' + ','.join(
-            json.dumps(str(k), ensure_ascii=False) + ':' + _json_text(v)
-            for k, v in value.items()) + '}'
-    if isinstance(value, (list, tuple)):
-        return '[' + ','.join(_json_text(v) for v in value) + ']'
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return canonical_serialize(value)
-    return json.dumps(value, ensure_ascii=False)
-
-
 def _json_bytes(value):
-    # A lone surrogate goes as the escape JSON.stringify writes for it.
-    return _json_text(value).encode('utf-8', 'backslashreplace')
+    return json_text(value).encode('utf-8')
 
 
 def _signalled(signal):

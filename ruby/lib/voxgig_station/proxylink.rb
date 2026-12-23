@@ -1335,7 +1335,7 @@ module VoxgigStation
     end
 
     def parse_json(bytes)
-      JSON.parse(Attach.utf8(bytes))
+      VoxgigStation.parse_json(Attach.utf8(bytes))
     rescue JSON::ParserError
       nil
     end

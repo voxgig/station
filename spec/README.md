@@ -46,7 +46,8 @@ rejection, and the pinned `station` wrap - the set station holds itself
 to under C4, and the §8.5 option checker. One driver, three entry
 shapes: `check` selects the checker, run against the descriptor feature
 rows in `features` and answered as the faults' `code`, `feature` and
-`key`; `merged` selects the resolver; anything else the merge.
+`key`, and their `message` too where the entry sets `message`; `merged`
+selects the resolver; anything else the merge.
 
 `instance` is the §3.3 merge. An entry with a `ref` asks instead for the
 options that instance is constructed with: its block's `options` and

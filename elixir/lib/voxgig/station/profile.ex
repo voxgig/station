@@ -324,7 +324,8 @@ defmodule Voxgig.Station.Profile do
           "profile \"" <>
             profile_name <>
             "\" sdk \"" <>
-            ref <> "\": secret name rejected by sekreto: " <> inspect(name)
+            ref <>
+            "\": secret name rejected by sekreto: " <> Descriptor.canonical_serialize(name)
         )
       end
     end)

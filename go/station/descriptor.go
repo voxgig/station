@@ -365,14 +365,25 @@ func mapEntries(value any) (map[string]any, bool) {
 	return entries, true
 }
 
-// scalarJSON encodes a string, a boolean or a value with its own JSON, with
-// minimal escaping: encoding/json's HTML escaping is not JavaScript's.
+// scalarJSON encodes a string, a boolean or a value with its own JSON.
 func scalarJSON(value any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(value); nil != err {
+	text, err := encodeJSON(value)
+	if nil != err {
 		return "null"
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	return text
+}
+
+// What encoding/json escapes and JSON.stringify writes as it is, the last
+// for a byte that is not UTF-8. An escaped backslash is passed over.
+var unescape = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029", `\ufffd`, "\ufffd")
+
+func encodeJSON(value any) (string, error) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); nil != err {
+		return "", err
+	}
+	return unescape.Replace(strings.TrimSuffix(out.String(), "\n")), nil
 }

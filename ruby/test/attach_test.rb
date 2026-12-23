@@ -864,6 +864,33 @@ class AttachTest < AttachCase
     end
   end
 
+  # Each is JSON to some library, and to JSON.parse none.
+  def test_a_registration_that_is_not_json_is_refused_and_a_polls_answer_waits_for_the_heartbeat
+    { 'NaN' => ->(text) { text[0..-2] + ',"x":NaN}' }, 'a comment' => ->(text) { text + '/**/' },
+      'a leading zero' => ->(text) { text[0..-2] + ',"x":01}' } }.each do |what, spoil|
+      with_token(ATTACH_TOKEN)
+      spoils = ->(at) { ->(path, text) { path.start_with?(at) ? spoil.call(text) : text } }
+      st = attach_station(proxy: start_fake(raw: spoils.call('/v1/register')).url)
+      attached(st)
+      bound_acme(st)
+      solo(st, 3000)
+      assert_equal ['proxy absent (register refused: status 200); running solo'], warns(st), what
+      st.close
+
+      fake = start_fake(binding: always({ 'state' => 'approved', 'resolve' => 'library', 'ttlSeconds' => 300,
+                                          'version' => 4 }),
+                        policy: ->(_instance, _version, _n) { { 'version' => 5 } },
+                        raw: spoils.call('/v1/policy/'))
+      st = attach_station(proxy: fake.url)
+      bound_acme(st)
+      wait_until('a poll, ' + what, 3000) { fake.calls('/v1/policy/acme').any? }
+      sleep(0.3)
+      assert_equal [1, 1], ['/v1/register', '/v1/policy/acme'].map { |path| fake.calls(path).length }, what
+      assert_equal 'attached', st.status['mode'], what
+      st.close
+    end
+  end
+
   def test_the_heartbeat_starts_a_refused_poll_again
     with_token(ATTACH_TOKEN)
     fake = start_fake(binding: always({ 'state' => 'approved', 'resolve' => 'library', 'ttlSeconds' => 0.6,

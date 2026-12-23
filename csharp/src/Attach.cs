@@ -1003,7 +1003,7 @@ namespace Voxgig.Station
         }
 
         // JSON.stringify's escapes, a lone surrogate included.
-        private static void Quote(string text, StringBuilder out_)
+        internal static void Quote(string text, StringBuilder out_)
         {
             out_.Append('"');
             for (int i = 0; i < text.Length; i++)

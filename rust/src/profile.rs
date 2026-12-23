@@ -7,6 +7,7 @@ use voxgig_plugin::config::resolve_options;
 use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
+use crate::descriptor::canonical_serialize;
 use crate::error::StationError;
 use crate::jsonx::{jget, jmap, jobj, jstr, jtext};
 use crate::shape::check_keys;
@@ -75,14 +76,17 @@ pub fn parse_config(text: &str, file: Option<&str>) -> Result<Json, StationError
             format!("{} has an unpaired surrogate escape in {}", place, literal),
         ));
     }
+    parse_json(text).map_err(|why| {
+        StationError::new(
+            "station_config_invalid",
+            format!("{} is not valid JSON: {}", place, why),
+        )
+    })
+}
+
+pub(crate) fn parse_json(text: &str) -> Result<Json, String> {
     voxgig_sekreto::voxgig_plugin::value::parse(text)
         .and_then(|parsed| loose(text).map_or(Ok(parsed), Err))
-        .map_err(|why| {
-            StationError::new(
-                "station_config_invalid",
-                format!("{} is not valid JSON: {}", place, why),
-            )
-        })
 }
 
 // What plugin's reader takes and JSON does not: a raw control character in
@@ -403,8 +407,10 @@ fn checksecrets(
             return Err(StationError::new(
                 "station_secret_name",
                 format!(
-                    "profile \"{}\" sdk \"{}\": secret name rejected by sekreto: \"{}\"",
-                    profile_name, reference, name
+                    "profile \"{}\" sdk \"{}\": secret name rejected by sekreto: {}",
+                    profile_name,
+                    reference,
+                    canonical_serialize(&jtext(name))
                 ),
             ));
         }

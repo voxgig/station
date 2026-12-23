@@ -468,7 +468,7 @@ public final class Feature {
           faults.add(new Fault("station_feature_option", name, key,
               "feature \"" + name + "\" option \"" + key + "\" expects "
                   + String.join(" or ", want) + ", but found " + got + ": "
-                  + Descriptor.canonicalSerialize(value)));
+                  + Attach.json(value)));
         }
       }
     }

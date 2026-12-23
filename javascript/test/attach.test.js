@@ -25,7 +25,8 @@ const VALUE = 'sk_live_attach_1'
 // ends; opts.hold counts forwards, from 1, never answered at all.
 // opts.delay answers the milliseconds to wait before answering a request,
 // given its path, its body and its count on that path from 1; a stop cuts
-// the wait short.
+// the wait short. opts.raw answers what goes out for the JSON an answer
+// would have been, given its path.
 function fakeProxy(opts = {}, port = 0) {
   const seen = []
   const cut = []
@@ -54,11 +55,12 @@ function fakeProxy(opts = {}, port = 0) {
   const answer = (req, res, url, body) => {
     const json = (status, v, extra = []) => {
       res.writeHead(status, [['Content-Type', 'application/json'], ...extra].flat())
+      const text = JSON.stringify(v)
       if (true === opts.stall?.includes(url.pathname)) {
         res.on('close', () => cut.push(url.pathname))
-        return res.write(JSON.stringify(v).slice(0, 4))
+        return res.write(text.slice(0, 4))
       }
-      res.end(JSON.stringify(v))
+      res.end(opts.raw?.(url.pathname, text) ?? text)
     }
 
     if ('/v1/health' === url.pathname) {
@@ -1091,6 +1093,41 @@ describe('attach', () => {
         await st.close()
       }
       finally { await fake.stop() }
+    })
+  }
+
+  // Each is JSON to some library, and to JSON.parse none.
+  for (const [what, spoil] of [
+    ['NaN', (text) => text.slice(0, -1) + ',"x":NaN}'],
+    ['a comment', (text) => text + '/**/'],
+    ['a leading zero', (text) => text.slice(0, -1) + ',"x":01}'],
+  ]) {
+    test('a registration with ' + what + ' in it is refused, and a poll\'s answer waits for the heartbeat', async () => {
+      withToken(TOKEN)
+      const spoils = (at) => (path, text) => path.startsWith(at) ? spoil(text) : text
+      const refusing = await fakeProxy({ raw: spoils('/v1/register') })
+      const moving = await fakeProxy({
+        binding: { state: 'approved', resolve: 'library', ttlSeconds: 300, version: 4 },
+        policy: () => ({ version: 5 }), raw: spoils('/v1/policy/'),
+      })
+      try {
+        const st = new Station({ config: null, proxy: refusing.url })
+        await until(() => 'attached' === st.status().mode)
+        bound(st, 'acme')
+        await until(() => 'solo' === st.status().mode)
+        deepStrictEqual(warns(st), ['proxy absent (register refused: status 200); running solo'])
+        await st.close()
+
+        const polling = new Station({ config: null, proxy: moving.url })
+        bound(polling, 'acme')
+        await until(() => moving.seen.some((s) => '/v1/policy/acme' === s.path))
+        await new Promise((r) => setTimeout(r, 300))
+        deepStrictEqual(moving.seen.filter((s) => /register|policy/.test(s.path)).map((s) => s.path),
+          ['/v1/register', '/v1/policy/acme'])
+        equal(polling.status().mode, 'attached')
+        await polling.close()
+      }
+      finally { await Promise.all([refusing.stop(), moving.stop()]) }
     })
   }
 

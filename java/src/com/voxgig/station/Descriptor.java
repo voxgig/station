@@ -7,7 +7,6 @@
 
 package com.voxgig.station;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -261,7 +260,7 @@ public final class Descriptor {
       return;
     }
     if (value instanceof String) {
-      quote((String) value, out);
+      Attach.quote((String) value, out);
       return;
     }
     if (value instanceof List) {
@@ -288,7 +287,7 @@ public final class Descriptor {
           out.append(',');
         }
         first = false;
-        quote(key, out);
+        Attach.quote(key, out);
         out.append(':');
         serialize(map.get(key), out);
       }
@@ -307,51 +306,15 @@ public final class Descriptor {
     return value instanceof Number ? Attach.numberText((Number) value) : String.valueOf(value);
   }
 
-
-  // Minimal JSON escaping: quote, backslash, and control characters only;
-  // everything else (non-ASCII included) passes through as UTF-8.
-  static void quote(String text, StringBuilder out) {
-    out.append('"');
-    for (int index = 0; index < text.length(); index++) {
-      char c = text.charAt(index);
-      switch (c) {
-        case '"':
-          out.append("\\\"");
-          break;
-        case '\\':
-          out.append("\\\\");
-          break;
-        case '\b':
-          out.append("\\b");
-          break;
-        case '\f':
-          out.append("\\f");
-          break;
-        case '\n':
-          out.append("\\n");
-          break;
-        case '\r':
-          out.append("\\r");
-          break;
-        case '\t':
-          out.append("\\t");
-          break;
-        default:
-          if (c < 0x20) {
-            out.append(String.format("\\u%04x", (int) c));
-          } else {
-            out.append(c);
-          }
-      }
-    }
-    out.append('"');
+  // The order of the UTF-8 bytes is the order of the code points. Node
+  // writes a surrogate with no partner as U+FFFD there.
+  static int compareUtf8(String a, String b) {
+    return Arrays.compare(codepoints(a), codepoints(b));
   }
 
-  static int compareUtf8(String a, String b) {
-    // Unsigned: a UTF-8 lead byte (0x80+) must sort AFTER ASCII, and Java
-    // bytes are signed.
-    return Arrays.compareUnsigned(
-        a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+  private static int[] codepoints(String text) {
+    return text.codePoints()
+        .map(code -> 0xD800 <= code && code <= 0xDFFF ? 0xFFFD : code).toArray();
   }
 
   // A path parameter is written `:name`, or `{name}` as sdkgen writes it.

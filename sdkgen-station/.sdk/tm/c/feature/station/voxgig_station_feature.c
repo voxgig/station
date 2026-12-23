@@ -917,7 +917,7 @@ vxstn_val* vxstn_check_features(const vxstn_val* merged, const vxstn_val* descri
       }
 
       if (!kinds.any && !kinds_has(&kinds, feature_kindof(got))) {
-        char* shown = vxstn_canonical(got);
+        char* shown = vxstn_json_text(got);
         vxstn_sb_init(&sb);
         vxstn_sb_put(&sb, "feature \"");
         vxstn_sb_put(&sb, name);

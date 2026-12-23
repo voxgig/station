@@ -77,12 +77,13 @@ end
 # wait before answering a request, given its path, its body and its count
 # on that path from 1, a wait a stop cuts short; policy, a long-poll's
 # answer, given its instance, the version it holds from and its count from
-# 1: a version, a status, a cut, or nil, which holds it until it is cut.
+# 1: a version, a status, a cut, or nil, which holds it until it is cut;
+# raw, what goes out for the JSON an answer would have been, given its path.
 class FakeProxy
   attr_reader :port, :url
 
   def initialize(proof: 'good', binding: nil, forward: nil, stall: [], trickle: [],
-                 hold: [], closes: false, delay: nil, policy: nil, port: 0)
+                 hold: [], closes: false, delay: nil, policy: nil, raw: nil, port: 0)
     @proof = proof
     @binding = binding
     @forward = forward
@@ -92,6 +93,7 @@ class FakeProxy
     @closes = closes
     @delay = delay
     @policy = policy
+    @raw = raw
     @polls = 0
     @mu = Mutex.new
     @released = false
@@ -281,7 +283,9 @@ class FakeProxy
   end
 
   def answer(conn, path, status, value, extra = [])
-    respond(conn, path, status, [%w[Content-Type application/json]] + extra, JSON.generate(value))
+    text = JSON.generate(value)
+    text = @raw.call(path, text) unless @raw.nil?
+    respond(conn, path, status, [%w[Content-Type application/json]] + extra, text)
   end
 
   def forward(conn, req, path)

@@ -318,7 +318,7 @@ module VoxgigStation
           'feature' => name,
           'key' => key,
           'message' => 'feature "' + name + '" option "' + key + '" expects ' +
-            want.join(' or ') + ', but found ' + got + ': ' + JSON.generate(entry[key]),
+            want.join(' or ') + ', but found ' + got + ': ' + json_text(entry[key]),
         }
       end
     end

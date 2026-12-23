@@ -1468,7 +1468,9 @@ fn a_session_polls_its_policy_from_the_bindings_version_and_registers_again_once
     assert_eq!(vec!["/v1/policy/acme"], fake.cut());
 }
 
-fn a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(failed: fn() -> Reply) {
+fn a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(
+    failed: impl Fn() -> Reply + Send + Sync + 'static,
+) {
     let mut s = scope();
     s.with_token(Some(TOKEN));
     let polled: Arc<Mutex<Vec<f64>>> = Arc::default();
@@ -1514,6 +1516,19 @@ fn a_poll_answered_at_the_same_version_is_held_again_and_one_refused_waits_for_t
 #[test]
 fn a_poll_answered_at_the_same_version_is_held_again_and_one_cut_short_waits_for_the_heartbeat() {
     a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(cut_off);
+}
+
+#[test]
+fn a_poll_answered_at_the_same_version_is_held_again_and_one_not_json_waits_for_the_heartbeat() {
+    for text in [
+        r#"{"version":5,"x":NaN}"#,
+        r#"{"version":5}/**/"#,
+        r#"{"version":5,"x":01}"#,
+    ] {
+        a_poll_answered_at_the_same_version_is_held_again_and_one_failed_waits(move || {
+            json_reply(200, text)
+        });
+    }
 }
 
 #[test]
@@ -2920,6 +2935,10 @@ fn a_registration_the_proxy_refuses_detaches_naming_why() {
         (0, "station_register_invalid"),
         (1, "status 500"),
         (2, "status 201"),
+        // JSON to some library, and to JSON.parse none.
+        (3, "status 200"),
+        (4, "status 200"),
+        (5, "status 200"),
     ] {
         let mut s = scope();
         s.with_token(Some(TOKEN));
@@ -2928,7 +2947,10 @@ fn a_registration_the_proxy_refuses_detaches_naming_why() {
                 Some(match which {
                     0 => refusal(400, "station_register_invalid", "bad descriptor"),
                     1 => reply(500, &[], "down"),
-                    _ => json_reply(201, r#"{"session":"s-201"}"#),
+                    2 => json_reply(201, r#"{"session":"s-201"}"#),
+                    3 => json_reply(200, r#"{"session":"s1","binding":{},"x":NaN}"#),
+                    4 => json_reply(200, r#"{"session":"s1","binding":{}}/**/"#),
+                    _ => json_reply(200, r#"{"session":"s1","binding":{},"x":01}"#),
                 })
             })),
             ..Default::default()

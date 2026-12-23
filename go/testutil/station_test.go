@@ -262,6 +262,9 @@ var (
 				if "" != f.Key {
 					one["key"] = f.Key
 				}
+				if true == entry["message"] {
+					one["message"] = f.Message
+				}
 				out = append(out, one)
 			}
 			return out, nil

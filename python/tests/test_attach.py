@@ -914,6 +914,38 @@ class TestAttach(AttachCase):
                                  'a failed poll is not a lost proxy')
                 st.close()
 
+    # Each is JSON to some library, and to JSON.parse none.
+    def test_a_registration_that_is_not_json_is_refused_and_a_polls_answer_waits_for_the_heartbeat(self):
+        for what, spoil in (('NaN', lambda text: text[:-1] + ',"x":NaN}'),
+                            ('a comment', lambda text: text + '/**/'),
+                            ('a leading zero', lambda text: text[:-1] + ',"x":01}')):
+            with self.subTest(what):
+                self.with_token(ATTACH_TOKEN)
+
+                def spoils(at):
+                    return lambda path, text: spoil(text) if path.startswith(at) else text
+                refusing = self.start_fake(raw=spoils('/v1/register'))
+                st = self.attach_station(proxy=refusing.url)
+                self.until('attached', 3000, attached_of(st))
+                bound_acme(st)
+                self.until('solo', 3000, solo_of(st))
+                self.assertEqual(
+                    ['proxy absent (register refused: status 200); running solo'], warns(st))
+                st.close()
+
+                moving = self.start_fake(binding=always({
+                    'state': 'approved', 'resolve': 'library', 'ttlSeconds': 300,
+                    'version': 4}), policy=lambda instance, version, n: {'version': 5},
+                    raw=spoils('/v1/policy/'))
+                st = self.attach_station(proxy=moving.url)
+                bound_acme(st)
+                self.until('a poll', 3000, lambda: 0 < len(moving.calls('/v1/policy/acme')))
+                time.sleep(0.3)
+                self.assertEqual((1, 1), (len(moving.calls('/v1/register')),
+                                          len(moving.calls('/v1/policy/acme'))))
+                self.assertEqual('attached', st.status()['mode'])
+                st.close()
+
     def test_the_heartbeat_starts_a_refused_poll_again(self):
         self.with_token(ATTACH_TOKEN)
         fake = self.start_fake(binding=always({

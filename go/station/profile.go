@@ -353,10 +353,9 @@ func checkSecrets(sdk map[string]map[string]any, profileName string) error {
 	for _, ref := range refs {
 		if name, has := sdk[ref]["secret"]; has && nil != name {
 			if !sekreto.ValidName(name) {
-				text, _ := name.(string)
 				return fail("station_secret_name",
 					"profile \""+profileName+"\" sdk \""+ref+
-						"\": secret name rejected by sekreto: "+strconv.Quote(text))
+						"\": secret name rejected by sekreto: "+CanonicalSerialize(name))
 			}
 		}
 	}

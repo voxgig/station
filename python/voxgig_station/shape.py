@@ -25,7 +25,7 @@ from importlib import resources
 
 from voxgig_sekreto import validname
 
-from .descriptor import envtoken
+from .descriptor import envtoken, json_text
 from .error import StationError
 from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
 from .structhome import structmod
@@ -450,7 +450,7 @@ def _secretvalue(val, path, secrets):
         return
     if not validname(val):
         secrets.append(path + ' is not a valid sekreto name, so it cannot be '
-                       'a name and must not be a value: ' + _json(val))
+                       'a name and must not be a value: ' + json_text(val))
         return
     if _UNBROKEN_RUN.search(val):
         secrets.append(path + ' contains an unbroken alphanumeric run of ' +
@@ -498,12 +498,6 @@ def _kindof(v):
     if isinstance(v, str):
         return 'string'
     return type(v).__name__.lower()
-
-
-def _json(v):
-    # JSON.stringify's spacing, so the pinned messages read the same in
-    # every port.
-    return json.dumps(v, ensure_ascii=False, separators=(',', ':'))
 
 
 def _ismap(v):

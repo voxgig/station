@@ -338,7 +338,7 @@ module VoxgigStation
     def wire_error(body)
       return nil if body.nil?
 
-      parsed = JSON.parse(utf8(body))
+      parsed = VoxgigStation.parse_json(utf8(body))
       failure = parsed.is_a?(Hash) ? parsed['error'] : nil
       return nil unless failure.is_a?(Hash) && failure['code'].is_a?(String)
 

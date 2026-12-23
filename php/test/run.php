@@ -509,8 +509,10 @@ $DRIVERS = [
     // from looser cues would run the wrong subject on a mistyped entry.
     'feature' => function ($vin) {
         if (null !== ($vin['check'] ?? null)) {
+            $keys = ['code' => 1, 'feature' => 1, 'key' => 1]
+                + (($vin['message'] ?? false) ? ['message' => 1] : []);
             return array_map(
-                fn($f) => array_intersect_key($f, ['code' => 1, 'feature' => 1, 'key' => 1]),
+                fn($f) => array_intersect_key($f, $keys),
                 check_features(denull($vin['check']),
                     ['features' => denull($vin['features'])]));
         }
@@ -2378,6 +2380,9 @@ testcase('an_optspec_key_is_declared_and_type_checked', function () {
     $faults = check_features(['test' => ['net' => 'offline']], $d);
     ok(str_contains($faults[0]['message'], 'expects map, but found string'),
         $faults[0]['message']);
+    $faults = check_features(['test' => ['net' => [['b' => 1.0, 'a' => 2]]]], $d);
+    ok(str_contains($faults[0]['message'], 'found list: [{"b":1,"a":2}]'),
+        $faults[0]['message']);
 });
 
 testcase('a_native_callable_is_a_function_option', function () {
@@ -3082,6 +3087,10 @@ testcase('plugin_station_takes_the_copy_an_sdk_carries', function () {
             @rmdir($dir);
         }
     }
+});
+
+testcase('a_byte_that_is_not_utf8_is_written_as_the_replacement_character', function () {
+    eq("{\"a\u{fffd}\":\"\u{fffd}\u{2028}/\"}", canonical_serialize(["a\xff" => "\xff\u{2028}/"]));
 });
 
 // Each text is node's JSON.stringify of the number, or its String().
