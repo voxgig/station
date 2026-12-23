@@ -865,10 +865,39 @@ An instance whose credential is two values, which is Basic's username
 and password, resolves its second under the same stem with `.secret`
 in place of `.apikey` — `lob` → `lob.secret` → `LOB_SECRET` — and the
 `secretname` corpus section pins it with `index: 1`. A profile's
-`secret` names the first; the second keeps its derived name, unless the
-profile names both, as a list, `secret: ["lob.user", "lob.pass"]`,
-which W11.4 adds to the config shape. The collision rule covers every
-derived name, second ones included.
+`secret` names them by position: a string names the first, and a list
+of at most two names the first and the second, `secret: ["lob.user",
+"lob.pass"]`. A position the profile does not name keeps its derived
+name, so `["lob.user"]` reads as `"lob.user"` does, and `[]` derives
+both. An instance's `secret` replaces its api's whole, as every block
+key does (§3.5): `"lob_eu.user"` on `lob$eu` under an api's
+`["lob.user", "lob.pass"]` gives `lob_eu.user` and `lob_eu.secret`,
+never `lob.pass`. The station feature's own `secret` option, which
+§9's generated feature carries, replaces the profile's names whole in
+the same way wherever it is set; its unset default is the empty
+string.
+
+Every name a profile writes, in either position, is checked as sekreto
+checks a name, and an empty string is never one. `open()` refuses a
+name sekreto rejects as `station_config_secret`, with the position in
+its path ([`station-declarative-config.md`](./station-declarative-config.md)
+§5.2), and an empty string, or an entry that is not a string, by the
+shape; a profile resolved without validation refuses either as
+`station_secret_name`, which names the position of a name in a list.
+A list of three or more is `station_config_invalid`. The collision
+rule covers every resolved name, first and second, written or derived:
+two equal names, at least one of them derived, fail `open()` with
+`station_secret_collision`. That takes in two instances whose derived
+second names alone are equal, a name one instance writes in either
+position that another derives in either, and one instance whose
+written first name is its own derived second, `"lob.secret"` on
+`lob`, which would make its two values one. Equal names that are all
+written stay legal: that is the shared key. Every first name is
+checked before any second, so a collision of first names is reported
+as it was before the list existed. The registry keeps both names, and
+typescript's `secrets()` lists them as `secrets` for an instance that
+has two, beside `secret`, the first; `plugins()`, the binding and
+`warm()` report and warm the first alone.
 
 Deriving it from `envToken` rather than by replacing hyphens is the
 load-bearing part. The model's `name` is an unrestricted string, so a

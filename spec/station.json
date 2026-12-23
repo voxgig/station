@@ -2569,6 +2569,275 @@
        },
        "station": 1
       }
+     },
+     {
+      "doc": true,
+      "id": "config#secret-lists-two-names",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "lob": {
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "lob": {
+           "active": true,
+           "feature": {},
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#secret-list-at-the-api-level",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "lob": {
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         },
+         "sdk": {
+          "lob$eu": {}
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {
+          "lob": {
+           "active": true,
+           "feature": {},
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         },
+         "feature": {},
+         "sdk": {
+          "lob$eu": {
+           "active": true,
+           "feature": {}
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#secret-empty-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "lob": {
+           "secret": []
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "lob": {
+           "active": true,
+           "feature": {},
+           "secret": []
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_config_secret: profiles.default.sdk.a.secret.1 is not a valid sekreto name, so it cannot be a name and must not be a value: \"sk-live-abc123\"",
+      "id": "config#secret-value-inside-a-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            "sk-live-abc123"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.a.secret.1 contains an unbroken alphanumeric run of 24 or more characters, which is not a name anybody writes",
+      "id": "config#secret-run-bound-inside-a-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            "550e8400e29b41d4a716446655440000"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_config_invalid: profiles.default.sdk.a.secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "config#secret-three-names",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            "c.d",
+            "e.f"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: profiles.default.api.lob.secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "config#secret-three-names-at-the-api-level",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "lob": {
+           "secret": [
+            "a.b",
+            "c.d",
+            "e.f"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: Expected field profiles.default.sdk.a.secret to be at least 1 of nil, string, [child,string], but found list",
+      "id": "config#secret-empty-string-in-a-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "",
+            "c.d"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: Expected field profiles.default.sdk.a.secret to be at least 1 of nil, string, [child,string], but found string",
+      "id": "config#secret-empty-string",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": ""
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: Expected field profiles.default.sdk.a.secret to be at least 1 of nil, string, [child,string], but found list",
+      "id": "config#secret-list-holds-strings-only",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            3
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
      }
     ]
    },
@@ -11607,6 +11876,675 @@
        "base": "http://127.0.0.1:9",
        "suffix": ".json"
       }
+     },
+     {
+      "doc": true,
+      "id": "instance#secret-lists-both-credentials",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#secret-list-of-one",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.user"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "instance#instance-string-replaces-api-list",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$eu": {
+            "secret": "lob_eu.user"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$eu": {
+         "active": true,
+         "feature": {},
+         "secret": "lob_eu.user"
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#instance-list-replaces-api-list-whole",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$eu": {
+            "secret": [
+             "lob_eu.user"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$eu": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob_eu.user"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#empty-list-replaces-api-list",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$eu": {
+            "secret": []
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$eu": {
+         "active": true,
+         "feature": {},
+         "secret": []
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#overlay-list-replaces-base-list",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          }
+         },
+         "prod": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.admin"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "prod"
+      },
+      "out": {
+       "api": {},
+       "name": "prod",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.admin"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "instance#api-list-shared-by-two-instances-is-legal",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$a": {},
+           "lob$b": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$a": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        },
+        "lob$b": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#written-names-meeting-across-positions-are-legal",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.key",
+             "shared.key"
+            ]
+           },
+           "b": {
+            "secret": "shared.key"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "a": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "a.key",
+          "shared.key"
+         ]
+        },
+        "b": {
+         "active": true,
+         "feature": {},
+         "secret": "shared.key"
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#one-name-written-in-both-positions-is-legal",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.secret",
+             "lob.secret"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.secret",
+          "lob.secret"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_collision: profile \"default\": instances \"b\" and \"a\" (second credential) both resolve to secret name \"b.apikey\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#written-second-equal-to-a-derived-first",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.key",
+             "b.apikey"
+            ]
+           },
+           "b": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_collision: profile \"default\": instances \"notes$a\" (second credential) and \"notes-a\" (second credential) both resolve to secret name \"notes_a.secret\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#derived-second-names-collide",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "notes$a": {
+            "secret": "notes_a.one"
+           },
+           "notes-a": {
+            "secret": "notes_a.two"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_collision: profile \"default\": instances \"a\" and \"b\" (second credential) both resolve to secret name \"b.secret\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#written-first-equal-to-a-derived-second",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": "b.secret"
+           },
+           "b": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_collision: profile \"default\": instance \"lob\" resolves both its credentials to secret name \"lob.secret\", so they would be one value; name the second explicitly too, as a list (\u00a75.1)",
+      "id": "instance#both-credentials-of-one-instance-collide",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": "lob.secret"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_collision: profile \"default\": instances \"c$x\" and \"c-x\" both resolve to secret name \"c_x.apikey\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#first-names-are-checked-before-second-names",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": "b.secret"
+           },
+           "b": {},
+           "c$x": {},
+           "c-x": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: profile \"default\" sdk \"a\": second secret name rejected by sekreto: \"Not Valid\"",
+      "id": "instance#bad-second-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.b",
+             "Not Valid"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_name: profile \"default\" sdk \"a\": second secret name rejected by sekreto:",
+      "id": "instance#non-string-second-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.b",
+             3
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: profile \"default\" sdk \"a\": first secret name rejected by sekreto: \"\"",
+      "id": "instance#empty-first-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "",
+             "c.d"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_name: profile \"default\" sdk \"a\": secret name rejected by sekreto: \"\"",
+      "id": "instance#empty-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": ""
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_config_invalid: profile \"default\" sdk \"a\": secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "instance#three-secret-names",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.b",
+             "c.d",
+             "e.f"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_config_invalid: profile \"default\" sdk \"a\": secret lists 3 secret names",
+      "id": "instance#three-names-refused-before-their-names-are-read",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "Not Valid",
+             "c.d",
+             "e.f"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
      }
     ]
    },
@@ -12800,6 +13738,212 @@
        "envkey": "GNARLY_PETS_APIKEY",
        "envtoken": "GNARLY_PETS",
        "secretname": "gnarly_pets.apikey"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#profile-names-the-second",
+      "in": {
+       "index": 1,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_PASS",
+       "envtoken": "LOB",
+       "secretname": "lob.pass"
+      }
+     },
+     {
+      "id": "secretname#profile-names-the-first",
+      "in": {
+       "index": 0,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_USER",
+       "envtoken": "LOB",
+       "secretname": "lob.user"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#list-of-one-derives-the-second",
+      "in": {
+       "index": 1,
+       "secret": [
+        "lob.user"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "id": "secretname#a-string-names-the-first",
+      "in": {
+       "secret": "lob.user",
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_USER",
+       "envtoken": "LOB",
+       "secretname": "lob.user"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#a-string-is-a-list-of-one",
+      "in": {
+       "index": 1,
+       "secret": "lob.user",
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "id": "secretname#empty-list-derives-both",
+      "in": {
+       "index": 0,
+       "secret": [],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_APIKEY",
+       "envtoken": "LOB",
+       "secretname": "lob.apikey"
+      }
+     },
+     {
+      "id": "secretname#derived-second-takes-the-instance-ref",
+      "in": {
+       "index": 1,
+       "secret": [
+        "lob_eu.user"
+       ],
+       "slug": "lob$eu"
+      },
+      "out": {
+       "envkey": "LOB_EU_SECRET",
+       "envtoken": "LOB_EU",
+       "secretname": "lob_eu.secret"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#option-replaces-the-block-whole",
+      "in": {
+       "index": 1,
+       "option": "lob.admin",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "id": "secretname#option-names-the-first",
+      "in": {
+       "index": 0,
+       "option": "lob.admin",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_ADMIN",
+       "envtoken": "LOB",
+       "secretname": "lob.admin"
+      }
+     },
+     {
+      "id": "secretname#option-list-names-both",
+      "in": {
+       "index": 1,
+       "option": [
+        "lob.admin",
+        "lob.word"
+       ],
+       "secret": "lob.user",
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_WORD",
+       "envtoken": "LOB",
+       "secretname": "lob.word"
+      }
+     },
+     {
+      "id": "secretname#empty-option-is-unset",
+      "in": {
+       "index": 1,
+       "option": "",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_PASS",
+       "envtoken": "LOB",
+       "secretname": "lob.pass"
+      }
+     },
+     {
+      "id": "secretname#null-option-is-unset",
+      "in": {
+       "index": 1,
+       "option": null,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_PASS",
+       "envtoken": "LOB",
+       "secretname": "lob.pass"
+      }
+     },
+     {
+      "id": "secretname#empty-list-option-derives-both",
+      "in": {
+       "index": 1,
+       "option": [],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
       }
      }
     ]

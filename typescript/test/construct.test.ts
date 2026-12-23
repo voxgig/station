@@ -151,6 +151,45 @@ describe('construct', () => {
     st.close()
   })
 
+  test('Basic: the profile names both credentials by position, and the feature option replaces them whole', async () => {
+    const sent = async (secret: any, opts?: any) => {
+      resetFactories()
+      const lob = tableSDK('lob', {
+        needs: ['username', 'password'],
+        options: { auth: { prefix: 'Basic' }, server: {} },
+        schemes: [{ kind: 'basic', name: 'BasicAuth', needs: ['username', 'password'], auth: { prefix: 'Basic' } }],
+      }, () => ({}))
+      provide('lob', { construct: (o: any) => new lob.SDK(o), config: lob.config })
+      const st = new Station({
+        config: {
+          station: 1, profiles: {
+            default: {
+              secrets: {
+                providers: [{
+                  kind: 'memory',
+                  values: { LOB_USER: 'alice', LOB_PASS: 'open sesame', LOB_ADMIN: 'root', LOB_SECRET: 'derived' },
+                }],
+              },
+              sdk: { lob: { secret } },
+            },
+          },
+        },
+      })
+      const client = null == opts ? st.sdk('lob') : st.connect(lob.SDK, opts)
+      await client.call()
+      const first = st.plugins()[0].secretname
+      st.close()
+      return [first, Buffer.from(lob.wire[0].headers.authorization.slice(6), 'base64').toString()]
+    }
+    deepStrictEqual(await sent(['lob.user', 'lob.pass']), ['lob.user', 'alice:open sesame'])
+    deepStrictEqual(await sent(['lob.user']), ['lob.user', 'alice:derived'])
+    deepStrictEqual(await sent('lob.user'), ['lob.user', 'alice:derived'])
+    deepStrictEqual(await sent(['lob.user', 'lob.pass'],
+      { instance: 'lob', feature: { station: { secret: 'lob.admin' } } }), ['lob.admin', 'root:derived'])
+    deepStrictEqual(await sent(['lob.user', 'lob.pass'],
+      { instance: 'lob', feature: { station: { secret: '' } } }), ['lob.user', 'alice:open sesame'])
+  })
+
   test('hmac is the SDK\'s: its key stays, and station places nothing', async () => {
     const vault = tableSDK('vault', {
       needs: ['key.id', 'key.secret'],

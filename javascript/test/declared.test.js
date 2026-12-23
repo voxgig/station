@@ -302,6 +302,24 @@ describe('declarative-front-door', () => {
       { warmed: ['stripe$a', 'stripe$b'], missed: [] })
   })
 
+  test('warm() asks for the first name a list of secret names writes', async () => {
+    const st = new Station({
+      config: {
+        station: 1,
+        profiles: {
+          default: {
+            secrets: { providers: [{ kind: 'memory', values: { SHARED_KEY: 'sk-shared' } }] },
+            api: { stripe: { secret: ['shared.key', 'shared.pass'] } },
+            sdk: { 'stripe$a': {}, 'stripe$b': { secret: [] } },
+          },
+        },
+      },
+      proxy: 'off', load: false,
+    })
+    deepStrictEqual(await st.warm(), { warmed: ['stripe$a'], missed: ['stripe$b'] })
+    st.close()
+  })
+
   test("create() holds the call's own order against station's pin", () => {
     resetFactories()
     try {

@@ -21,7 +21,7 @@ const {
   canonicalSerialize,
   envtoken,
   normalizeDescriptor,
-  secretnameDefault,
+  secretnameOf,
 } = require('../src/descriptor')
 const { allowCheck } = require('../src/allow')
 const { construct } = require('../src/construct')
@@ -64,7 +64,8 @@ const denull = (v) => {
 // closes the other direction.
 const DRIVERS = {
   secretname: (vin) => {
-    const secretname = secretnameDefault(vin.slug, vin.index)
+    const secretname = secretnameOf(
+      vin.slug, vin.index ?? 0, denull(vin.secret), denull(vin.option))
     return {
       envtoken: envtoken(vin.slug),
       secretname,

@@ -44,7 +44,11 @@ const configShapeText = r'''
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",
@@ -255,7 +259,11 @@ const configShapeText = r'''
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",

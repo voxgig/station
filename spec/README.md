@@ -38,7 +38,11 @@ table with this file. Verified by mutation: a bogus section added to
 `secretname` is §5.1's name. An entry with `index` asks for the name
 of that credential of the instance: `0`, or none, is the first,
 `<envtoken>.apikey`, and `1` the second, `<envtoken>.secret`, which a
-Basic credential's password takes. A profile can name either.
+Basic credential's password takes. An entry's `secret` is the block's:
+a string names the first, a list names each position it reaches, and a
+position it does not reach keeps the derived name. Its `option` is the
+station feature's own `secret` option, which replaces the block's whole
+wherever it is set, and is unset when null or empty.
 
 `descriptor` is §4's normalizer. Beside the fields it always had, `auth`
 carries `kind` and `credential`. `kind`, present while auth is active,
@@ -153,8 +157,10 @@ rows in `features` and answered as the faults' `code`, `feature` and
 `key`, and their `message` too where the entry sets `message`; `merged`
 selects the resolver; anything else the merge.
 
-`instance` is the §3.3 merge. An entry with a `ref` asks instead for the
-options that instance is constructed with: its block's `options` and
+`instance` is the §3.3 merge, with the checks profile resolution makes:
+each written secret name, by position, and the collision rule over
+every resolved name, first and second (§5.1). An entry with a `ref`
+asks instead for the options that instance is constructed with: its block's `options` and
 `base` under the entry's `opts`, one top-level key at a time, which is
 what `sdk(name)`, `create`, and a named `connect`, `adopt` or
 `options(name, extra)` all hand the SDK.

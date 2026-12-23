@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,25 +50,44 @@ func secretnameDefault(ref string, index int) string {
 	return strings.ToLower(envtoken(ref)) + ".apikey"
 }
 
-// configuredSecrets reads a profile's `secret`: one name, the first, or a
-// list naming the first and the second (§5.1). ok is false for anything else.
-func configuredSecrets(raw any) ([]string, bool) {
+var secretPositions = []string{"first", "second"}
+
+// configuredSecrets reads a profile's `secret` by position (§5.1): one
+// name, the first, or a list of at most two, an empty list naming none.
+// fault is the refusal in the library's words, its code last.
+func configuredSecrets(raw any) (names []string, fault string) {
 	if name, is := raw.(string); is {
-		return []string{name}, sekreto.ValidName(name)
+		if !sekreto.ValidName(name) {
+			return nil, "secret name rejected by sekreto: " + jsonText(name) + " (station_secret_name)"
+		}
+		return []string{name}, ""
 	}
 	list, is := raw.([]any)
-	if !is || len(list) == 0 || len(list) > 2 {
-		return nil, false
+	if !is {
+		return nil, "secret name rejected by sekreto: " + jsonText(raw) + " (station_secret_name)"
 	}
-	names := make([]string, len(list))
+	if len(list) > len(secretPositions) {
+		return nil, fmt.Sprintf("secret lists %d secret names, but an instance has at most "+
+			"two credentials (station_config_invalid)", len(list))
+	}
+	names = make([]string, len(list))
 	for i, item := range list {
 		name, is := item.(string)
 		if !is || !sekreto.ValidName(name) {
-			return nil, false
+			return nil, secretPositions[i] + " secret name rejected by sekreto: " + jsonText(item) +
+				" (station_secret_name)"
 		}
 		names[i] = name
 	}
-	return names, true
+	return names, ""
+}
+
+func jsonText(v any) string {
+	var out bytes.Buffer
+	if err := encodeJSON(&out, v); err != nil {
+		return fmt.Sprint(v)
+	}
+	return out.String()
 }
 
 // refapi returns the api half of a ref: the substring before the first
@@ -280,8 +300,9 @@ func loadStationConfig(path string, profileName string) (*stationConfig, error) 
 	baseApi, overApi := asMap(base["api"]), asMap(overlay["api"])
 	baseSdk, overSdk := asMap(base["sdk"]), asMap(overlay["sdk"])
 
+	refs := mergedKeys(baseSdk, overSdk)
 	sdk := map[string]instanceEntry{}
-	for _, ref := range mergedKeys(baseSdk, overSdk) {
+	for _, ref := range refs {
 		a := refapi(ref)
 		sdk[ref] = shallow(
 			asMap(baseApi[a]), asMap(baseSdk[ref]),
@@ -291,12 +312,10 @@ func loadStationConfig(path string, profileName string) (*stationConfig, error) 
 
 	// A configured secret name sekreto would reject is caught at load,
 	// not first request (§14 station_secret_name).
-	for ref, entry := range sdk {
-		if name, has := entry["secret"]; has && name != nil {
-			if _, ok := configuredSecrets(name); !ok {
-				return nil, fmt.Errorf(
-					"station: %s profile %q sdk %q: secret name rejected by sekreto: %v (station_secret_name)",
-					path, profileName, ref, name)
+	for _, ref := range refs {
+		if name, has := sdk[ref]["secret"]; has && name != nil {
+			if _, fault := configuredSecrets(name); fault != "" {
+				return nil, fmt.Errorf("station: %s profile %q sdk %q: %s", path, profileName, ref, fault)
 			}
 		}
 	}

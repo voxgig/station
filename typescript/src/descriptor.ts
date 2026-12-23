@@ -15,6 +15,21 @@ export function secretnameDefault(slug: string, index?: number): string {
   return envtoken(slug).toLowerCase() + (1 === index ? '.secret' : '.apikey')
 }
 
+// A block's `secret` names credentials by position; a string is a list of one.
+export function writtenSecret(secret: unknown, index: number): string | undefined {
+  const name = Array.isArray(secret) ? secret[index] : 0 === index ? secret : undefined
+  return 'string' === typeof name && '' !== name ? name : undefined
+}
+
+// The station feature's own `secret` option replaces the block's whole
+// wherever it is set; '' is its unset default.
+export function secretnameOf(
+  ref: string, index: number, secret?: unknown, option?: unknown
+): string {
+  const governing = null == option || '' === option ? secret : option
+  return writtenSecret(governing, index) ?? secretnameDefault(ref, index)
+}
+
 function legacySlug(name: string): string {
   return String(name || '').toLowerCase()
 }

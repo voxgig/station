@@ -17,6 +17,19 @@ function secretnameDefault(slug, index) {
   return envtoken(slug).toLowerCase() + (1 === index ? '.secret' : '.apikey')
 }
 
+// A block's `secret` names credentials by position; a string is a list of one.
+function writtenSecret(secret, index) {
+  const name = Array.isArray(secret) ? secret[index] : 0 === index ? secret : undefined
+  return 'string' === typeof name && '' !== name ? name : undefined
+}
+
+// The station feature's own `secret` option replaces the block's whole
+// wherever it is set; '' is its unset default.
+function secretnameOf(ref, index, secret, option) {
+  const governing = null == option || '' === option ? secret : option
+  return writtenSecret(governing, index) ?? secretnameDefault(ref, index)
+}
+
 // Best-effort slug from a camel name, for SDKs whose embedded config
 // predates main.slug (design §4 legacy sentinels). The hyphen caveat is
 // real: 'VoxgigSolardemo' -> 'voxgigsolardemo', NOT 'voxgig-solardemo' -
@@ -241,4 +254,6 @@ module.exports = {
   envtoken,
   normalizeDescriptor,
   secretnameDefault,
+  secretnameOf,
+  writtenSecret,
 }

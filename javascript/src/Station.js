@@ -20,7 +20,7 @@ const {
 const { StationError } = require('./error')
 const { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } = require('./ref')
 const { EventBuffer } = require('./events')
-const { canonicalSerialize, secretnameDefault, normalizeDescriptor } = require('./descriptor')
+const { canonicalSerialize, secretnameOf, normalizeDescriptor } = require('./descriptor')
 const {
   blockOf, configScope, instanceOptions, loadConfig, refapi, resolveProfile,
   selectProfile,
@@ -423,8 +423,8 @@ class Station {
 
     const profilePlugin = this.blockFor(name)
     // Secret name precedence: the feature option (in-code, design §9
-    // config.options.secret) beats the profile, which beats the
-    // INSTANCE-derived default.
+    // config.options.secret) replaces the profile's names whole, and a
+    // position neither names takes the INSTANCE-derived default.
     //
     // §5.1: `secretnameDefault` takes the instance name, not the slug.
     // For an untagged instance the two are the same string, so the
@@ -443,14 +443,12 @@ class Station {
     // ...and the DEFAULT takes the declared name too, not the assigned
     // tag: `stripe$1` created from `stripe$test` derives
     // `stripe_test.apikey`, so every per-request client of one instance
-    // shares one broker cache entry (§5.3). A second credential takes
-    // its derived name by position (§5.1).
+    // shares one broker cache entry (§5.3).
     const auth = descriptor.auth
     const rung = rungOf(auth, switchedOff(options), profilePlugin?.resolve)
     const declared = this.declaredRef(name)
-    const secretnames = 'none' === rung ? [] : auth.credential.map((_c, i) => 0 === i
-      ? firstNonEmpty(fopts?.secret, profilePlugin?.secret) || secretnameDefault(declared)
-      : secretnameDefault(declared, i))
+    const secretnames = 'none' === rung ? [] : auth.credential.map((_c, i) =>
+      secretnameOf(declared, i, profilePlugin?.secret, fopts?.secret))
 
     const binding = {
       plugin: name,
@@ -1493,8 +1491,7 @@ class Station {
         continue
       }
       const secretname = entry?.secretname ??
-        (this.blockFor(name)?.secret ||
-          secretnameDefault(this.declaredRef(name)))
+        secretnameOf(this.declaredRef(name), 0, this.blockFor(name)?.secret)
       plan.push({ name, secretname })
     }
 
