@@ -11,8 +11,10 @@ finite. elixir wrote `1.0e21`
 and an integer by its own digits, and both readers refused `1e400`.
 perl's link kept JSON::PP's 15 digits, and wrote `NaN` and `Inf`,
 which are not JSON. typescript and javascript, the canonical, gained a
-test each. W2.27 now waits on one ruling: whether the corpus pins the
-canonical's digits past 2^53. Before it came the fifth part
+test each. On 2026-12-23 the owner ruled that the corpus pins integers
+past 2^53, and that station's JSON follows JavaScript's in every port
+(D-2026-12-23-1): the corpus holds eleven more numbers, and W2.27 is
+done. Before the sixth part came the fifth
 (voxgig/station#227): java's, rust's and dart's canonical serializers
 write a number as the canonical's `JSON.stringify` does. java's and
 rust's wrote a
@@ -605,6 +607,16 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.27's corpus, run here on its branch**: the conformance suite of
+  each of the sixteen ports passes `canonical`'s eleven new entries.
+  On the source before W2.27, with one new entry in the corpus at a
+  time, each of the fourteen ports it changed fails at least one, each
+  entry fails in at least two ports, and none fails on the corpus as
+  it was. For D-2026-12-23-1, each port's serializer wrote 278 strings
+  and its `station.json` reader read 177 texts beside node v22.23.5,
+  by a comparison not committed; W2.28 lists where they part. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass, and every pending patch still applies.
 - **W2.27's sixth part, run here on its branch**, on go 1.24.7,
   Elixir 1.18.6 on OTP 27, node v22.23.5 and perl 5.38.2, with the
   daemon built and the generated SDKs in `test/sdk`. `make -C go test`
@@ -1676,17 +1688,22 @@ settled. cpp's part leaves a decision with the owner
 what it does now, and name javascript as the exception, which W8.3's
 javascript part takes out.
 
-**W2.27 waits on one ruling**: every port's serializer writes a number
-as the canonical does, and so do go's, elixir's and perl's links, so
-the number 2^63, which the text of the largest 64-bit integer parses
-to, no longer stops swift's process, comes out of csharp's negated, or
+**W2.27 is done**: every port's serializer writes a number as the
+canonical does, and so do go's, elixir's and perl's links, so the
+number 2^63, which the text of the largest 64-bit integer parses to,
+no longer stops swift's process, comes out of csharp's negated, or
 comes out of perl's or lua's as another number; no serializer writes
 `inf`, `Infinity` or `-0` into canonical text, ruby's and php's no
 longer raise on a number that is not finite, dart's link no longer
 drops an event holding one, and go's registers an instance whose
-options hold one. Whether the corpus pins the
-canonical's digits past 2^53, which every port now prints, is the
-owner's to rule (below).
+options hold one. The corpus pins it, integers past 2^53 among them,
+as the owner ruled (D-2026-12-23-1).
+
+**W2.28 is not started**: the same record has every port read and
+write JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. swift
+refuses a `station.json` with Windows line endings, nine ports read
+texts `JSON.parse` refuses, and go and php escape U+2028 and U+2029.
+Its row lists each.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1737,21 +1754,23 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. What is left
-waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 waits on
+nobody. The rest waits on the owner.
 
-1. **W2.27**'s corpus, **W3.8**'s swift part, **W5.8**'s php part,
-   **W6.1**'s modes, **W6.3**, **W6.4**'s config reload and **W7.2**'s
-   write scopes, once the owner rules whether the corpus pins the
-   canonical's digits past 2^53, and chooses where the Swift manifest
-   lives, how php attaches between requests, what the record, replay
-   and mock modes do, what OTLP export sends and how, what a reload
-   covers and what starts it, and what a write scope is (below). Every
-   port's part of W2.27 is done; csharp's, elixir's and dart's parts
-   of W3.8 are done, and so are W3.9, W3.2, W4.8,
+1. **W2.28**, every port's JSON against JavaScript's, which its row
+   lists port by port. swift's refusal of a `station.json` with
+   Windows line endings comes first: such a file is ordinary JSON, and
+   only swift cannot open it.
+2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+   **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
+   once the owner chooses where the Swift manifest lives, how php
+   attaches between requests, what the record, replay and mock modes
+   do, what OTLP export sends and how, what a reload covers and what
+   starts it, and what a write scope is (below). csharp's, elixir's
+   and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its config
-   reload.
+   W2.26, W2.27, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its
+   config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -2182,7 +2201,6 @@ Everything here needs the maintainer, and most of it fits one sitting.
 |---|---|---|
 | Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Seventeen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 and W4.4 when theirs are written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. Since W8.4's swift part it builds voxgig/plugin's Swift sources too, which have no manifest anywhere (`plugin-18`), so the route has to carry those as well. | W3.8 |
-| Rule whether the corpus pins the canonical's digits past 2^53 | Design §4's canonical form puts integers alone in a descriptor's numeric fields, and the corpus's `canonical` section stops at 2^53-1. Past it every port now writes `JSON.stringify`'s text, the number the text `9223372036854775807` parses to as `9223372036854776000`, and only each port's own tests pin it. A corpus vector makes that text a promise every port, and every port to come, has to keep. Without one a port may write any text that reads back as the number, and a descriptor holding such a number may hash differently from one port to the next. | W2.27 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
 | Choose what OTLP export sends, and how | `station.md` says only that the proxy exports OTLP from one place (§6, §10). The choices: which signal an event becomes, a log record each, or a span for each `op` and `http` event, joined by `corr`; whether the daemon scrubs an event before it leaves, as it scrubs a capture, since it holds events as the libraries sent them and today sends them nowhere, so export is the first path that carries their text off the machine; the encoding, OTLP over HTTP as JSON or protobuf written by hand, or the OpenTelemetry SDK, which §15's minimal dependencies weigh against; and where the endpoint is configured, the standard `OTEL_EXPORTER_OTLP_*` variables or a key in `station.json`. The one that needs least: each event a log record, scrubbed of the broker's held values, over OTLP/HTTP as JSON written by hand, to the endpoint the standard variables name. | W6.3 |
@@ -2228,8 +2246,18 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.27's corpus, and D-2026-12-23-1: station's JSON is JavaScript's
+  in every port** (2026-12-23). The owner ruled that the corpus pins
+  integers past 2^53, and that a port reads and writes JSON as
+  `JSON.parse` and `JSON.stringify` do, whatever its language's
+  library does. `canonical` has eleven more numbers. Every port passes
+  them, and before W2.27 fourteen of the sixteen did not. The record
+  names what stands beside the rule: the canonical form's sorted keys,
+  a `station.json` with an unpaired surrogate escape refused, and an
+  API's own bodies. W2.28 takes the rest of each port's JSON to the
+  rule.
 - **W2.27's sixth part: a number as the canonical writes it, in go
-  and elixir, and in perl's link** (2026-12-22). go wrote negative
+  and elixir, and in perl's link** (2026-12-22, voxgig/station#228). go wrote negative
   zero as `-0` and an integer type by its own digits, and its `String`
   text, its descriptor's numbers and its link's version in Go's own
   layouts, `1e-07`, `+Inf` and twenty-two digits for 1e21 among them;
@@ -2240,7 +2268,7 @@ git push origin --delete chore/comment-policy \
   `Inf`. Each now writes what c and cpp write, and elixir finds an
   integer's nearest double with the decimal reader, as
   `:erlang.float/1` can miss it. typescript and javascript, the
-  canonical, gained a test each. W2.27 waits on one ruling.
+  canonical, gained a test each.
 - **W2.27's fifth part: a number as the canonical writes it, in java,
   rust and dart** (2026-12-22, voxgig/station#227). java and rust wrote a whole number
   through a 64-bit integer, so 2^62 as `4611686018427387904`, and any

@@ -877,3 +877,87 @@ Revisit when: the owner rules; plugin's C++ port can be taken as
 headers alone (`plugin-17`), when the payload's `kinds.mk` and its
 five `.cpp` files go; or sdkgen carries plugin in every SDK with
 station (`sdkgen-34`), when the payload's copy goes.
+
+## D-2026-12-23-1 — Station's JSON is JavaScript's, in every port
+
+**Status: ruled by the owner on 2026-12-23. Gates: W2.27, W2.28, the
+corpus's `canonical` section, and every place station reads or writes
+JSON.**
+
+W2.27 made every port write a number as the canonical port writes it,
+and left one question: whether the corpus pins integers past 2^53.
+JavaScript's numbers are doubles, which cannot hold every such
+integer, so `JSON.stringify` writes 9007199254740993 as
+`9007199254740992`, where a language with 64-bit integers can write
+the digits it was given. With nothing pinned, one descriptor could be
+different bytes in two ports.
+
+Ruled, in the owner's words: **"Yes pin it; and define an ADR: in
+general follow the behaviour of JavaScript JSON, as that is the data
+format of api interchange, regardless of implementation language".**
+
+So **where station reads or writes JSON, it does what JavaScript's
+`JSON.parse` and `JSON.stringify` do, whatever the JSON library of the
+language at hand does:**
+
+- **A number is a double.** It is read as the double nearest it, and
+  `1e400` as infinity. It is written as JavaScript writes it: the
+  fewest digits that read back as the same double, an exponent only
+  from 1e21 up and below 1e-6, negative zero as `0`, and `null` for a
+  number that is not finite.
+- **A string is escaped only where `JSON.stringify` escapes it:** a
+  quote, a backslash, a character below U+0020, and a surrogate with
+  no partner. Every other character is written as itself, `/`, `<`
+  and U+2028 among them.
+- **A text is JSON if `JSON.parse` takes it.** That refuses `+1`,
+  `01`, `1.`, `NaN`, a trailing comma, a comment, an escape JSON does
+  not define and a raw newline inside a string. It takes a space, a
+  tab, a line feed and a carriage return between any two tokens. Where
+  an object names a key twice, the last value stands.
+
+"In general" leaves standing what the design already says otherwise:
+
+- The canonical form sorts an object's keys by their bytes, where
+  `JSON.stringify` keeps their order (`station.md` §4).
+- A `station.json` holding an unpaired surrogate escape is refused,
+  where `JSON.parse` takes it (`station-declarative-config.md` §6.4).
+- An API's requests and answers are the SDK's, not station's. They
+  travel as they are, and an attached SDK reads an answer as its own
+  fetcher would (`station-attach.md` §4).
+
+The rule is about text. The type a language gives a number it has read
+stays its own: python reads 9007199254740993 as that integer, and
+writes it as `9007199254740992`.
+
+Why:
+- The owner's reason: it is the data format of API interchange.
+- typescript is the canonical port, so `JSON.stringify` was the
+  reference already. The rule also covers what none of the canonical's
+  tests had reached.
+- The ports' own readers and writers do not agree. On 2026-12-23 each
+  port's serializer wrote 278 strings, and its `station.json` reader
+  read 177 texts, beside node's. javascript alone matched on every one
+  (W2.28).
+
+What it costs: a port whose library does otherwise carries its own
+reader or writer, or a check in front of the library's. An integer
+past 2^53 can lose its last digits in JSON station writes, as in any
+JavaScript program, so an id of that size belongs in a string.
+
+Not chosen: leaving the corpus at 2^53, so that a port may write any
+text that reads back as the number.
+
+Consequences:
+- The corpus's `canonical` section gains eleven entries, which every
+  port runs: an integer past 2^53, the two ends of the 64-bit range,
+  the layout on each side of 1e21 and of 1e-6, the largest double, one
+  that needs seventeen digits, negative zero, and a whole number
+  written with a point.
+- W2.28 brings the ports' other readers and writers to the rule. The
+  comparison found nine ports reading texts `JSON.parse` refuses, and
+  swift refusing a file with Windows line endings.
+- A new port, and new code that reads or writes JSON, is checked
+  against node rather than against its language's library.
+
+Revisit when: an application needs a 64-bit integer carried exactly in
+JSON that station writes.
