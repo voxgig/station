@@ -1,7 +1,13 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.29's first
-part: java and lua answer the same whatever the machine's language. In
+Snapshot, **2026-12-17**. `main`'s last code change is W2.29's second
+part: c and cpp answer the same whatever locale an application sets,
+and read a `station.json` as `JSON.parse` does. In German both read
+`1.5` as 1, in Turkish both refused an ordinary `station.json` and cpp
+looked a credential up under the wrong name, and in any language c's
+memory store gave the credential `0.10000000000000001` for 0.1. Before
+it came W2.29's first part (voxgig/station#231): java and lua answer
+the same whatever the machine's language. In
 Turkish both looked a credential up under the wrong name, java let a
 key named `APIKEY` through its check, and lua refused most
 `station.json` files. Before it came W2.28's first part
@@ -617,6 +623,21 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.29's second part, run here on its branch**, on gcc 13.3.0 and
+  Lua 5.4.6, with the daemon built. `make -C c test`, `make -C cpp test`
+  and `make -C lua test` pass, each suite of c's and cpp's a second time
+  in Turkish: c's unit suite in both builds, its secret stores and its
+  17 conformance cases, and cpp's 59 unit tests, 66 with sekreto, and
+  its 17 conformance cases in both builds. c's suites also pass with
+  the address and undefined-behaviour sanitizers, in both languages. The
+  conformance suite of each of the sixteen ports passes the corpus's
+  four new entries, and fails with one of them spoiled. Over 200,177
+  texts, in C's, German's and Turkish's locale, cpp's reader answers as
+  node does on every one, and c's on all but those a C string cannot
+  hold. Of forty-nine deliberate breaks, forty-eight fail a suite and
+  one changes nothing. `make comments comments-test version-check
+  omni-isolation vendor-check` pass, and every pending patch still
+  applies.
 - **W2.29's first part, run here on its branch**, on openjdk 21.0.13.1
   and Lua 5.4.6, with the daemon built. `make -C java test` passes,
   `StationTest`'s 91 tests and `AttachTest`'s 76 each twice, the second
@@ -1729,16 +1750,17 @@ options hold one. The corpus pins it, integers past 2^53 among them,
 as the owner ruled (D-2026-12-23-1).
 
 **W2.28 is under way**: the same record has every port read and write
-JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. swift's
-reader does, but for two names that differ only in how an accented
-letter is composed. Eight ports still read texts `JSON.parse` refuses,
-and go and php escape U+2028 and U+2029. Its row lists each.
+JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. swift's,
+c's and cpp's readers do, but that swift takes two names for one where
+they differ only in how an accented letter is composed, and c refuses
+`\u0000`. Six ports still read texts `JSON.parse` refuses, and go and
+php escape U+2028 and U+2029. Its row lists each.
 
-**W2.29 is under way**: java and lua answer the same whatever the
-machine's language, and their suites run a second time in Turkish. c
-and cpp still read a decimal point, and cpp changes letter case, by the
-locale an application sets: in German both read `1.5` as 1, and in
-Turkish cpp looks credentials up under the wrong name.
+**W2.29 is done**: java, lua, c and cpp answer the same whatever the
+machine's language and the locale an application sets, and their suites
+run a second time in Turkish. One case is left to struct
+(`struct-18`): cpp on Windows, where an application that sets a Turkish
+locale still has an ordinary `station.json` refused.
 
 **W2.30 is not started**: where a descriptor's text field holds a
 number or a boolean, every port but javascript writes some of them
@@ -1794,16 +1816,13 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. W2.29, W2.28
-and W2.30 wait on nobody. The rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 and W2.30
+wait on nobody. The rest waits on the owner.
 
-1. **W2.29**'s c and cpp, whose number readers follow the locale's
-   decimal point. The same functions read `01` and a raw newline in a
-   string, which is their part of W2.28, so one change can do both.
-2. **W2.28**, every port's JSON against JavaScript's, which its row
+1. **W2.28**, every port's JSON against JavaScript's, which its row
    lists port by port.
-3. **W2.30**, a number or a boolean in a descriptor's text fields.
-4. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+2. **W2.30**, a number or a boolean in a descriptor's text fields.
+3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -1811,8 +1830,8 @@ and W2.30 wait on nobody. The rest waits on the owner.
    starts it, and what a write scope is (below). csharp's, elixir's
    and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W2.27, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its
-   config reload.
+   W2.26, W2.27, W2.29, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4
+   but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -2288,8 +2307,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.29's second part: c and cpp answer the same whatever locale an
+  application sets, and read a `station.json` as `JSON.parse` does**
+  (2026-12-23). Both read a number by the locale's decimal point, and
+  struct finds a type by its letter case, so in German `1.5` was 1 and
+  in Turkish an ordinary file was refused. Both also took `01`, `1.`
+  and a raw newline in a string. c's memory store now gives a number or
+  a boolean as the canonical's text, and skips a null. Their suites run
+  a second time in Turkish, and the corpus holds four more entries.
 - **W2.29's first part: java and lua answer the same whatever the
-  machine's language** (2026-12-23). In Turkish the capital of `i` is
+  machine's language** (2026-12-23, voxgig/station#231). In Turkish the capital of `i` is
   not `I`, so both built the wrong names for a slug with an `i`, and
   java's check let a key named `APIKEY` through. lua also sorted keys
   and wrote numbers by the locale, and refused most `station.json`

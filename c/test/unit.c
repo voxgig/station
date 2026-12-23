@@ -19,12 +19,16 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <locale.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
 
 #include "../src/voxgig_station.h"
 
@@ -305,6 +309,63 @@ static void test_parse_json(void) {
   CHECK(NULL == v);
   CHECK(NULL != err);
   free(err);
+}
+
+/* JSON.parse's answers, each text it takes beside JSON.stringify's text of
+ * what it read. */
+static void test_a_text_is_json_if_json_parse_takes_it(void) {
+  static const char* const taken[][2] = {
+    {"0", "0"}, {"-0", "0"}, {"-1.50", "-1.5"}, {"1E5", "100000"}, {"1e+05", "100000"},
+    {"0.5e-0", "0.5"}, {"0e0", "0"}, {"1e400", "null"}, {"-1.5e-400", "0"},
+    {"9007199254740993.0", "9007199254740992"}, {"0.1", "0.1"},
+    {"1234.5678e-2", "12.345678"}, {"1.5e99999999999999999999", "null"},
+    {"1.25e-99999999999999999999", "0"}, {"0.0e99999999999999999999", "0"},
+    {"\t\r\n null \n", "null"}, {"[ ]", "[]"}, {"{\r\n}", "{}"},
+    {"\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00E9\"", "\"\\\"\\\\/\\b\\f\\n\\r\\té\""},
+    {"\"\x7f\xe2\x80\xa8\"", "\"\x7f\xe2\x80\xa8\""}, {"{\"a\":1,\"b\":2,\"a\":3}", "{\"a\":3,\"b\":2}"},
+  };
+  static const char* const refused[] = {
+    "+1", "01", "-01", "00", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "1e5.5", "-", "--1", "0x10",
+    "1_000", "1,5", "NaN", "Infinity", "nul", "nulls", "True", "\"a\tb\"", "\"a\nb\"",
+    "\"a\r\nb\"", "\"\x1f\"", "\"\\v\"", "\"\\x41\"", "\"\\'\"", "\"\\0\"", "\"\\u12\"",
+    "\"\\u12G4\"", "\"\\u+123\"", "\"\\u 123\"", "\"a", "\"\\\"", "'a'", "[1,]", "[,1]",
+    "[1 2]", "[1", "[1}", "{\"a\":1,}", "{\"a\":}", "{\"a\"}", "{\"a\" 1}", "{a:1}", "{1:2}",
+    "1 // c", "/* c */1", "1 1", "\xc2\xa0" "1", "\x0b""1", "\xef\xbb\xbf" "1", "", " ",
+  };
+  char longpoint[256];
+  size_t i;
+  for (i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) {
+    char* err = NULL;
+    vxstn_val* v = vxstn_parse_json(taken[i][0], &err);
+    char* out = NULL == v ? NULL : vxstn_canonical(v);
+    CHECK_STR(out, taken[i][1]);
+    free(out);
+    free(err);
+    vxstn_val_free(v);
+  }
+  for (i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+    char* err = NULL;
+    vxstn_val* v = vxstn_parse_json(refused[i], &err);
+    if (NULL != v || NULL == err) {
+      printf("took %s\n", refused[i]);
+    }
+    CHECK(NULL == v);
+    CHECK(NULL != err);
+    free(err);
+    vxstn_val_free(v);
+  }
+
+  /* JSON.parse takes this one; a C string cannot hold it. */
+  CHECK(NULL == vxstn_parse_json("\"a\\u0000b\"", NULL));
+
+  memset(longpoint, '5', sizeof(longpoint) - 1);
+  memcpy(longpoint, "1.", 2);
+  longpoint[sizeof(longpoint) - 1] = '\0';
+  {
+    vxstn_val* v = vxstn_parse_json(longpoint, NULL);
+    CHECK(NULL != v && 14.0 / 9.0 == v->num);
+    vxstn_val_free(v);
+  }
 }
 
 static void test_events_ring(void) {
@@ -613,6 +674,33 @@ static void test_secret_chain(void) {
   unsetenv("TASKPAD_APIKEY");
 #endif
 }
+
+#ifndef VXSTN_ENV_ONLY
+/* A memory store's value is text, as String() gives it, and a null one is a
+   miss, so the next store answers. */
+static void test_memory_values(void) {
+  static const char* const want[][2] = {
+    {"unit.half", "7.5"}, {"unit.tenth", "0.1"}, {"unit.yes", "true"}, {"unit.none", "from-env"},
+  };
+  vxstn_error* err = NULL;
+  vxstn_val* chain = vxstn_parse_json(
+      "[{\"kind\":\"memory\",\"values\":{\"UNIT_HALF\":7.5,\"UNIT_TENTH\":0.1,"
+      "\"UNIT_YES\":true,\"UNIT_NONE\":null}},{\"kind\":\"env\"}]",
+      NULL);
+  vxstn_store* store = vxstn_store_new(chain, NULL, 0, &err);
+  size_t i;
+  CHECK(NULL != store && NULL == err);
+  setenv("UNIT_NONE", "from-env", 1);
+  for (i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+    const char* got = NULL;
+    CHECK(vxstn_store_get(store, want[i][0], &got, &err));
+    CHECK_STR(got, want[i][1]);
+  }
+  unsetenv("UNIT_NONE");
+  vxstn_store_free(store);
+  vxstn_val_free(chain);
+}
+#endif
 
 static void test_host_policy(void) {
   vxstn_open_opts opts;
@@ -1190,6 +1278,9 @@ static void test_validate_config(void) {
   CHECK(NULL != err && 0 == strcmp(err->code, "station_config_secret"));
   CHECK(NULL != strstr(err->message, "unbroken alphanumeric run of 24"));
   vxstn_error_free(err);
+
+  /* struct ran in a locale of its own, and the thread has its own back. */
+  CHECK(LC_GLOBAL_LOCALE == uselocale((locale_t)0));
 }
 
 /* ---- Stage 5: feature merge, order, composition, the 8.5 check ---- */
@@ -2896,18 +2987,24 @@ static void test_open_validates(void) {
 }
 
 int main(void) {
+  /* An application may set any locale, so the suite takes the machine's. */
+  setlocale(LC_ALL, "");
   test_identity();
   test_substitute();
   test_scrub_forms();
   test_canonical();
   test_canonical_a_number_is_written_as_the_canonical_writes_it();
   test_parse_json();
+  test_a_text_is_json_if_json_parse_takes_it();
   test_events_ring();
   test_taps();
   test_register();
   test_secret_broker();
   test_secret_precedence();
   test_secret_chain();
+#ifndef VXSTN_ENV_ONLY
+  test_memory_values();
+#endif
   test_host_policy();
   test_host_policy_hostname();
   test_wrap_order();

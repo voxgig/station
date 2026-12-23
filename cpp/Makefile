@@ -73,7 +73,7 @@ DEP_LIBS = -lcrypto
 PLUGIN_STATION = value types ref order config
 PLUGIN_OBJ = $(patsubst %,build/dep/plugin/%.o,$(PLUGIN_STATION))
 
-.PHONY: build test clean inspect struct-check plugin-check sekreto-check payload-check sync-shape
+.PHONY: build test suites clean inspect struct-check plugin-check sekreto-check payload-check sync-shape
 
 # Fail with the reason rather than a page of "voxgig_struct.hpp: No such
 # file or directory".
@@ -132,11 +132,16 @@ payload-check: struct-check plugin-check sekreto-check
 	@CXX="$(CXX)" ./test/payload.sh build ../sdkgen-station/.sdk/tm/cpp/feature/station \
 	  $(STRUCT) $(SEKRETO) $(PLUGIN)
 
-test: build payload-check
+suites:
 	./build/unit
 	./build/conform
 	./build/unit-sekreto
 	./build/conform-sekreto
+
+# An application may set any locale, so the suites run again in Turkish.
+test: build payload-check
+	@$(MAKE) --no-print-directory suites
+	../tools/turkish.sh $(MAKE) --no-print-directory suites
 
 # The shape artifact is DATA (design 4.3) and spec/config-shape.json is
 # the copy every port reads; this library is vendored into a compiled

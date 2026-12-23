@@ -62,12 +62,24 @@ struct vxstn_store {
   sek_sekreto* sek;
 };
 
-/* A provider spec as the voxgig/plugin value sekreto reads it from. */
-static Value* optionsof(const vxstn_val* v) {
+static bool isnone(const vxstn_val* v) {
+  return NULL == v || VXSTN_UNDEF == v->kind || VXSTN_NULL == v->kind;
+}
+
+/* A provider spec as the voxgig/plugin value sekreto reads it from: nulls
+ * dropped, and a memory store's values as text. */
+static Value* optionsof(const vxstn_val* v, bool astext) {
   Value* out;
+  char* text;
   size_t i;
-  if (NULL == v) {
+  if (isnone(v)) {
     return vnull();
+  }
+  if (astext && (VXSTN_BOOL == v->kind || VXSTN_NUM == v->kind)) {
+    text = vxstn_val_to_string(v);
+    out = vstr(text);
+    free(text);
+    return out;
   }
   switch (v->kind) {
     case VXSTN_BOOL:
@@ -79,13 +91,16 @@ static Value* optionsof(const vxstn_val* v) {
     case VXSTN_LIST:
       out = vlist();
       for (i = 0; i < v->len; i++) {
-        vpush(out, optionsof(v->items[i]));
+        vpush(out, optionsof(v->items[i], astext));
       }
       return out;
     case VXSTN_MAP:
       out = vmap();
       for (i = 0; i < v->mlen; i++) {
-        vset(out, v->keys[i], optionsof(v->vals[i]));
+        if (!isnone(v->vals[i])) {
+          vset(out, v->keys[i],
+               optionsof(v->vals[i], astext || 0 == strcmp("values", v->keys[i])));
+        }
       }
       return out;
     default:
@@ -111,7 +126,7 @@ vxstn_store* vxstn_store_new(const vxstn_val* providers, void* const* plugins,
   s->pool = sek_pool_new();
   specs = (sek_spec*)sek_alloc(s->pool, (0 == count ? 1 : count) * sizeof(sek_spec));
   for (i = 0; i < count; i++) {
-    specs[i] = sek_specof(s->pool, optionsof(providers->items[i]));
+    specs[i] = sek_specof(s->pool, optionsof(providers->items[i], false));
   }
 
   defs = (Definition**)sek_alloc(s->pool, (0 == nplugins ? 1 : nplugins) * sizeof(Definition*));

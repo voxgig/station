@@ -197,9 +197,8 @@ where each still parts from it.
 Nor does an answer depend on the machine's language. A port changes
 letter case, sorts, and reads and writes a number the same way in every
 locale: in Turkish the capital of `i` is not `I`, and in German 1.5 is
-`1,5`. java's and lua's suites run a second time in Turkish, lua's by
-`tools/turkish.sh`, which runs any command so. c and cpp do not keep this
-yet (W2.29).
+`1,5`. java's, lua's, c's and cpp's suites run a second time in Turkish,
+the last three by `tools/turkish.sh`, which runs any command so.
 
 ## Release and publish
 
