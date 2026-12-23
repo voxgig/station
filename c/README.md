@@ -9,7 +9,7 @@ JSON), which keeps the vendored surface small (design §10.1). A consumer
 that reads `station.json` itself passes the text.
 
 ```sh
-make test          # check-core and payload-check, then the unit, conformance and secret-store suites
+make test          # check-core and payload-check, then the unit, conformance and secret-store suites, twice: the second time in Turkish
 make asan          # the same suites, everything rebuilt with AddressSanitizer and UBSan
 make valgrind      # the same suites under Valgrind
 ```
@@ -104,13 +104,16 @@ as the operation `direct`.
 
 ## Secrets
 
-The profile's `secrets.providers` chain goes to sekreto verbatim, as in
-every other sekreto port, and `[{ "kind": "env" }]` is its default, so a
+The profile's `secrets.providers` chain goes to sekreto, as in every
+other sekreto port, and `[{ "kind": "env" }]` is its default, so a
 config that names no chain reads the environment under the envkey of the
-secret name exactly as before. The four built-in kinds - `env`,
-`memory`, `dotenv` and `file` - need nothing more. A plugin kind resolves
-only when the application links it and hands its definition over, which
-is sekreto's own rule; `minivault` is the one this port vendors:
+secret name exactly as before. A `memory` value that is a number or a
+boolean goes as the text the canonical port makes of it, and a null is
+left out, so the lookup goes on to the next store. The four built-in
+kinds - `env`, `memory`, `dotenv` and `file` - need nothing more. A
+plugin kind resolves only when the application links it and hands its
+definition over, which is sekreto's own rule; `minivault` is the one
+this port vendors:
 
 ```c
 #include "voxgig_station.h"
@@ -329,6 +332,10 @@ attaches to the proxy, and tier C has no wire client in v1 (design
   produced whatever struct build is vendored. Pinned by
   `config#profiles-must-be-a-map` and `config#feature-must-be-a-map`,
   so it is removed deliberately rather than forgotten.
+- **`\u0000` in a `station.json` is refused.** `JSON.parse` takes it,
+  but a string here ends at its first zero byte, so a key or a value
+  holding one would be cut short there. `vxstn_open` answers
+  `station_config_invalid` instead, as for any text that is not JSON.
 - The corpus sections a tier-C library cannot honestly run (`envelope`,
   attached `degrade` - wire-dependent, tiers A/B only per design §13)
   are out of scope here, not faked; `spec/station.json` currently
@@ -343,6 +350,11 @@ attaches to the proxy, and tier C has no wire client in v1 (design
   library matches that scope (see the header). The factory table is
   process-global by design, so a threaded host calls `vxstn_provide`
   before it starts its threads.
+- Locale: no answer follows the one an application sets. struct finds a
+  type by its marker in lower case, which it makes by the locale, so in
+  Turkish it would refuse a valid `station.json`: `vxstn_open` holds its
+  thread in the C locale while struct validates, and gives the thread
+  its own back.
 - **Copies**: the sdkgen-station package vendors the library's sources
   byte-identical at `.sdk/tm/c/feature/station/`, apart from the
   `VXSTN_ENV_ONLY` switch its copy of `voxgig_station_int.h` carries,

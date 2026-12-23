@@ -1724,6 +1724,55 @@ fn repo_scoped_reads_the_explicit_option_first() {
     Station::reset();
 }
 
+// JSON.parse's answers, each text it takes beside JSON.stringify's text of
+// what it read.
+#[test]
+fn a_text_is_json_if_json_parse_takes_it() {
+    for (text, out) in [
+        ("0", "0"),
+        ("-0", "0"),
+        ("-1.50", "-1.5"),
+        ("1E5", "100000"),
+        ("1e+05", "100000"),
+        ("0.5e-0", "0.5"),
+        ("0e0", "0"),
+        ("1e400", "null"),
+        ("-1.5e-400", "0"),
+        ("9007199254740993.0", "9007199254740992"),
+        ("0.1", "0.1"),
+        ("1234.5678e-2", "12.345678"),
+        ("1.5e99999999999999999999", "null"),
+        ("1.25e-99999999999999999999", "0"),
+        ("0.0e99999999999999999999", "0"),
+        ("\t\r\n null \n", "null"),
+        ("[ ]", "[]"),
+        ("{\r\n}", "{}"),
+        (r#""/* 1 // 2""#, r#""/* 1 // 2""#),
+        (r#""\"\\\/\b\f\n\r\t\u00E9""#, r#""\"\\/\b\f\n\r\té""#),
+        ("\"\x7f\u{2028}\u{ffff}\"", "\"\x7f\u{2028}\u{ffff}\""),
+        (r#""a\u0000b""#, r#""a\u0000b""#),
+        (r#"{"a":1,"b":2,"a":3}"#, r#"{"a":3,"b":2}"#),
+    ] {
+        let read = voxgig_station::parse_config(text, None).expect(text);
+        assert_eq!(out, canonical_serialize(&read), "{:?}", text);
+    }
+
+    for text in [
+        "+1", "01", "-01", "00", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "1e+-5", "1e5.5", "-",
+        "--1", "1-2", "1.2.3", "0x10", "1_000", "1,5", "NaN", "Infinity", "-Infinity", "nul",
+        "nulls", "True", "\"a\tb\"", "\"a\nb\"", "\"a\r\nb\"", "\"\0\"", "\"\x1f\"", r#""\v""#,
+        r#""\x41""#, r#""\'""#, r#""\0""#, r#""\u12""#, r#""\u12G4""#, r#""\u+123""#, r#""\u 123""#,
+        r#""a"#, r#""\""#, "'a'", "[1,]", "[,1]", "[1 2]", "[1", "[1}", r#"{"a":1,}"#, "{,}",
+        r#"{"a":}"#, r#"{"a"}"#, r#"{"a" 1}"#, "{a:1}", "{1:2}", "1 // c", "/* c */1", "1 1",
+        "\u{a0}1", "\x0b1", "\u{feff}1", "1\0", "", " ",
+    ] {
+        match voxgig_station::parse_config(text, None) {
+            Err(err) => assert_eq!("station_config_invalid", err.code, "{:?}", text),
+            Ok(read) => panic!("took {:?} as {}", text, canonical_serialize(&read)),
+        }
+    }
+}
+
 // A station.json that will not parse names the FILE, rather than letting
 // a parser error escape open().
 #[test]

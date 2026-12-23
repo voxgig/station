@@ -26,6 +26,23 @@ def secretname_default(slug, index=None):
     return envtoken(slug).lower() + ('.secret' if 1 == index else '.apikey')
 
 
+def parse_json(text):
+    """What JSON.parse reads. json.loads also takes NaN and Infinity, and
+    int() refuses a text of more than 4300 digits."""
+    try:
+        return json.loads(text, parse_constant=_no_constant, parse_int=_integer)
+    except RecursionError:
+        raise ValueError('nested too deeply') from None
+
+
+def _no_constant(name):
+    raise ValueError('not JSON: ' + name)
+
+
+def _integer(text):
+    return int(text) if len(text) <= 4300 else float(text)
+
+
 def _double(value):
     # The double nearest the number, as JSON.parse reads its text.
     try:

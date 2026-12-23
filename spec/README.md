@@ -163,13 +163,43 @@ what `sdk(name)`, `create`, and a named `connect`, `adopt` or
 the port reads it with the same function that reads the file, which is
 where an unpaired surrogate escape is refused before decoding, and a
 text that is not JSON is refused at all, however much of it a lenient
-decoder could read. One of
-those entries spells its expected value with a raw UTF-8 character
-rather than an escape, on purpose: omni's rust, c and cpp runners, at
-the commit CI pins, decode each `\u` escape on its own, so an escaped
-pair in an `out` would reach them as two broken halves. A text that is
-not UTF-8 cannot be written here at all, since this file is JSON, so
-each port's own suite pins that refusal, and a byte order mark's.
+decoder could read. Thirteen entries hold one fault each that some
+language's own reader lets through, `01`, a comment and a raw newline
+in a string among them, and two are JSON that is no config, a list and
+a number. Two entries are ordinary JSON: one has
+Windows line endings, and one a string that begins with a combining
+accent, spelled as an escape because omni's swift runner, at the
+commit CI pins, cannot read one raw after a quote. Another spells its
+expected value with a raw UTF-8 character rather than an escape, on
+purpose: at that commit omni's rust, c and cpp runners decode each
+`\u` escape on its own, so an escaped pair in an `out` would reach
+them as two broken halves, and its swift runner refuses one. A text
+that is not UTF-8 cannot be written here at all, since this file is
+JSON, so each port's own suite pins that refusal, and a byte order
+mark's.
+
+`canonical` is §4's canonical form. Its numbers hold a port to
+D-2026-12-23-1, that it writes a number as JavaScript's
+`JSON.stringify` does. They are an integer no double holds, the two
+ends of the 64-bit range, the text on each side of 1e21 and of 1e-6,
+where the layout changes, the largest double, one that needs seventeen
+digits, negative zero, and a whole number written with a point. Two
+of omni's runners, at the commit CI pins, limit what an entry can hold.
+cpp's refuses a number past a double's normal range, such as `1e400` or
+`5e-324`, so each port's own suite pins how it writes infinity and the
+least double. perl's reads an integer of more than twenty digits as a
+string, so 1e20 is written with its exponent here.
+
+Four entries hold a port to one answer in every language: a key
+`APIKEY` in `config`, a legacy name with an `i` and numbers among the
+text fields in `descriptor`, and keys of mixed case in `canonical`. A
+port that changes case, sorts or writes a number by the process's
+locale fails them only where that is not C's, so `java`, `lua`, `c` and
+`cpp` run this file a second time in Turkish, whose capital of `i` is
+not `I`. Four more in `config` hold a port that spells out its own
+letters and digits to all of them: a credential key with a mark inside
+it, `secret` with a capital, and a URL's scheme, which may have a digit
+but starts with a letter.
 
 `event` is §6's StationEvent as one instance emits it, solo. A fake SDK
 is bound to a station as the instance `plugin` names, and either sends

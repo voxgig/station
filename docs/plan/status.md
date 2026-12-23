@@ -1,6 +1,28 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.27's sixth
+Snapshot, **2026-12-17**. `main`'s last code change is W2.28's third
+part: elixir, lua, perl, rust, ruby and python read a `station.json`
+only where `JSON.parse` does, so every port's reader now refuses a file
+that is not JSON. perl took the most, an empty file as 0 among it; four
+of the six took `01` and a raw newline in a string, ruby a comment, and
+python `NaN`. java, csharp and php opened without a config on a file
+that holds a list or a number, and refuse it now. Before it came
+W2.29's second part (voxgig/station#232): c and cpp answer the same
+whatever locale an application sets, and read a `station.json` as
+`JSON.parse` does. In German both read `1.5` as 1, in Turkish both
+refused an ordinary `station.json` and cpp looked a credential up under
+the wrong name, and in any language c's memory store gave the
+credential `0.10000000000000001` for 0.1. Before it came W2.29's first
+part (voxgig/station#231): java and lua answer the same whatever the
+machine's language. In Turkish both looked a credential up under the
+wrong name, java let a key named `APIKEY` through its check, and lua
+refused most `station.json` files. Before it came W2.28's first part
+(voxgig/station#230): swift reads a `station.json` as `JSON.parse`
+does. It refused one with Windows line endings, or with a string that
+begins with a combining accent, and read numbers such as `01` that are
+not JSON.
+Before it came W2.27's corpus and D-2026-12-23-1
+(voxgig/station#229), and before them W2.27's sixth
 part: go's and elixir's serializers, and perl's link, write a number
 as the canonical's `JSON.stringify` does, so every port now writes the
 canonical's text of a number. go wrote negative zero as `-0` and an
@@ -11,8 +33,10 @@ finite. elixir wrote `1.0e21`
 and an integer by its own digits, and both readers refused `1e400`.
 perl's link kept JSON::PP's 15 digits, and wrote `NaN` and `Inf`,
 which are not JSON. typescript and javascript, the canonical, gained a
-test each. W2.27 now waits on one ruling: whether the corpus pins the
-canonical's digits past 2^53. Before it came the fifth part
+test each. On 2026-12-23 the owner ruled that the corpus pins integers
+past 2^53, and that station's JSON follows JavaScript's in every port
+(D-2026-12-23-1): the corpus holds eleven more numbers, and W2.27 is
+done. Before the sixth part came the fifth
 (voxgig/station#227): java's, rust's and dart's canonical serializers
 write a number as the canonical's `JSON.stringify` does. java's and
 rust's wrote a
@@ -605,6 +629,70 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.28's third part, run here on its branch**, on Elixir 1.18.6,
+  Lua 5.4.6, perl 5.38.2, rustc 1.97.0, ruby 3.3.6 with json 2.7.2,
+  Python 3.13.18, openjdk 21.0.13.1, .NET 8.0.134 and PHP 8.3.6,
+  with the daemon built and no generated SDK. `make -C <port> test`
+  passes in each: elixir's 218 tests with 5 excluded and 2 skipped, and
+  again with `STATION_SEKRETO=off`; lua's 56, 46, 12, 21, 77 and 5,
+  without sekreto 54, 39 and 12, and all of them again in Turkish;
+  perl's 204 tests in 11 files; rust's 71 unit and 87 attach tests, and
+  its conformance suite; ruby's nine files, two of which skip for want
+  of an SDK; python's 239 with 16 skipped, for the same reason; java's
+  92 and 76, both again in Turkish, 9 and 5; csharp's 185 with one
+  skipped; and php's 116, whose two SDK files skip. The conformance
+  suite of each of the sixteen ports passes the corpus's fifteen new
+  texts, and on `main`'s source that of each of the nine fails. Over
+  200,177 texts no port's reader takes one that node refuses, and each
+  of the six reads every one as node does, but for eleven nested more
+  than 100 deep, which ruby refuses. Of sixty-four deliberate breaks,
+  fifty-seven fail a suite and seven change nothing. `make comments
+  comments-test version-check omni-isolation vendor-check` pass, and
+  every pending patch still applies.
+- **W2.29's second part, run here on its branch**, on gcc 13.3.0 and
+  Lua 5.4.6, with the daemon built. `make -C c test`, `make -C cpp test`
+  and `make -C lua test` pass, each suite of c's and cpp's a second time
+  in Turkish: c's unit suite in both builds, its secret stores and its
+  17 conformance cases, and cpp's 59 unit tests, 66 with sekreto, and
+  its 17 conformance cases in both builds. c's suites also pass with
+  the address and undefined-behaviour sanitizers, in both languages. The
+  conformance suite of each of the sixteen ports passes the corpus's
+  four new entries, and fails with one of them spoiled. Over 200,177
+  texts, in C's, German's and Turkish's locale, cpp's reader answers as
+  node does on every one, and c's on all but those a C string cannot
+  hold. Of forty-nine deliberate breaks, forty-eight fail a suite and
+  one changes nothing. `make comments comments-test version-check
+  omni-isolation vendor-check` pass, and every pending patch still
+  applies.
+- **W2.29's first part, run here on its branch**, on openjdk 21.0.13.1
+  and Lua 5.4.6, with the daemon built. `make -C java test` passes,
+  `StationTest`'s 91 tests and `AttachTest`'s 76 each twice, the second
+  time in Turkish. `make -C lua test` passes, every suite twice: 55, 46
+  and 12 tests, without sekreto 53, 39 and 12, the conformance suite's
+  21 and the attach suites' 77 and 5. On `main`, three of java's tests
+  and 63 of lua's fail in Turkish. Each of the sixteen ports passes the
+  corpus's four new entries. Of fifty deliberate breaks, forty-one fail
+  a suite and nine change nothing. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
+- **W2.28's first part, run here on its branch**, on Swift 6.4.1 and
+  node v22.23.5, with the daemon built: swift's whole suite passes, 150
+  tests, three of them new, and the conformance suite of each of the
+  sixteen ports passes the corpus's two new texts. `main`'s swift
+  fails the three tests, and each text alone. Over 200,177 texts the
+  new reader answers as node does but for 15, each an object with one
+  accented letter composed two ways among its names. Twenty-five
+  deliberate breaks each fail the suite.
+- **W2.27's corpus, run here on its branch**: the conformance suite of
+  each of the sixteen ports passes `canonical`'s eleven new entries.
+  On the source before W2.27, with one new entry in the corpus at a
+  time, each of the fourteen ports it changed fails at least one, each
+  entry fails in at least two ports, and none fails on the corpus as
+  it was. For D-2026-12-23-1, each port's serializer wrote 278 strings
+  and its `station.json` reader read 177 texts beside node v22.23.5,
+  by a comparison not committed; W2.28 lists where they part. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass, and every pending patch still applies.
 - **W2.27's sixth part, run here on its branch**, on go 1.24.7,
   Elixir 1.18.6 on OTP 27, node v22.23.5 and perl 5.38.2, with the
   daemon built and the generated SDKs in `test/sdk`. `make -C go test`
@@ -1664,7 +1752,7 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
-**W11 is under way** (D-2026-12-23-1). An SDK that reads its options
+**W11 is under way** (D-2026-12-23-2). An SDK that reads its options
 once, at construction, as ts and js SDKs have since sdkgen 4.67.0,
 ignores what station's init wrote into them, so no credential, base or
 allowlist of station's reached a request (`station.md` §3.6). Its item
@@ -1688,17 +1776,36 @@ settled. cpp's part leaves a decision with the owner
 what it does now, and name javascript as the exception, which W8.3's
 javascript part takes out.
 
-**W2.27 waits on one ruling**: every port's serializer writes a number
-as the canonical does, and so do go's, elixir's and perl's links, so
-the number 2^63, which the text of the largest 64-bit integer parses
-to, no longer stops swift's process, comes out of csharp's negated, or
+**W2.27 is done**: every port's serializer writes a number as the
+canonical does, and so do go's, elixir's and perl's links, so the
+number 2^63, which the text of the largest 64-bit integer parses to,
+no longer stops swift's process, comes out of csharp's negated, or
 comes out of perl's or lua's as another number; no serializer writes
 `inf`, `Infinity` or `-0` into canonical text, ruby's and php's no
 longer raise on a number that is not finite, dart's link no longer
 drops an event holding one, and go's registers an instance whose
-options hold one. Whether the corpus pins the
-canonical's digits past 2^53, which every port now prints, is the
-owner's to rule (below).
+options hold one. The corpus pins it, integers past 2^53 among them,
+as the owner ruled (D-2026-12-23-1).
+
+**W2.28 is under way**: the same record has every port read and write
+JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. Every
+port's reader now refuses what `JSON.parse` refuses. Three still part
+from it: swift takes two names for one where they differ only in how an
+accented letter is composed, c refuses `\u0000`, and php reads `{}` as
+an empty list. Five refuse a file nested deeper than their limit. go
+and php escape U+2028 and U+2029, and four ports write a surrogate with
+no partner raw. Its row lists each.
+
+**W2.29 is done**: java, lua, c and cpp answer the same whatever the
+machine's language and the locale an application sets, and their suites
+run a second time in Turkish. One case is left to struct
+(`struct-18`): cpp on Windows, where an application that sets a Turkish
+locale still has an ordinary `station.json` refused.
+
+**W2.30 is not started**: where a descriptor's text field holds a
+number or a boolean, every port but javascript writes some of them
+otherwise than the canonical, which writes `String(value)`. Its row
+lists each.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1749,21 +1856,22 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. What is left
-waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 and W2.30
+wait on nobody. The rest waits on the owner.
 
-1. **W2.27**'s corpus, **W3.8**'s swift part, **W5.8**'s php part,
-   **W6.1**'s modes, **W6.3**, **W6.4**'s config reload and **W7.2**'s
-   write scopes, once the owner rules whether the corpus pins the
-   canonical's digits past 2^53, and chooses where the Swift manifest
-   lives, how php attaches between requests, what the record, replay
-   and mock modes do, what OTLP export sends and how, what a reload
-   covers and what starts it, and what a write scope is (below). Every
-   port's part of W2.27 is done; csharp's, elixir's and dart's parts
-   of W3.8 are done, and so are W3.9, W3.2, W4.8,
+1. **W2.28**, every port's JSON against JavaScript's, which its row
+   lists port by port.
+2. **W2.30**, a number or a boolean in a descriptor's text fields.
+3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+   **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
+   once the owner chooses where the Swift manifest lives, how php
+   attaches between requests, what the record, replay and mock modes
+   do, what OTLP export sends and how, what a reload covers and what
+   starts it, and what a write scope is (below). csharp's, elixir's
+   and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its config
-   reload.
+   W2.26, W2.27, W2.29, W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4
+   but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -2198,7 +2306,6 @@ Everything here needs the maintainer, and most of it fits one sitting.
 |---|---|---|
 | Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Seventeen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 and W4.4 when theirs are written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. Since W8.4's swift part it builds voxgig/plugin's Swift sources too, which have no manifest anywhere (`plugin-18`), so the route has to carry those as well. | W3.8 |
-| Rule whether the corpus pins the canonical's digits past 2^53 | Design §4's canonical form puts integers alone in a descriptor's numeric fields, and the corpus's `canonical` section stops at 2^53-1. Past it every port now writes `JSON.stringify`'s text, the number the text `9223372036854775807` parses to as `9223372036854776000`, and only each port's own tests pin it. A corpus vector makes that text a promise every port, and every port to come, has to keep. Without one a port may write any text that reads back as the number, and a descriptor holding such a number may hash differently from one port to the next. | W2.27 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
 | Choose what OTLP export sends, and how | `station.md` says only that the proxy exports OTLP from one place (§6, §10). The choices: which signal an event becomes, a log record each, or a span for each `op` and `http` event, joined by `corr`; whether the daemon scrubs an event before it leaves, as it scrubs a capture, since it holds events as the libraries sent them and today sends them nowhere, so export is the first path that carries their text off the machine; the encoding, OTLP over HTTP as JSON or protobuf written by hand, or the OpenTelemetry SDK, which §15's minimal dependencies weigh against; and where the endpoint is configured, the standard `OTEL_EXPORTER_OTLP_*` variables or a key in `station.json`. The one that needs least: each event a log record, scrubbed of the broker's held values, over OTLP/HTTP as JSON written by hand, to the endpoint the standard variables name. | W6.3 |
@@ -2220,10 +2327,10 @@ W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
 is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
-yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-38`,
-`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-20`. Filing one
-is outward-facing, so ask the owner first. voxgig/station#67 is still
-open, and tracks work W4.2 finished.
+yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
+`sekreto-13` to `sekreto-16`, `plugin-14` to `plugin-22`, and `omni-4`.
+Filing one is outward-facing, so ask the owner first. voxgig/station#67
+is still open, and tracks work W4.2 finished.
 
 **The eleven branches to delete.** Each is merged, so nothing is lost:
 every commit is on `main`, or is the head of a merged pull request.
@@ -2244,8 +2351,50 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.28's third part: elixir, lua, perl, rust, ruby and python read a
+  `station.json` only where `JSON.parse` does** (2026-12-23). perl took
+  the most that is not JSON, an empty file and a value left out as 0
+  among it; four took `01` and a raw newline in a string, elixir a
+  trailing comma, ruby a comment, and python `NaN`. lua's and elixir's
+  readers take JSON's own grammar now, and the other four, whose readers
+  belong to a library, check the text beside it. java, csharp and php
+  opened without a config on a file that holds a list, a number, a
+  string or `true`, and refuse it now. The corpus holds each kind of
+  file.
+- **W2.29's second part: c and cpp answer the same whatever locale an
+  application sets, and read a `station.json` as `JSON.parse` does**
+  (2026-12-23, voxgig/station#232). Both read a number by the locale's
+  decimal point, and struct finds a type by its letter case, so in
+  German `1.5` was 1 and in Turkish an ordinary file was refused. Both
+  also took `01`, `1.` and a raw newline in a string. c's memory store
+  now gives a number or a boolean as the canonical's text, and skips a
+  null. Their suites run a second time in Turkish, and the corpus holds
+  four more entries.
+- **W2.29's first part: java and lua answer the same whatever the
+  machine's language** (2026-12-23, voxgig/station#231). In Turkish the capital of `i` is
+  not `I`, so both built the wrong names for a slug with an `i`, and
+  java's check let a key named `APIKEY` through. lua also sorted keys
+  and wrote numbers by the locale, and refused most `station.json`
+  files in Turkish. Both name the case they mean now, their suites run
+  a second time in Turkish, and the corpus holds four more entries.
+- **W2.28's first part: swift reads a `station.json` as `JSON.parse`
+  does** (2026-12-23, voxgig/station#230). swift refused a file with Windows line endings,
+  or with a string that begins with a combining accent, because it
+  walked the text by `Character`, and read `01`, `1.` and a raw newline
+  in a string, which are not JSON. It reads by byte now, by JSON's own
+  grammar. The corpus holds one file of each refused kind.
+- **W2.27's corpus, and D-2026-12-23-1: station's JSON is JavaScript's
+  in every port** (2026-12-23, voxgig/station#229). The owner ruled that the corpus pins
+  integers past 2^53, and that a port reads and writes JSON as
+  `JSON.parse` and `JSON.stringify` do, whatever its language's
+  library does. `canonical` has eleven more numbers. Every port passes
+  them, and before W2.27 fourteen of the sixteen did not. The record
+  names what stands beside the rule: the canonical form's sorted keys,
+  a `station.json` with an unpaired surrogate escape refused, and an
+  API's own bodies. W2.28 takes the rest of each port's JSON to the
+  rule.
 - **W2.27's sixth part: a number as the canonical writes it, in go
-  and elixir, and in perl's link** (2026-12-22). go wrote negative
+  and elixir, and in perl's link** (2026-12-22, voxgig/station#228). go wrote negative
   zero as `-0` and an integer type by its own digits, and its `String`
   text, its descriptor's numbers and its link's version in Go's own
   layouts, `1e-07`, `+Inf` and twenty-two digits for 1e21 among them;
@@ -2256,7 +2405,7 @@ git push origin --delete chore/comment-policy \
   `Inf`. Each now writes what c and cpp write, and elixir finds an
   integer's nearest double with the decimal reader, as
   `:erlang.float/1` can miss it. typescript and javascript, the
-  canonical, gained a test each. W2.27 waits on one ruling.
+  canonical, gained a test each.
 - **W2.27's fifth part: a number as the canonical writes it, in java,
   rust and dart** (2026-12-22, voxgig/station#227). java and rust wrote a whole number
   through a 64-bit integer, so 2^62 as `4611686018427387904`, and any

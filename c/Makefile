@@ -213,7 +213,9 @@ suites: build
 	$(RUN) ./$(BUILD)/conform
 	$(RUN_SECRETS) ./$(BUILD)/secrets
 
+# An application may set any locale, so the suites run again in Turkish.
 test: check-core payload-check suites
+	../tools/turkish.sh $(MAKE) --no-print-directory suites
 
 # Leak detection is on for the secret-store suite, which frees what it
 # opens, apart from the tree struct's validator builds (test/leaks.supp);

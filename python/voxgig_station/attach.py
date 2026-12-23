@@ -9,13 +9,12 @@
 import base64
 import hashlib
 import hmac
-import json
 import os
 import re
 import sys
 from urllib.parse import urlsplit
 
-from .descriptor import number_text
+from .descriptor import number_text, parse_json
 from .error import is_known_code
 from .secrets import encode_query_value, substitute
 
@@ -361,16 +360,12 @@ def _header(raw, name):
     return None
 
 
-def _no_constant(name):
-    raise ValueError('not JSON: ' + name)
-
-
 def _wire_error(body):
     if body is None:
         return None
     text = body if isinstance(body, str) else bytes(body).decode('utf-8', 'replace')
     try:
-        parsed = json.loads(text, parse_constant=_no_constant)
+        parsed = parse_json(text)
     except ValueError:
         return None
     failure = parsed.get('error') if isinstance(parsed, dict) else None

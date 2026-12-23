@@ -113,7 +113,12 @@ namespace Voxgig.Station
                 throw new StationError("station_config_invalid",
                     where + " is not valid JSON: " + err.Message);
             }
-            return Descriptor.AsMap(Json.Parse(text));
+            object parsed = Json.Parse(text);
+            if (null != parsed && !(parsed is IDictionary<string, object>))
+            {
+                Shape.ValidateConfig(parsed);
+            }
+            return Descriptor.AsMap(parsed);
         }
 
         // The first closed string literal, quotes included, holding a \u

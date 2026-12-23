@@ -75,12 +75,56 @@ pub fn parse_config(text: &str, file: Option<&str>) -> Result<Json, StationError
             format!("{} has an unpaired surrogate escape in {}", place, literal),
         ));
     }
-    voxgig_sekreto::voxgig_plugin::value::parse(text).map_err(|why| {
-        StationError::new(
-            "station_config_invalid",
-            format!("{} is not valid JSON: {}", place, why),
-        )
-    })
+    voxgig_sekreto::voxgig_plugin::value::parse(text)
+        .and_then(|parsed| loose(text).map_or(Ok(parsed), Err))
+        .map_err(|why| {
+            StationError::new(
+                "station_config_invalid",
+                format!("{} is not valid JSON: {}", place, why),
+            )
+        })
+}
+
+// What plugin's reader takes and JSON does not: a raw control character in
+// a string, and the numbers f64 alone reads.
+fn loose(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut quoted = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => i += 1,
+            byte if quoted => {
+                if byte < 0x20 {
+                    return Some(format!("control character in a string at byte {}", i));
+                }
+            }
+            b'+' | b'-' | b'.' | b'0'..=b'9' => {
+                let other = |c: char| !(c.is_ascii_digit() || "+-.eE".contains(c));
+                let number = text[i..].split(other).next().unwrap_or("");
+                if loose_number(number) {
+                    return Some(format!("bad number {:?} at byte {}", number, i));
+                }
+                i += number.len();
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+// `+1`, `01`, `.5` and `1.`
+fn loose_number(text: &str) -> bool {
+    let text = text.strip_prefix('-').unwrap_or(text);
+    let whole = text.bytes().take_while(u8::is_ascii_digit).count();
+    0 == whole
+        || (1 < whole && text.starts_with('0'))
+        || text[whole..]
+            .strip_prefix('.')
+            .map_or(false, |part| !part.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 // The first closed string literal, quotes included, holding a \u escape

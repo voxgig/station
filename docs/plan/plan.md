@@ -104,7 +104,7 @@ the plan depends on all of them.
 | **W8** | Take voxgig/plugin as a dependency | `station-plugin-adoption.md`, `station-and-plugin.md`; D-2026-11-11-4 | W8.1, its design note, done | anyone; canonical first |
 | **W9** | Observe traffic locally | `station-extensions.md`; D-2026-11-16-1 | W8's item 6, done in typescript | anyone; typescript first |
 | **W10** | The extensions, complete in local TypeScript | `station-extensions.md`, §7; D-2026-11-27-1 | W9 | anyone; typescript only |
-| **W11** | Station in SDKs that read their options once | §3.6, §4, §5.3, §16; D-2026-12-23-1 | nothing | anyone; typescript first, then port by port |
+| **W11** | Station in SDKs that read their options once | §3.6, §4, §5.3, §16; D-2026-12-23-2 | nothing | anyone; typescript first, then port by port |
 
 ```
 W0 ──► W1 ──┬──► W2 ──► release 0.3.0 ──► W5.5 onward (attach) ──► W6 ──► W7
@@ -293,6 +293,26 @@ every language, and can ship in 0.3.x:
   elixir's now do, and elixir's station joins what each lookup learned
   to the broker as it then stands, where it wrote back the broker the
   lookup began from and undid a refresh.
+- Found during W8.4's swift part, with no issue: swift's canonical
+  serializer stopped the process on the number 2^63, csharp's wrote it
+  negated, and every port but typescript and javascript wrote some
+  number in other text than the canonical's (W2.27). Each now writes
+  the text `JSON.stringify` writes, and the corpus pins it past 2^53
+  (D-2026-12-23-1).
+- Found by comparing the ports' JSON with node's for that record, with
+  no issue: swift refused a `station.json` with Windows line endings,
+  which its reader takes now; eight ports read numbers, line breaks,
+  comments or escapes `JSON.parse` refuses, and three opened without a
+  config on a file that holds a list or a number, and each refuses them
+  now; and go and php escape two characters `JSON.stringify` does not
+  (W2.28).
+- Found while W2.28's c and cpp part was prepared, with no issue: with
+  the machine's language set to Turkish, java, lua and cpp built the
+  wrong credential names, and with it set to German, c and cpp read
+  `1.5` as 1. Each answers the same in every language now (W2.29).
+- Found while W2.29's corpus entries were written, with no issue: where
+  a descriptor's text field holds a number or a boolean, every port but
+  javascript writes some of them otherwise than the canonical (W2.30).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0
@@ -542,7 +562,7 @@ repositories' tests pass on npm's station.
 
 ### W11. Station in SDKs that read their options once
 
-Ruled by the owner by question on 2026-12-23 (D-2026-12-23-1): now,
+Ruled by the owner by question on 2026-12-23 (D-2026-12-23-2): now,
 beside sdkgen 5.0.0 rather than after it. A generated SDK reads its
 options once, into an option table, when it is constructed: the ts and
 js SDKs since sdkgen 4.67.0, and the other targets as each took the
@@ -640,7 +660,7 @@ No decision is open.
 | **0.4.0** | Released 2026-11-27 from `8639364`: W4.10, every port on struct's `$NOF` (D-2026-11-17-1), with typescript's extension host (W8.6) and its first two extension points (W9.1). | Done |
 | **0.5.0** | Released 2026-11-28 from `b26a62a` (D-2026-11-28-1), carrying W10's work: the typescript Station's `secrets()` and `policies()`, and the SDK's id as an op's `corr`. | Done |
 | **0.6.0** | Attach in typescript and javascript, with the proxy binary released beside them. Phase 1's exit. It was to be 0.4.0, until D-2026-11-17-1 gave that release to the flag day, and then 0.5.0, until D-2026-11-28-1 gave that one to W10 (D-2026-12-04-1). | W5 items 1–7 |
-| **0.6.0 or 0.7.0** | W11: station in SDKs that read their options once, sdkgen 4.67.0 to 5.0.0. It is 0.6.0 if it is ready before attach, which then moves to 0.7.0, and 0.7.0 otherwise (D-2026-12-23-1). | W11 items 1–4 and 6 in every port, so CI is green |
+| **0.6.0 or 0.7.0** | W11: station in SDKs that read their options once, sdkgen 4.67.0 to 5.0.0. It is 0.6.0 if it is ready before attach, which then moves to 0.7.0, and 0.7.0 otherwise (D-2026-12-23-2). | W11 items 1–4 and 6 in every port, so CI is green |
 
 Every release moves every port (`make version-set`), and one dispatch
 of `release.yml` on that commit ships every one with a release route.

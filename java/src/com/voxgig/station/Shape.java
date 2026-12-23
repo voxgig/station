@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -365,7 +366,7 @@ public final class Shape {
     while (matcher.find()) {
       matcher.appendReplacement(out,
           java.util.regex.Matcher.quoteReplacement(
-              matcher.group(1).toLowerCase()));
+              matcher.group(1).toLowerCase(Locale.ROOT)));
     }
     matcher.appendTail(out);
     return out.toString();
@@ -631,7 +632,7 @@ public final class Shape {
         continue;
       }
 
-      if ("secret".equals(key.toLowerCase())) {
+      if ("secret".equals(key.toLowerCase(Locale.ROOT))) {
         secretvalue(val, kpath, scan);
         continue;
       }
@@ -647,7 +648,7 @@ public final class Shape {
   }
 
   private static boolean credentialkey(String key) {
-    String low = key.toLowerCase().replaceAll("[^a-z0-9]+", "");
+    String low = key.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "");
     if (CREDENTIAL_KEYS.contains(low)) {
       return true;
     }
@@ -737,7 +738,7 @@ public final class Shape {
     if (val instanceof String) {
       return "string";
     }
-    return val.getClass().getSimpleName().toLowerCase();
+    return val.getClass().getSimpleName().toLowerCase(Locale.ROOT);
   }
 
   private static String json(Object val) {

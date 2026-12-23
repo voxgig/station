@@ -667,6 +667,64 @@ final class StationTest: XCTestCase {
     }
   }
 
+  func testStationJsonIsReadWithAnyLineEnding() throws {
+    let dir = NSTemporaryDirectory() + "station-lines-" + UUID().uuidString
+    try FileManager.default.createDirectory(
+      atPath: dir + "/.git", withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let lines = [
+      "{", #"  "station": 1,"#, #"  "tags": ["#, #"    "a","#, "    true", "  ]", "}", "",
+    ]
+    for ending in ["\n", "\r\n", "\r", "\n\r", "\t\r\n\r\n "] {
+      let doc = Data(lines.joined(separator: ending).utf8)
+      XCTAssertTrue(FileManager.default.createFile(atPath: dir + "/station.json", contents: doc))
+      let config = try Profile.loadConfig(dir)
+      XCTAssertEqual(
+        #"{"station":1,"tags":["a",true]}"#, config.map(Descriptor.canonicalSerialize),
+        ending.debugDescription)
+    }
+  }
+
+  // Swift counts a quote and a mark that combines with it as one Character.
+  func testAStringThatBeginsWithACombiningMarkIsRead() throws {
+    for mark in ["\u{301}", "\u{200d}", "\u{1F3FB}", "\u{FE0F}", "\u{20E3}"] {
+      let text = "{\"" + mark + "k\":[\"" + mark + "\",\"\\n" + mark + "\"]}"
+      XCTAssertEqual(
+        text, Descriptor.canonicalSerialize(try SJson.parse(text)), mark.debugDescription)
+    }
+  }
+
+  // Node's JSON.parse gave each of these answers.
+  func testATextIsJsonIfJsonParseTakesIt() throws {
+    let taken = [
+      "0": "0", "-0": "0", "-1.50": "-1.5", "1E5": "100000", "1e+05": "100000", "0.5e-0": "0.5",
+      "0e0": "0", "1e400": "null", "\t\r\n null \n": "null", "[ ]": "[]", "{\r\n}": "{}",
+      #""\"\\\/\b\f\n\r\t\u00E9\u00e9""#: #""\"\\/\b\f\n\r\t"# + "\u{e9}\u{e9}\"",
+      "\"\u{7f}\u{2028}\"": "\"\u{7f}\u{2028}\"",
+      #"{"a":1,"b":2,"a":3}"#: #"{"a":3,"b":2}"#,
+    ]
+    for (text, read) in taken {
+      XCTAssertEqual(
+        read, Descriptor.canonicalSerialize(try SJson.parse(text)), text.debugDescription)
+    }
+
+    let refused = [
+      "+1", "01", "-01", "00", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "1e5.5", "-", "--1", "0x10",
+      "1_000", "NaN", "Infinity", "\u{661}", "nul", "nulls", "True", "\"a\tb\"", "\"a\nb\"",
+      "\"a\r\nb\"", "\"\u{0}\"", "\"\u{1f}\"", #""\v""#, #""\x41""#, #""\'""#, #""\0""#, #""\u12""#,
+      #""\u12G4""#, #""\u+123""#, #""\u 123""#, #""a"#, #""\""#, "'a'", "[1,]", "[,1]",
+      "[1 2]", "[1", "[1}", #"{"a":1,}"#, #"{"a":}"#, #"{"a"}"#, #"{"a" 1}"#, "{a:1}", "{1:2}",
+      "1 // c", "/* c */1", "1 1", "\u{a0}1", "\u{b}1", "\u{feff}1", "1\u{0}", "", " ",
+    ]
+    for text in refused {
+      XCTAssertThrowsError(try SJson.parse(text), text.debugDescription) { err in
+        XCTAssertTrue(err is JsonError, text.debugDescription)
+      }
+    }
+    // JSON.parse takes this one; a Swift string cannot hold it.
+    XCTAssertThrowsError(try SJson.parse(#""\ud800""#))
+  }
+
   func testTransportPlacesAQueryCredentialEncodedAndNothingElse() throws {
     setenv("TEST_PLUG_APIKEY", "tok!en 1", 1)
     let st = try memStation()

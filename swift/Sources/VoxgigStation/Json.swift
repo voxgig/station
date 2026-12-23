@@ -77,97 +77,100 @@ public indirect enum Json {
     return nil
   }
 
-  // ---- parsing (for station.json; strict JSON) ----
+  // ---- parsing (station.json, and the proxy's answers) ----
 
+  /// Takes the texts JSON.parse takes, but for an escape of an unpaired
+  /// surrogate, which a Swift string cannot hold. Read by byte, as a
+  /// Character can be a carriage return and its line feed, or a quote and
+  /// the combining mark after it.
   public static func parse(_ text: String) throws -> Json {
-    var chars = Array(text)
+    let bytes = Array(text.utf8)
     var pos = 0
 
-    skipws(chars, &pos)
-    let val = try parseval(&chars, &pos)
-    skipws(chars, &pos)
+    skipws(bytes, &pos)
+    let val = try parseval(bytes, &pos)
+    skipws(bytes, &pos)
 
-    if pos < chars.count {
+    if pos < bytes.count {
       throw JsonError("station: trailing JSON content at \(pos)")
     }
 
     return val
   }
 
-  private static func skipws(_ chars: [Character], _ pos: inout Int) {
-    while pos < chars.count {
-      let ch = chars[pos]
-      if " " == ch || "\t" == ch || "\n" == ch || "\r" == ch {
-        pos += 1
-      } else {
-        break
-      }
-    }
-  }
-
-  private static func parseval(_ chars: inout [Character], _ pos: inout Int) throws -> Json {
-    guard pos < chars.count else {
-      throw JsonError("station: unexpected end of JSON")
-    }
-
-    switch chars[pos] {
-    case "{": return try parsemap(&chars, &pos)
-    case "[": return try parselist(&chars, &pos)
-    case "\"": return .str(try parsestr(&chars, &pos))
-    case "t":
-      try parseword(chars, &pos, "true")
-      return .bool(true)
-    case "f":
-      try parseword(chars, &pos, "false")
-      return .bool(false)
-    case "n":
-      try parseword(chars, &pos, "null")
-      return .null
-    default: return try parsenum(chars, &pos)
-    }
-  }
-
-  private static func parseword(_ chars: [Character], _ pos: inout Int, _ word: String) throws {
-    for expect in word {
-      guard pos < chars.count, chars[pos] == expect else {
-        throw JsonError("station: bad JSON literal at \(pos)")
-      }
+  private static func skipws(_ bytes: [UInt8], _ pos: inout Int) {
+    while isnext(bytes, pos, " ") || isnext(bytes, pos, "\t")
+      || isnext(bytes, pos, "\n") || isnext(bytes, pos, "\r")
+    {
       pos += 1
     }
   }
 
-  private static func parsemap(_ chars: inout [Character], _ pos: inout Int) throws -> Json {
+  private static func isnext(_ bytes: [UInt8], _ pos: Int, _ ch: Unicode.Scalar) -> Bool {
+    return pos < bytes.count && UInt8(ascii: ch) == bytes[pos]
+  }
+
+  private static func parseval(_ bytes: [UInt8], _ pos: inout Int) throws -> Json {
+    guard pos < bytes.count else {
+      throw JsonError("station: unexpected end of JSON")
+    }
+
+    switch bytes[pos] {
+    case UInt8(ascii: "{"): return try parsemap(bytes, &pos)
+    case UInt8(ascii: "["): return try parselist(bytes, &pos)
+    case UInt8(ascii: "\""): return .str(try parsestr(bytes, &pos))
+    case UInt8(ascii: "t"):
+      try parseword(bytes, &pos, "true")
+      return .bool(true)
+    case UInt8(ascii: "f"):
+      try parseword(bytes, &pos, "false")
+      return .bool(false)
+    case UInt8(ascii: "n"):
+      try parseword(bytes, &pos, "null")
+      return .null
+    default: return try parsenum(bytes, &pos)
+    }
+  }
+
+  private static func parseword(_ bytes: [UInt8], _ pos: inout Int, _ word: String) throws {
+    guard bytes[pos...].starts(with: word.utf8) else {
+      throw JsonError("station: bad JSON literal at \(pos)")
+    }
+    pos += word.utf8.count
+  }
+
+  private static func parsemap(_ bytes: [UInt8], _ pos: inout Int) throws -> Json {
     var out: [String: Json] = [:]
     pos += 1  // {
 
-    skipws(chars, &pos)
-    if pos < chars.count, "}" == chars[pos] {
+    skipws(bytes, &pos)
+    if isnext(bytes, pos, "}") {
       pos += 1
       return .map(out)
     }
 
     while true {
-      skipws(chars, &pos)
-      let key = try parsestr(&chars, &pos)
-      skipws(chars, &pos)
+      skipws(bytes, &pos)
+      let key = try parsestr(bytes, &pos)
+      skipws(bytes, &pos)
 
-      guard pos < chars.count, ":" == chars[pos] else {
+      guard isnext(bytes, pos, ":") else {
         throw JsonError("station: expected ':' at \(pos)")
       }
       pos += 1
 
-      skipws(chars, &pos)
-      out[key] = try parseval(&chars, &pos)
-      skipws(chars, &pos)
+      skipws(bytes, &pos)
+      out[key] = try parseval(bytes, &pos)
+      skipws(bytes, &pos)
 
-      guard pos < chars.count else {
+      guard pos < bytes.count else {
         throw JsonError("station: unterminated JSON object")
       }
-      if "," == chars[pos] {
+      if isnext(bytes, pos, ",") {
         pos += 1
         continue
       }
-      if "}" == chars[pos] {
+      if isnext(bytes, pos, "}") {
         pos += 1
         return .map(out)
       }
@@ -175,29 +178,29 @@ public indirect enum Json {
     }
   }
 
-  private static func parselist(_ chars: inout [Character], _ pos: inout Int) throws -> Json {
+  private static func parselist(_ bytes: [UInt8], _ pos: inout Int) throws -> Json {
     var out: [Json] = []
     pos += 1  // [
 
-    skipws(chars, &pos)
-    if pos < chars.count, "]" == chars[pos] {
+    skipws(bytes, &pos)
+    if isnext(bytes, pos, "]") {
       pos += 1
       return .list(out)
     }
 
     while true {
-      skipws(chars, &pos)
-      out.append(try parseval(&chars, &pos))
-      skipws(chars, &pos)
+      skipws(bytes, &pos)
+      out.append(try parseval(bytes, &pos))
+      skipws(bytes, &pos)
 
-      guard pos < chars.count else {
+      guard pos < bytes.count else {
         throw JsonError("station: unterminated JSON array")
       }
-      if "," == chars[pos] {
+      if isnext(bytes, pos, ",") {
         pos += 1
         continue
       }
-      if "]" == chars[pos] {
+      if isnext(bytes, pos, "]") {
         pos += 1
         return .list(out)
       }
@@ -205,56 +208,54 @@ public indirect enum Json {
     }
   }
 
-  private static func parsestr(_ chars: inout [Character], _ pos: inout Int) throws -> String {
-    guard pos < chars.count, "\"" == chars[pos] else {
+  private static func parsestr(_ bytes: [UInt8], _ pos: inout Int) throws -> String {
+    guard isnext(bytes, pos, "\"") else {
       throw JsonError("station: expected string at \(pos)")
     }
     pos += 1
 
-    var out = ""
+    var out: [UInt8] = []
 
-    while pos < chars.count {
-      let ch = chars[pos]
+    while pos < bytes.count {
+      let byte = bytes[pos]
       pos += 1
 
-      if "\"" == ch {
-        return out
+      if UInt8(ascii: "\"") == byte {
+        return String(decoding: out, as: UTF8.self)
       }
-
-      if "\\" != ch {
-        out.append(ch)
+      if byte < 0x20 {
+        throw JsonError("station: raw control character in a JSON string at \(pos - 1)")
+      }
+      if UInt8(ascii: "\\") != byte {
+        out.append(byte)
         continue
       }
 
-      guard pos < chars.count else { break }
+      guard pos < bytes.count else { break }
 
-      let escape = chars[pos]
+      let escape = bytes[pos]
       pos += 1
 
       switch escape {
-      case "\"": out.append("\"")
-      case "\\": out.append("\\")
-      case "/": out.append("/")
-      case "b": out.append("\u{8}")
-      case "f": out.append("\u{c}")
-      case "n": out.append("\n")
-      case "r": out.append("\r")
-      case "t": out.append("\t")
-      case "u":
-        var code = try hexunit(chars, pos)
+      case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): out.append(escape)
+      case UInt8(ascii: "b"): out.append(0x08)
+      case UInt8(ascii: "f"): out.append(0x0C)
+      case UInt8(ascii: "n"): out.append(0x0A)
+      case UInt8(ascii: "r"): out.append(0x0D)
+      case UInt8(ascii: "t"): out.append(0x09)
+      case UInt8(ascii: "u"):
+        var code = Profile.escapedUnit(bytes, pos - 2)
         pos += 4
         // An escaped pair is one character; a lone surrogate is no scalar.
-        if 0xD800 <= code, code <= 0xDBFF, pos + 6 <= chars.count,
-          "\\" == chars[pos], "u" == chars[pos + 1],
-          let low = try? hexunit(chars, pos + 2), 0xDC00 <= low, low <= 0xDFFF
-        {
+        let low = Profile.escapedUnit(bytes, pos)
+        if Profile.isHighSurrogate(code) && Profile.isLowSurrogate(low) {
           code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
           pos += 6
         }
         guard let scalar = Unicode.Scalar(code) else {
           throw JsonError("station: bad JSON unicode escape")
         }
-        out.append(Character(scalar))
+        out.append(contentsOf: String(scalar).utf8)
       default:
         throw JsonError("station: bad JSON escape at \(pos)")
       }
@@ -263,32 +264,37 @@ public indirect enum Json {
     throw JsonError("station: unterminated JSON string")
   }
 
-  private static func hexunit(_ chars: [Character], _ at: Int) throws -> UInt32 {
-    guard at + 4 <= chars.count, let code = UInt32(String(chars[at..<(at + 4)]), radix: 16)
-    else {
-      throw JsonError("station: bad JSON unicode escape")
-    }
-    return code
-  }
-
-  private static func parsenum(_ chars: [Character], _ pos: inout Int) throws -> Json {
+  private static func skipdigits(_ bytes: [UInt8], _ pos: inout Int) -> Int {
     let start = pos
-
-    if pos < chars.count, "-" == chars[pos] {
+    while pos < bytes.count, 0x30...0x39 ~= bytes[pos] {
       pos += 1
     }
+    return pos - start
+  }
 
-    while pos < chars.count {
-      let ch = chars[pos]
-      if ch.isNumber || "." == ch || "e" == ch || "E" == ch || "-" == ch || "+" == ch {
+  private static func parsenum(_ bytes: [UInt8], _ pos: inout Int) throws -> Json {
+    let start = pos
+
+    if isnext(bytes, pos, "-") {
+      pos += 1
+    }
+    let zeroled = isnext(bytes, pos, "0")
+    let whole = skipdigits(bytes, &pos)
+    var valid = 1 == whole || (1 < whole && !zeroled)
+    if valid && isnext(bytes, pos, ".") {
+      pos += 1
+      valid = 0 < skipdigits(bytes, &pos)
+    }
+    if valid && (isnext(bytes, pos, "e") || isnext(bytes, pos, "E")) {
+      pos += 1
+      if isnext(bytes, pos, "+") || isnext(bytes, pos, "-") {
         pos += 1
-      } else {
-        break
       }
+      valid = 0 < skipdigits(bytes, &pos)
     }
 
-    let span = String(chars[start..<pos])
-    guard let val = Double(span) else {
+    let span = String(decoding: bytes[start..<pos], as: UTF8.self)
+    guard valid, let val = Double(span) else {
       throw JsonError("station: bad JSON number [\(span)] at \(start)")
     }
 

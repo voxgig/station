@@ -212,6 +212,37 @@ testcase('identity', function()
   check(not st.known_code('station_made_up'))
 end)
 
+-- JSON.parse's answers, each text it takes beside JSON.stringify's text of
+-- what it read.
+testcase('a text is JSON if JSON.parse takes it', function()
+  for _, case in ipairs({
+    { '0', '0' }, { '-0', '0' }, { '-1.50', '-1.5' }, { '1E5', '100000' }, { '1e+05', '100000' },
+    { '0.5e-0', '0.5' }, { '0e0', '0' }, { '1e400', 'null' }, { '-1.5e-400', '0' },
+    { '9007199254740993.0', '9007199254740992' }, { '0.1', '0.1' }, { '1234.5678e-2', '12.345678' },
+    { '1.5e99999999999999999999', 'null' }, { '1.25e-99999999999999999999', '0' },
+    { '0.0e99999999999999999999', '0' }, { '\t\r\n null \n', 'null' }, { '[ ]', '[]' },
+    { '{\r\n}', '{}' }, { '"/* 1 // 2"', '"/* 1 // 2"' },
+    { '"\\"\\\\\\/\\b\\f\\n\\r\\t\\u00E9"', '"\\"\\\\/\\b\\f\\n\\r\\té"' },
+    { '"\x7f\u{2028}\u{ffff}"', '"\x7f\u{2028}\u{ffff}"' }, { '"a\\u0000b"', '"a\\u0000b"' },
+    { '{"a":1,"b":2,"a":3}', '{"a":3,"b":2}' },
+  }) do
+    checkeq(st.canonical_serialize(st.parse_config(case[1])), case[2], case[1])
+  end
+  checkeq(tostring(st.parse_config('-120')), '-120', 'an integer text is an integer')
+
+  for _, text in ipairs({
+    '+1', '01', '-01', '00', '1.', '.5', '-.5', '1.e5', '1e', '1e+', '1e+-5', '1e5.5', '-', '--1',
+    '1-2', '1.2.3', '0x10', '1_000', '1,5', 'NaN', 'Infinity', '-Infinity', 'nul', 'nulls', 'True',
+    '"a\tb"', '"a\nb"', '"a\r\nb"', '"\0"', '"\x1f"', '"\\v"', '"\\x41"', '"\\\'"', '"\\0"',
+    '"\\u12"', '"\\u12G4"', '"\\u+123"', '"\\u 123"', '"a', '"\\"', "'a'", '[1,]', '[,1]', '[1 2]',
+    '[1', '[1}', '{"a":1,}', '{,}', '{"a":}', '{"a"}', '{"a" 1}', '{a:1}', '{1:2}', '1 // c',
+    '/* c */1', '1 1', '\u{a0}1', '\x0b1', '\u{feff}1', '1\0', '', ' ',
+  }) do
+    local took, err = pcall(st.parse_config, text)
+    check(not took and 'station_config_invalid' == err.code, 'not refused: ' .. text)
+  end
+end)
+
 testcase('canonical', function()
   checkeq(st.canonical_serialize(st.map({ b = 1, a = 2 })), '{"a":2,"b":1}')
   checkeq(st.canonical_serialize(st.list({})), '[]')
@@ -275,6 +306,36 @@ testcase('canonical: a number is written as the canonical writes it', function()
   checkeq(st.attach.header_text(-math.huge), '-Infinity')
   checkeq(st.attach.header_text(0 / 0), 'NaN')
   checkeq(st.attach.header_text(2 ^ 63), '9223372036854776000')
+end)
+
+-- The suite runs in Turkish too, whose capital of `i` is not `I`, which
+-- sorts `Zed` after `apple`, and whose decimal point is a comma.
+testcase('letters, order and numbers follow no locale', function()
+  local A = st.attach
+  checkeq(st.camelify('indigo-sky'), 'IndigoSky')
+  checkeq(A.header({ 'STATION-ID', 'x' }, 'station-id'), 'x')
+  checkeq(table.concat(A.redact_names({ 'x_a', 'x1', 'X-API-Key' }), ' '), 'x-api-key x1 x_a')
+  checkeq(st.canonical_serialize(A.envelope_of('http://pad.test/', 'options',
+    { ['ACCEPT-ENCODING'] = 'gzip', half = 1.5 }, 2.5, {})),
+    '{"body":"2.5","headers":{"half":"1.5"},"method":"OPTIONS","url":"http://pad.test/"}')
+  checkeq(st.parse_config('{"v":1.' .. string.rep('5', 250) .. '}').v, 14 / 9)
+  local nines = string.rep('9', 400)
+  checkeq(st.canonical_serialize(st.parse_config('{"a":1.25e-9223372036854775807,"b":0.0e' ..
+    nines .. ',"c":1.5e' .. nines .. ',"d":1.5e-' .. nines .. '}')), '{"a":0,"b":0,"c":null,"d":0}')
+
+  local descriptor = st.normalize_descriptor({
+    main = { name = 0.5, slug = 1.5, version = 2.5, target = 3.5 },
+    options = { base = 4.5, auth = { prefix = 5.5 }, server = { Zed = 6.5, apple = 7.5 } },
+    entity = { pet = { op = { load = { points = { { method = 8.5, orig = 9.5 } } } } } },
+    feature = { retry = { transport = 10.5 } },
+  })
+  checkeq(st.canonical_serialize(descriptor),
+    '{"auth":{"active":true,"credential":[{"option":"apikey","secretname":"1_5.apikey"}],' ..
+    '"kind":"apikey","prefix":"5.5","secretname":"1_5.apikey"},"base":"4.5",' ..
+    '"entities":{"pet":{"fields":{},"ops":{"load":{"points":[{"method":"8.5","params":[],' ..
+    '"path":"9.5"}]}}}},"envtoken":"1_5","features":[{"active":false,"name":"retry",' ..
+    '"transport":"10.5"}],"name":"0.5","server":[{"name":"Zed","value":"6.5"},' ..
+    '{"name":"apple","value":"7.5"}],"slug":"1.5","station":1,"target":"3.5","version":"2.5"}')
 end)
 
 -- This port runs no `config` section yet, so the raw-text cases it
@@ -1260,11 +1321,12 @@ local function envonlywarnings(station)
 end
 
 modecase('env-only', 'env-only-says-so', function()
-  local station = chainstation({ { kind = 'env' }, { kind = 'hashicorp' }, { kind = 'dotenv' } })
+  local station = chainstation({ { kind = 'env' }, { kind = 'hashicorp' }, { kind = 'dotenv' },
+    { kind = 'Keychain' } })
   local warned = envonlywarnings(station)
   checkeq(#warned, 1, 'an env-only station must say so when the chain names other stores')
   check(string.find(warned[1], 'sekreto is not loaded', 1, true) ~= nil, warned[1])
-  check(string.find(warned[1], '[dotenv, hashicorp]', 1, true) ~= nil, warned[1])
+  check(string.find(warned[1], '[Keychain, dotenv, hashicorp]', 1, true) ~= nil, warned[1])
   checkeq(station:status().secrets, 'env-only')
   checkeq(#envonlywarnings(chainstation({ { kind = 'env' } })), 0, 'an env chain needs no sekreto')
 end)
@@ -1596,6 +1658,11 @@ testcase('adapter-anchor', function()
   checkeq(anchorof({ { name = 'retry', active = true }, { name = 'test', active = true } }),
     '__after__=test')
   checkeq(anchorof({ { name = 'station', active = true }, { name = 'retry' } }), '')
+  -- The generated constructor sorts a map's names with table.sort.
+  local first = { 'Zed', 'apple' }
+  table.sort(first)
+  checkeq(anchorof({ Zed = { active = true }, apple = { active = true } }),
+    '__before__=' .. first[1])
 end)
 
 testcase('options-keeps-the-list-form', function()

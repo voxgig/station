@@ -669,7 +669,7 @@ case('a compressed answer read whole is decoded, as its fetcher decodes one', fu
         .. 'aa0500f930908c19000000') },
       named = { 'gzip', unhex('1f8b08080000000002ff6e6f74652e6a736f6e00ab56cacf56b22a292a4dd551cacb'
         .. '2f4955b252ca4bcc4d4d51aa05008b3ea11f1a000000') },
-      flagged = { 'x-gzip', unhex('1f8b08160000000000ff07004142030078797a6120636f6d6d656e7400cad8'
+      flagged = { 'X-GZIP', unhex('1f8b08160000000000ff07004142030078797a6120636f6d6d656e7400cad8'
         .. 'ab56cacf56b22a292a4dd551cacb2f4955b2524acb494c4f4f4d51aa0500c9e4e8291c000000') },
       deflate = { 'deflate', unhex('78daab56cacf56b22a292a4dd551cacb2f4955b2524a494dcb4904b26a0188'
         .. '7b098a') },
@@ -700,7 +700,7 @@ case('a compressed answer read whole is decoded, as its fetcher decodes one', fu
   eq(gz.headers['content-encoding'], 'gzip', 'the header kept')
   for _, each in ipairs({
     { 'named', 'gzip naming its file' },
-    { 'flagged', 'x-gzip with an extra field, a comment and a header crc' },
+    { 'flagged', 'X-GZIP with an extra field, a comment and a header crc' },
     { 'deflate', 'deflate in its zlib wrapper' },
     { 'raw', 'deflate with no wrapper' },
     { 'stored', 'a stored block' },

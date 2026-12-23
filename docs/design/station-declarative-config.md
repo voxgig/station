@@ -1364,14 +1364,16 @@ has rules:**
   is malformed, and it is the file that decides which credential
   reaches which host.
 - **The text is read the same way in every language before any of
-  that.** A file that is not JSON is `station_config_invalid`, and so is
-  one whose text holds a `\u` escape for a surrogate that is not half of
-  an escaped pair, which I-JSON (RFC 7493 §2.1) forbids. Decoders
-  disagree about such an escape: one keeps it, one replaces it with
-  U+FFFD so that two keys merge into one, one refuses the file. So each
-  port scans the text before it decodes it, and the refusal quotes the
-  first string literal holding one, escapes and all, as the file spells
-  it. An escaped pair is one character, in every port.
+  that.** A file that is not JSON is `station_config_invalid`, and
+  JSON is what JavaScript's `JSON.parse` takes, whatever the port's
+  language (D-2026-12-23-1). So is a file whose text holds a `\u`
+  escape for a surrogate that is not half of an escaped pair, which
+  I-JSON (RFC 7493 §2.1) forbids. Decoders disagree about such an
+  escape: one keeps it, one replaces it with U+FFFD so that two keys
+  merge into one, one refuses the file. So each port scans the text
+  before it decodes it, and the refusal quotes the first string
+  literal holding one, escapes and all, as the file spells it. An
+  escaped pair is one character, in every port.
 - **The file is UTF-8** (RFC 8259 §8.1), in the strict form, and bytes
   that are not are `station_config_invalid` too: `station.json at
   <file> is not UTF-8`. An overlong sequence, an encoded surrogate, a

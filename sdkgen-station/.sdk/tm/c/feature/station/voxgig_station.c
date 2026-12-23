@@ -701,6 +701,11 @@ static char* jp_string(jparse* jp) {
             jp->pos = save;
           }
         }
+        if (0 == cp) {
+          jp_err(jp, "\\u0000, which a C string cannot hold");
+          free(sb.buf);
+          return NULL;
+        }
         jp_utf8(&sb, cp);
       } else if ('"' == e || '\\' == e || '/' == e) {
         vxstn_sb_putc(&sb, e);
@@ -719,6 +724,10 @@ static char* jp_string(jparse* jp) {
         free(sb.buf);
         return NULL;
       }
+    } else if ((unsigned char)c < 0x20) {
+      jp_err(jp, "control character in string");
+      free(sb.buf);
+      return NULL;
     } else {
       vxstn_sb_putc(&sb, c);
       jp->pos++;
@@ -728,53 +737,72 @@ static char* jp_string(jparse* jp) {
 
 static vxstn_val* jp_value(jparse* jp);
 
-static vxstn_val* jp_number(jparse* jp) {
+/* Past any double, with room in a long for a fraction's length. */
+#define EXPONENT_MAX 1000000000L
+
+static size_t jp_digits(jparse* jp) {
   size_t start = jp->pos;
+  while ('0' <= jp->text[jp->pos] && jp->text[jp->pos] <= '9') {
+    jp->pos++;
+  }
+  return jp->pos - start;
+}
+
+/* strtod reads a point by the locale, so it is given the digits with none
+ * and an exponent that makes up for it. */
+static vxstn_val* jp_number(jparse* jp) {
+  const char* text = jp->text + jp->pos;
+  const char* digits;
+  size_t whole;
+  size_t part = 0;
+  long exp = 0;
   bool isint = true;
-  char* buf;
+  bool ok;
+  vxstn_sb sb;
   vxstn_val* out;
-  if (jp->pos < jp->n && '-' == jp->text[jp->pos]) {
+  if ('-' == *text) {
     jp->pos++;
   }
-  while (jp->pos < jp->n && '0' <= jp->text[jp->pos] && jp->text[jp->pos] <= '9') {
-    jp->pos++;
-  }
-  if (jp->pos < jp->n && '.' == jp->text[jp->pos]) {
+  digits = jp->text + jp->pos;
+  whole = jp_digits(jp);
+  ok = 1 == whole || (1 < whole && '0' != *digits);
+  if (ok && '.' == jp->text[jp->pos]) {
     isint = false;
     jp->pos++;
-    while (jp->pos < jp->n && '0' <= jp->text[jp->pos] && jp->text[jp->pos] <= '9') {
-      jp->pos++;
-    }
+    part = jp_digits(jp);
+    ok = 0 < part;
   }
-  if (jp->pos < jp->n && ('e' == jp->text[jp->pos] || 'E' == jp->text[jp->pos])) {
+  if (ok && ('e' == jp->text[jp->pos] || 'E' == jp->text[jp->pos])) {
+    bool less;
     isint = false;
     jp->pos++;
-    if (jp->pos < jp->n && ('+' == jp->text[jp->pos] || '-' == jp->text[jp->pos])) {
+    less = '-' == jp->text[jp->pos];
+    if (less || '+' == jp->text[jp->pos]) {
       jp->pos++;
     }
-    while (jp->pos < jp->n && '0' <= jp->text[jp->pos] && jp->text[jp->pos] <= '9') {
-      jp->pos++;
-    }
+    exp = strtol(jp->text + jp->pos, NULL, 10);
+    exp = EXPONENT_MAX < exp ? EXPONENT_MAX : exp;
+    exp = less ? -exp : exp;
+    ok = 0 < jp_digits(jp);
   }
-  if (jp->pos == start || (jp->pos == start + 1 && '-' == jp->text[start])) {
+  if (!ok) {
     jp_err(jp, "bad number");
     return NULL;
   }
-  buf = (char*)malloc(jp->pos - start + 1);
-  memcpy(buf, jp->text + start, jp->pos - start);
-  buf[jp->pos - start] = '\0';
   if (isint) {
-    char* end;
     long long i;
     errno = 0;
-    i = strtoll(buf, &end, 10);
-    if (0 == errno && '\0' == *end) {
-      free(buf);
+    i = strtoll(text, NULL, 10);
+    if (0 == errno) {
       return vxstn_int((int64_t)i);
     }
   }
-  out = vxstn_num(strtod(buf, NULL));
-  free(buf);
+  vxstn_sb_init(&sb);
+  vxstn_sb_putn(&sb, text, (size_t)(digits - text) + whole);
+  vxstn_sb_putn(&sb, digits + whole + 1, part);
+  vxstn_sb_putf(&sb, "e%ld", exp - (long)part);
+  out = vxstn_num(strtod(sb.buf, NULL));
+  free(sb.buf);
   return out;
 }
 

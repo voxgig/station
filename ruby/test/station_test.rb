@@ -2170,6 +2170,38 @@ class TestPlugin < Minitest::Test
   end
 end
 
+# JSON.parse's answers, each text it takes beside JSON.stringify's text of
+# what it read.
+class TestJsonText < Minitest::Test
+  def test_a_text_is_json_if_json_parse_takes_it
+    [
+      ['0', '0'], ['-0', '0'], ['-1.50', '-1.5'], ['1E5', '100000'], ['1e+05', '100000'],
+      ['0.5e-0', '0.5'], ['0e0', '0'], ['1e400', 'null'], ['-1.5e-400', '0'],
+      ['9007199254740993.0', '9007199254740992'], ['0.1', '0.1'], ['1234.5678e-2', '12.345678'],
+      ['1.5e99999999999999999999', 'null'], ['1.25e-99999999999999999999', '0'],
+      ['0.0e99999999999999999999', '0'], ["\t\r\n null \n", 'null'], ['[ ]', '[]'],
+      ["{\r\n}", '{}'], ['"/* 1 // 2"', '"/* 1 // 2"'],
+      ['"\"\\\\\/\b\f\n\r\t\u00E9"', '"\"\\\\/\b\f\n\r\té"'],
+      ["\"\x7f\u2028\uffff\"", "\"\x7f\u2028\uffff\""], ['"a\u0000b"', '"a\u0000b"'],
+      ['{"a":1,"b":2,"a":3}', '{"a":3,"b":2}'],
+    ].each do |text, out|
+      assert_equal out, VoxgigStation.canonical_serialize(VoxgigStation.parse_config(text)), text.inspect
+    end
+
+    [
+      '+1', '01', '-01', '00', '1.', '.5', '-.5', '1.e5', '1e', '1e+', '1e+-5', '1e5.5', '-', '--1',
+      '1-2', '1.2.3', '0x10', '1_000', '1,5', 'NaN', 'Infinity', '-Infinity', 'nul', 'nulls',
+      'True', "\"a\tb\"", "\"a\nb\"", "\"a\r\nb\"", "\"\0\"", "\"\x1f\"", '"\v"', '"\x41"',
+      '"\\\'"', '"\0"', '"\u12"', '"\u12G4"', '"\u+123"', '"\u 123"', '"a', '"\"', "'a'", '[1,]',
+      '[,1]', '[1 2]', '[1', '[1}', '{"a":1,}', '{,}', '{"a":}', '{"a"}', '{"a" 1}', '{a:1}',
+      '{1:2}', '1 // c', '/* c */1', '1 1', "\u00a01", "\x0b1", "\ufeff1", "1\0", '', ' ',
+    ].each do |text|
+      err = assert_raises(VoxgigStation::StationError, text.inspect) { VoxgigStation.parse_config(text) }
+      assert_equal 'station_config_invalid', err.code
+    end
+  end
+end
+
 # Each text is node's JSON.stringify of the number, or its String().
 class TestCanonicalNumber < Minitest::Test
   NAN = Float::NAN

@@ -40,7 +40,7 @@ public final class Descriptor {
    */
   public static String envtoken(Object name) {
     return (null == name ? "" : String.valueOf(name))
-        .toUpperCase()
+        .toUpperCase(Locale.ROOT)
         .replaceAll("[^A-Z0-9]+", "_")
         .replaceAll("^_+|_+$", "");
   }
@@ -57,7 +57,7 @@ public final class Descriptor {
   }
 
   public static String secretnameDefault(String slug, int index) {
-    return envtoken(slug).toLowerCase() + (1 == index ? ".secret" : ".apikey");
+    return envtoken(slug).toLowerCase(Locale.ROOT) + (1 == index ? ".secret" : ".apikey");
   }
 
   // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -65,7 +65,7 @@ public final class Descriptor {
   // real: 'VoxgigSolardemo' -> 'voxgigsolardemo', NOT 'voxgig-solardemo' -
   // callers surface a warning event when this path is taken.
   static String legacySlug(String name) {
-    return (null == name ? "" : name).toLowerCase();
+    return (null == name ? "" : name).toLowerCase(Locale.ROOT);
   }
 
   /**

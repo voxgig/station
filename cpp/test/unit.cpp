@@ -16,6 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <locale>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -374,6 +375,13 @@ int main(int argc, char** argv) {
     ONLY = argv[1];
   }
 
+  // An application may set any locale, so the suite takes the machine's,
+  // where it is installed.
+  try {
+    std::locale::global(std::locale(""));
+  } catch (const std::runtime_error&) {
+  }
+
   testcase("eventbuffer-ring-drop-oldest", [] {
     vs::EventBuffer buffer(3);
     for (int i = 0; i < 5; i++) {
@@ -444,12 +452,16 @@ int main(int argc, char** argv) {
         {"https://u:p@ss@api.test/x", "api.test"},
         {"https://api.test:x@evil.test/x", "evil.test"},
         {"https://API.TEST/x", "api.test"},
+        {"https://api.test:80a/x", "api.test:80a"},
     };
     for (const auto& c : cases) {
       std::string host, hostname, path;
       vs::Station::parse_url(c[0], host, hostname, path);
       checkeq(hostname, c[1], c[0]);
     }
+    std::string host, hostname, path;
+    vs::Station::parse_url("HTTPS://api.test:443/x", host, hostname, path);
+    checkeq(host, "api.test", "a default port is dropped whatever the scheme's case");
   });
 
   testcase("policy-mode-refusal", [] {
@@ -837,7 +849,7 @@ int main(int argc, char** argv) {
     vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "probe", "name": "p1",
         "addr": "https://v", "kv": 1, "token": null,
         "auth": { "method": "approle", "roleid": "r", "secretid": "s3cret" } },
-      { "kind": "memory", "values": { "UNIT_SPEC_N": 7, "UNIT_SPEC_S": "b",
+      { "kind": "memory", "values": { "UNIT_SPEC_N": 7.5, "UNIT_SPEC_S": "b",
         "UNIT_SPEC_GONE": null } }])"),
                             {probedef("probe", &seen)});
     checkeq(seen.kind, "probe", "kind");
@@ -848,7 +860,7 @@ int main(int argc, char** argv) {
     check(seen.auth && "approle" == seen.auth->method && "s3cret" == seen.auth->secretid,
           "auth is an AuthSpec");
     check(!has(seen.str(), "s3cret"), "the spec prints without its secret id");
-    checkeq(broker.value("unit", "unit_spec.n"), "7", "a number value is a string");
+    checkeq(broker.value("unit", "unit_spec.n"), "7.5", "a number value is a string");
     checkeq(broker.value("unit", "unit_spec.s"), "b", "a string value");
     checkeq(thrown_code([&broker] { broker.value("unit", "unit_spec.gone"); }),
             "station_secret_no_value", "a null value is dropped");
@@ -1219,6 +1231,47 @@ int main(int argc, char** argv) {
     fs::remove_all(root);
   });
 
+  // JSON.parse's answers, each text it takes beside JSON.stringify's text
+  // of what it read.
+  testcase("a-text-is-json-if-json-parse-takes-it", [] {
+    const std::vector<std::array<std::string, 2>> taken = {
+        {"0", "0"}, {"-0", "0"}, {"-1.50", "-1.5"}, {"1E5", "100000"}, {"1e+05", "100000"},
+        {"0.5e-0", "0.5"}, {"0e0", "0"}, {"1e400", "null"}, {"-1.5e-400", "0"},
+        {"9007199254740993.0", "9007199254740992"}, {"0.1", "0.1"},
+        {"1234.5678e-2", "12.345678"}, {"1.5e99999999999999999999", "null"},
+        {"1.25e-99999999999999999999", "0"}, {"0.0e99999999999999999999", "0"},
+        {"\t\r\n null \n", "null"}, {"[ ]", "[]"}, {"{\r\n}", "{}"},
+        {R"("\"\\\/\b\f\n\r\t\u00E9")", R"("\"\\/\b\f\n\r\té")"},
+        {"\"\x7f\xe2\x80\xa8\"", "\"\x7f\xe2\x80\xa8\""}, {R"("a\u0000b")", R"("a\u0000b")"},
+        {R"({"a":1,"b":2,"a":3})", R"({"a":3,"b":2})"},
+    };
+    for (const auto& c : taken) {
+      checkeq(vs::canonical_serialize(vs::parse_json(c[0])), c[1], c[0]);
+    }
+
+    const std::vector<std::string> refused = {
+        "+1", "01", "-01", "00", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "1e5.5", "-", "--1",
+        "1-2", "1.2.3", "0x10", "1_000", "1,5", "NaN", "Infinity", "nul", "nulls", "True",
+        "\"a\tb\"", "\"a\nb\"", "\"a\r\nb\"", {"\"\0\"", 3}, "\"\x1f\"", R"("\v")", R"("\x41")",
+        R"("\'")", R"("\0")", R"("\u12")", R"("\u12G4")", R"("\u+123")", R"("\u 123")",
+        "\"a", R"("\")", "'a'", "[1,]", "[,1]", "[1 2]", "[1", "[1}", R"({"a":1,})", R"({"a":})",
+        R"({"a"})", R"({"a" 1})", "{a:1}", "{1:2}", "1 // c", "/* c */1", "1 1",
+        "\xc2\xa0" "1", "\x0b" "1", "\xef\xbb\xbf" "1", {"1\0", 2}, "", " ",
+    };
+    for (const auto& text : refused) {
+      bool took = true;
+      try {
+        vs::parse_json(text);
+      } catch (const vs::StationError&) {
+        took = false;
+      }
+      check(!took, "refused: " + text);
+    }
+
+    const std::string longpoint = "1." + std::string(253, '5');
+    check(14.0 / 9.0 == vs::parse_json(longpoint).nval, "a point past 200 characters");
+  });
+
   testcase("station-json-unpaired-surrogate-refused", [] {
     namespace fs = std::filesystem;
     fs::path root = fs::temp_directory_path() / "vstation-surrogate";
@@ -1452,7 +1505,8 @@ int main(int argc, char** argv) {
     opts.has_config = true;
     opts.config = vs::parse_json(
         R"({ "station": 1, "profiles": { "default": { "sdk": {
-             "a": { "bass": 1 }, "b": { "tuba": 2 } } } } })");
+             "a": { "bass": 1 }, "b": { "tuba": 2 },
+             "c": { "feature": { "cache": { "order": { "before": 7 } } } } } } } })");
     std::string message;
     try {
       vs::Station st(opts);
@@ -1460,8 +1514,10 @@ int main(int argc, char** argv) {
       message = err.message();
       checkeq(err.code(), "station_config_invalid", "code");
     }
+    check(LC_GLOBAL_LOCALE == uselocale(locale_t{}), "the thread keeps its locale");
     check(std::string::npos != message.find("sdk.a: bass") &&
-              std::string::npos != message.find("sdk.b: tuba"),
+              std::string::npos != message.find("sdk.b: tuba") &&
+              std::string::npos != message.find("of nil, string, [child,string], but"),
           "every error at once: " + message);
   });
 

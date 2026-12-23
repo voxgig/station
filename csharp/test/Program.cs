@@ -1153,6 +1153,40 @@ internal static partial class Program
             }
         });
 
+        TestCase("open: a station.json holds an object, or null for no config", () =>
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "station-config-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string invalid = "station_config_invalid: Expected field station to be exactly "
+                + "equal to 1, but found no value.; Expected map, but found ";
+            var texts = new (string Text, string Found)[]
+            {
+                ("null", null), (" \r\n{ }\t", null), ("[]", "list: []."), (" [1]", "list: [1]."),
+                ("1", "integer: 1."), ("\"{\"", "string: {."), ("true", "boolean: true."),
+            };
+            try
+            {
+                foreach (var (text, found) in texts)
+                {
+                    File.WriteAllText(Path.Combine(dir, "station.json"), text);
+                    string said = null;
+                    try
+                    {
+                        new Station(Map("folder", dir, "proxy", "off"));
+                    }
+                    catch (StationError err)
+                    {
+                        said = err.Message;
+                    }
+                    Check((null == found ? null : invalid + found) == said, text + ": " + said);
+                }
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        });
+
         TestCase("events: ring overflow drops oldest, counted", () =>
         {
             var buffer = new EventBuffer(2);

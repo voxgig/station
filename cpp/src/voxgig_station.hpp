@@ -65,7 +65,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -76,6 +75,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <locale.h>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -87,6 +87,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
 
 // THE SECOND RUNTIME DEPENDENCY (design station.md 4, 9). Config
 // validation is voxgig/struct's - `validate` with an `errs` collection
@@ -365,6 +368,40 @@ class StationError : public std::runtime_error {
 };
 
 // ---------------------------------------------------------------------
+// ASCII letters and digits, which <cctype> takes from the locale: in
+// Turkish the capital of `i` is not `I`.
+// ---------------------------------------------------------------------
+
+namespace ascii {
+
+inline bool digit(char c) {
+  return '0' <= c && c <= '9';
+}
+
+inline bool capital(char c) {
+  return 'A' <= c && c <= 'Z';
+}
+
+inline bool letter(char c) {
+  return ('a' <= c && c <= 'z') || capital(c);
+}
+
+inline char upper(char c) {
+  return 'a' <= c && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
+inline char lower(char c) {
+  return capital(c) ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+inline std::string lower(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(), [](char c) { return lower(c); });
+  return text;
+}
+
+}  // namespace ascii
+
+// ---------------------------------------------------------------------
 // Identity: envtoken / secret names (design station.md 5.1)
 // ---------------------------------------------------------------------
 
@@ -375,13 +412,13 @@ class StationError : public std::runtime_error {
 inline std::string envtoken(const std::string& name) {
   std::string out;
   bool gap = false;
-  for (unsigned char c : name) {
-    if (std::isalnum(c)) {
+  for (char c : name) {
+    if (ascii::letter(c) || ascii::digit(c)) {
       if (gap && !out.empty()) {
         out.push_back('_');
       }
       gap = false;
-      out.push_back(static_cast<char>(std::toupper(c)));
+      out.push_back(ascii::upper(c));
     } else {
       gap = true;
     }
@@ -394,10 +431,7 @@ inline std::string envtoken(const std::string& name) {
 // '.secret' for the second. envkey() then yields exactly the env var
 // the SDK's README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
 inline std::string secretname_default(const std::string& slug, size_t index = 0) {
-  std::string out = envtoken(slug);
-  std::transform(out.begin(), out.end(), out.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return out + (1 == index ? ".secret" : ".apikey");
+  return ascii::lower(envtoken(slug)) + (1 == index ? ".secret" : ".apikey");
 }
 
 // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -406,10 +440,7 @@ inline std::string secretname_default(const std::string& slug, size_t index = 0)
 // 'voxgig-solardemo' - callers surface a warning event when this path
 // is taken.
 inline std::string legacy_slug(const std::string& name) {
-  std::string out = name;
-  std::transform(out.begin(), out.end(), out.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return out;
+  return ascii::lower(name);
 }
 
 // Is this a well-formed secret name? sekreto's grammar: dot-separated
@@ -452,11 +483,7 @@ inline std::string envkey(const std::string& name) {
   }
   std::string out = name;
   for (auto& c : out) {
-    if ('.' == c) {
-      c = '_';
-    } else {
-      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    }
+    c = '.' == c ? '_' : ascii::upper(c);
   }
   return out;
 }
@@ -742,6 +769,10 @@ inline std::string parsestr(const std::string& text, size_t& pos) {
     if ('"' == ch) {
       return out;
     }
+    if (static_cast<unsigned char>(ch) < 0x20) {
+      throw StationError("station_protocol",
+                         "control character in JSON string at " + std::to_string(pos - 1));
+    }
     if ('\\' != ch) {
       out.push_back(ch);
       continue;
@@ -841,29 +872,49 @@ inline Jval parselist(const std::string& text, size_t& pos) {
   }
 }
 
-inline Jval parsenum(const std::string& text, size_t& pos) {
+inline std::string parsedigits(const std::string& text, size_t& pos) {
   size_t start = pos;
-  if (pos < text.size() && ('-' == text[pos] || '+' == text[pos])) {
+  while (pos < text.size() && ascii::digit(text[pos])) {
     pos++;
   }
-  while (pos < text.size()) {
-    char ch = text[pos];
-    if (std::isdigit(static_cast<unsigned char>(ch)) || '.' == ch || 'e' == ch ||
-        'E' == ch || '-' == ch || '+' == ch) {
+  return text.substr(start, pos - start);
+}
+
+// Past any double.
+inline constexpr long EXPONENT_MAX = 1000000000;
+
+// strtod reads a point by the locale, so it is given the digits with none
+// and an exponent that makes up for it.
+inline Jval parsenum(const std::string& text, size_t& pos) {
+  size_t start = pos;
+  auto next = [&text, &pos](char want) { return pos < text.size() && want == text[pos]; };
+  std::string sign = next('-') ? "-" : "";
+  pos += sign.size();
+  std::string whole = parsedigits(text, pos);
+  std::string part;
+  long long exp = 0;
+  bool ok = 1 == whole.size() || (!whole.empty() && '0' != whole[0]);
+  if (ok && next('.')) {
+    pos++;
+    part = parsedigits(text, pos);
+    ok = !part.empty();
+  }
+  if (ok && (next('e') || next('E'))) {
+    pos++;
+    bool less = next('-');
+    if (less || next('+')) {
       pos++;
-    } else {
-      break;
     }
+    std::string power = parsedigits(text, pos);
+    ok = !power.empty();
+    exp = std::min(std::strtol(power.c_str(), nullptr, 10), EXPONENT_MAX);
+    exp = less ? -exp : exp;
   }
-  std::string span = text.substr(start, pos - start);
-  // std::stod refuses a number past a double's normal range, which
-  // JSON.parse reads as infinity, a subnormal or zero.
-  char* end = nullptr;
-  double num = std::strtod(span.c_str(), &end);
-  if (end == span.c_str()) {
-    throw StationError("station_protocol", "bad JSON number [" + span + "]");
+  if (!ok) {
+    throw StationError("station_protocol", "bad JSON number at " + std::to_string(start));
   }
-  return Jval::num(num);
+  exp -= static_cast<long long>(part.size());
+  return Jval::num(std::strtod((sign + whole + part + "e" + std::to_string(exp)).c_str(), nullptr));
 }
 
 inline Jval parseval(const std::string& text, size_t& pos) {
@@ -1003,7 +1054,7 @@ inline std::string credential_kind(const Jval& declared, const Jval& opts, const
   }
   std::string prefix = truthy_text(opts.get("prefix"));
   for (auto& c : prefix) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    c = ascii::lower(c);
   }
   if ("bearer" == prefix && (where.isnone() || (where.isstr() && "header" == where.sval))) {
     return "bearer";
@@ -1977,69 +2028,33 @@ inline ::voxgig::structlib::Value to_struct(const Jval& v) {
   return vsx::Value::undef();
 }
 
-// A design 4.4 workaround: the corpus pins a spelling, and this port
-// must produce it whatever struct version is vendored.
-//
-// Canonical struct lowers a spec term's `$NAME` to a bare `name` across
-// the WHOLE joined description (StructUtility.ts validate_ONE:
-// `replace(join(...), R_TRANSFORM_NAME, lowercase)`), so
-// `[`$EXACT`,library]` reads `[exact,library]`. THE C++ PORT OF STRUCT
-// APPLIES IT PER TOP-LEVEL TERM ONLY, so a nested list or map term
-// keeps its backticked names - `config#resolve-is-an-enum`,
-// `config#policy-typo-is-the-generic-nof-form`,
-// `config#order-list-element-type`,
-// `config#capture-depth-must-be-a-known-depth` and
-// `config#agent-block-stays-closed` all pin the canonical spelling and
-// all five see the raw one. struct's own corpus has no `$NOF` carrying
-// a compound term, which is why the gap is untested upstream.
-//
-// So the replacement is finished here, over CANONICAL'S OWN SCOPE and
-// no wider: the `need_type` span of struct's message, which sits
-// between the first " to be " and the last ", but found " (see
-// invalid_type_msg). A `$NAME` in the offending VALUE half is left
-// alone. Remove this when struct's C++ port lowers the joined
-// description, not before - the corpus entries above are what will say
-// so.
-inline std::string pin_spec_names(const std::string& msg) {
-  static const std::string TOBE = " to be ";
-  static const std::string FOUND = ", but found ";
-  static const std::string EXPECTED = "Expected ";
-
-  size_t end = msg.rfind(FOUND);
-  if (std::string::npos == end) {
-    return msg;
-  }
-  size_t start;
-  size_t tobe = msg.find(TOBE);
-  if (std::string::npos != tobe && tobe < end) {
-    start = tobe + TOBE.size();
-  } else if (0 == msg.compare(0, EXPECTED.size(), EXPECTED)) {
-    start = EXPECTED.size();
-  } else {
-    return msg;
-  }
-
-  std::string out = msg.substr(0, start);
-  size_t at = start;
-  while (at < end) {
-    if ('`' == msg[at] && at + 1 < end && '$' == msg[at + 1]) {
-      size_t scan = at + 2;
-      while (scan < end && std::isupper(static_cast<unsigned char>(msg[scan]))) {
-        scan++;
-      }
-      if (scan > at + 2 && scan < end && '`' == msg[scan]) {
-        for (size_t i = at + 2; i < scan; i++) {
-          out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(msg[i]))));
-        }
-        at = scan + 1;
-        continue;
-      }
+// Holds the thread in the C locale while it lives. struct finds a type by
+// its marker in lower case, which it makes by the locale: in Turkish
+// `$LIST` finds none, as it still does on Windows, which has no such calls.
+class PlainLocale {
+ public:
+  PlainLocale(const PlainLocale&) = delete;
+  PlainLocale& operator=(const PlainLocale&) = delete;
+#if defined(_WIN32)
+  PlainLocale() {}
+#else
+  PlainLocale() : plain(newlocale(LC_ALL_MASK, "C", locale_t{})) {
+    if (locale_t{} != plain) {
+      before = uselocale(plain);
     }
-    out.push_back(msg[at]);
-    at++;
   }
-  return out + msg.substr(end);
-}
+  ~PlainLocale() {
+    if (locale_t{} != plain) {
+      uselocale(before);
+      freelocale(plain);
+    }
+  }
+
+ private:
+  locale_t plain;
+  locale_t before{};
+#endif
+};
 
 // Run the shape. Appends struct's own error strings, IN ENCOUNTER
 // ORDER, to `errs` - the order `config#every-error-at-once` pins.
@@ -2055,14 +2070,14 @@ inline void runshape(const Jval& normalized, std::vector<std::string>& errs) {
 
   std::string thrown;
   try {
+    PlainLocale plain;
     vsx::validate(data, spec, opts);
   } catch (const std::exception& err) {
     thrown = err.what();
   }
 
   for (const auto& item : *collected.as_list()) {
-    errs.push_back(
-        pin_spec_names(item.is_string() ? item.as_string() : vsx::stringify(item)));
+    errs.push_back(item.is_string() ? item.as_string() : vsx::stringify(item));
   }
   // A collecting validate does not throw for a validation failure, so
   // anything that arrives here is struct itself giving up - reported
@@ -2111,8 +2126,8 @@ inline constexpr int RUN_BOUND = 24;
 
 inline bool unbroken_run(const std::string& s) {
   int run = 0;
-  for (unsigned char c : s) {
-    if (std::isalnum(c)) {
+  for (char c : s) {
+    if (ascii::letter(c) || ascii::digit(c)) {
       run++;
       if (RUN_BOUND <= run) {
         return true;
@@ -2150,13 +2165,6 @@ inline std::string shape_kindof(const Jval& v) {
 }
 
 namespace detail {
-
-inline std::string lowercase(const std::string& s) {
-  std::string out = s;
-  std::transform(out.begin(), out.end(), out.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return out;
-}
 
 inline bool endswith(const std::string& s, const std::string& tail) {
   return s.size() >= tail.size() && 0 == s.compare(s.size() - tail.size(), tail.size(), tail);
@@ -2199,13 +2207,13 @@ inline void userinfo(const Jval& val, const std::string& path,
   const std::string& s = val.sval;
 
   // ^[a-zA-Z][a-zA-Z0-9+.-]*://
-  if (s.empty() || !std::isalpha(static_cast<unsigned char>(s[0]))) {
+  if (s.empty() || !ascii::letter(s[0])) {
     return;
   }
   size_t at = 1;
   while (at < s.size()) {
-    unsigned char c = static_cast<unsigned char>(s[at]);
-    if (std::isalnum(c) || '+' == c || '.' == c || '-' == c) {
+    char c = s[at];
+    if (ascii::letter(c) || ascii::digit(c) || '+' == c || '.' == c || '-' == c) {
       at++;
       continue;
     }
@@ -2235,10 +2243,9 @@ inline void userinfo(const Jval& val, const std::string& path,
 
 inline bool credentialkey(const std::string& key) {
   std::string low;
-  for (unsigned char c : key) {
-    unsigned char lc = static_cast<unsigned char>(std::tolower(c));
-    if (std::isalnum(lc)) {
-      low.push_back(static_cast<char>(lc));
+  for (char c : key) {
+    if (ascii::letter(c) || ascii::digit(c)) {
+      low.push_back(ascii::lower(c));
     }
   }
   const auto& keys = credential_keys();
@@ -2285,7 +2292,7 @@ inline void scan(const Jval& node, const std::string& path,
       continue;
     }
 
-    if ("secret" == lowercase(kv.first)) {
+    if ("secret" == ascii::lower(kv.first)) {
       secretvalue(kv.second, kpath, secrets);
       continue;
     }
@@ -4235,11 +4242,11 @@ inline Jval place_of(const Jval& auth, const Jval& opts, const std::string& rung
   }
   Jval own = opts.get("auth").ismap() ? opts.get("auth") : Jval::map();
   std::string where =
-      detail::lowercase(auth.get("in").isnone() ? "header" : truthy_text(auth.get("in")));
+      ascii::lower(auth.get("in").isnone() ? "header" : truthy_text(auth.get("in")));
   std::string at = "query" == where || "cookie" == where ? where : "header";
   std::string name = first_truthy_str(own.get("name"), auth.get("name"), "Authorization");
   if ("header" == at) {
-    name = detail::lowercase(name);
+    name = ascii::lower(name);
   }
   Jval prefix = auth.get("prefix");
   Jval place = Jval::map();
@@ -4316,7 +4323,7 @@ namespace detail {
 
 inline std::string upper(std::string text) {
   for (auto& c : text) {
-    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    c = ascii::upper(c);
   }
   return text;
 }
@@ -4673,7 +4680,7 @@ inline Filled fill(const Jval& place, const std::string& placeholder, const std:
   if ("cookie" == in) {
     std::string pair = name + "=" + placeholder;
     for (auto& entry : out.headers.mval) {
-      if ("cookie" == detail::lowercase(entry.first)) {
+      if ("cookie" == ascii::lower(entry.first)) {
         std::string jar = entry.second.str_or("");
         if (!detail::cookie_named(jar, name)) {
           entry.second = Jval::str(jar.empty() ? pair : jar + "; " + pair);
@@ -4685,9 +4692,9 @@ inline Filled fill(const Jval& place, const std::string& placeholder, const std:
     return out;
   }
 
-  std::string lowered = detail::lowercase(name);
+  std::string lowered = ascii::lower(name);
   auto same = [&lowered](const std::pair<std::string, Jval>& entry) {
-    return lowered == detail::lowercase(entry.first);
+    return lowered == ascii::lower(entry.first);
   };
   for (const auto& entry : out.headers.mval) {
     if (same(entry) && entry.second.isstr() && !entry.second.sval.empty()) {
@@ -6548,10 +6555,7 @@ class Station : public std::enable_shared_from_this<Station> {
     if (std::string::npos == sep || 0 == sep) {
       return;
     }
-    std::string scheme = url.substr(0, sep);
-    for (auto& c : scheme) {
-      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
+    std::string scheme = ascii::lower(url.substr(0, sep));
     size_t astart = sep + 3;
     size_t aend = url.find_first_of("/?#", astart);
     std::string authority =
@@ -6573,8 +6577,8 @@ class Station : public std::enable_shared_from_this<Station> {
     if (std::string::npos != colon) {
       std::string cand = authority.substr(colon + 1);
       bool digits = true;
-      for (unsigned char c : cand) {
-        if (!std::isdigit(c)) {
+      for (char c : cand) {
+        if (!ascii::digit(c)) {
           digits = false;
           break;
         }
@@ -6586,9 +6590,7 @@ class Station : public std::enable_shared_from_this<Station> {
     }
     // As in URL.host: an ASCII host lower-cased, the port read as a number,
     // and an empty or default port dropped.
-    for (auto& c : hostname) {
-      c = ('A' <= c && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
-    }
+    hostname = ascii::lower(hostname);
     size_t lead = port.find_first_not_of('0');
     port = std::string::npos == lead ? (port.empty() ? "" : "0") : port.substr(lead);
     std::string dflt = "http" == scheme ? "80" : ("https" == scheme ? "443" : "");

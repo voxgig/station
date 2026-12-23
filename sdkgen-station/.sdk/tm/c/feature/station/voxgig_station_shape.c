@@ -38,8 +38,12 @@
 
 #include "voxgig_station_int.h"
 
+#include <locale.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
 
 /* The vendored dependency. In a generated SDK this resolves to
  * `utility/struct/voxgig_struct.h`; in this checkout the Makefile puts
@@ -274,6 +278,10 @@ static void runshape(const vxstn_val* normalized, vxstn_val* errs) {
   voxgig_injection* inj = voxgig_inj_new(NULL, NULL);
   voxgig_value* out;
   voxgig_list* collected;
+  /* struct finds a type by its marker in lower case, which it makes by
+   * the locale: in Turkish `$LIST` finds none. */
+  locale_t plain = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+  locale_t before = (locale_t)0;
   size_t i;
 
   inj->mode = 0;
@@ -282,7 +290,14 @@ static void runshape(const vxstn_val* normalized, vxstn_val* errs) {
   voxgig_release(inj->errs);
   inj->errs = voxgig_new_list();
 
+  if ((locale_t)0 != plain) {
+    before = uselocale(plain);
+  }
   out = voxgig_validate(data, spec, inj);
+  if ((locale_t)0 != plain) {
+    uselocale(before);
+    freelocale(plain);
+  }
 
   collected = voxgig_as_list(inj->errs);
   for (i = 0; NULL != collected && i < collected->len; i++) {

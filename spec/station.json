@@ -378,6 +378,99 @@
       "out": "{\"n\":9007199254740991}"
      },
      {
+      "id": "canonical#capitals-and-marks-sort-by-byte",
+      "in": {
+       "B": 2,
+       "I": 10,
+       "Z": 8,
+       "a-b": 6,
+       "a1": 7,
+       "aB": 4,
+       "a_b": 3,
+       "ab": 5,
+       "b": 1,
+       "i": 9
+      },
+      "out": "{\"B\":2,\"I\":10,\"Z\":8,\"a-b\":6,\"a1\":7,\"aB\":4,\"a_b\":3,\"ab\":5,\"b\":1,\"i\":9}"
+     },
+     {
+      "id": "canonical#integer-no-double-holds",
+      "in": {
+       "n": 9007199254740993
+      },
+      "out": "{\"n\":9007199254740992}"
+     },
+     {
+      "id": "canonical#largest-64-bit-integer",
+      "in": {
+       "n": 9223372036854775807
+      },
+      "out": "{\"n\":9223372036854776000}"
+     },
+     {
+      "id": "canonical#least-64-bit-integer",
+      "in": {
+       "n": -9223372036854775808
+      },
+      "out": "{\"n\":-9223372036854776000}"
+     },
+     {
+      "id": "canonical#no-exponent-below-1e21",
+      "in": {
+       "n": 1e20
+      },
+      "out": "{\"n\":100000000000000000000}"
+     },
+     {
+      "id": "canonical#exponent-from-1e21",
+      "in": {
+       "n": 1e21
+      },
+      "out": "{\"n\":1e+21}"
+     },
+     {
+      "id": "canonical#largest-double",
+      "in": {
+       "n": 1.7976931348623157e308
+      },
+      "out": "{\"n\":1.7976931348623157e+308}"
+     },
+     {
+      "id": "canonical#fewest-digits-that-read-back",
+      "in": {
+       "n": 0.30000000000000004
+      },
+      "out": "{\"n\":0.30000000000000004}"
+     },
+     {
+      "id": "canonical#no-exponent-from-1e-6",
+      "in": {
+       "n": 0.000001
+      },
+      "out": "{\"n\":0.000001}"
+     },
+     {
+      "id": "canonical#exponent-below-1e-6",
+      "in": {
+       "n": 1e-7
+      },
+      "out": "{\"n\":1e-7}"
+     },
+     {
+      "id": "canonical#negative-zero",
+      "in": {
+       "n": -0.0
+      },
+      "out": "{\"n\":0}"
+     },
+     {
+      "id": "canonical#whole-double-has-no-point",
+      "in": {
+       "n": 100.0
+      },
+      "out": "{\"n\":100}"
+     },
+     {
       "in": "plain \"quoted\" text",
       "out": "\"plain \\\"quoted\\\" text\""
      },
@@ -1580,6 +1673,144 @@
       }
      },
      {
+      "err": "station_config_secret: profiles.default.sdk.solar.options.APIKEY",
+      "id": "config#credential-key-in-capitals",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "APIKEY": "v"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.solar.options.pass-word",
+      "id": "config#credential-key-with-a-mark-inside",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "pass-word": "v"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#secret-key-in-any-case-holds-a-name",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "Secret": "acme.apikey"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "solar": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "Secret": "acme.apikey"
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.solar.options.bucket is a URL carrying userinfo",
+      "id": "config#url-userinfo-under-a-scheme-with-a-digit",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "bucket": "s3://user:pass@store.internal"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#a-scheme-starts-with-a-letter",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "bucket": "3s://user:pass@store.internal"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "solar": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "bucket": "3s://user:pass@store.internal"
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
       "err": "station_config_secret: profiles.default.sdk.solar.options.access_key is a credential-shaped key: station.json holds secret NAMES, never values (\u00a75.2)",
       "id": "config#credential-key-refusal-message-in-full",
       "in": {
@@ -1991,6 +2222,68 @@
      },
      {
       "doc": true,
+      "id": "config#text-windows-line-endings",
+      "in": "{\r\n\t\"station\": 1,\r\n\t\"profiles\": {\r\n\t\t\"default\": { \"sdk\": { \"joplin\": {\r\n\t\t\t\"options\": { \"tags\": [\r\n\t\t\t\t\"a\",\r\n\t\t\t\ttrue\r\n\t\t\t] }\r\n\t\t} } }\r\n\t}\r\n}\r\n",
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "joplin": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "tags": [
+             "a",
+             true
+            ]
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#text-a-string-that-begins-with-a-combining-mark",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"\u0301k\": \"\u0301\"}}}}}}",
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "joplin": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "\u0301k": "\u0301"
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
       "err": "station_config_invalid: station.json is not valid JSON",
       "id": "config#text-not-json",
       "in": "{\"station\": 1,"
@@ -2002,8 +2295,83 @@
      },
      {
       "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-leading-zero-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 01}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-plus-sign-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": +1}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-point-with-no-digit-after-it-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1.}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-point-with-no-digit-before-it-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": .5}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-an-exponent-with-no-digit-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1e}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-nan-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": NaN}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-raw-newline-in-a-string-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": \"a\nb\"}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-an-escape-json-does-not-define-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": \"\\v\"}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-comma-that-ends-an-object-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1,}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-comma-that-ends-a-list-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": [1,]}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-comment-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1 /* one */}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-value-left-out-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": }}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-an-empty-text-is-not-json",
+      "in": ""
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
       "id": "config#text-a-bare-word-is-not-json",
       "in": "{ not json"
+     },
+     {
+      "err": "station_config_invalid: Expected field station to be exactly equal to 1, but found no value.; Expected map, but found list: [].",
+      "id": "config#text-a-list-is-no-config",
+      "in": "[]"
+     },
+     {
+      "err": "station_config_invalid: Expected field station to be exactly equal to 1, but found no value.; Expected map, but found integer: 1.",
+      "id": "config#text-a-number-is-no-config",
+      "in": "1"
      },
      {
       "doc": true,
@@ -4769,6 +5137,49 @@
       }
      },
      {
+      "id": "descriptor#legacy-name-with-an-i",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "InvoiceIndex"
+        },
+        "options": {
+         "auth": {
+          "prefix": ""
+         },
+         "base": "http://localhost:8901"
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "invoiceindex.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "prefix": "",
+        "secretname": "invoiceindex.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {},
+       "envtoken": "INVOICEINDEX",
+       "features": [],
+       "name": "InvoiceIndex",
+       "server": [],
+       "slug": "invoiceindex",
+       "station": 1,
+       "target": "unknown",
+       "version": "0.0.0"
+      }
+     },
+     {
       "id": "descriptor#noauth",
       "in": {
        "config": {
@@ -4804,6 +5215,56 @@
        "station": 1,
        "target": "ts",
        "version": "1.2.3"
+      }
+     },
+     {
+      "id": "descriptor#numbers-as-text",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Solardemo",
+         "slug": "solardemo",
+         "target": 2.5,
+         "version": 1.5
+        },
+        "options": {
+         "base": "http://localhost:8901",
+         "server": {
+          "Max": 0.25,
+          "depth": 100
+         }
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": false,
+        "credential": [],
+        "prefix": "",
+        "secretname": "solardemo.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {},
+       "envtoken": "SOLARDEMO",
+       "features": [],
+       "name": "Solardemo",
+       "server": [
+        {
+         "name": "Max",
+         "value": "0.25"
+        },
+        {
+         "name": "depth",
+         "value": "100"
+        }
+       ],
+       "slug": "solardemo",
+       "station": 1,
+       "target": "2.5",
+       "version": "1.5"
       }
      },
      {

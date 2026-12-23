@@ -26,6 +26,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1271,6 +1272,9 @@ int main(int argc, char **argv) {
     omni_pool_free(POOL);
     return 1;
   }
+
+  /* Only now, as omni's reader takes a number's point from the locale. */
+  setlocale(LC_ALL, "");
 
   sections_covered(path);
 

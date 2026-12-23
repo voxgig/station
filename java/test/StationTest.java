@@ -1484,6 +1484,22 @@ public final class StationTest {
           "a function is not a string");
     });
 
+    testcase("a value JSON has no kind for goes by its class", () -> {
+      java.net.URI uri = java.net.URI.create("a:b");
+      Map<String, Object> d = map("features", List.of(map(
+          "name", "retry", "optspec", map("label", "`$STRING`"))));
+      check(Feature.checkfeatures(map("retry", map("label", uri)), d).get(0).message
+          .contains("expects string, but found uri"), "as a feature's option");
+
+      try {
+        Shape.validateConfig(Shape.normalizeConfig(map("station", 1L, "profiles", map(
+            "default", map("sdk", map("pad", map("options", map("secret", uri))))))));
+        check(false, "a secret's name is a string");
+      } catch (StationError err) {
+        check(err.getMessage().contains("(a string), but found uri"), err.getMessage());
+      }
+    });
+
     testcase("front door: sdk() takes the test feature options its optspec declares", () -> {
       Factory.resetFactories();
       try {
@@ -2319,6 +2335,37 @@ public final class StationTest {
           + " \"s\": \"\\u00e9\\n\\\"\\/\"}}}", null);
       checkeq(Descriptor.getprop(Descriptor.getprop(Descriptor.getprop(good, "profiles"),
           "default"), "s"), "\u00e9\n\"/", "valid JSON still decodes as before");
+    });
+
+    testcase("open: a station.json holds an object, or null for no config", () -> {
+      File dir = Files.createTempDirectory("station-config-").toFile();
+      File file = new File(dir, "station.json");
+      String invalid = "station_config_invalid: Expected field station to be exactly "
+          + "equal to 1, but found no value.; Expected map, but found ";
+      Map<String, String> texts = new LinkedHashMap<>();
+      texts.put("null", null);
+      texts.put(" \r\n{ }\t", null);
+      texts.put("[]", "list: [].");
+      texts.put(" [1]", "list: [1].");
+      texts.put("1", "integer: 1.");
+      texts.put("\"{\"", "string: {.");
+      texts.put("true", "boolean: true.");
+      try {
+        for (Map.Entry<String, String> entry : texts.entrySet()) {
+          Files.writeString(file.toPath(), entry.getKey());
+          String said = null;
+          try {
+            new Station(map("folder", dir.getPath(), "proxy", "off"));
+          } catch (StationError err) {
+            said = err.getMessage();
+          }
+          checkeq(said, null == entry.getValue() ? null : invalid + entry.getValue(),
+              entry.getKey());
+        }
+      } finally {
+        file.delete();
+        dir.delete();
+      }
     });
 
     // The corpus is JSON text, so it cannot carry these bytes.

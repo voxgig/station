@@ -800,7 +800,9 @@ are additive, so the descriptor stays version 1.
 only meaningful with a serialization spec, so descriptor v1 defines
 one: UTF-8, object keys sorted bytewise, no insignificant whitespace,
 integers only in descriptor-defined numeric fields, minimal JSON
-escaping. `canonical-serialize` is its own corpus section with
+escaping. Within that form each number and each string is written as
+JavaScript's `JSON.stringify` writes it, in every language
+(D-2026-12-23-1). `canonical-serialize` is its own corpus section with
 adversarial cases (non-ASCII entity names, large ints), because Lua's
 `pairs()` and friends guarantee nothing without it. The proxy depends
 on this when it synthesizes requests (§7) and when it dedupes

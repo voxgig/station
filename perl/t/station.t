@@ -1503,6 +1503,60 @@ subtest 'the shape holds its documented properties' => sub {
     );
 };
 
+# JSON.parse's answers, each text it takes beside JSON.stringify's text of
+# what it read.
+subtest 'a text is JSON if JSON.parse takes it' => sub {
+    my %taken = (
+        '0' => '0',
+        '-0' => '0',
+        '-1.50' => '-1.5',
+        '1E5' => '100000',
+        '1e+05' => '100000',
+        '0.5e-0' => '0.5',
+        '0e0' => '0',
+        '1e400' => 'null',
+        '-1.5e-400' => '0',
+        '9007199254740993.0' => '9007199254740992',
+        '0.1' => '0.1',
+        '1234.5678e-2' => '12.345678',
+        '1.5e99999999999999999999' => 'null',
+        '1.25e-99999999999999999999' => '0',
+        '0.0e99999999999999999999' => '0',
+        "\t\r\n null \n" => 'null',
+        '[ ]' => '[]',
+        "{\r\n}" => '{}',
+        '"/* 1 // 2"' => '"/* 1 // 2"',
+        '"\"\\\\\/\b\f\n\r\t\u00E9"' => "\"\\\"\\\\/\\b\\f\\n\\r\\t\x{e9}\"",
+        "\"\x{7f}\x{2028}\x{ffff}\"" => "\"\x{7f}\x{2028}\x{ffff}\"",
+        '"a\u0000b"' => '"a\u0000b"',
+        '{"a":1,"b":2,"a":3}' => '{"a":3,"b":2}',
+    );
+    my %read = map {
+        $_ => Voxgig::Station::Descriptor::canonical_serialize(
+            Voxgig::Station::Profile::parse_config($_) )
+    } keys %taken;
+    is_deeply( \%read, \%taken, 'each text it takes reads as it reads it' );
+
+    local $SIG{__WARN__} = sub { };
+    ok( Voxgig::Station::Profile::parse_config( '[' x 600 . ']' x 600 ),
+        "a text nested past JSON::PP's own limit" );
+
+    my @refused = (
+        '+1', '01', '-01', '00', '1.', '.5', '-.5', '1.e5', '1e', '1e+', '1e+-5', '1e5.5', '-',
+        '--1', '1-2', '1.2.3', '0x10', '1_000', '1,5', 'NaN', 'Infinity', '-Infinity', 'nul',
+        'nulls', 'True', "\"a\tb\"", "\"a\nb\"", "\"a\r\nb\"", "\"\0\"", "\"\x{1f}\"", '"\v"',
+        '"\x41"', '"\\\'"', '"\0"', '"\u12"', '"\u12G4"', '"\u+123"', '"\u 123"', '"a', '"\"',
+        "'a'", '[1,]', '[,1]', '[1 2]', '[1', '[1}', '{"a":1,}', '{,}', '{"a":}', '{"a"}',
+        '{"a" 1}', '{a:1}', '{1:2}', '1 // c', '/* c */1', '1 1', "\x{a0}1", "\x{b}1", "\x{feff}1",
+        "1\0", '', ' ',
+    );
+    my @took = grep {
+        eval { Voxgig::Station::Profile::parse_config($_); 1 }
+          || 'station_config_invalid' ne $@->{code}
+    } @refused;
+    is_deeply( \@took, [], 'each text it refuses is refused' );
+};
+
 subtest 'canonical: a number is written as the canonical writes it' => sub {
     my $inf = 9**9**9;
     my @cases = (
@@ -2433,9 +2487,13 @@ subtest 'load_config reads UTF-8, and refuses text that is not' => sub {
         close($out);
     };
 
-    $write->( $doc->("\xc3\xa9\xf0\x9f\x98\x80") );
+    $write->( $doc->("\xc3\xa9\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf") );
     my $note = Voxgig::Station::Profile::load_config($dir)->{profiles}{default}{sdk}{joplin}{options}{note};
-    is_deeply( [ split //, $note ], [ "\x{e9}", "\x{1f600}" ], 'raw UTF-8 reads as its characters' );
+    is_deeply(
+        [ split //, $note ],
+        [ "\x{e9}", "\x{1f600}", "\x{ffff}", "\x{10ffff}" ],
+        'raw UTF-8 reads as its characters'
+    );
 
     my @not_utf8 = (
         stray      => "\xe9",
