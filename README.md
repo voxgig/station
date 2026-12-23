@@ -36,12 +36,12 @@ orientation; that directory is the authority.
 | port | dir | secrets | tested in CI | declarative config |
 |---|---|---|---|---|
 | TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (22 sections), plugin conformance | full declarative front door |
-| JavaScript | `javascript/` | sekreto-js | unit, corpus (19 sections) | full declarative front door |
-| Go | `go/` | sekreto go | unit, corpus (19 sections) | full declarative front door |
+| JavaScript | `javascript/` | sekreto-js | unit, corpus (22 sections) | full declarative front door |
+| Go | `go/` | sekreto go | unit, corpus (22 sections) | full declarative front door |
 | Python | `python/` | sekreto py | unit, corpus (22 sections) | full declarative front door |
 | Ruby | `ruby/` | sekreto rb | unit, corpus (22 sections) | full declarative front door |
-| PHP | `php/` | sekreto php | unit, corpus (16) | full declarative front door |
-| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (19 sections) | full declarative front door |
+| PHP | `php/` | sekreto php | unit, corpus (19 of 22 sections) | full declarative front door |
+| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (22 sections) | full declarative front door |
 | Java | `java/` | sekreto java | unit, corpus (19 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
 | C# | `csharp/` | sekreto csharp | unit, corpus (19 sections) | full declarative front door |
