@@ -969,7 +969,7 @@ describe('declared-options-and-feature-schema', () => {
       .filter((e) => 'notes' === e.plugin && null != e.meta?.warn)
       .map((e) => e.meta!.warn)
     equal(1, warns.length)
-    equal(true, -1 !== warns[0].indexOf('[headers]'))
+    equal(true, -1 !== warns[0].indexOf('[base, headers]'))
     equal(true, -1 !== warns[0].indexOf('{ instance: "notes" }'))
     st.close()
   })

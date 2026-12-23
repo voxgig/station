@@ -11,6 +11,7 @@ import { deepStrictEqual, equal, ok, rejects } from 'node:assert'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
+import { placeholderFor } from '../src/secrets'
 import { appName } from '../src/attach'
 import { provide, resetFactories } from '../src/factory'
 
@@ -147,12 +148,13 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
   })
 }
 
+// Constructed with the placeholder station's construction plants.
 function liveClient(slug: string, inner: any) {
   const client: any = { _features: [{ name: 'station' }], _mode: 'live' }
   const ctx: any = {
     client,
     utility: { fetcher: inner },
-    options: { feature: {} },
+    options: { apikey: placeholderFor(slug), feature: {} },
     config: {
       main: { slug, name: slug, version: '1.0.0' },
       options: { auth: { prefix: 'Bearer ' }, server: {} },

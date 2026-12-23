@@ -1668,9 +1668,12 @@ one, and on a struct from before the change each refuses it.
 once, at construction, as ts and js SDKs have since sdkgen 4.67.0,
 ignores what station's init wrote into them, so no credential, base or
 allowlist of station's reached a request (`station.md` §3.6). Its item
-1, the corpus and the design text, lands first and alone. Until a
-port's own W11.2 to W11.4 land, its suite fails on `construct`, `fill`,
-`allow` and the reshaped `inject`. typescript goes first.
+1, the corpus and the design text, is on the branch `p8s-ts`, with
+typescript's part of W11.2 to W11.4 and the range of W11.6, not yet
+pushed: typescript runs all twenty-two sections. Until a port's own
+W11.2 to W11.4 land, its suite fails on `construct`, `fill`, `allow`
+and the cases W11.1 added to five sections it runs. javascript and go
+follow.
 
 **W8.4 is done**: python, ruby, php, java, perl, rust, c, csharp, cpp,
 swift, dart, elixir and lua take voxgig/plugin for their ref grammar,

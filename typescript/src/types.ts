@@ -56,7 +56,7 @@ export type Descriptor = {
   target: string
   base: string
   server: { name: string, value: string }[]
-  auth: { active: boolean, prefix: string, secretname: string, name?: string, in?: string }
+  auth: DescriptorAuth
   entities: Record<string, DescriptorEntity>
   // §8.5's schema is `options` (keys with typed defaults), `optspec`
   // (keys with a type and no default) and `strict`; `transport` is the
@@ -66,6 +66,19 @@ export type Descriptor = {
     options?: Record<string, any>, optspec?: Record<string, any>,
     strict?: boolean, transport?: string,
   }[]
+}
+
+// A Basic credential's second option is its password.
+export type CredentialKind = 'apikey' | 'bearer' | 'basic' | 'hmac'
+
+export type DescriptorAuth = {
+  active: boolean
+  prefix: string
+  secretname: string
+  name?: string
+  in?: string
+  kind?: CredentialKind
+  credential: { option: string, secretname: string }[]
 }
 
 export type DescriptorEntity = {
@@ -115,7 +128,11 @@ export type PluginEntry = {
   client: any
   warnings: string[]
   secretname?: string
+  secretnames: string[]
+  place: Place | false
 }
+
+export type Place = { in: 'header' | 'query' | 'cookie', name: string, prefix: string }
 
 // One bound plugin's gates, as solo mode applies them.
 export type PolicyStatus = {

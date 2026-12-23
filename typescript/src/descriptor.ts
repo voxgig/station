@@ -1,4 +1,6 @@
-import { Descriptor, DescriptorEntity, DescriptorPoint } from './types'
+import {
+  CredentialKind, Descriptor, DescriptorAuth, DescriptorEntity, DescriptorPoint,
+} from './types'
 
 export function envtoken(name: any): string {
   return String(name || '')
@@ -8,8 +10,9 @@ export function envtoken(name: any): string {
 // The default sekreto name for a plugin (design §5.1): envtoken(slug)
 // lowercased, plus '.apikey'. sekreto's envkey() then yields exactly the
 // env var the SDK's README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-export function secretnameDefault(slug: string): string {
-  return envtoken(slug).toLowerCase() + '.apikey'
+// A second credential, Basic's password, takes '.secret'.
+export function secretnameDefault(slug: string, index?: number): string {
+  return envtoken(slug).toLowerCase() + (1 === index ? '.secret' : '.apikey')
 }
 
 function legacySlug(name: string): string {
@@ -39,20 +42,12 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   const target = null != main.target ? String(main.target) : 'unknown'
 
   const server: { name: string, value: string }[] = []
-  const svr = options.server || {}
+  const svr = ismap(options.server?.variable) ? options.server.variable : (options.server || {})
   for (const k of Object.keys(svr).sort()) {
     server.push({ name: k, value: String(svr[k]) })
   }
 
-  const authActive = null != options.auth
-  const auth: Descriptor['auth'] = {
-    active: authActive,
-    prefix: authActive ? String(options.auth.prefix || '') : '',
-    secretname: secretnameDefault(slug),
-  }
-  // sdkgen writes these only where they differ from a header named Authorization.
-  if (authActive && nonempty(options.auth.name)) { auth.name = options.auth.name }
-  if (authActive && nonempty(options.auth.in)) { auth.in = options.auth.in }
+  const auth = authOf(config, slug)
 
   const entities: Record<string, DescriptorEntity> = {}
   const entdefs = config?.entity || {}
@@ -119,6 +114,57 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   }
 
   return { descriptor, warnings }
+}
+
+// sdkgen writes `auth.name` and `auth.in` only where they differ from a
+// header named Authorization, and its newer configs `in` on the scheme alone.
+function authOf(config: any, slug: string): DescriptorAuth {
+  const opts = config?.options?.auth
+  const active = ismap(opts) && false !== opts.active
+  const auth: DescriptorAuth = {
+    active,
+    prefix: ismap(opts) ? String(opts.prefix || '') : '',
+    secretname: secretnameDefault(slug),
+    credential: [],
+  }
+  if (!active) { return auth }
+
+  const primary = primaryScheme(config)
+  if (nonempty(opts.name)) { auth.name = opts.name }
+  const where = nonempty(opts.in) ? opts.in : primary?.auth?.in
+  if (nonempty(where)) { auth.in = where }
+
+  auth.kind = credentialKind(primary?.kind, opts, where)
+
+  const needs = config?.needs
+  const options: string[] = Array.isArray(needs) && 0 < needs.length
+    ? needs.slice(0, 2).map(String)
+    : 'basic' === auth.kind ? ['apikey', 'secret'] : ['apikey']
+  auth.credential = options.map((option, i) => ({ option, secretname: secretnameDefault(slug, i) }))
+  return auth
+}
+
+// The scheme whose `needs` are the config's, else the first.
+function primaryScheme(config: any): any {
+  const schemes = Array.isArray(config?.schemes) ? config.schemes.filter(ismap) : []
+  const needs = JSON.stringify(config?.needs)
+  return schemes.find((s: any) => Array.isArray(s.needs) && JSON.stringify(s.needs) === needs) ??
+    schemes[0]
+}
+
+const KINDS: CredentialKind[] = ['apikey', 'bearer', 'basic', 'hmac']
+
+function credentialKind(declared: any, opts: any, where: any): CredentialKind {
+  if (KINDS.includes(declared)) { return declared }
+  if (true === opts.basic) { return 'basic' }
+  if ('bearer' === String(opts.prefix || '').toLowerCase() && (null == where || 'header' === where)) {
+    return 'bearer'
+  }
+  return 'apikey'
+}
+
+function ismap(v: any): boolean {
+  return null != v && 'object' === typeof v && !Array.isArray(v)
 }
 
 function nonempty(v: any): v is string {

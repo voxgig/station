@@ -20,15 +20,16 @@ attaches to the proxy (§8, and `docs/design/station-attach.md`).
 **Coverage is not uniform, and this is the honest count.** There are
 twenty-two sections. W11 added three, `construct`, `fill` and `allow`,
 and reshaped `inject`, for SDKs that read their options once, at
-construction (design §3.1 and §5.3). Before W11,
-`typescript`, `javascript`, `go`, `python`, `ruby`, `java`, `perl`,
-`swift`, `dart`, `csharp`, `elixir`, `rust` and `lua` ran all nineteen
-sections then in this file. Three more ran the sixteen that need no
-wire client, and pin the wire's three as pending, each with its reason:
-`php` until W5.8 gives it a wire client; and `c` and `cpp` for all of
-v1, since tier C has no wire client (§8). No port runs the three new
-sections until its W11 row lands, and until then its suite fails on
-them (`docs/plan/progress.md`, W11). All sixteen carry a COMPLETENESS
+construction (design §3.1 and §5.3). `typescript`, the canonical
+port, runs all twenty-two since its part of W11.2 to W11.4. Before W11,
+it and `javascript`, `go`, `python`, `ruby`, `java`, `perl`, `swift`,
+`dart`, `csharp`, `elixir`, `rust` and `lua` ran all nineteen sections
+then in this file. Three more ran the sixteen that need no wire client,
+and pin the wire's three as pending, each with its reason: `php` until
+W5.8 gives it a wire client; and `c` and `cpp` for all of v1, since
+tier C has no wire client (§8). No other port runs the three new
+sections until its W11 rows land, and until then its suite fails on
+them and on `inject` (`docs/plan/progress.md`, W11). All sixteen carry a COMPLETENESS
 GUARD - a test asserting that the sections it runs, plus any it explicitly pins as pending, are exactly the
 sections this file carries, so a section added here cannot silently go
 untested. In `typescript`, the canonical port, the section tests are
