@@ -414,6 +414,15 @@ func (p *PolicyStore) entryFor(ref string) (instanceEntry, bool) {
 	return e, ok
 }
 
+// Known reports whether the profile declares ref or an approval names it.
+func (p *PolicyStore) Known(ref string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, declared := p.entryFor(ref)
+	_, approved := p.approvals[ref]
+	return declared || approved
+}
+
 // secretNamesFor is the proxy-side instance→secret-name mapping (§8.3:
 // never taken from the client), by position: the names the config's
 // `secret` gives, else the §5.1 derivation from the ref.

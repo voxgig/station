@@ -6,55 +6,95 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-// The proxy's R2 fallback places a missing credential by the `fill`
-// section's rules (§5.3, Placement). The value is the placeholder here, so
-// each case's out is what the proxy would send before the swap.
-func TestFillFollowsTheCorpus(t *testing.T) {
+type corpusCase struct {
+	ID string `json:"id"`
+	In struct {
+		Headers     map[string]string `json:"headers"`
+		Place       json.RawMessage   `json:"place"`
+		Placeholder string            `json:"placeholder"`
+		URL         string            `json:"url"`
+		Value       string            `json:"value"`
+	} `json:"in"`
+	Out struct {
+		Headers map[string]string `json:"headers"`
+		URL     string            `json:"url"`
+	} `json:"out"`
+}
+
+func corpusSection(t *testing.T, name string) []corpusCase {
+	t.Helper()
 	text, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "station.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var corpus struct {
 		Primary struct {
-			Station struct {
-				Fill struct {
-					Set []struct {
-						ID string `json:"id"`
-						In struct {
-							Headers     map[string]string `json:"headers"`
-							Place       json.RawMessage   `json:"place"`
-							Placeholder string            `json:"placeholder"`
-							URL         string            `json:"url"`
-						} `json:"in"`
-						Out struct {
-							Headers map[string]string `json:"headers"`
-							URL     string            `json:"url"`
-						} `json:"out"`
-					} `json:"set"`
-				} `json:"fill"`
-			} `json:"station"`
+			Station map[string]json.RawMessage `json:"station"`
 		} `json:"primary"`
 	}
 	if err := json.Unmarshal(text, &corpus); err != nil {
 		t.Fatal(err)
 	}
-	// The proxy swaps any instance's placeholder (TestSwapQuery), and an
-	// envelope carries one URL: these two read only the library's request.
-	skip := map[string]string{
-		"fill#a-sibling-placeholder-holds-the-slot":        "the proxy swaps a sibling's placeholder too",
-		"fill#the-placeholder-in-the-request-url-stops-it": "an envelope has no second URL",
+	var section struct {
+		Set []corpusCase `json:"set"`
 	}
-	set := corpus.Primary.Station.Fill.Set
-	if len(set) == 0 {
-		t.Fatal("the fill section has no cases")
+	if err := json.Unmarshal(corpus.Primary.Station[name], &section); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range set {
+	if len(section.Set) == 0 {
+		t.Fatalf("the %s section has no cases", name)
+	}
+	return section.Set
+}
+
+// ownOf reads a case's placeholder as the instance's own, the one a
+// library's session registers.
+func ownOf(placeholder string) func(string) bool {
+	ref, isPlaceholder := strings.CutPrefix(placeholder, "[station:")
+	ref, closed := strings.CutSuffix(ref, "]")
+	if !isPlaceholder || !closed {
+		return func(string) bool { return false }
+	}
+	return takesPlaceholder(ref, func(string) bool { return false })
+}
+
+func headersOf(values map[string]string) http.Header {
+	h := http.Header{}
+	for k, v := range values {
+		h.Add(k, v)
+	}
+	return h
+}
+
+// The proxy's swap follows the `substitute` section, which the libraries'
+// transport wrap runs (§5.3).
+func TestSubstituteFollowsTheCorpus(t *testing.T) {
+	for _, c := range corpusSection(t, "substitute") {
 		t.Run(c.ID, func(t *testing.T) {
-			if why, has := skip[c.ID]; has {
-				t.Skip(why)
+			h := headersOf(c.In.Headers)
+			sendURL, _ := inject(h, c.In.URL, ownOf(c.In.Placeholder), c.In.Value)
+			if sendURL != c.Out.URL {
+				t.Errorf("url = %q, want %q", sendURL, c.Out.URL)
+			}
+			if want := headersOf(c.Out.Headers); !reflect.DeepEqual(h, want) {
+				t.Errorf("headers = %v, want %v", h, want)
+			}
+		})
+	}
+}
+
+// The proxy's R2 fallback places a missing credential by the `fill`
+// section's rules (§5.3, Placement). The value is the placeholder here, so
+// each case's out is what the proxy would send before the swap.
+func TestFillFollowsTheCorpus(t *testing.T) {
+	for _, c := range corpusSection(t, "fill") {
+		t.Run(c.ID, func(t *testing.T) {
+			if c.ID == "fill#the-placeholder-in-the-request-url-stops-it" {
+				t.Skip("an envelope carries one URL, not the SDK's default beside the request's")
 			}
 			auth := &mcpAuth{Active: false}
 			if string(c.In.Place) != "false" {
@@ -63,22 +103,15 @@ func TestFillFollowsTheCorpus(t *testing.T) {
 				}
 				auth.Active = true
 			}
-			h := http.Header{}
-			for k, v := range c.In.Headers {
-				h.Add(k, v)
-			}
-			sendURL, placed := inject(h, c.In.URL, c.In.Placeholder)
+			h := headersOf(c.In.Headers)
+			sendURL, placed := inject(h, c.In.URL, ownOf(c.In.Placeholder), c.In.Placeholder)
 			if !placed {
 				sendURL = fillCredential(auth, h, sendURL, c.In.Placeholder)
-			}
-			want := http.Header{}
-			for k, v := range c.Out.Headers {
-				want.Add(k, v)
 			}
 			if sendURL != c.Out.URL {
 				t.Errorf("url = %q, want %q", sendURL, c.Out.URL)
 			}
-			if !reflect.DeepEqual(h, want) {
+			if want := headersOf(c.Out.Headers); !reflect.DeepEqual(h, want) {
 				t.Errorf("headers = %v, want %v", h, want)
 			}
 		})

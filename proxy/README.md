@@ -213,7 +213,7 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `DELETE /v1/session` | clean shutdown, idempotent (§3.4); `Station-Session` header |
 | `POST /v1/events` | NDJSON batch into the bounded ring; carries session liveness; never fails an operation (§6) |
 | `GET /v1/tap[?plugin=ref]` | live NDJSON stream, quiet when idle; slow consumers drop, never stall ingest; the daemon's stop ends it |
-| `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe; cut short if it fails upstream) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each placeholder in the URL query, and in headers. A grant's value, where the request holds no placeholder, goes where the descriptor's `auth` says, by the `fill` section's rules: a header under its name, with its prefix, unless a value is there; a query parameter, strictly encoded, before the fragment, unless the query has one of that name; a cookie, unless one of that name is there; nothing where `auth` is off. The envelope names no operation, so of §16's `allow` lists only `method` holds a forward |
+| `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe; cut short if it fails upstream) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each of the instance's placeholders in the URL query, and in headers, as below. A grant's value, where the request holds none of them, goes where the descriptor's `auth` says, by the `fill` section's rules: a header under its name, with its prefix, unless a value is there; a query parameter, strictly encoded, before the fragment, unless the query has one of that name; a cookie, unless one of that name is there; nothing where `auth` is off. The envelope names no operation, so of §16's `allow` lists only `method` holds a forward |
 | `POST /v1/approve/{ref}` | bless the triple, recording both secret names and the kind the live registration declares (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants (`voxgig-station revoke`), answering `{revoked}`, their count; a revoked grant is `station_grant_expired` |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll, answered on a change, after 25s, or at once as the daemon stops. An approval or a revocation moves the instance's version, and an attached library holds the poll from its binding's `version` |
@@ -221,6 +221,20 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `GET /v1/testkit` | testkit mode only: `{clock, exchanges: [{name, used}], unmatched}` |
 | `POST /v1/testkit/clock` | testkit mode only: `{"advance": "<duration>"}` moves the clock forward |
 | `PUT /v1/testkit/transcript` | testkit mode only: replace the transcript; every exchange unused again, the clock unmoved |
+
+A placeholder takes the instance's value when its ref is the
+instance's own, the one its session registered, or a `create()`
+clone's: the same API, a tag of digits alone, and no instance of that
+ref declared in the proxy-side profile or holding an approval. A clone
+registers as the instance it was made from, and runs as `<api>$<n>`, a
+ref no instance the library declares has. Every other placeholder goes
+upstream byte for byte as sent: a sibling instance's, a tag that is
+not all digits, another API's. One case is read as a clone when it is
+not: an instance the library declares with a tag of digits alone,
+which the proxy-side profile does not declare and no approval names.
+A request through another instance of the same API that carries that
+instance's placeholder gets the value of the instance it goes through,
+where the library would have left the placeholder.
 
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or body
@@ -233,7 +247,8 @@ answer to the client was cut short; replay re-issues the request, so
 proxy placed the instance's credential, which the captured request
 holds only as a placeholder or redacted, so that a replay places it
 again. A capture at depth `meta`, which keeps no request headers,
-names in `credentialHeaders` the ones that carried a credential.
+names in `credentialHeaders` the ones that carried a credential, which
+another instance's placeholder is not.
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
 filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`
@@ -309,7 +324,7 @@ the envelope's `Host` rule hold, and a mutating capture needs
 `mutate` and both write gates. Each class of header comes back its own
 way. The credential is placed again by the proxy, at the descriptor's
 place, wherever the captured request held it redacted or as a
-placeholder, or where `injected` says the proxy put it.
+placeholder that takes it, or where `injected` says the proxy put it.
 `Idempotency-Key` is minted afresh, and the result's `dedup` says the
 API sees a new request, not a retry. Anything else the capture lost
 refuses the replay with `station_replay_lossy`: a redacted URL, any
@@ -371,6 +386,9 @@ read to a library exactly like proxy absence.
 - `allow.op` on `/v1/forward` and on replay, which needs the operation
   a request belongs to: neither the envelope nor a capture names it
 - a configured list of one-time headers beside `Idempotency-Key`
+- an exact placeholder match, once each library sends the ref it runs
+  under beside `instance` at `/v1/register`: the proxy then swaps that
+  ref's placeholder alone, a clone's included
 - streaming uploads through the envelope (§18; v1 buffers at 32MB)
 - OTLP export
 - remote/TLS mode (§8.4, gated on the multi-tenancy answer)

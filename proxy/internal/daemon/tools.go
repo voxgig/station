@@ -693,7 +693,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 		sendHeaders, sendURL = withCredential(desc.Auth, headers, target, value)
 		// Captured like library traffic: the placeholder where the value
 		// went, never the value (§5.3 copy-on-inject).
-		capHeaders, capURL = withCredential(desc.Auth, headers, target, "[station:"+ref+"]")
+		capHeaders, capURL = withCredential(desc.Auth, headers, target, placeholderFor(ref))
 		injected = true
 	}
 	credential := callCredential(ref, eff, desc.Auth, injected)

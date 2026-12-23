@@ -26,82 +26,95 @@ func TestBindingCarries(t *testing.T) {
 
 // The query cases follow the libraries' `substitute` section, so a
 // credential the proxy places lands where the library would have put it.
+// Each case names the instance whose value it places.
 func TestSwapQuery(t *testing.T) {
 	cases := []struct {
-		name, url, value, want string
+		name, ref, url, value, want string
 	}{
-		{"percent-encoded", "http://h/notes?token=%5Bstation%3Ajoplin%5D", "s3cret",
+		{"percent-encoded", "joplin", "http://h/notes?token=%5Bstation%3Ajoplin%5D", "s3cret",
 			"http://h/notes?token=s3cret"},
-		{"lower-case hex", "http://h/notes?token=%5bstation%3ajoplin%5d", "s3cret",
+		{"lower-case hex", "joplin", "http://h/notes?token=%5bstation%3ajoplin%5d", "s3cret",
 			"http://h/notes?token=s3cret"},
-		{"raw", "http://h/notes?token=[station:joplin]", "s3cret",
+		{"raw", "joplin", "http://h/notes?token=[station:joplin]", "s3cret",
 			"http://h/notes?token=s3cret"},
-		{"tagged instance", "http://h/notes?token=%5Bstation%3Ajoplin%24spare%5D", "s3cret",
+		{"tagged instance", "joplin$spare", "http://h/notes?token=%5Bstation%3Ajoplin%24spare%5D", "s3cret",
 			"http://h/notes?token=s3cret"},
-		{"mixed encoding", "http://h/notes?token=%5Bstation%3Ajoplin$spare%5D", "s3cret",
+		{"mixed encoding", "joplin$spare", "http://h/notes?token=%5Bstation%3Ajoplin$spare%5D", "s3cret",
 			"http://h/notes?token=s3cret"},
-		{"scoped name", "http://h/x?k=%5Bstation%3A%40acme%2Fpets%24prod%5D", "v",
+		{"scoped name", "@acme/pets$prod", "http://h/x?k=%5Bstation%3A%40acme%2Fpets%24prod%5D", "v",
 			"http://h/x?k=v"},
-		{"other parameters byte-identical",
+		{"other parameters byte-identical", "joplin",
 			"http://h/notes?fields=id%2Ctitle&token=%5Bstation%3Ajoplin%5D&limit=10", "s3cret",
 			"http://h/notes?fields=id%2Ctitle&token=s3cret&limit=10"},
-		{"value encoded strictly", "http://h/x?key=%5Bstation%3Ak%5D", "a&b=c d/é!*'()~",
+		{"value encoded strictly", "k", "http://h/x?key=%5Bstation%3Ak%5D", "a&b=c d/é!*'()~",
 			"http://h/x?key=a%26b%3Dc%20d%2F%C3%A9%21%2A%27%28%29~"},
-		{"prefix survives", "http://h/x?auth=Bearer%20%5Bstation%3Ak%5D", "s3cret",
+		{"prefix survives", "k", "http://h/x?auth=Bearer%20%5Bstation%3Ak%5D", "s3cret",
 			"http://h/x?auth=Bearer%20s3cret"},
-		{"every occurrence", "http://h/x?a=%5Bstation%3Ak%5D&b=[station:k]", "v",
+		{"every occurrence", "k", "http://h/x?a=%5Bstation%3Ak%5D&b=[station:k]", "v",
 			"http://h/x?a=v&b=v"},
-		{"a dollar in the value stays literal", "http://h/x?k=%5Bstation%3Ak%5D", "p$1${x}",
+		{"a dollar in the value stays literal", "k", "http://h/x?k=%5Bstation%3Ak%5D", "p$1${x}",
 			"http://h/x?k=p%241%24%7Bx%7D"},
-		{"query before fragment", "http://h/x?token=%5Bstation%3Ajoplin%5D#top", "s3cret",
+		{"query before fragment", "joplin", "http://h/x?token=%5Bstation%3Ajoplin%5D#top", "s3cret",
 			"http://h/x?token=s3cret#top"},
-		{"empty value", "http://h/x?token=%5Bstation%3Ajoplin%5D", "",
+		{"empty value", "joplin", "http://h/x?token=%5Bstation%3Ajoplin%5D", "",
 			"http://h/x?token="},
+		{"a create() clone of the instance", "joplin", "http://h/notes?token=%5Bstation%3Ajoplin%241%5D", "v",
+			"http://h/notes?token=v"},
+		{"a create() clone of a tagged instance", "acme$prod", "http://h/x?k=%5Bstation%3Aacme%2412%5D", "v",
+			"http://h/x?k=v"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, swapped := swapQuery(c.url, c.value)
+			got, swapped := swapQuery(c.url, takesPlaceholder(c.ref, knowsJoplin7), c.value)
 			if got != c.want || !swapped {
 				t.Fatalf("swapQuery = %q, %v; want %q, true", got, swapped, c.want)
 			}
 		})
 	}
 
-	untouched := []struct{ name, url string }{
-		{"path", "http://h/%5Bstation%3Ajoplin%5D/notes/[station:joplin]"},
-		{"path with a query", "http://h/[station:joplin]/x?a=1"},
-		{"fragment", "http://h/x?a=1#%5Bstation%3Ajoplin%5D"},
-		{"question mark in the fragment", "https://h/x#view?token=%5Bstation%3Ak%5D"},
-		{"truncated escape", "http://h/x?t=%5Bstation%3Ajoplin%5"},
-		{"bad escape", "http://h/x?t=%5Bstation%3Ajoplin%ZZ"},
-		{"no placeholder", "http://h/x?a=%5B1%5D&b=2"},
-		{"no name", "http://h/x?t=%5Bstation%3A%5D"},
-		{"never across a parameter", "http://h/x?a=[station:k&b=c]"},
-		{"never across an escaped separator", "http://h/x?a=%5Bstation%3Ak%26b%5D"},
-		{"no query", "http://h/x"},
+	untouched := []struct{ name, ref, url string }{
+		{"path", "joplin", "http://h/%5Bstation%3Ajoplin%5D/notes/[station:joplin]"},
+		{"path with a query", "joplin", "http://h/[station:joplin]/x?a=1"},
+		{"fragment", "joplin", "http://h/x?a=1#%5Bstation%3Ajoplin%5D"},
+		{"question mark in the fragment", "k", "https://h/x#view?token=%5Bstation%3Ak%5D"},
+		{"truncated escape", "joplin", "http://h/x?t=%5Bstation%3Ajoplin%5"},
+		{"bad escape", "joplin", "http://h/x?t=%5Bstation%3Ajoplin%ZZ"},
+		{"no placeholder", "joplin", "http://h/x?a=%5B1%5D&b=2"},
+		{"no name", "k", "http://h/x?t=%5Bstation%3A%5D"},
+		{"never across a parameter", "k", "http://h/x?a=[station:k&b=c]"},
+		{"never across an escaped separator", "k", "http://h/x?a=%5Bstation%3Ak%26b%5D"},
+		{"no query", "joplin", "http://h/x"},
+		{"a sibling instance", "joplin", "http://h/notes?token=%5Bstation%3Ajoplin%24spare%5D"},
+		{"the untagged sibling of a tagged instance", "joplin$spare", "http://h/notes?token=%5Bstation%3Ajoplin%5D"},
+		{"an empty tag", "joplin", "http://h/notes?token=%5Bstation%3Ajoplin%24%5D"},
+		{"a tag not all digits", "joplin", "http://h/notes?token=%5Bstation%3Ajoplin%241a%5D"},
+		{"a digits tag of another api", "joplin", "http://h/notes?token=%5Bstation%3Ajoplinx%241%5D"},
+		{"a digits tag this proxy knows as an instance", "joplin", "http://h/notes?token=%5Bstation%3Ajoplin%247%5D"},
+		{"another api", "joplin", "http://h/notes?token=[station:other]"},
 	}
 	for _, c := range untouched {
 		t.Run("untouched: "+c.name, func(t *testing.T) {
-			if got, swapped := swapQuery(c.url, "s3cret"); got != c.url || swapped {
+			if got, swapped := swapQuery(c.url, takesPlaceholder(c.ref, knowsJoplin7), "s3cret"); got != c.url || swapped {
 				t.Fatalf("swapQuery = %q, %v; want the URL unchanged", got, swapped)
 			}
 		})
 	}
 
-	// The proxy places at any placeholder, as it does in headers: it cannot
-	// tell a clone's ref from its declared instance's. The library's
-	// substitute names one instance, so there a sibling's stays.
-	t.Run("any instance's placeholder", func(t *testing.T) {
-		got, _ := swapQuery("http://h/notes?a=%5Bstation%3Ajoplin%5D&b=%5Bstation%3Ajoplin%24spare%5D", "v")
-		if got != "http://h/notes?a=v&b=v" {
+	t.Run("a sibling's placeholder stays as sent", func(t *testing.T) {
+		got, _ := swapQuery("http://h/notes?a=%5Bstation%3Ajoplin%5D&b=%5Bstation%3Ajoplin%24spare%5D",
+			takesPlaceholder("joplin", knowsJoplin7), "v")
+		if got != "http://h/notes?a=v&b=%5Bstation%3Ajoplin%24spare%5D" {
 			t.Fatalf("swapQuery = %q", got)
 		}
 	})
 }
 
+// knowsJoplin7 stands for a profile that declares joplin$7.
+func knowsJoplin7(ref string) bool { return ref == "joplin$7" }
+
 func TestInjectIsLiteral(t *testing.T) {
 	h := http.Header{"Authorization": {"Bearer [station:k]"}, "X-Key": {"[station:k]"}}
-	sendURL, placed := inject(h, "http://h/x?k=%5Bstation%3Ak%5D", "p$1${x}")
+	sendURL, placed := inject(h, "http://h/x?k=%5Bstation%3Ak%5D", takesPlaceholder("k", knowsJoplin7), "p$1${x}")
 	if !placed {
 		t.Fatal("inject placed nothing")
 	}
@@ -282,7 +295,7 @@ func TestForwardR1CredentialInTheQuery(t *testing.T) {
 	})
 
 	t.Run("an empty value is placed as given", func(t *testing.T) {
-		req := forwardRequest(t, ts, session, envelope(t, up.ts.URL+"/x?key=%5Bstation%3Ak%5D", "GET", nil, ""))
+		req := forwardRequest(t, ts, session, envelope(t, up.ts.URL+"/x?key=%5Bstation%3Avoxgig-solardemo%5D", "GET", nil, ""))
 		req.Header["Station-Credential"] = []string{""}
 		resp := do(t, ts, req)
 		if got := resp.Header.Get("Station-Status"); got != "200" {
@@ -303,7 +316,7 @@ func TestForwardCredentialRefusals(t *testing.T) {
 	}
 	session, binding := registerInstance(t, ts, "voxgig-solardemo", up.ts.URL)
 	grant := binding["grant"].(string)
-	withPlaceholder := envelope(t, up.ts.URL+"/x?key=%5Bstation%3Ak%5D", "GET", nil, "")
+	withPlaceholder := envelope(t, up.ts.URL+"/x?key=%5Bstation%3Avoxgig-solardemo%5D", "GET", nil, "")
 
 	cases := []struct {
 		name   string

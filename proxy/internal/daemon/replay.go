@@ -87,7 +87,8 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 	rawDesc := s.sessions.LatestDescriptor(ref)
 	auth := descriptorAuth(rawDesc)
 
-	req, terr := rebuild(capture, auth)
+	takes := s.placeholders(ref)
+	req, terr := rebuild(capture, auth, takes)
 	if terr != nil {
 		return nil, terr
 	}
@@ -131,12 +132,12 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 		fill := len(req.restore) == 0 && !req.placeholder
 		for _, name := range req.restore {
 			sendHeaders.Set(name, credential(auth, value))
-			capHeaders.Set(name, credential(auth, "[station:"+ref+"]"))
+			capHeaders.Set(name, credential(auth, placeholderFor(ref)))
 		}
-		sendURL, _ = inject(sendHeaders, sendURL, value)
+		sendURL, _ = inject(sendHeaders, sendURL, takes, value)
 		if fill {
 			sendURL = fillCredential(auth, sendHeaders, sendURL, value)
-			capURL = fillCredential(auth, capHeaders, capURL, "[station:"+ref+"]")
+			capURL = fillCredential(auth, capHeaders, capURL, placeholderFor(ref))
 		}
 		injected = true
 		credentialNote = "sent: resolved proxy-side and placed where the captured request had it"
@@ -233,7 +234,7 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 // holds redacted comes back only when it is the credential's own place,
 // which the credential path restores, or a one-time header, which is
 // minted afresh; anything else redacted is gone, and so is the replay.
-func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
+func rebuild(c *CaptureEntry, auth *mcpAuth, takes func(string) bool) (*replayRequest, *toolError) {
 	lossy := func(why string) *toolError {
 		return &toolError{Code: CodeReplayLossy,
 			Message: fmt.Sprintf("capture %d cannot be reconstructed: %s", c.ID, why)}
@@ -271,7 +272,7 @@ func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
 	for _, k := range sortedKeysOf(r.headers) {
 		for _, v := range r.headers[k] {
 			if !strings.Contains(v, redactedMarker) {
-				if placeholderRe.MatchString(v) {
+				if _, holds := swapHeader(v, takes, ""); holds {
 					r.placeholder = true
 				}
 				continue
@@ -286,7 +287,7 @@ func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
 	for _, k := range r.restore {
 		r.headers.Del(k)
 	}
-	if _, has := swapQuery(c.ReqURL, ""); has {
+	if _, has := swapQuery(c.ReqURL, takes, ""); has {
 		r.placeholder = true
 	}
 	return r, nil
