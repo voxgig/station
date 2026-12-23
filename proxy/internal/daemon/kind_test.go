@@ -264,7 +264,8 @@ func TestHmacPlacesNothing(t *testing.T) {
 }
 
 // A profile may name both positions as a list (§5.1); the approval holds
-// both, and a later change to either re-enters pending.
+// both, and a later change to either re-enters pending. A refusal reads as
+// the library's, by position.
 func TestSecretNamedByPosition(t *testing.T) {
 	values := memoryStore(map[string]string{"LOB_USER": "u1", "LOB_PASS": "p1"})
 	up := newUpstream(t)
@@ -300,13 +301,29 @@ func TestSecretNamedByPosition(t *testing.T) {
 		t.Errorf("secrets = %v, want the second derived", approval["secrets"])
 	}
 
-	for _, bad := range []string{`["a.b","c.d","e.f"]`, `[]`, `["a.b","Not Valid"]`, `["a.b",3]`} {
+	none := newTestProxy(t, func(c *Config) {
+		c.StationConfigPath = kindStation(t, values, `,"secret":[]`)
+	})
+	registerFor(t, none, kindDescriptor(up.ts.URL, basicAuth))
+	if approval := approveNow(t, none); !reflect.DeepEqual(approval["secrets"],
+		[]any{"voxgig_solardemo.apikey", "voxgig_solardemo.secret"}) {
+		t.Errorf("secrets = %v, want both derived from an empty list", approval["secrets"])
+	}
+
+	for bad, want := range map[string]string{
+		`["a.b","c.d","e.f"]`: `secret lists 3 secret names, but an instance has at most two credentials (station_config_invalid)`,
+		`["a.b","Not Valid"]`: `second secret name rejected by sekreto: "Not Valid" (station_secret_name)`,
+		`["a.b",3]`:           `second secret name rejected by sekreto: 3 (station_secret_name)`,
+		`["","c.d"]`:          `first secret name rejected by sekreto: "" (station_secret_name)`,
+		`""`:                  `sdk "voxgig-solardemo": secret name rejected by sekreto: "" (station_secret_name)`,
+		`{}`:                  `secret name rejected by sekreto: {} (station_secret_name)`,
+	} {
 		srv, err := NewServer(Config{StationConfigPath: kindStation(t, values, `,"secret":`+bad)}, testToken)
 		if err == nil {
 			srv.Close()
 		}
-		if err == nil || !strings.Contains(err.Error(), "station_secret_name") {
-			t.Errorf("secret %s: err = %v, want station_secret_name", bad, err)
+		if err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("secret %s: err = %v, want it to end %q", bad, err, want)
 		}
 	}
 }
