@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { deepStrictEqual, equal, ok } from 'node:assert'
+import { deepStrictEqual, equal, ok, throws } from 'node:assert'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
@@ -188,6 +188,28 @@ describe('construct', () => {
       { instance: 'lob', feature: { station: { secret: 'lob.admin' } } }), ['lob.admin', 'root:derived'])
     deepStrictEqual(await sent(['lob.user', 'lob.pass'],
       { instance: 'lob', feature: { station: { secret: '' } } }), ['lob.user', 'alice:open sesame'])
+    deepStrictEqual(await sent('lob.user',
+      { instance: 'lob', feature: { station: { secret: ['lob.admin', 'lob.pass'] } } }), ['lob.admin', 'root:open sesame'])
+  })
+
+  test('a station secret option that is not a name or a list of names fails construction', () => {
+    const lob = tableSDK('lob', {
+      needs: ['username', 'password'],
+      options: { auth: { prefix: 'Basic' }, server: {} },
+      schemes: [{ kind: 'basic', name: 'BasicAuth', needs: ['username', 'password'], auth: { prefix: 'Basic' } }],
+    }, () => ({}))
+    provide('lob', { construct: (o: any) => new lob.SDK(o), config: lob.config })
+    const st = new Station({ config: null })
+    const where = 'instance "lob" feature "station" option "secret": '
+    for (const [secret, message] of [
+      [3, 'station_secret_name: ' + where + 'secret name rejected by sekreto: 3'],
+      [['lob.user', 7], 'station_secret_name: ' + where + 'second secret name rejected by sekreto: 7'],
+      [['a.b', 'c.d', 'e.f'], 'station_config_invalid: ' + where + 'secret lists 3 secret names'],
+    ] as [unknown, string][]) {
+      throws(() => st.connect(lob.SDK, { instance: 'lob', feature: { station: { secret } } }),
+        (err: any) => err.message.startsWith(message))
+    }
+    st.close()
   })
 
   test('hmac is the SDK\'s: its key stays, and station places nothing', async () => {

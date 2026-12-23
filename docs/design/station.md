@@ -873,9 +873,15 @@ both. An instance's `secret` replaces its api's whole, as every block
 key does (§3.5): `"lob_eu.user"` on `lob$eu` under an api's
 `["lob.user", "lob.pass"]` gives `lob_eu.user` and `lob_eu.secret`,
 never `lob.pass`. The station feature's own `secret` option, which
-§9's generated feature carries, replaces the profile's names whole in
+§9's generated feature carries, takes a name or a list of names, as
+the profile's `secret` does, and replaces the profile's names whole in
 the same way wherever it is set; its unset default is the empty
-string.
+string. The generated SDK passes it through untyped, so station checks
+it at construction as it checks a profile resolved without validation
+(below), with the same codes and words after
+`instance "<ref>" feature "station" option "secret": `; a number or a
+map there is `station_secret_name`, as a list entry that is not a
+string is.
 
 Every name a profile writes, in either position, is checked as sekreto
 checks a name, and an empty string is never one. `open()` refuses a
@@ -1568,7 +1574,10 @@ stands is in the register: [`upstream.md`](../plan/upstream.md)'s
    register: true, capture: 'meta' }`. A generated SDK refuses an
    option its feature does not declare, so `config.optspec` also
    types the three keys a Station's connect puts beside those:
-   `station`, `calleropts` and `as`.
+   `station`, `calleropts` and `as`. It types `secret` as
+   `` `$ANY` `` too, the form it gives `station`, which the three
+   generations the fixtures cover read, so a name or a list of names
+   passes through the SDK and station checks it (§5.1).
    Per-target adapter source lives in each target's feature container,
    wherever the discovery walk (`ts/src/helpers/featureSource.ts`)
    finds it — `src/feature/station/` for ts/js, `feature/

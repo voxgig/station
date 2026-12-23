@@ -1,3 +1,6 @@
+import { validname } from '@voxgig/sekreto'
+
+import { StationError } from './error'
 import {
   CredentialKind, Descriptor, DescriptorAuth, DescriptorEntity, DescriptorPoint,
 } from './types'
@@ -21,13 +24,46 @@ export function writtenSecret(secret: unknown, index: number): string | undefine
   return 'string' === typeof name && '' !== name ? name : undefined
 }
 
-// The station feature's own `secret` option replaces the block's whole
-// wherever it is set; '' is its unset default.
+export const SECRET_ORDINALS = ['first', 'second']
+
+// A profile's `secret` and the station feature's option are checked alike:
+// one name, or a list of at most two, each a name sekreto accepts.
+export function checkSecret(secret: unknown, where: string): void {
+  if (!Array.isArray(secret)) {
+    if (!validname(secret as string)) {
+      throw new StationError('station_secret_name',
+        where + 'secret name rejected by sekreto: ' + JSON.stringify(secret))
+    }
+    return
+  }
+  if (SECRET_ORDINALS.length < secret.length) {
+    throw new StationError('station_config_invalid',
+      where + 'secret lists ' + secret.length + ' secret names, but an ' +
+      'instance has at most two credentials (§5.1)')
+  }
+  secret.forEach((name: unknown, i: number) => {
+    if (!validname(name as string)) {
+      throw new StationError('station_secret_name',
+        where + SECRET_ORDINALS[i] + ' secret name rejected by sekreto: ' +
+        JSON.stringify(name))
+    }
+  })
+}
+
+// The station feature's own `secret` option: unset when null or '', its
+// default, and otherwise checked, since the SDK passes any value through.
+export function secretOption(ref: string, option: unknown): unknown {
+  if (null == option || '' === option) { return undefined }
+  checkSecret(option, 'instance "' + ref + '" feature "station" option "secret": ')
+  return option
+}
+
+// The option replaces the block's whole wherever it is set.
 export function secretnameOf(
   ref: string, index: number, secret?: unknown, option?: unknown
 ): string {
-  const governing = null == option || '' === option ? secret : option
-  return writtenSecret(governing, index) ?? secretnameDefault(ref, index)
+  return writtenSecret(secretOption(ref, option) ?? secret, index) ??
+    secretnameDefault(ref, index)
 }
 
 function legacySlug(name: string): string {

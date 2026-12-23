@@ -4,9 +4,9 @@ const Fs = require('node:fs')
 const Os = require('node:os')
 const Path = require('node:path')
 
-const { validname } = require('@voxgig/sekreto-js')
-
-const { secretnameDefault, writtenSecret } = require('./descriptor')
+const {
+  SECRET_ORDINALS, checkSecret, secretnameDefault, writtenSecret,
+} = require('./descriptor')
 const { StationError } = require('./error')
 const { BLOCK_DEFAULTS } = require('./shape')
 
@@ -227,40 +227,20 @@ function resolveProfile(config, profileName) {
 // Two instances that EXPLICITLY name one secret are not a collision -
 // that is the shared-key case the api-level `secret` exists for. Both
 // positions count, the second derived as `.secret` (§5.1).
-const ORDINAL = ['first', 'second']
-
 function checksecrets(sdk, profileName) {
   const refs = Object.keys(sdk).sort()
-  const where = (ref) => 'profile "' + profileName + '" sdk "' + ref + '": '
 
   for (const ref of refs) {
     const secret = sdk[ref].secret
-    if (null == secret) { continue }
-    if (!Array.isArray(secret)) {
-      if (!validname(secret)) {
-        throw new StationError('station_secret_name',
-          where(ref) + 'secret name rejected by sekreto: ' + JSON.stringify(secret))
-      }
-      continue
+    if (null != secret) {
+      checkSecret(secret, 'profile "' + profileName + '" sdk "' + ref + '": ')
     }
-    if (ORDINAL.length < secret.length) {
-      throw new StationError('station_config_invalid',
-        where(ref) + 'secret lists ' + secret.length + ' secret names, but an ' +
-        'instance has at most two credentials (§5.1)')
-    }
-    secret.forEach((name, i) => {
-      if (!validname(name)) {
-        throw new StationError('station_secret_name',
-          where(ref) + ORDINAL[i] + ' secret name rejected by sekreto: ' +
-          JSON.stringify(name))
-      }
-    })
   }
 
   // Every first name before any second, so a collision of first names
   // reads the same whatever the second names hold.
   const seen = new Map()
-  for (let index = 0; index < ORDINAL.length; index++) {
+  for (let index = 0; index < SECRET_ORDINALS.length; index++) {
     for (const ref of refs) {
       const written = writtenSecret(sdk[ref].secret, index)
       const derived = undefined === written

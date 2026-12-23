@@ -929,11 +929,13 @@ the second: `["lob.user", "lob.pass"]`. A position the list does not
 reach keeps its derived name, so `["lob.user"]` reads as `"lob.user"`
 does, and `[]` derives both: it is how a file that validates sets an
 api-level list aside, since §5.2 refuses `secret: null`. An instance's
-list replaces its api's whole, as every block key replaces (§8.3), and
-so does the station feature's own `secret` option wherever it is set;
-its unset default is the empty string. A list of three or more is
-`station_config_invalid`, at `open()` and in `resolveProfile` alike,
-before any name in it is read.
+list replaces its api's whole, as every block key replaces (§8.3). A
+list of three or more is `station_config_invalid`, at `open()` and in
+`resolveProfile` alike, before any name in it is read. The station
+feature's own `secret` option also replaces the list whole wherever it
+is set; it takes a name or a list of names, as a block's `secret` does,
+is checked at construction as `resolveProfile` checks a block's
+(`station.md` §5.1), and its unset default is the empty string.
 
 The collision rule covers every resolved name, first and second,
 written or derived. Two instances whose derived second names alone are
@@ -999,12 +1001,13 @@ then the residual:
 
    **A key that holds a secret *name* is exempt, and this is not a
    loophole — it is the whole design.** The top-level `secret` key holds
-   a name, and so does station's own feature option of the same name
-   (`config.options.secret`, `station.md` §9). A blanket key deny-list
-   would reject the very mechanism that keeps values out of the file.
-   The rule: **a `secret`-named key whose value passes sekreto's
-   `validname()` *and* the run bound below is a name and is allowed;
-   anything else under that key is `station_config_secret`.**
+   a name or a list of names, and so does station's own feature option
+   of the same name (`config.options.secret`, `station.md` §9). A
+   blanket key deny-list would reject the very mechanism that keeps
+   values out of the file. The rule: **a `secret`-named key whose value,
+   or each name in a block's list, passes sekreto's `validname()` *and*
+   the run bound below is a name and is allowed; anything else under
+   that key is `station_config_secret`.**
 
    **What `validname()` actually excludes, stated precisely, because
    this is the load-bearing check and it was designed as a name grammar

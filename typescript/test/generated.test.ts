@@ -1,6 +1,6 @@
 
 import { test, describe, before, after, beforeEach } from 'node:test'
-import { equal, ok } from 'node:assert'
+import { deepStrictEqual, equal, ok, throws } from 'node:assert'
 
 import { spawn, ChildProcess } from 'node:child_process'
 import * as Path from 'node:path'
@@ -144,6 +144,30 @@ describe('generated-feature', { skip: !HAVE_SDKS }, () => {
     finally {
       delete process.env.TASKPAD_APIKEY
     }
+  })
+
+  test('the generated feature passes a list of secret names through to station', async () => {
+    const open = () => Station.open({
+      config: {
+        station: 1,
+        profiles: { default: { secrets: { providers: [{ kind: 'memory', values: { A_B: APIKEY } }] } } },
+      },
+    })
+    const secret = ['a.b', 'c.d']
+
+    const st = open()
+    const pad = st.connect(loadSDK(), { base: BASE, feature: { station: { secret } } })
+    deepStrictEqual(secret, pad.options().feature.station.secret)
+    equal('a.b', st.plugins()[0].secretname)
+    ok(0 < (await pad.Todo().list()).length)
+    st.close()
+
+    Station.reset()
+    const refused = open()
+    throws(() => refused.connect(loadSDK(), { base: BASE, feature: { station: { secret: 3 } } }),
+      (err: any) => err.message.startsWith(
+        'station_secret_name: instance "taskpad" feature "station" option "secret": '))
+    refused.close()
   })
 
   test('active feature with no open station is an inert no-op', async () => {

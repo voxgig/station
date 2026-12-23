@@ -20,11 +20,13 @@ main: kit: feature: station: {
       register: true
       capture: 'meta'
     }
-    # What a Station's connect puts here beside the caller's options.
+    # What a Station's connect puts here beside the caller's options; and
+    # `secret`, a name or a list of names, which station checks itself.
     optspec: {
       station: '`$ANY`'
       calleropts: '`$MAP`'
       as: '`$STRING`'
+      secret: '`$ANY`'
     }
   }
 

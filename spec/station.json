@@ -13945,6 +13945,94 @@
        "envtoken": "LOB",
        "secretname": "lob.secret"
       }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": secret name rejected by sekreto: 3",
+      "id": "secretname#option-of-a-number-is-refused",
+      "in": {
+       "option": 3,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": secret name rejected by sekreto: {\"name\":\"lob.user\"}",
+      "id": "secretname#option-of-a-map-is-refused",
+      "in": {
+       "option": {
+        "name": "lob.user"
+       },
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": second secret name rejected by sekreto: 3",
+      "id": "secretname#option-list-holding-a-non-string-is-refused",
+      "in": {
+       "index": 0,
+       "option": [
+        "lob.admin",
+        3
+       ],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": secret name rejected by sekreto: \"Not Valid\"",
+      "id": "secretname#option-name-sekreto-rejects-is-refused",
+      "in": {
+       "option": "Not Valid",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_config_invalid: instance \"lob\" feature \"station\" option \"secret\": secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "secretname#option-of-three-names-is-refused",
+      "in": {
+       "option": [
+        "a.b",
+        "c.d",
+        "e.f"
+       ],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": first secret name rejected by sekreto: \"\"",
+      "id": "secretname#option-list-holding-an-empty-string-is-refused",
+      "in": {
+       "index": 1,
+       "option": [
+        "",
+        "lob.word"
+       ],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
      }
     ]
    },

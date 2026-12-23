@@ -1,5 +1,9 @@
 // A port of typescript/src/descriptor.ts, which is canonical.
 
+const { validname } = require('@voxgig/sekreto-js')
+
+const { StationError } = require('./error')
+
 // The ONLY way to build an env-var token in station, mirroring sdkgen's
 // packageMeta envToken exactly: 'gnarly-pets' -> 'GNARLY_PETS'. The
 // `secretname` corpus section pins the round-trip against sekreto's
@@ -23,11 +27,44 @@ function writtenSecret(secret, index) {
   return 'string' === typeof name && '' !== name ? name : undefined
 }
 
-// The station feature's own `secret` option replaces the block's whole
-// wherever it is set; '' is its unset default.
+const SECRET_ORDINALS = ['first', 'second']
+
+// A profile's `secret` and the station feature's option are checked alike:
+// one name, or a list of at most two, each a name sekreto accepts.
+function checkSecret(secret, where) {
+  if (!Array.isArray(secret)) {
+    if (!validname(secret)) {
+      throw new StationError('station_secret_name',
+        where + 'secret name rejected by sekreto: ' + JSON.stringify(secret))
+    }
+    return
+  }
+  if (SECRET_ORDINALS.length < secret.length) {
+    throw new StationError('station_config_invalid',
+      where + 'secret lists ' + secret.length + ' secret names, but an ' +
+      'instance has at most two credentials (§5.1)')
+  }
+  secret.forEach((name, i) => {
+    if (!validname(name)) {
+      throw new StationError('station_secret_name',
+        where + SECRET_ORDINALS[i] + ' secret name rejected by sekreto: ' +
+        JSON.stringify(name))
+    }
+  })
+}
+
+// The station feature's own `secret` option: unset when null or '', its
+// default, and otherwise checked, since the SDK passes any value through.
+function secretOption(ref, option) {
+  if (null == option || '' === option) { return undefined }
+  checkSecret(option, 'instance "' + ref + '" feature "station" option "secret": ')
+  return option
+}
+
+// The option replaces the block's whole wherever it is set.
 function secretnameOf(ref, index, secret, option) {
-  const governing = null == option || '' === option ? secret : option
-  return writtenSecret(governing, index) ?? secretnameDefault(ref, index)
+  return writtenSecret(secretOption(ref, option) ?? secret, index) ??
+    secretnameDefault(ref, index)
 }
 
 // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -253,6 +290,9 @@ module.exports = {
   canonicalSerialize,
   envtoken,
   normalizeDescriptor,
+  SECRET_ORDINALS,
+  checkSecret,
+  secretOption,
   secretnameDefault,
   secretnameOf,
   writtenSecret,

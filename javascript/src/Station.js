@@ -20,7 +20,9 @@ const {
 const { StationError } = require('./error')
 const { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } = require('./ref')
 const { EventBuffer } = require('./events')
-const { canonicalSerialize, secretnameOf, normalizeDescriptor } = require('./descriptor')
+const {
+  canonicalSerialize, secretOption, secretnameOf, normalizeDescriptor,
+} = require('./descriptor')
 const {
   blockOf, configScope, instanceOptions, loadConfig, refapi, resolveProfile,
   selectProfile,
@@ -447,8 +449,9 @@ class Station {
     const auth = descriptor.auth
     const rung = rungOf(auth, switchedOff(options), profilePlugin?.resolve)
     const declared = this.declaredRef(name)
+    const option = secretOption(declared, fopts?.secret)
     const secretnames = 'none' === rung ? [] : auth.credential.map((_c, i) =>
-      secretnameOf(declared, i, profilePlugin?.secret, fopts?.secret))
+      secretnameOf(declared, i, profilePlugin?.secret, option))
 
     const binding = {
       plugin: name,

@@ -11,7 +11,9 @@ import type { BoundSdk, Definition, ExtensionRow, Extensions, SdkInfo } from './
 import {
   classify, credentialOptions, optionValue, placeOf, rungOf, strip, switchedOff,
 } from './construct'
-import { canonicalSerialize, normalizeDescriptor, secretnameOf } from './descriptor'
+import {
+  canonicalSerialize, normalizeDescriptor, secretOption, secretnameOf,
+} from './descriptor'
 import {
   blockOf, configScope, instanceOptions, loadConfig, refapi, resolveProfile,
   selectProfile, ResolvedProfile,
@@ -374,8 +376,9 @@ export class Station {
     const auth = descriptor.auth
     const rung = rungOf(auth, switchedOff(options), profilePlugin?.resolve)
     const declared = this.declaredRef(name)
+    const option = secretOption(declared, fopts?.secret)
     const secretnames = 'none' === rung ? [] : auth.credential.map((_c: unknown, i: number) =>
-      secretnameOf(declared, i, profilePlugin?.secret, fopts?.secret))
+      secretnameOf(declared, i, profilePlugin?.secret, option))
     const placeholder = placeholderFor(name)
 
     const binding: Binding = {

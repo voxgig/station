@@ -4,9 +4,10 @@ import Os from 'node:os'
 import Path from 'node:path'
 
 import { resolveoptions } from '@voxgig/plugin'
-import { validname } from '@voxgig/sekreto'
 
-import { secretnameDefault, writtenSecret } from './descriptor'
+import {
+  SECRET_ORDINALS, checkSecret, secretnameDefault, writtenSecret,
+} from './descriptor'
 import { StationError } from './error'
 import { BLOCK_DEFAULTS, checkkeys } from './shape'
 import { StationConfig, SdkBlock } from './types'
@@ -127,42 +128,22 @@ export function instanceOptions(block: SdkBlock | undefined, opts?: any): any {
   }
 }
 
-const ORDINAL = ['first', 'second']
-
 function checksecrets(
   sdk: Record<string, SdkBlock>, profileName: string
 ): void {
   const refs = Object.keys(sdk).sort()
-  const where = (ref: string) => 'profile "' + profileName + '" sdk "' + ref + '": '
 
   for (const ref of refs) {
     const secret: unknown = sdk[ref].secret
-    if (null == secret) { continue }
-    if (!Array.isArray(secret)) {
-      if (!validname(secret as string)) {
-        throw new StationError('station_secret_name',
-          where(ref) + 'secret name rejected by sekreto: ' + JSON.stringify(secret))
-      }
-      continue
+    if (null != secret) {
+      checkSecret(secret, 'profile "' + profileName + '" sdk "' + ref + '": ')
     }
-    if (ORDINAL.length < secret.length) {
-      throw new StationError('station_config_invalid',
-        where(ref) + 'secret lists ' + secret.length + ' secret names, but an ' +
-        'instance has at most two credentials (§5.1)')
-    }
-    secret.forEach((name: unknown, i: number) => {
-      if (!validname(name as string)) {
-        throw new StationError('station_secret_name',
-          where(ref) + ORDINAL[i] + ' secret name rejected by sekreto: ' +
-          JSON.stringify(name))
-      }
-    })
   }
 
   // Every first name before any second, so a collision of first names
   // reads the same whatever the second names hold.
   const seen = new Map<string, { ref: string, index: number, derived: boolean }>()
-  for (let index = 0; index < ORDINAL.length; index++) {
+  for (let index = 0; index < SECRET_ORDINALS.length; index++) {
     for (const ref of refs) {
       const written = writtenSecret(sdk[ref].secret, index)
       const derived = undefined === written

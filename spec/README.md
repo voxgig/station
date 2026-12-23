@@ -42,7 +42,10 @@ Basic credential's password takes. An entry's `secret` is the block's:
 a string names the first, a list names each position it reaches, and a
 position it does not reach keeps the derived name. Its `option` is the
 station feature's own `secret` option, which replaces the block's whole
-wherever it is set, and is unset when null or empty.
+wherever it is set, and is unset when null or empty. A set option is
+checked as an `instance` entry's profile `secret` is, whatever `index`
+asks for, and refused with the same code and words after
+`instance "<slug>" feature "station" option "secret": `.
 
 `descriptor` is §4's normalizer. Beside the fields it always had, `auth`
 carries `kind` and `credential`. `kind`, present while auth is active,
