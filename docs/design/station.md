@@ -370,13 +370,15 @@ by the generated station feature and consists of:
    already closed, emits nothing. sdkgen's `metrics` feature counts
    operations the same way.
 4. **Credential placement.** The feature never handles secret values.
-   It arranges for `options.apikey` to hold a placeholder and lets the
-   middleware perform injection (§5).
+   The SDK is constructed holding a placeholder, or no credential, and
+   the middleware places the placeholder where the SDK placed nothing
+   and performs injection (§3.6, §5).
 
 ### 3.1 Binding forms
 
-Four, all producing the identical binding (the placeholder is planted
-at construction in each), because one shape does not fit 20 languages:
+Four, all producing the identical binding (the credential is taken
+out of the options at construction in each, §3.6), because one shape
+does not fit 20 languages:
 
 - **`station.sdk(name)` / `station.create(name, overrides?)`** — the
   declarative front door
@@ -389,8 +391,9 @@ at construction in each), because one shape does not fit 20 languages:
 - **`station.connect(SDK, opts?)`** — where passing a
   class/constructor is idiomatic (ts, js, py, rb, …). Station
   constructs the SDK itself: merges the active profile's options,
-  activates the station feature with explicit ordering (§3.3), plants
-  the placeholder, returns the client. `connect(SDK, { as: 'eu' })`
+  activates the station feature with explicit ordering (§3.3), takes
+  the credential out of the options and holds it (§3.6), returns the
+  client. `connect(SDK, { as: 'eu' })`
   binds a second instance of the same api imperatively — **`as` is a
   tag, not a free name**: the api comes from the SDK being passed, so
   the resulting ref is `<api>$<tag>`, and a full ref is accepted only
@@ -407,10 +410,11 @@ at construction in each), because one shape does not fit 20 languages:
   instance name — `st.options('stripe$eu', extra)` — so the inverted
   binding can say which instance it is building too. The generated feature reads the
   handle from its feature options and performs the same registration
-  and placement during construction. The options are the app's, to
-  print or serialise, so the entry holds nothing secret: the caller's
-  options it carries keep no `apikey`, and nothing a printer reaches
-  through the handle shows a resolved value. This is the *primary* binding
+  during construction, and its transport wrap the same placement on
+  each request. The options are the app's, to print or serialise, so
+  the entry holds nothing secret: the caller's options it carries keep
+  no credential, and nothing a printer reaches through the handle
+  shows a resolved value. This is the *primary* binding
   form for static languages, not a fallback. (Sweeter per-language
   sugar — functional options in go, a builder in java — would be
   generator changes to the SDK targets themselves; deliberately not
@@ -445,12 +449,11 @@ at construction in each), because one shape does not fit 20 languages:
   cannot hold a feature, and haskell and lean, which had none when
   they were last read.
 
-If `adopt()` finds a real credential already resident in the options,
-it hoists the value into the broker, overwrites `options.apikey` with
-the placeholder before construction completes, and emits a one-time
-warning event — so `options()`/`prepare()` become placeholder-safe
-from that point, and the residual exposure is only "the value existed
-in app code beforehand". The plugin's isolation rung (§5) is a visible
+A real credential resident in the options a construction path is
+given is taken out before the SDK sees it, as §3.6 says, so
+`options()` and `prepare()` never carry it, and the residual exposure
+is only "the value existed in app code beforehand". The plugin's
+isolation rung (§5) is a visible
 property everywhere plugins are listed — `station.plugins()`,
 `voxgig-station status`, `station_integrations`, `station_secrets` —
 never a silent downgrade.
@@ -594,11 +597,11 @@ the caller names the instance before construction — the leading name,
 `instance`, or an `as` that is a full ref, at the top of `opts` or in
 `feature.station`. A bare tag, or no name, leaves the instance unknown
 until the SDK's own config is read during construction, which is too
-late to change what the SDK was constructed with; when that instance
-declares `options` the caller did not pass, `connect` and `adopt` emit
-one `station` warning naming the keys and the fix,
-`{ instance: "<ref>" }`. An unnamed `options(extra)` constructs nothing
-itself, so it has no moment to warn. An `instance` corpus entry with a
+late to change what the SDK was constructed with (§3.6); when that
+instance declares `options` or a `base` the caller did not pass,
+`connect` and `adopt` emit one `station` warning naming the keys and
+the fix, `{ instance: "<ref>" }`. An unnamed `options(extra)`
+constructs nothing itself, so it has no moment to warn. An `instance` corpus entry with a
 `ref` pins the merge: it asks for the options that instance is
 constructed with.
 
@@ -609,6 +612,54 @@ outranks the environment, as steps 7 and 8 require and as every
 shipped `selectProfile` implements. All station env vars are namespaced
 `VOXGIG_STATION_*` (`VOXGIG_STATION_URL`, `VOXGIG_STATION_PROFILE`) —
 one prefix, stated as a rule so future vars don't drift.
+
+### 3.6 What station changes in an SDK, and when
+
+**Station's feature init writes nothing into the SDK's options.** A
+generated SDK reads its options once, into an option table, when it is
+constructed: the ts and js SDKs since sdkgen 4.67.0, and the other
+targets as each took the table. From then on a write to the options
+reaches nothing the SDK does, and a feature's `init` runs after that
+read. Station's init used to set `apikey`, `base` and `allow` there, and
+in such an SDK none of the three reached a request: no credential was
+placed, the profile's `base` and allowlist were ignored, and a
+resident key went out as the caller gave it while station reported it
+hoisted. So everything station changes goes in at one of two places,
+both of which every sdkgen SDK honours, before and after the table:
+
+- **Construction.** Every path that builds an SDK's options, `sdk()`,
+  `create()`, `connect()`, `adopt()` and `options()`, builds them
+  before the constructor runs (the `construct` corpus section). It
+  merges the profile's options and `base` where the instance is known
+  then (§3.5). It takes every credential out: the five option names
+  any sdkgen SDK has used for one, `apikey`, `token`, `username`,
+  `password` and `secret`, and, where the instance is known, the
+  options its descriptor's `credential` lists (§4). A value it takes
+  out is hoisted into the broker as that instance's credential, by
+  position, where the descriptor lists it and the instance has a rung,
+  and dropped otherwise. Where the instance is known and its scheme is
+  an API key or a bearer token, the placeholder goes in at each of
+  those options, so the SDK places it itself, wherever and however its
+  own auth places a credential. A value taken out before the instance
+  is known waits, held privately, for the registration that names it.
+- **The transport wrap**, on each request (the `fill`, `allow` and
+  `inject` corpus sections): the allowlist (§16), the placeholder where
+  the SDK placed no credential (§5.3), then the value in place of the
+  placeholder, in the copy that goes on.
+
+Registration reads the SDK's options, never writes them, and emits
+one `station` warning naming what it found: an option of the
+descriptor's `credential` list holding a value station did not put
+there, which the SDK places itself and station holds only to scrub
+(`kept`), and a value construction took out that the instance turned
+out not to need (`dropped`). An unnamed `connect()` cannot know an
+instance's own option names before registration, so a name sdkgen
+derives from a scheme's name (`partnerkey`) stays in the SDK and is
+`kept`. And an unnamed construction of an hmac SDK sdkgen generated
+before 5.0.0, whose signing key is `apikey` and `secret`, takes both
+out, after which the SDK refuses to sign; named, the SDK keeps them.
+Naming the instance (`{ instance: "<ref>" }`) is the fix each warning
+gives.
 
 
 ## 4. The descriptor
@@ -629,7 +680,8 @@ descriptor v1
 ├─ version                       (SDK package version)
 ├─ target                        (language target id, e.g. 'ts', 'go')
 ├─ base, server[]                (base URL + server-variable spec)
-├─ auth: { active, prefix, name?, in?, secretname-default }
+├─ auth: { active, prefix, name?, in?, kind?, credential[],
+│          secretname-default }
 ├─ entities: { <name>: { fields: { <field>: { kind, req? } }, ops: { <op>:
 │      { points: [{ method, path, params, select? }] } } } }
 └─ features: [ name + active state + declared options + transport role ]
@@ -704,12 +756,45 @@ which is what `station_describe` reports as requiredness. And where
 auth is active, `auth` carries the config's `name` and `in` when each
 is a non-empty string. sdkgen writes them only where the credential
 is not a header named `Authorization`, and `in` is `header`, `query`
-or `cookie`. The proxy places a credential it injects where they say,
-as the SDK's own `prepareAuth` does: in a header, under its name and
-with the prefix, or raw in a query parameter or a cookie (§7). The
-corpus pins each rule with an entry in sdkgen's own shape
+or `cookie`; sdkgen 5.0.0 writes `in` on the scheme rather than in
+`options.auth`, so `in` is read from the primary scheme where
+`options.auth` has none. The primary scheme is the one whose `needs`
+equals the config's `needs`, else the first. The proxy places a
+credential it injects where they say, as the SDK's own `prepareAuth`
+does: in a header, under its name and with the prefix, or raw in a
+query parameter or a cookie (§7), and station's transport wrap places
+the placeholder by the same rules (§5.3). Auth is active where the
+config has `options.auth` and its `active` is not `false`, which
+sdkgen 5.0.0 lets a project write. Server variables are
+`options.server.variable` where sdkgen 5.0.0 writes them there, else
+`options.server`.
+
+Two fields say what the credential is, whichever sdkgen wrote the
+config, so a reader never has to ask which one did: `kind` while auth
+is active, and `credential` always, empty while auth is inactive.
+`kind` is how the credential is placed: `apikey`, `bearer`, `basic` or
+`hmac`, the primary scheme's kind where it is one of those four;
+otherwise `basic` where `options.auth.basic` is `true`, which is how
+sdkgen before 5.0.0 marks Basic; otherwise `bearer` where the prefix
+is `Bearer`, in any case, and the credential goes in a header;
+otherwise `apikey`. (sdkgen before 5.0.0 writes `key` for both an API
+key and a bearer token, which is why the prefix decides.) `credential`
+lists the SDK options that hold the credential, in order, each with
+its secret name: the first two of the config's `needs` where it is a
+non-empty list, else `apikey` and `secret` for `basic`, else `apikey`
+alone, and none while auth is inactive. The names are what each
+sdkgen calls them: 5.0.0 calls a bearer token `token`, Basic's two
+`username` and `password` and hmac's `key.id` and `key.secret`, where
+4.x called them `apikey` and `secret`, and where a model declares two
+schemes of one kind 5.0.0 names each after its scheme (`partnerkey`,
+`admin.user`). A secret name is the api's default, as
+`secretname-default` is, by position: `<envtoken>.apikey` for the
+first and `<envtoken>.secret` for the second (§5.1). The corpus pins
+each rule with an entry in sdkgen's own shape
 (`descriptor#sdkgen-shape`, `#field-kinds`, `#auth-in-query`,
-`#auth-renamed-header`).
+`#auth-renamed-header`, and the `#sdkgen5-*` and `#sdkgen4-*`
+entries, each from a config the two generators wrote). The two fields
+are additive, so the descriptor stays version 1.
 
 **Canonical form.** "Byte-equivalent descriptors across languages" is
 only meaningful with a serialization spec, so descriptor v1 defines
@@ -773,6 +858,15 @@ collide across a fleet; two instances whose *resolved* names are equal,
 at least one of them derived, fail `open()` with
 `station_secret_collision`, while two instances that *explicitly* name
 one secret are the shared-key case the api-level `secret` exists for.
+
+An instance whose credential is two values, which is Basic's username
+and password, resolves its second under the same stem with `.secret`
+in place of `.apikey` — `lob` → `lob.secret` → `LOB_SECRET` — and the
+`secretname` corpus section pins it with `index: 1`. A profile's
+`secret` names the first; the second keeps its derived name, unless the
+profile names both, as a list, `secret: ["lob.user", "lob.pass"]`,
+which W11.4 adds to the config shape. The collision rule covers every
+derived name, second ones included.
 
 Deriving it from `envToken` rather than by replacing hyphens is the
 load-bearing part. The model's `name` is an unrestricted string, so a
@@ -865,10 +959,12 @@ Two sekreto semantics station must not paper over, both load-bearing:
 - **R0 (legacy, no station):** `options.apikey` as today. Unchanged.
 - **R1 (solo): hygiene, not a security boundary.** Station asks
   sekreto for the plugin's secret and holds the returned value
-  privately; the SDK's `options.apikey` is an inert placeholder;
-  `prepareAuth` runs normally and places the placeholder where the
-  API's auth model puts a key, usually an `authorization` header and
-  for some APIs a query parameter; the middleware swaps in the real
+  privately; the SDK holds the inert placeholder where construction
+  could put one (§3.6), or no credential at all; `prepareAuth` runs
+  normally and places what it holds where the API's auth model puts a
+  key, usually an `authorization` header and for some APIs a query
+  parameter; the middleware places the placeholder there itself where
+  the SDK placed nothing (Placement, below), and swaps in the real
   value at send time, in header values and in the URL query, where it
   writes the value percent-encoded (the `substitute` corpus section).
   What R1 buys, by construction: `client.options()`
@@ -904,8 +1000,9 @@ Two sekreto semantics station must not paper over, both load-bearing:
 
 The broker's internal keying follows the instance split
 ([`station-declarative-config.md`](./station-declarative-config.md)
-§5.3): **hoisted overrides are keyed by instance** — `adopt()` lifting
-a resident `options.apikey` is a property of that one client — while
+§5.3): **hoisted overrides are keyed by instance** — a credential
+construction took out of one client's options is a property of that
+one client — while
 **the resolution cache is keyed by secret name**, so several instances
 naming one secret share a single resolution, which is the behaviour the
 api-level `secret` key implies. The scrub list is unchanged: every
@@ -949,8 +1046,9 @@ the object graph reachable from `ctx`/`spec`/`ctrl` holds only the
 placeholder, ever. The `inject` corpus section asserts exactly this
 in every language: the request goes out with the value, and the
 fetchdef the SDK holds, the one `ctrl.explain` stores, still carries
-the placeholder. Where generated code makes the copy (swift, rust, c,
-cpp), the section reads the plan the library hands it.
+what the SDK put there, the placeholder or no credential. Where
+generated code makes the copy (swift, rust, c, cpp), the section reads
+the plan the library hands it.
 
 **A placed query reaches error text.** A header never appears in an
 error message, but a URL does: an HTTP client that fails quotes the URL
@@ -986,18 +1084,51 @@ cannot be rewritten at all (go, java, csharp, swift, dart, cpp), the
 equivalent keeps a cause only when every link behind it reads clean. In
 c and rust the transport error is text, so there is no chain to walk.
 
+**Placement.** Where the SDK placed no credential, the transport wrap
+puts the placeholder where the instance's auth says, before it swaps
+in the value, in the copy that goes on (the `fill` corpus section): in
+a header, under its name and with the prefix; in a query parameter,
+strictly encoded, in front of the fragment, in each URL on its own; or
+as a cookie. The rules are the proxy's, which fills a credential the
+same way (§7). It places nothing where the request already carries the
+placeholder anywhere `substitute` would find it, or carries a value
+in that place, so a credential the caller set, or the SDK placed, is
+never replaced. A placeholder in a test-mode request is harmless, and
+the request then has the shape it would have live, so the fill runs in
+every mode; only the swap waits for a live request. The name, prefix
+and switch the SDK's own options give win over the descriptor's
+(`construct`'s `place`).
+
+**Basic** is placed as one composite. The broker holds the instance's
+two credentials by position, and the value it hands the swap is the
+Base64 of the first, a colon and the second. A second missing from
+every store reads as empty, as the SDK reads an unset password (RFC
+7617); a store that cannot answer still fails the request (§5.2).
+
+**hmac is the SDK's.** A signature is computed from each attempt as
+every feature has shaped it, by the SDK's own `hmac` feature, after
+the transport wrap, so station has no value to swap in and nothing to
+place. An hmac instance's rung is `none`: construction leaves its key
+in the SDK's options once the instance is known, registration names
+it `kept` with a warning that station does not hold an hmac key, and
+the scrub holds its values.
+
 **Injection placement:** below every recording feature and never into
 mock transports (§3.3). In c/zig, where the app supplies the base
 transport, the injected value necessarily crosses into that
 app-supplied function — R1 there is conditional, and the tier table
 (§2.2) says so.
 
-SDKs whose model opted out of auth (`isAuthActive` false) skip
-credential planning entirely but get everything else. The model's
-single-credential reality (one `apikey`, no OAuth flows, no rotation)
-keeps v1 honest: one secret name per plugin; the `Binding` reserves a
-keyed name map for when the model grows multi-scheme auth, where
-sekreto's `all(names)` fetches the set in one call (§18). Rotation,
+SDKs whose model opted out of auth (`isAuthActive` false), and
+clients whose options switch auth off, skip credential planning
+entirely but get everything else. The model's reality (one scheme in
+use at a time, at most two values, no OAuth flows, no rotation) keeps
+v1 honest: at most two secret names per plugin, by position; the
+`Binding` reserves a keyed name map for when the model grows
+multi-scheme auth, where sekreto's `all(names)` fetches the set in one
+call (§18). A client that picks a scheme other than the primary one
+(sdkgen 5.0.0's `auth.scheme` option) is outside what station manages:
+its credential is the caller's. Rotation,
 when it comes, has a mechanism waiting too — `refreshSecrets()` drops
 what the broker and sekreto cache, so the next resolve asks the
 stores again, even for a lookup already under way (§5.3).
@@ -1486,6 +1617,13 @@ stands is in the register: [`upstream.md`](../plan/upstream.md)'s
      which is closed unless the model says `strict: false`, so a
      misspelled option is refused (`sdkgen-2`, `sdkgen-5`).
 
+   - Every SDK the feature's range admits (`>=3.6 <6`, `sdkgen-station`'s
+     peer and engines entries) takes station's changes at construction
+     and in its transport alone (§3.6), so one adapter serves sdkgen
+     before the option table, after it, and 5.0.0, whose credential
+     options and scheme kinds the descriptor reads (§4). The fixtures
+     generate each of the three generations (W11.7).
+
    What station still needs here is a generated SDK that registers
    itself with station at module load, in every target that can
    express it ([`station-declarative-config.md`](./station-declarative-config.md)
@@ -1873,12 +2011,19 @@ placed correctly.
   merge, and a name and an untagged ref being one key string told
   apart by their map), `instanceref` (`as`-is-a-tag resolution),
   `descriptor` (config-in → descriptor-out, including
-  the legacy-config sentinel case), `canonical-serialize`
-  (adversarial: non-ASCII names, large ints), `inject`
-  (§5.3 on one request: live at R1 the value goes in a copy of the
-  headers and of the URLs' queries, the fetchdef the SDK holds keeps
-  the placeholder, a resident credential is planted at bind, and
-  nothing is placed in test mode or while auth is inactive),
+  the legacy-config sentinel case, and the credential's `kind` and
+  options from configs each sdkgen generation writes),
+  `canonical-serialize`
+  (adversarial: non-ASCII names, large ints), `construct` (§3.6:
+  what a construction path hands the SDK, which credentials it takes
+  out, hoists or drops, and where the placeholder goes), `fill`
+  (§5.3's placement where the SDK placed nothing, by the proxy's
+  rules), `allow` (§16's allowlist, as station enforces it), `inject`
+  (§5.3 on one request: binding writes nothing into the SDK's options;
+  the request is filled, then live at R1 the value goes in a copy of
+  the headers and of the URLs' queries, Basic as one composite; the
+  fetchdef the SDK holds keeps what the SDK put there; nothing is
+  swapped in test mode, and nothing is placed at the rung `none`),
   `order` (station sees N retry attempts; cache hits produce no http
   event; `station_wrap_order` guard),
   `scrub` (the solo half of `redact`: the exact-value scrub of every
@@ -1887,9 +2032,10 @@ placed correctly.
   was placed in a query; a credential echoed in a response body
   reaches no event),
   `solo` (the solo half of `degrade`: what a station with no proxy
-  refuses before a request goes out, and in which order — `proxy:
-  require` in any mode, then, for a live request, a policy mode other
-  than `live`, the hosts allowlist, and an instance that resolves its
+  refuses before a request goes out, and in which order — the
+  allowlist's operation and method in any mode, then `proxy: require`
+  in any mode, then, for a live request, a policy mode other than
+  `live`, the hosts allowlist, and an instance that resolves its
   secret through the proxy; each refusal's error event carries the
   message of the error the SDK gets back),
   `redact` (the R1-attached `Station-Redact` case, where the
@@ -1996,6 +2142,8 @@ well-behaved:
 | `station_secret_error` | a store could not answer — locked vault, refused login, unreachable host; carries sekreto's message verbatim and is never retried against a weaker store (§5.2) |
 | `station_secret_name` | a configured secret name sekreto rejects as malformed, caught at profile load rather than first request |
 | `station_host_allow` | egress denied by the hosts policy |
+| `station_op_allow` | an operation the instance's `allow.op` policy does not admit, refused before its request (§16) |
+| `station_method_allow` | a request whose method the instance's `allow.method` policy does not admit (§16) |
 | `station_blocked` | egress refused because the instance's policy mode is `block`, the kill switch (§16). Its own code, so a caller can tell an operator's stop from a host off the list |
 | `station_grant_expired` | grant TTL passed and re-registration failed *(reserved for the proxy)* |
 | `station_wrap_order` | the §3.3 position guard tripped |
@@ -2015,7 +2163,7 @@ catalog is stable across ports, and raised by nothing until D2 ships.
 The declarative front door adds thirteen more —
 `station_config_invalid` through `station_feature_order` — catalogued
 in [`station-declarative-config.md`](./station-declarative-config.md)
-§6.4. Together the two tables are the complete catalog of 30 codes,
+§6.4. Together the two tables are the complete catalog of 32 codes,
 pinned exactly (known and unknown strings both) by the `errors` corpus
 section.
 
@@ -2100,9 +2248,17 @@ authoritative copy is proxy-side (§8.3).
 
 - `allow.op` / `allow.method` — the same vocabulary the SDKs already
   enforce (`options.allow`, and the raw-access gate every target
-  implements); station sets these SDK options from policy so
-  enforcement is in the SDK's own pipeline, with station's checks as
-  backstop.
+  implements), which station enforces itself (the `allow` corpus
+  section). It once set the SDK's options from policy, which an SDK
+  that reads its options once ignores (§3.6), and the options' form
+  differs between sdkgen versions. An entity operation the policy does
+  not admit is refused at `PrePoint`, before any request, with
+  `station_op_allow`. Each request then meets the policy in the
+  transport, in every mode, before `proxy: require` and every other
+  check: the operation its context names (`direct` and `graphql`
+  admitted only by their own names, as the SDK admits them, and the
+  ts and js SDKs send `graphql()` as `direct`), then the method,
+  `station_method_allow`. The proxy does not enforce it yet (W11.5).
 - `hosts:` egress allowlist — defaulted from the *proxy-side* view
   of the descriptor's base + server-variable expansion, per §8.3;
   anything else is a policy edit, not a surprise. An entry names a

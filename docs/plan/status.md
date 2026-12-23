@@ -1664,6 +1664,14 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W11 is under way** (D-2026-12-23-1). An SDK that reads its options
+once, at construction, as ts and js SDKs have since sdkgen 4.67.0,
+ignores what station's init wrote into them, so no credential, base or
+allowlist of station's reached a request (`station.md` §3.6). Its item
+1, the corpus and the design text, lands first and alone. Until a
+port's own W11.2 to W11.4 land, its suite fails on `construct`, `fill`,
+`allow` and the reshaped `inject`. typescript goes first.
+
 **W8.4 is done**: python, ruby, php, java, perl, rust, c, csharp, cpp,
 swift, dart, elixir and lua take voxgig/plugin for their ref grammar,
 feature order and option ladder, as typescript and go do. javascript's
@@ -1754,6 +1762,10 @@ waits on the owner.
    reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
+
+2. **W11**, port by port, once its item 1 has landed: each port's
+   W11.2 to W11.4 can be written from `spec/README.md` and the corpus
+   alone, with `typescript` as the reference.
 
 
 ## What each part of W8.4 does

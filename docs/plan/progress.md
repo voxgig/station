@@ -253,6 +253,24 @@ that day (D-2026-11-27-1): local TypeScript first, and completed.
 | W10.7 One call's records joined | DONE | D-2026-11-27-1's second ruling. `sdkgen-17` merged on 2026-11-27 as [voxgig/sdkgen#542] (`823e292`), once CI passed on every lane, and sdkgen 4.50.0 released it that day. In all twenty targets the telemetry span and the debug entry take `correlationId`, the operation context's id that the audit record already carries. Each target's generated feature suite gains a test that two operations give two ids, and that each span's and entry's id is its audit record's; deleting either new line fails it in every target (run). station-view joins on it, merged as [voxgig/station-view#12] (`1fefee0`): a record's `call` comes from `correlationId`, or from a Station event's `corr`, the API and the page filter on it, and a record's detail shows its call's records together. The typescript Station takes the SDK's context id as its events' `corr`, merged as voxgig/station#110 (`4bf5b4e`), so they join too; no station release carries that yet. Codex found nothing in the three. A defect found on the way, in perl's audit, is `sdkgen-24`. |
 
 
+## W11. Station in SDKs that read their options once
+
+Ruled by the owner by question on 2026-12-23 (D-2026-12-23-1): every
+recommendation of the assessment taken, the work started now, beside
+sdkgen 5.0.0, and its two sdkgen asks left to sdkgen's maintainer, for
+a minor after 5.0.0 (`sdkgen-39`, `sdkgen-40`).
+
+| Item | Status | Notes |
+|---|---|---|
+| W11.1 The corpus pins construction, fill and allow, and the descriptor of a 5.0.0 config | IN PROGRESS | On the branch `p8s-ts`, not pushed. `construct` (26 cases), `fill` (25) and `allow` (22) are new; `inject` is reshaped (15), `descriptor` gains `kind` and `credential` on its 8 cases and 13 more from configs sdkgen 4.80.1 and 5.0.0 wrote, `secretname` the second credential (3), `solo` the allowlist's refusals (12), and `errors` `station_op_allow` and `station_method_allow`. The design text is `station.md` §3.6, §4, §5.1, §5.3, §14 and §16. Until a port's W11.2 to W11.4 land, its suite fails on the three new sections and on `inject`. |
+| W11.2 Station gives an SDK only constructor options, and places the credential at its transport | NOT STARTED | All 16 ports, typescript first. Ends the silent loss on SDKs from sdkgen 4.67.0 on. |
+| W11.3 Station enforces the allowlist itself | NOT STARTED | All 16 ports. Design §16 amended. |
+| W11.4 Basic through station; hmac declared unmanaged | NOT STARTED | All 16 ports: the broker's composite; the profile's `secret` as a list in the config shape, its nine mirrors, c's header, cpp's embed and the perl and lua payloads. |
+| W11.5 The proxy reads kind and two credentials | NOT STARTED | Basic's composite under R2, and the allowlist, which the proxy does not enforce today (read, `proxy/internal/daemon`). |
+| W11.6 sdkgen-station templates write no options; cpp compiles on 5.0.0; range `>=3.6 <6` | NOT STARTED | The cpp payload reads `ctx->options` as a field, a method in 5.0.0. |
+| W11.7 Fixtures in three generations, and a CI lane | NOT STARTED | sdkgen 4.60.0 through create-sdkgen 0.35.0, 4.80.1 from npm, and 5.0.0 linked locally until it is published. The workflow change goes in as a patch on `main`. |
+
+
 ## Clients
 
 | Item | Status | Notes |

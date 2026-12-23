@@ -1009,10 +1009,11 @@ then the residual:
    `options` map set anything this SDK would actually send as a
    credential?" — happens where the answer is knowable: at bind time,
    and eagerly for every instance under `station.check()` (§6.6).
-3. **The value never survives anyway.** An `options.apikey` that got
-   past both is hoisted into the broker and replaced by the placeholder
-   before construction completes — that is `adopt()`'s existing
-   behaviour (`station.md` §3.1), and it emits a warning event.
+3. **The value never survives anyway.** A credential option that got
+   past both is taken out of the options every construction path
+   builds, and hoisted into the broker, before the SDK is constructed
+   (`station.md` §3.6); one the instance did not need is dropped, and
+   either way a warning event names it.
 
 **The residual, stated.** A determined author can still put a working
 credential in `options` under a key none of the above recognises and
@@ -1039,8 +1040,8 @@ The broker's internal keying is corrected while it is being touched.
 Today `SecretBroker` caches by slug (`typescript/src/secrets.ts`), which
 at instance granularity is simply wrong. The decomposition is:
 
-- **hoisted overrides keyed by instance** — `adopt()` lifting a resident
-  `options.apikey` is a property of that one client;
+- **hoisted overrides keyed by instance** — a credential construction
+  took out of one client's options is a property of that one client;
 - **the resolution cache keyed by secret name** — so several instances
   naming one secret share a single resolution, which is the behaviour
   the api-level `secret` key implies;

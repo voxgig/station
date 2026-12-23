@@ -104,6 +104,7 @@ the plan depends on all of them.
 | **W8** | Take voxgig/plugin as a dependency | `station-plugin-adoption.md`, `station-and-plugin.md`; D-2026-11-11-4 | W8.1, its design note, done | anyone; canonical first |
 | **W9** | Observe traffic locally | `station-extensions.md`; D-2026-11-16-1 | W8's item 6, done in typescript | anyone; typescript first |
 | **W10** | The extensions, complete in local TypeScript | `station-extensions.md`, §7; D-2026-11-27-1 | W9 | anyone; typescript only |
+| **W11** | Station in SDKs that read their options once | §3.6, §4, §5.3, §16; D-2026-12-23-1 | nothing | anyone; typescript first, then port by port |
 
 ```
 W0 ──► W1 ──┬──► W2 ──► release 0.3.0 ──► W5.5 onward (attach) ──► W6 ──► W7
@@ -113,6 +114,7 @@ W5.1 (the proxy builds, and CI holds it) depends on nothing and can start today.
 W8 (plugin as a dependency) starts with a design note, which depends on nothing.
 W9 (observe traffic locally) rests on W8's item 6, which is done in typescript.
 W10 (the extensions in local typescript) follows W9; its item 7 waits on an sdkgen release.
+W11 (SDKs that read their options once) depends on nothing; its item 1 gates the rest.
 ```
 
 W0 and W1 are done. W1 came before any new code because the queue was
@@ -538,6 +540,57 @@ records joined; an MCP client drives the same SDKs over stdio and
 streamable HTTP, with §7's in-process tools and gates; and both
 repositories' tests pass on npm's station.
 
+### W11. Station in SDKs that read their options once
+
+Ruled by the owner by question on 2026-12-23 (D-2026-12-23-1): now,
+beside sdkgen 5.0.0 rather than after it. A generated SDK reads its
+options once, into an option table, when it is constructed: the ts and
+js SDKs since sdkgen 4.67.0, and the other targets as each took the
+table. Station's feature init wrote `apikey`, `base` and `allow` into
+the options after that read, so in those SDKs no credential reached a
+request, the profile's base and allowlist were ignored, and a resident
+key went out as the caller gave it while station reported it hoisted
+(`station.md` §3.6). The fixtures generate on sdkgen 4.60.0, which
+predates the table, so no suite saw it. sdkgen 5.0.0 renames the
+credential options by scheme, moves `auth.in` to the scheme and
+server variables under `variable`, and stops a cpp SDK carrying station
+from compiling.
+
+1. The corpus pins what station hands a constructor (`construct`),
+   where it puts the placeholder when the SDK put none (`fill`), what
+   the allowlist admits (`allow`), and `inject` on SDKs that are not
+   written to at init; the descriptor reads 5.0.0's config and gains
+   `kind` and `credential`; the second credential has a secret name;
+   two codes join the catalog. With the design text.
+2. Every port gives an SDK only constructor options, takes a resident
+   credential out of them, and places the credential in its transport
+   wrap; its init writes nothing; registration warns of what it kept
+   and dropped.
+3. Every port enforces the allowlist itself: an entity operation at
+   `PrePoint`, each request in the transport.
+4. Basic through station, as a composite of two credentials; hmac
+   declared unmanaged; the profile's `secret` may name both
+   credentials, in the config shape and every mirror of it.
+5. The proxy reads `kind` and both credentials, places Basic's
+   composite under R2, and enforces the allowlist.
+6. sdkgen-station: each template writes nothing into the SDK's
+   options, cpp's payload compiles on 5.0.0, and the range is
+   `>=3.6 <6`.
+7. Fixtures in three generations: sdkgen 4.60.0 through create-sdkgen
+   0.35.0, 4.80.1 from npm, and 5.0.0, linked from an sdkgen checkout
+   until it is published, never committed as a path. Their CI lane is
+   a patch.
+
+Item 1 comes first, alone, so the ports can be written from it. Item 2
+to 4 then go port by port, typescript first; javascript and go follow,
+and the rest as their owners take them.
+
+**Exit:** every port runs all twenty-two corpus sections; the
+typescript fixtures pass against SDKs of all three generations, each
+request carrying the credential where the API's auth puts it, and a
+resident key never reaching the wire; and no port writes into an SDK's
+options after construction.
+
 
 ## 5. The decisions
 
@@ -587,6 +640,7 @@ No decision is open.
 | **0.4.0** | Released 2026-11-27 from `8639364`: W4.10, every port on struct's `$NOF` (D-2026-11-17-1), with typescript's extension host (W8.6) and its first two extension points (W9.1). | Done |
 | **0.5.0** | Released 2026-11-28 from `b26a62a` (D-2026-11-28-1), carrying W10's work: the typescript Station's `secrets()` and `policies()`, and the SDK's id as an op's `corr`. | Done |
 | **0.6.0** | Attach in typescript and javascript, with the proxy binary released beside them. Phase 1's exit. It was to be 0.4.0, until D-2026-11-17-1 gave that release to the flag day, and then 0.5.0, until D-2026-11-28-1 gave that one to W10 (D-2026-12-04-1). | W5 items 1–7 |
+| **0.6.0 or 0.7.0** | W11: station in SDKs that read their options once, sdkgen 4.67.0 to 5.0.0. It is 0.6.0 if it is ready before attach, which then moves to 0.7.0, and 0.7.0 otherwise (D-2026-12-23-1). | W11 items 1–4 and 6 in every port, so CI is green |
 
 Every release moves every port (`make version-set`), and one dispatch
 of `release.yml` on that commit ships every one with a release route.
