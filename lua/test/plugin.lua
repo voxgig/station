@@ -76,7 +76,7 @@ local function numtext(v)
     return string.format('%d', v)
   end
   for digits = 1, 17 do
-    local text = string.format('%.' .. digits .. 'g', v)
+    local text = string.gsub(string.format('%.' .. digits .. 'g', v), ',', '.')
     if tonumber(text) == v then
       return string.find(text, '[.e]') and text or text .. '.0'
     end
@@ -131,12 +131,12 @@ testcase('plugin: a name outside the ref grammar orders like any other', functio
     '"f1": { "active": false } }'), 'first,second')
 
   local err = raised(function()
-    order_of('{ "z!": { "order": { "after": "x y" } }, "x y": { "order": { "after": "z!" } }, ' ..
+    order_of('{ "Z!": { "order": { "after": "x y" } }, "x y": { "order": { "after": "Z!" } }, ' ..
       '"free": {} }')
   end)
   checkeq(err.code, 'station_feature_order')
   checkeq(err.message,
-    'station_feature_order: feature ordering constraints form a cycle among [x y, z!]')
+    'station_feature_order: feature ordering constraints form a cycle among [Z!, x y]')
 end)
 
 testcase('plugin: a band orders by its value and keeps it', function()

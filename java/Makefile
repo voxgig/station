@@ -53,6 +53,10 @@ build:
 # build (STATION_PROXY_BIN, or ../proxy/voxgig-station).
 TESTCP = build/classes:build/test:build/struct:$(SEKRETO)/java/build/classes:$(OMNI)/java/build
 
+# Java changes letter case by the machine's language, and in Turkish the
+# capital of `i` is not `I`.
+TURKISH = -Duser.language=tr -Duser.country=TR
+
 test: build
 	@test -n "$(OMNI)" || { echo "station: voxgig/omni not found - set OMNI_HOME" >&2; exit 1; }
 	$(MAKE) -C $(OMNI)/java build
@@ -60,7 +64,9 @@ test: build
 	javac -cp build/classes:build/struct:$(SEKRETO)/java/build/classes:$(OMNI)/java/build -d build/test test/StationTest.java test/com/voxgig/station/*.java
 	cp -r test/resources/. build/test/
 	java -cp $(TESTCP) StationTest
+	java $(TURKISH) -cp $(TESTCP) StationTest
 	java -cp $(TESTCP) com.voxgig.station.AttachTest
+	java $(TURKISH) -cp $(TESTCP) com.voxgig.station.AttachTest
 	java -cp $(TESTCP) com.voxgig.station.BytesTest
 	java -cp $(TESTCP) com.voxgig.station.AttachDaemonTest
 

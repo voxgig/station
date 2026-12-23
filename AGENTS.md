@@ -194,6 +194,13 @@ check a new reader or writer against node, not against the library. The
 ports do not all keep the rule yet: W2.28 in `docs/plan/progress.md` lists
 where each still parts from it.
 
+Nor does an answer depend on the machine's language. A port changes
+letter case, sorts, and reads and writes a number the same way in every
+locale: in Turkish the capital of `i` is not `I`, and in German 1.5 is
+`1,5`. java's and lua's suites run a second time in Turkish, lua's by
+`tools/turkish.sh`, which runs any command so. c and cpp do not keep this
+yet (W2.29).
+
 ## Release and publish
 
 **Every port shares one version: the one in `VERSION`.** Every port but go

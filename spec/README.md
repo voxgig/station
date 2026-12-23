@@ -83,6 +83,13 @@ cpp's refuses a number past a double's normal range, such as `1e400` or
 least double. perl's reads an integer of more than twenty digits as a
 string, so 1e20 is written with its exponent here.
 
+Four entries hold a port to one answer in every language: a key
+`APIKEY` in `config`, a legacy name with an `i` and numbers among the
+text fields in `descriptor`, and keys of mixed case in `canonical`. A
+port that changes case, sorts or writes a number by the process's
+locale fails them only where that is not C's, so `java` and `lua` run
+this file a second time in Turkish, whose capital of `i` is not `I`.
+
 `event` is §6's StationEvent as one instance emits it, solo. A fake SDK
 is bound to a station as the instance `plugin` names, and either sends
 one request through its transport (`http`, which the fake answers 200)

@@ -272,6 +272,32 @@ testcase('canonical: a number is written as the canonical writes it', function()
   checkeq(st.attach.header_text(2 ^ 63), '9223372036854776000')
 end)
 
+-- The suite runs in Turkish too, whose capital of `i` is not `I`, which
+-- sorts `Zed` after `apple`, and whose decimal point is a comma.
+testcase('letters, order and numbers follow no locale', function()
+  local A = st.attach
+  checkeq(st.camelify('indigo-sky'), 'IndigoSky')
+  checkeq(A.header({ 'STATION-ID', 'x' }, 'station-id'), 'x')
+  checkeq(table.concat(A.redact_names({ 'x_a', 'x1', 'X-API-Key' }), ' '), 'x-api-key x1 x_a')
+  checkeq(st.canonical_serialize(A.envelope_of('http://pad.test/', 'options',
+    { ['ACCEPT-ENCODING'] = 'gzip', half = 1.5 }, 2.5, {})),
+    '{"body":"2.5","headers":{"half":"1.5"},"method":"OPTIONS","url":"http://pad.test/"}')
+  checkeq(st.parse_config('{"v":1.' .. string.rep('5', 250) .. '}').v, 14 / 9)
+
+  local descriptor = st.normalize_descriptor({
+    main = { name = 0.5, slug = 1.5, version = 2.5, target = 3.5 },
+    options = { base = 4.5, auth = { prefix = 5.5 }, server = { Zed = 6.5, apple = 7.5 } },
+    entity = { pet = { op = { load = { points = { { method = 8.5, orig = 9.5 } } } } } },
+    feature = { retry = { transport = 10.5 } },
+  })
+  checkeq(st.canonical_serialize(descriptor),
+    '{"auth":{"active":true,"prefix":"5.5","secretname":"1_5.apikey"},"base":"4.5",' ..
+    '"entities":{"pet":{"fields":{},"ops":{"load":{"points":[{"method":"8.5","params":[],' ..
+    '"path":"9.5"}]}}}},"envtoken":"1_5","features":[{"active":false,"name":"retry",' ..
+    '"transport":"10.5"}],"name":"0.5","server":[{"name":"Zed","value":"6.5"},' ..
+    '{"name":"apple","value":"7.5"}],"slug":"1.5","station":1,"target":"3.5","version":"2.5"}')
+end)
+
 -- This port runs no `config` section yet, so the raw-text cases it
 -- carries are pinned here.
 testcase('config: an unpaired surrogate escape is refused', function()
@@ -1152,11 +1178,12 @@ local function envonlywarnings(station)
 end
 
 modecase('env-only', 'env-only-says-so', function()
-  local station = chainstation({ { kind = 'env' }, { kind = 'hashicorp' }, { kind = 'dotenv' } })
+  local station = chainstation({ { kind = 'env' }, { kind = 'hashicorp' }, { kind = 'dotenv' },
+    { kind = 'Keychain' } })
   local warned = envonlywarnings(station)
   checkeq(#warned, 1, 'an env-only station must say so when the chain names other stores')
   check(string.find(warned[1], 'sekreto is not loaded', 1, true) ~= nil, warned[1])
-  check(string.find(warned[1], '[dotenv, hashicorp]', 1, true) ~= nil, warned[1])
+  check(string.find(warned[1], '[Keychain, dotenv, hashicorp]', 1, true) ~= nil, warned[1])
   checkeq(station:status().secrets, 'env-only')
   checkeq(#envonlywarnings(chainstation({ { kind = 'env' } })), 0, 'an env chain needs no sekreto')
 end)
@@ -1494,6 +1521,11 @@ testcase('adapter-anchor', function()
   checkeq(anchorof({ { name = 'retry', active = true }, { name = 'test', active = true } }),
     '__after__=test')
   checkeq(anchorof({ { name = 'station', active = true }, { name = 'retry' } }), '')
+  -- The generated constructor sorts a map's names with table.sort.
+  local first = { 'Zed', 'apple' }
+  table.sort(first)
+  checkeq(anchorof({ Zed = { active = true }, apple = { active = true } }),
+    '__before__=' .. first[1])
 end)
 
 testcase('options-keeps-the-list-form', function()

@@ -9,14 +9,19 @@
 # saying so, without the lua5.4 headers and libcrypto. The attach suites
 # need luasocket, as the link does, and skip, saying so, without it; the
 # daemon suite skips too without the daemon (make -C ../proxy build).
+# Then every suite runs again in Turkish, as an application may set any
+# locale.
 
 LUA ?= lua5.4
 
-.PHONY: build test clean inspect
+.PHONY: build test suites clean inspect
 
 build:
 
-test:
+test: suites
+	LUA_INIT="assert(os.setlocale(''))" ../tools/turkish.sh $(MAKE) suites
+
+suites:
 	$(LUA) test/station.lua
 	$(LUA) test/declarative.lua
 	$(LUA) test/plugin.lua

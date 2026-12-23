@@ -1,7 +1,12 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.28's first
-part: swift reads a `station.json` as `JSON.parse` does. It refused
+Snapshot, **2026-12-17**. `main`'s last code change is W2.29's first
+part: java and lua answer the same whatever the machine's language. In
+Turkish both looked a credential up under the wrong name, java let a
+key named `APIKEY` through its check, and lua refused most
+`station.json` files. Before it came W2.28's first part
+(voxgig/station#230): swift reads a `station.json` as `JSON.parse`
+does. It refused
 one with Windows line endings, or with a string that begins with a
 combining accent, and read numbers such as `01` that are not JSON.
 Before it came W2.27's corpus and D-2026-12-23-1
@@ -612,6 +617,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.29's first part, run here on its branch**, on openjdk 21.0.13.1
+  and Lua 5.4.6, with the daemon built. `make -C java test` passes,
+  `StationTest`'s 91 tests and `AttachTest`'s 76 each twice, the second
+  time in Turkish. `make -C lua test` passes, every suite twice: 55, 46
+  and 12 tests, without sekreto 53, 39 and 12, the conformance suite's
+  21 and the attach suites' 77 and 5. On `main`, three of java's tests
+  and 63 of lua's fail in Turkish. Each of the sixteen ports passes the
+  corpus's four new entries. Of fifty deliberate breaks, forty-one fail
+  a suite and nine change nothing. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W2.28's first part, run here on its branch**, on Swift 6.4.1 and
   node v22.23.5, with the daemon built: swift's whole suite passes, 150
   tests, three of them new, and the conformance suite of each of the
@@ -1718,11 +1734,16 @@ reader does, but for two names that differ only in how an accented
 letter is composed. Eight ports still read texts `JSON.parse` refuses,
 and go and php escape U+2028 and U+2029. Its row lists each.
 
-**W2.29 is not started**: java, lua and cpp change letter case, and c
-and cpp read a decimal point, by the process's locale. In Turkish the
-first three look credentials up under the wrong name, and java's check
-lets a key named `APIKEY` through; in German the last two read `1.5`
-as 1.
+**W2.29 is under way**: java and lua answer the same whatever the
+machine's language, and their suites run a second time in Turkish. c
+and cpp still read a decimal point, and cpp changes letter case, by the
+locale an application sets: in German both read `1.5` as 1, and in
+Turkish cpp looks credentials up under the wrong name.
+
+**W2.30 is not started**: where a descriptor's text field holds a
+number or a boolean, every port but javascript writes some of them
+otherwise than the canonical, which writes `String(value)`. Its row
+lists each.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1773,17 +1794,16 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. W2.29 and W2.28
-wait on nobody. The rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.29, W2.28
+and W2.30 wait on nobody. The rest waits on the owner.
 
-1. **W2.29**, what the machine's language changes in java, lua, c and
-   cpp. On a Turkish machine java finds no credential whose name it
-   derives from a slug with an `i`.
+1. **W2.29**'s c and cpp, whose number readers follow the locale's
+   decimal point. The same functions read `01` and a raw newline in a
+   string, which is their part of W2.28, so one change can do both.
 2. **W2.28**, every port's JSON against JavaScript's, which its row
-   lists port by port. The readers of c and cpp come next: they are
-   station's own code, and read numbers such as `01` and a raw newline
-   in a string.
-3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+   lists port by port.
+3. **W2.30**, a number or a boolean in a descriptor's text fields.
+4. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -2268,8 +2288,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.29's first part: java and lua answer the same whatever the
+  machine's language** (2026-12-23). In Turkish the capital of `i` is
+  not `I`, so both built the wrong names for a slug with an `i`, and
+  java's check let a key named `APIKEY` through. lua also sorted keys
+  and wrote numbers by the locale, and refused most `station.json`
+  files in Turkish. Both name the case they mean now, their suites run
+  a second time in Turkish, and the corpus holds four more entries.
 - **W2.28's first part: swift reads a `station.json` as `JSON.parse`
-  does** (2026-12-23). swift refused a file with Windows line endings,
+  does** (2026-12-23, voxgig/station#230). swift refused a file with Windows line endings,
   or with a string that begins with a combining accent, because it
   walked the text by `Character`, and read `01`, `1.` and a raw newline
   in a string, which are not JSON. It reads by byte now, by JSON's own

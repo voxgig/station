@@ -201,6 +201,10 @@ port with a wire client does: `proxy` is `'auto'`, `'require'`,
   to read one from.
 - **The token file** is read under `HOME` at each call, as valid UTF-8
   only, and trimmed of white space and NUL, as perl's is.
+- **A locale the application sets** changes no answer. Where its letter
+  case is not C's, as in Turkish, `string.lower` and `string.upper` are
+  station's own while struct validates the config, since struct finds a
+  type by them.
 
 ## Test
 
@@ -220,7 +224,10 @@ sibling), which stands in for the generated SDK's copy, and voxgig/sekreto
 and voxgig/plugin checkouts (`SEKRETO_HOME` and `PLUGIN_HOME`, or
 siblings), which stand in for its sekreto. `make test` runs the unit,
 declarative and plugin suites once more with `STATION_SEKRETO=off`,
-which leaves sekreto off the path. The plugin suite holds station's
+which leaves sekreto off the path, and then every suite again in
+Turkish, by [`tools/turkish.sh`](../tools/turkish.sh), since
+`string.lower`, `<` and a number's text follow the locale an
+application sets. The plugin suite holds station's
 side of each call into the module's copy of plugin, and runs the
 module in a process with nothing else on the path. The mini vault
 cases build sekreto's
