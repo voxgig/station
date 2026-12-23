@@ -334,6 +334,9 @@ static omni_result subject_feature(omni_subject *self, omni_json **args, size_t 
       if (NULL != vxstn_map_get(fault, "key")) {
         vxstn_map_set(row, "key", vxstn_clone(vxstn_map_get(fault, "key")));
       }
+      if (!omni_isnone(omni_map_get(vin, "message"))) {
+        vxstn_map_set(row, "message", vxstn_clone(vxstn_map_get(fault, "message")));
+      }
       omni_list_push(rows, to_omni(row));
       vxstn_val_free(row);
     }

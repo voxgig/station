@@ -400,9 +400,10 @@ DRIVERS = {
   # mistyped entry.
   'feature' => lambda { |vin|
     unless vin['check'].nil?
+      keys = %w[code feature key] + (vin['message'] ? ['message'] : [])
       next VoxgigStation.check_features(denull(vin['check']),
                                         { 'features' => denull(vin['features']) })
-                        .map { |f| f.slice('code', 'feature', 'key') }
+                        .map { |f| f.slice(*keys) }
     end
 
     if vin['merged'].nil?

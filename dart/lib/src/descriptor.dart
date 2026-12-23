@@ -332,7 +332,7 @@ String canonicalSerialize(dynamic value) {
     return value.toDouble().isFinite ? numberText(value) : 'null';
   }
   if (value is String) {
-    return _jsonString(value);
+    return jsonEncode(value);
   }
   if (value is List) {
     return '[' + value.map(canonicalSerialize).join(',') + ']';
@@ -342,7 +342,7 @@ String canonicalSerialize(dynamic value) {
     keys.sort(_bytewise);
     return '{' +
         keys
-            .map((k) => _jsonString(k) + ':' + canonicalSerialize(value[k]))
+            .map((k) => jsonEncode(k) + ':' + canonicalSerialize(value[k]))
             .join(',') +
         '}';
   }
@@ -375,44 +375,4 @@ int _bytewise(String a, String b) {
     }
   }
   return ab.length - bb.length;
-}
-
-// Minimal JSON string escaping, matching the reference JSON.stringify:
-// quote and backslash, the short escapes, \u00xx for other control
-// characters; everything else (non-ASCII included) passes through raw.
-String _jsonString(String s) {
-  final out = StringBuffer('"');
-  for (final unit in s.codeUnits) {
-    switch (unit) {
-      case 0x22:
-        out.write(r'\"');
-        break;
-      case 0x5c:
-        out.write(r'\\');
-        break;
-      case 0x08:
-        out.write(r'\b');
-        break;
-      case 0x09:
-        out.write(r'\t');
-        break;
-      case 0x0a:
-        out.write(r'\n');
-        break;
-      case 0x0c:
-        out.write(r'\f');
-        break;
-      case 0x0d:
-        out.write(r'\r');
-        break;
-      default:
-        if (unit < 0x20) {
-          out.write('\\u' + unit.toRadixString(16).padLeft(4, '0'));
-        } else {
-          out.writeCharCode(unit);
-        }
-    }
-  }
-  out.write('"');
-  return out.toString();
 }

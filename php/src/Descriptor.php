@@ -404,6 +404,10 @@ function string_text(mixed $value): string
     return is_int($value) || is_float($value) ? number_text($value) : (string) $value;
 }
 
+// A string as JSON.stringify writes it, a byte that is not UTF-8 as U+FFFD.
+const STRINGIFY = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+    | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
+
 /**
  * Canonical serialization (design station.md 4): UTF-8, object keys
  * sorted bytewise, no insignificant whitespace, minimal JSON escaping.
@@ -425,12 +429,7 @@ function canonical_serialize(mixed $value): string
         return is_finite((float) $value) ? number_text($value) : 'null';
     }
     if (is_string($value)) {
-        // Minimal escaping: no \/ and no \uXXXX for non-ASCII, matching
-        // the ts JSON.stringify reference bytes.
-        return json_encode(
-            $value,
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-        );
+        return json_encode($value, STRINGIFY);
     }
     if (is_array($value)) {
         if (array_is_list($value)) {
@@ -446,10 +445,7 @@ function canonical_serialize(mixed $value): string
         usort($keys, 'strcmp');
         $parts = [];
         foreach ($keys as $k) {
-            $parts[] = json_encode(
-                $k,
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-            ) . ':' . canonical_serialize($value[$k]);
+            $parts[] = json_encode($k, STRINGIFY) . ':' . canonical_serialize($value[$k]);
         }
         return '{' . implode(',', $parts) . '}';
     }

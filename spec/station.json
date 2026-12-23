@@ -471,6 +471,29 @@
       "out": "{\"n\":100}"
      },
      {
+      "id": "canonical#text-that-needs-no-escape",
+      "in": {
+       "t": "\u007f\u0080\u00e9\u2028\u2029\ufeff😀/<>&'",
+       "\u007f\u0080\u00e9\u2028\u2029\ufeff😀/<>&'": "t"
+      },
+      "out": "{\"t\":\"\u007f\u0080\u00e9\u2028\u2029\ufeff😀/<>&'\",\"\u007f\u0080\u00e9\u2028\u2029\ufeff😀/<>&'\":\"t\"}"
+     },
+     {
+      "id": "canonical#escapes-in-text",
+      "in": {
+       "\b\t\n\u000b\f\r\u001f\"\\": "t",
+       "t": "\b\t\n\u000b\f\r\u001f\"\\"
+      },
+      "out": "{\"\\b\\t\\n\\u000b\\f\\r\\u001f\\\"\\\\\":\"t\",\"t\":\"\\b\\t\\n\\u000b\\f\\r\\u001f\\\"\\\\\"}"
+     },
+     {
+      "id": "canonical#escapes-that-were-text",
+      "in": {
+       "t": "\\u2028 \\u003c \\ufffd \ufffd"
+      },
+      "out": "{\"t\":\"\\\\u2028 \\\\u003c \\\\ufffd \ufffd\"}"
+     },
+     {
       "in": "plain \"quoted\" text",
       "out": "\"plain \\\"quoted\\\" text\""
      },
@@ -1821,6 +1844,22 @@
            "options": {
             "access_key": "v"
            }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.a.secret is not a valid sekreto name, so it cannot be a name and must not be a value: \"A \\\"\\\\/<>&\\n\\u0001\u007f\u00e9\u2028\u2029\ufeff😀\"",
+      "id": "config#secret-value-refusal-message-in-full",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": "A \"\\/<>&\n\u0001\u007f\u00e9\u2028\u2029\ufeff😀"
           }
          }
         }
@@ -7683,6 +7722,63 @@
       }
      },
      {
+      "id": "envelope#answer-not-json-line-break-in-a-string",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress\ndenied\"}}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-not-json-comment",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"}/* */}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
+      "id": "envelope#answer-not-json-nan",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"},\"n\":NaN}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "lost": {
+        "delivered": true
+       }
+      }
+     },
+     {
       "id": "envelope#answer-no-body",
       "in": {
        "answer": {
@@ -9458,6 +9554,68 @@
         "code": "station_feature_option",
         "feature": "retry",
         "key": "retries"
+       }
+      ]
+     },
+     {
+      "id": "feature#check-refusal-messages-in-full",
+      "in": {
+       "check": {
+        "nosuch": {},
+        "test": {
+         "entity": "a \"note\"",
+         "net": [
+          {
+           "a": "\u00e9\u2028\\/",
+           "b": 1
+          },
+          1e+21,
+          1e-7,
+          null,
+          true
+         ],
+         "seed": 1
+        }
+       },
+       "features": [
+        {
+         "active": false,
+         "name": "test",
+         "options": {
+          "active": false
+         },
+         "optspec": {
+          "entity": "`$MAP`",
+          "net": "`$MAP`"
+         },
+         "strict": true
+        }
+       ],
+       "message": true
+      },
+      "out": [
+       {
+        "code": "station_feature_unknown",
+        "feature": "nosuch",
+        "message": "the SDK has no feature \"nosuch\"; it declares [test]"
+       },
+       {
+        "code": "station_feature_option",
+        "feature": "test",
+        "key": "entity",
+        "message": "feature \"test\" option \"entity\" expects map, but found string: \"a \\\"note\\\"\""
+       },
+       {
+        "code": "station_feature_option",
+        "feature": "test",
+        "key": "net",
+        "message": "feature \"test\" option \"net\" expects map, but found list: [{\"a\":\"\u00e9\u2028\\\\/\",\"b\":1},1e+21,1e-7,null,true]"
+       },
+       {
+        "code": "station_feature_option",
+        "feature": "test",
+        "key": "seed",
+        "message": "feature \"test\" declares no option \"seed\"; it declares [active, entity, net]"
        }
       ]
      }
@@ -11249,6 +11407,25 @@
           "sdk": {
            "a": {
             "secret": "Not A Name"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_name: profile \"default\" sdk \"a\": secret name rejected by sekreto: \"A \\\"\\\\/<>&\\n\\u0001\u007f\u00e9\u2028\u2029\ufeff😀\"",
+      "id": "instance#secret-name-refusal-message-in-full",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": "A \"\\/<>&\n\u0001\u007f\u00e9\u2028\u2029\ufeff😀"
            }
           }
          }

@@ -166,7 +166,8 @@ local function feature_driver(vin)
       { features = tostation(u.get(vin, 'features'), true) })
     local rows = st.list({})
     for i, f in ipairs(faults) do
-      rows[i] = st.map({ code = f.code, feature = f.feature, key = f.key })
+      rows[i] = st.map({ code = f.code, feature = f.feature, key = f.key,
+        message = u.has(vin, 'message') and f.message or nil })
     end
     return toomni(rows)
   end

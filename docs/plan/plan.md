@@ -304,8 +304,10 @@ every language, and can ship in 0.3.x:
   which its reader takes now; eight ports read numbers, line breaks,
   comments or escapes `JSON.parse` refuses, and three opened without a
   config on a file that holds a list or a number, and each refuses them
-  now; and go and php escape two characters `JSON.stringify` does not
-  (W2.28).
+  now; and go and php escaped two characters `JSON.stringify` does not,
+  four ports wrote an unpaired surrogate raw, and twelve showed a
+  refused value in their own way, where each writes the canonical's
+  text now (W2.28).
 - Found while W2.28's c and cpp part was prepared, with no issue: with
   the machine's language set to Turkish, java, lua and cpp built the
   wrong credential names, and with it set to German, c and cpp read

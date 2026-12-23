@@ -1128,7 +1128,7 @@ static void canon_number(vxstn_sb* sb, const vxstn_val* v) {
   }
 }
 
-static void canon_val(vxstn_sb* sb, const vxstn_val* v) {
+static void json_val(vxstn_sb* sb, const vxstn_val* v, bool sorted) {
   size_t i;
   if (NULL == v || VXSTN_UNDEF == v->kind || VXSTN_NULL == v->kind) {
     vxstn_sb_put(sb, "null");
@@ -1152,19 +1152,20 @@ static void canon_val(vxstn_sb* sb, const vxstn_val* v) {
       if (0 < i) {
         vxstn_sb_putc(sb, ',');
       }
-      canon_val(sb, v->items[i]);
+      json_val(sb, v->items[i], sorted);
     }
     vxstn_sb_putc(sb, ']');
     return;
   case VXSTN_MAP: {
-    size_t n = 0;
-    const char** keys = vxstn_sortedkeys(v, &n);
+    size_t n = v->mlen;
+    const char** ordered = sorted ? vxstn_sortedkeys(v, &n) : NULL;
     bool first = true;
     vxstn_sb_putc(sb, '{');
     for (i = 0; i < n; i++) {
       /* An UNDEF value means "absent": the key is skipped, matching
        * the ts serializer's undefined filter. */
-      vxstn_val* item = vxstn_map_get(v, keys[i]);
+      const char* key = sorted ? ordered[i] : v->keys[i];
+      vxstn_val* item = vxstn_map_get(v, key);
       if (NULL != item && VXSTN_UNDEF == item->kind) {
         continue;
       }
@@ -1173,11 +1174,11 @@ static void canon_val(vxstn_sb* sb, const vxstn_val* v) {
       }
       first = false;
       vxstn_sb_putc(sb, '"');
-      canon_escape(sb, keys[i]);
+      canon_escape(sb, key);
       vxstn_sb_put(sb, "\":");
-      canon_val(sb, item);
+      json_val(sb, item, sorted);
     }
-    free(keys);
+    free(ordered);
     vxstn_sb_putc(sb, '}');
     return;
   }
@@ -1189,7 +1190,14 @@ static void canon_val(vxstn_sb* sb, const vxstn_val* v) {
 char* vxstn_canonical(const vxstn_val* v) {
   vxstn_sb sb;
   vxstn_sb_init(&sb);
-  canon_val(&sb, v);
+  json_val(&sb, v, true);
+  return sb.buf;
+}
+
+char* vxstn_json_text(const vxstn_val* v) {
+  vxstn_sb sb;
+  vxstn_sb_init(&sb);
+  json_val(&sb, v, false);
   return sb.buf;
 }
 

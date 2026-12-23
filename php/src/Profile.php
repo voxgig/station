@@ -376,8 +376,7 @@ function checksecrets(array $sdk, string $profile_name): void
         if (!\Voxgig\Sekreto\Name::valid($name)) {
             throw new StationError('station_secret_name',
                 'profile "' . $profile_name . '" sdk "' . $ref .
-                '": secret name rejected by sekreto: ' .
-                json_encode($name, JSON_UNESCAPED_SLASHES));
+                '": secret name rejected by sekreto: ' . jsonify($name));
         }
     }
 

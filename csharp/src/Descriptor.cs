@@ -9,6 +9,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -402,7 +403,7 @@ namespace Voxgig.Station
             }
             if (value is string text)
             {
-                Quote(text, out_);
+                Attach.Quote(text, out_);
                 return;
             }
             if (IsNumber(value))
@@ -414,10 +415,9 @@ namespace Voxgig.Station
             }
             if (value is IDictionary<string, object> map)
             {
-                var keys = new List<string>(map.Keys);
                 // Bytewise sort: compare UTF-8 byte sequences, not UTF-16
                 // code units.
-                keys.Sort(CompareUtf8);
+                var keys = map.Keys.OrderBy(key => key, Comparer<string>.Create(CompareUtf8));
                 out_.Append('{');
                 bool first = true;
                 foreach (string key in keys)
@@ -427,7 +427,7 @@ namespace Voxgig.Station
                         out_.Append(',');
                     }
                     first = false;
-                    Quote(key, out_);
+                    Attach.Quote(key, out_);
                     out_.Append(':');
                     Serialize(map[key], out_);
                 }
@@ -457,51 +457,6 @@ namespace Voxgig.Station
                 || value is float || value is short || value is byte
                 || value is decimal || value is uint || value is ulong
                 || value is ushort || value is sbyte;
-        }
-
-        // Minimal JSON escaping: quote, backslash, and control characters
-        // only; everything else (non-ASCII included) passes through as UTF-8.
-        internal static void Quote(string text, StringBuilder out_)
-        {
-            out_.Append('"');
-            foreach (char c in text)
-            {
-                switch (c)
-                {
-                    case '"':
-                        out_.Append("\\\"");
-                        break;
-                    case '\\':
-                        out_.Append("\\\\");
-                        break;
-                    case '\b':
-                        out_.Append("\\b");
-                        break;
-                    case '\f':
-                        out_.Append("\\f");
-                        break;
-                    case '\n':
-                        out_.Append("\\n");
-                        break;
-                    case '\r':
-                        out_.Append("\\r");
-                        break;
-                    case '\t':
-                        out_.Append("\\t");
-                        break;
-                    default:
-                        if (c < 0x20)
-                        {
-                            out_.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
-                        }
-                        else
-                        {
-                            out_.Append(c);
-                        }
-                        break;
-                }
-            }
-            out_.Append('"');
         }
 
         internal static int CompareUtf8(string a, string b)

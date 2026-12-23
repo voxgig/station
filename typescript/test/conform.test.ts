@@ -99,9 +99,11 @@ const DRIVERS: Record<string, (vin: any) => any> = {
   feature: (vin) => {
     if (null != vin.check) {
       return checkfeatures(denull(vin.check), { features: denull(vin.features) })
-        .map((f) => null == f.key
-          ? { code: f.code, feature: f.feature }
-          : { code: f.code, feature: f.feature, key: f.key })
+        .map((f) => ({
+          code: f.code, feature: f.feature,
+          ...(null == f.key ? {} : { key: f.key }),
+          ...(vin.message ? { message: f.message } : {}),
+        }))
     }
     if (null != vin.merged) {
       const ordered = resolveorder(denull(vin.merged))

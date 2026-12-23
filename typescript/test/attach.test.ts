@@ -38,6 +38,8 @@ type FakeOpts = {
   // and its count from 1: nothing holds it until it is cut.
   policy?: (instance: string, version: number, n: number) =>
     Promise<PolicyAnswer> | PolicyAnswer | undefined
+  // What goes out for the JSON an answer would have been, given its path.
+  raw?: (path: string, text: string) => string
 }
 type PolicyAnswer = { version: number } | { status: number } | { cut: true }
 type Fake = { url: string, seen: Seen[], cut: string[], stop: () => Promise<void> }
@@ -70,11 +72,12 @@ function fakeProxy(opts: FakeOpts = {}, port = 0): Promise<Fake> {
   const answer = (req: Http.IncomingMessage, res: Http.ServerResponse, url: URL, body: string) => {
     const json = (status: number, v: any, extra: [string, string][] = []) => {
       res.writeHead(status, [['Content-Type', 'application/json'], ...extra].flat() as any)
+      const text = JSON.stringify(v)
       if (true === opts.stall?.includes(url.pathname)) {
         res.on('close', () => cut.push(url.pathname))
-        return res.write(JSON.stringify(v).slice(0, 4))
+        return res.write(text.slice(0, 4))
       }
-      res.end(JSON.stringify(v))
+      res.end(opts.raw?.(url.pathname, text) ?? text)
     }
 
     if ('/v1/health' === url.pathname) {
@@ -1110,6 +1113,41 @@ describe('attach', () => {
         await st.close()
       }
       finally { await fake.stop() }
+    })
+  }
+
+  // Each is JSON to some library, and to JSON.parse none.
+  for (const [what, spoil] of [
+    ['NaN', (text: string) => text.slice(0, -1) + ',"x":NaN}'],
+    ['a comment', (text: string) => text + '/**/'],
+    ['a leading zero', (text: string) => text.slice(0, -1) + ',"x":01}'],
+  ] as const) {
+    test('a registration with ' + what + ' in it is refused, and a poll\'s answer waits for the heartbeat', async () => {
+      withToken(TOKEN)
+      const spoils = (at: string) => (path: string, text: string) => path.startsWith(at) ? spoil(text) : text
+      const refusing = await fakeProxy({ raw: spoils('/v1/register') })
+      const moving = await fakeProxy({
+        binding: { state: 'approved', resolve: 'library', ttlSeconds: 300, version: 4 },
+        policy: () => ({ version: 5 }), raw: spoils('/v1/policy/'),
+      })
+      try {
+        const st = new Station({ config: null, proxy: refusing.url })
+        await until(() => 'attached' === st.status().mode)
+        bound(st, 'acme')
+        await until(() => 'solo' === st.status().mode)
+        deepStrictEqual(warns(st), ['proxy absent (register refused: status 200); running solo'])
+        await st.close()
+
+        const polling = new Station({ config: null, proxy: moving.url })
+        bound(polling, 'acme')
+        await until(() => moving.seen.some((s) => '/v1/policy/acme' === s.path))
+        await new Promise((r) => setTimeout(r, 300))
+        deepStrictEqual(moving.seen.filter((s) => /register|policy/.test(s.path)).map((s) => s.path),
+          ['/v1/register', '/v1/policy/acme'])
+        equal(polling.status().mode, 'attached')
+        await polling.close()
+      }
+      finally { await Promise.all([refusing.stop(), moving.stop()]) }
     })
   }
 

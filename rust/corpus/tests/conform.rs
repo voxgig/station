@@ -833,6 +833,9 @@ fn drivers() -> Vec<(&'static str, Subject)> {
                         if let Some(key) = &fault.key {
                             one.push(("key", OJson::Str(key.clone())));
                         }
+                        if let OJson::Bool(true) = args[0].get("message") {
+                            one.push(("message", OJson::Str(fault.message.clone())));
+                        }
                         OJson::map(one)
                     })
                     .collect(),

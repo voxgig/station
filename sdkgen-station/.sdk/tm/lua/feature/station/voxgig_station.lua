@@ -3539,7 +3539,8 @@ local function stringify(v)
   if type(v) == 'function' then
     return 'undefined'
   end
-  return featuretext(v)
+  local ok, text = pcall(M.canonical_serialize, v)
+  return ok and text or tostring(v)
 end
 
 local function option_faults(name, entry, spec, faults)

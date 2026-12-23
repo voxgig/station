@@ -292,7 +292,7 @@ module VoxgigStation
 
       raise StationError.new('station_secret_name',
         'profile "' + profile_name + '" sdk "' + ref +
-        '": secret name rejected by sekreto: ' + name.inspect)
+        '": secret name rejected by sekreto: ' + json_text(name))
     end
 
     seen = {}

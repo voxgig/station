@@ -411,7 +411,7 @@ public final class Profile {
       if (null != name && !Sekreto.validname(name)) {
         throw new StationError("station_secret_name",
             "profile \"" + profileName + "\" sdk \"" + ref
-                + "\": secret name rejected by sekreto: \"" + name + "\"");
+                + "\": secret name rejected by sekreto: " + Attach.json(name));
       }
     }
 

@@ -550,6 +550,10 @@ internal static partial class Program
                 {
                     fault["key"] = f.Key;
                 }
+                if (true.Equals(Descriptor.GetProp(vin, "message")))
+                {
+                    fault["message"] = f.Message;
+                }
                 faults.Add(fault);
             }
             return faults;
@@ -1297,6 +1301,29 @@ internal static partial class Program
             string read = Descriptor.CanonicalSerialize(Profile.ParseConfig(
                 "{\"limit\": 9223372036854775807, \"near\": 9007199254740993}"));
             Check("{\"limit\":9223372036854776000,\"near\":9007199254740992}" == read, read);
+        });
+
+        TestCase("canonical: a surrogate with no partner is escaped, a pair is kept", () =>
+        {
+            string got = Descriptor.CanonicalSerialize("a\ud800b\udc00\ud83d\ude00");
+            Check("\"a\\ud800b\\udc00\ud83d\ude00\"" == got, "text");
+            // Node sorts such a surrogate as U+FFFD, so the two here are
+            // equal and keep their order.
+            got = Descriptor.CanonicalSerialize(Map("\ud83d\ude00", 1, "\uffff", 2,
+                "\udfff", 3, "\ud800", 4, "\ue000", 5));
+            Check("{\"\ue000\":5,\"\\udfff\":3,\"\\ud800\":4,\"\uffff\":2,\"\ud83d\ude00\":1}" == got,
+                "names");
+            // List.Sort would swap the two.
+            got = Descriptor.CanonicalSerialize(Map("\udfff", 1, "\ud800", 2, "a", 3));
+            Check("{\"a\":3,\"\\udfff\":1,\"\\ud800\":2}" == got, "three names");
+        });
+
+        TestCase("feature options: a refused value is shown in the order it was written", () =>
+        {
+            string got = Feature.CheckFeatures(
+                Map("test", Map("net", Map("b", 1, "a", 1e-7))),
+                Map("features", new List<object> { Map("name", "test", "options", Map("net", "none")) }))[0].Message;
+            Check(got.EndsWith("found map: {\"b\":1,\"a\":1e-7}", StringComparison.Ordinal), got);
         });
 
         TestCase("open: idempotent ambient, conflicting reopen fails", () =>

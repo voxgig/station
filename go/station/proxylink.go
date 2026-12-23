@@ -1039,13 +1039,8 @@ func describe(err error) string {
 }
 
 func jsonText(value any) (string, bool) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if nil != encoder.Encode(jsonNumbers(value)) {
-		return "", false
-	}
-	return strings.TrimSuffix(out.String(), "\n"), true
+	text, err := encodeJSON(jsonNumbers(value))
+	return text, nil == err
 }
 
 // A number encoding/json writes as JSON.stringify does.

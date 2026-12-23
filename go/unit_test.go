@@ -1124,6 +1124,14 @@ func TestDescriptorSurface(t *testing.T) {
 	}
 }
 
+// JavaScript holds no such byte: it reads one as U+FFFD.
+func TestAByteThatIsNotUTF8IsWrittenAsTheReplacementCharacter(t *testing.T) {
+	want := "{\"a\ufffd\":\"\ufffd\u2028\\\\ufffd\"}"
+	if got := station.CanonicalSerialize(map[string]any{"a\xff": "\xff\u2028\\ufffd"}); want != got {
+		t.Fatalf("%s, not %s", got, want)
+	}
+}
+
 func TestANumberIsWrittenAsTheCanonicalWritesIt(t *testing.T) {
 	negzero := math.Copysign(0, -1)
 	tenth := 0.1

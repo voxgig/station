@@ -551,7 +551,7 @@ namespace Voxgig.Station
                 {
                     throw new StationError("station_secret_name",
                         "profile \"" + profileName + "\" sdk \"" + ref_
-                        + "\": secret name rejected by sekreto: \"" + name + "\"");
+                        + "\": secret name rejected by sekreto: " + Attach.JsonText(name));
                 }
             }
 

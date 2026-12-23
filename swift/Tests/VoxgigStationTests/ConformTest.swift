@@ -757,6 +757,9 @@ func drivers() -> [(String, Subject)] {
           if let key = fault.key {
             one.append(("key", .str(key)))
           }
+          if case .bool(true) = args[0].get("message") {
+            one.append(("message", .str(fault.message)))
+          }
           return OJson.mapOf(one)
         })
     }

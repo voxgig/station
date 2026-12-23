@@ -2010,6 +2010,15 @@ static void test_optspec_and_strict(void) {
                        "expects map, but found string"));
   vxstn_val_free(faults);
 
+  /* The value is shown as written, its names in their own order. */
+  vxstn_val_free(refused);
+  refused = vxstn_parse_json("{\"test\":{\"net\":[{\"b\":1,\"a\":2}]}}", NULL);
+  faults = vxstn_check_features(refused, descriptor);
+  CHECK(1 == faults->len &&
+        NULL != strstr(vxstn_strval(vxstn_map_get(faults->items[0], "message")),
+                       "found list: [{\"b\":1,\"a\":2}]"));
+  vxstn_val_free(faults);
+
   vxstn_val_free(refused);
   vxstn_val_free(accepted);
   vxstn_val_free(descriptor);

@@ -368,7 +368,7 @@ sub _checksecrets {
         Voxgig::Station::Error::fail( 'station_secret_name',
             'profile "' . $profile_name . '" sdk "' . $ref
               . '": secret name rejected by sekreto: '
-              . ( ref $name ? '(ref)' : '"' . $name . '"' ) );
+              . Voxgig::Station::Descriptor::canonical_serialize($name) );
     }
 
     my %seen;

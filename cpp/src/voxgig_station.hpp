@@ -594,13 +594,10 @@ inline std::string serialize_number(double v) {
   return std::isfinite(v) ? number_text(v) : "null";
 }
 
-// Canonical serialization (design station.md 4): UTF-8, object keys
-// sorted bytewise (std::string order IS byte order), no insignificant
-// whitespace, minimal JSON escaping. The proxy dedupes registrations by
-// a hash of this, so every language must produce identical bytes - the
-// `canonical` corpus section carries the adversarial cases. Absent map
-// values are dropped (ts filters undefined); null is JSON null.
-inline std::string canonical_serialize(const Jval& value) {
+// JSON.stringify's text, a map's names in the order they were written
+// unless `sorted`. Absent map values are dropped (ts filters undefined);
+// null is JSON null.
+inline std::string json_text(const Jval& value, bool sorted = false) {
   switch (value.type) {
     case Jval::Type::Absent:
     case Jval::Type::Null:
@@ -617,7 +614,7 @@ inline std::string canonical_serialize(const Jval& value) {
         if (0 < i) {
           out += ",";
         }
-        out += canonical_serialize(value.lval[i]);
+        out += json_text(value.lval[i], sorted);
       }
       return out + "]";
     }
@@ -628,7 +625,9 @@ inline std::string canonical_serialize(const Jval& value) {
           keys.push_back(entry.first);
         }
       }
-      std::sort(keys.begin(), keys.end());
+      if (sorted) {
+        std::sort(keys.begin(), keys.end());
+      }
       std::string out = "{";
       bool first = true;
       for (const auto& key : keys) {
@@ -636,12 +635,21 @@ inline std::string canonical_serialize(const Jval& value) {
           out += ",";
         }
         first = false;
-        out += "\"" + escape_json_string(key) + "\":" + canonical_serialize(value.get(key));
+        out += "\"" + escape_json_string(key) + "\":" + json_text(value.get(key), sorted);
       }
       return out + "}";
     }
   }
   return "null";
+}
+
+// Canonical serialization (design station.md 4): UTF-8, object keys
+// sorted bytewise (std::string order IS byte order), no insignificant
+// whitespace, minimal JSON escaping. The proxy dedupes registrations by
+// a hash of this, so every language must produce identical bytes - the
+// `canonical` corpus section carries the adversarial cases.
+inline std::string canonical_serialize(const Jval& value) {
+  return json_text(value, true);
 }
 
 // A small strict JSON parser (station.json profiles). The library must
@@ -3135,7 +3143,7 @@ inline std::vector<FeatureFault> check_features(const Jval& merged,
         fault.key = key;
         fault.message = "feature \"" + name + "\" option \"" + key + "\" expects " +
                         join_strings(want.kinds, " or ") + ", but found " + got + ": " +
-                        canonical_serialize(entry.get(key));
+                        json_text(entry.get(key));
         faults.push_back(fault);
       }
     }

@@ -1,7 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.28's third
-part: elixir, lua, perl, rust, ruby and python read a `station.json`
+Snapshot, **2026-12-17**. `main`'s last code change is W2.28's fourth
+part: every port writes JSON as `JSON.stringify` does, in its canonical
+text, on its link and in the messages that show a value. go and php
+escaped U+2028 and U+2029, java, csharp, dart and python wrote a
+surrogate with no partner raw, and twelve ports showed a refused secret
+name or feature option in their own way. python's, ruby's and rust's
+links also took an answer that is not JSON, and refuse it now. Before
+it came W2.28's third part (voxgig/station#233):
+elixir, lua, perl, rust, ruby and python read a `station.json`
 only where `JSON.parse` does, so every port's reader now refuses a file
 that is not JSON. perl took the most, an empty file as 0 among it; four
 of the six took `01` and a raw newline in a string, ruby a comment, and
@@ -629,6 +636,30 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.28's fourth part, run here on its branch**, with the daemon built
+  and no generated SDK, on the toolchains of the third part, node
+  v22.23.5, gcc 13.3.0, go 1.24.7 and Dart 3.14.4. `make -C <port> test`
+  passes in each of the thirteen ports whose source changed: go's three
+  packages; python's 241 tests with 16 skipped; java's 93 and 76, both
+  again in Turkish, 9 and 5; elixir's 218 with 5 excluded and 2 skipped,
+  and again with `STATION_SEKRETO=off`; cpp's 59 unit tests, 66 with
+  sekreto, and 17 conformance cases in both builds, all again in
+  Turkish; csharp's 187 with one skipped; rust's 71 unit and 88 attach
+  tests and its conformance suite; dart's 200 with one skipped; perl's
+  204 in 11 files; c's unit suite in both builds, its secret stores and
+  its 17 conformance cases, all again in Turkish; lua's 56, 46, 12, 21,
+  77 and 5, without sekreto 54, 39 and 12, and all of them again in
+  Turkish; ruby's nine files, two of which skip for want of an SDK; and
+  php's 117, whose two SDK files skip. typescript's and javascript's
+  attach suites pass, 51 tests each, and the conformance suite of each
+  of the sixteen ports passes the corpus's nine new entries, where on
+  `main`'s source ten fail. Beside node, ten ports' canonical text of
+  68,078 documents, seven links' text of 70,088, four ports' text of
+  131,079 strings with an unpaired surrogate, and every port's message
+  for 10,327 refused options are the canonical's, but for what the row
+  names. Fifty deliberate breaks each fail a suite. `make comments
+  comments-test version-check omni-isolation vendor-check` pass, and
+  every pending patch still applies.
 - **W2.28's third part, run here on its branch**, on Elixir 1.18.6,
   Lua 5.4.6, perl 5.38.2, rustc 1.97.0, ruby 3.3.6 with json 2.7.2,
   Python 3.13.18, openjdk 21.0.13.1, .NET 8.0.134 and PHP 8.3.6,
@@ -1789,12 +1820,15 @@ as the owner ruled (D-2026-12-23-1).
 
 **W2.28 is under way**: the same record has every port read and write
 JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. Every
-port's reader now refuses what `JSON.parse` refuses. Three still part
-from it: swift takes two names for one where they differ only in how an
-accented letter is composed, c refuses `\u0000`, and php reads `{}` as
-an empty list. Five refuse a file nested deeper than their limit. go
-and php escape U+2028 and U+2029, and four ports write a surrogate with
-no partner raw. Its row lists each.
+port's reader now refuses what `JSON.parse` refuses, and every port
+writes what `JSON.stringify` writes. Three readers still part from it:
+swift takes two names for one where they differ only in how an accented
+letter is composed, c refuses `\u0000`, and php reads `{}` as an empty
+list. Five refuse a file nested deeper than their limit, seven links
+misread an answer with an unpaired surrogate escape, a number past the
+largest double or U+FFFF in it, and six ports mishandle a value whose
+text is not UTF-8. The daemon's JSON is not compared yet. Its row lists
+each.
 
 **W2.29 is done**: java, lua, c and cpp answer the same whatever the
 machine's language and the locale an application sets, and their suites
@@ -1859,8 +1893,9 @@ on sdkgen's side.
 The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 and W2.30
 wait on nobody. The rest waits on the owner.
 
-1. **W2.28**, every port's JSON against JavaScript's, which its row
-   lists port by port.
+1. **W2.28**, what is left of every port's JSON against JavaScript's:
+   the daemon's, what the links' readers refuse, and text that is not
+   UTF-8, port by port in its row.
 2. **W2.30**, a number or a boolean in a descriptor's text fields.
 3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
@@ -2351,8 +2386,19 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.28's fourth part: every port writes JSON as `JSON.stringify`
+  does** (2026-12-23). go and php escaped U+2028 and U+2029, which
+  JavaScript writes as they are, and java, csharp, dart and python wrote
+  a surrogate with no partner raw, which python could not encode. Nine
+  ports showed a secret name sekreto refuses raw or in their language's
+  own escapes, and seven a wrong feature option with their own numbers,
+  order or no quotes. Each writes the canonical's text now, and the
+  corpus holds three of those messages in full. python's, ruby's and
+  rust's links read a registration or a policy that is not JSON, and
+  refuse it now.
 - **W2.28's third part: elixir, lua, perl, rust, ruby and python read a
-  `station.json` only where `JSON.parse` does** (2026-12-23). perl took
+  `station.json` only where `JSON.parse` does** (2026-12-23,
+  voxgig/station#233). perl took
   the most that is not JSON, an empty file and a value left out as 0
   among it; four took `01` and a raw newline in a string, elixir a
   trailing comma, ruby a comment, and python `NaN`. lua's and elixir's

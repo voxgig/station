@@ -149,7 +149,12 @@ dynamic FEATURE(List<dynamic> args) {
     return [
       for (final f in checkfeatures(
           denull(vin['check']), {'features': denull(vin['features'])}))
-        {'code': f.code, 'feature': f.feature, if (null != f.key) 'key': f.key}
+        {
+          'code': f.code,
+          'feature': f.feature,
+          if (null != f.key) 'key': f.key,
+          if (true == vin['message']) 'message': f.message,
+        }
     ];
   }
   if (null != vin['merged']) {

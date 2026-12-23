@@ -3,13 +3,12 @@
 #
 # A port of typescript/src/profile.ts, which is canonical.
 
-import json
 import os
 
 from voxgig_plugin import PluginError, resolve_options
 from voxgig_sekreto import validname
 
-from .descriptor import parse_json, secretname_default
+from .descriptor import json_text, parse_json, secretname_default
 from .error import StationError
 from .shape import BLOCK_DEFAULTS, checkkeys
 
@@ -282,7 +281,7 @@ def _checksecrets(sdk, profile_name):
             raise StationError(
                 'station_secret_name',
                 'profile "' + profile_name + '" sdk "' + ref +
-                '": secret name rejected by sekreto: ' + json.dumps(name))
+                '": secret name rejected by sekreto: ' + json_text(name))
 
     seen = {}
     for ref in refs:
