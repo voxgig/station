@@ -88,11 +88,11 @@ internal static partial class Program
             var client = new FrontClient(options);
             Dictionary<string, object> entry =
                 FeatureEntryOf(options.GetValueOrDefault("feature"), "station");
-            if (!(entry?.GetValueOrDefault("station") is Station st))
+            if (!(entry?.GetValueOrDefault("station") is Station.Handle))
             {
                 throw new StationError("station_no_plugin", "the options carry no station");
             }
-            st.FeatureBinding(client, client.FeatureNames, null, cfg, options, entry);
+            Station.From(entry).FeatureBinding(client, client.FeatureNames, null, cfg, options, entry);
             return client;
         });
     }
@@ -270,7 +270,8 @@ internal static partial class Program
             Dictionary<string, object> own = built.FeatureOf("station");
             Check(true.Equals(own["trace"]), "the per-call field is kept");
             Check(true.Equals(own["active"]), "no per-call entry switches station off");
-            Check(ReferenceEquals(st, own["station"]), "station's own fields are set");
+            Check(own["station"] is Station.Handle && ReferenceEquals(st, Station.From(own)),
+                "station's own fields are set");
             Check("taskpad$1".Equals(own["instance"]), "the instance is the tag");
             Check("test,station,retry" == string.Join(",", built.FeatureNames),
                 "station keeps its pinned place: " + string.Join(",", built.FeatureNames));

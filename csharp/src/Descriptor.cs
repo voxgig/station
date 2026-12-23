@@ -6,6 +6,7 @@
 // A port of typescript/src/descriptor.ts, which is canonical.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -49,11 +50,12 @@ namespace Voxgig.Station
         /// The default sekreto name for a plugin (design 5.1): EnvToken(slug)
         /// lowercased, plus '.apikey'. sekreto's EnvKey() then yields exactly
         /// the env var the SDK's README documents: gnarly_pets.apikey ->
-        /// GNARLY_PETS_APIKEY.
+        /// GNARLY_PETS_APIKEY. A second credential, Basic's password, takes
+        /// '.secret'.
         /// </summary>
-        public static string SecretnameDefault(string slug)
+        public static string SecretnameDefault(string slug, int index = 0)
         {
-            return EnvToken(slug).ToLowerInvariant() + ".apikey";
+            return EnvToken(slug).ToLowerInvariant() + (1 == index ? ".secret" : ".apikey");
         }
 
         // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -92,7 +94,9 @@ namespace Voxgig.Station
                 ? "unknown" : Convert.ToString(main["target"], CultureInfo.InvariantCulture);
 
             var server = new List<object>();
-            Dictionary<string, object> svr = AsMap(options.GetValueOrDefault("server"));
+            object variable = GetProp(options.GetValueOrDefault("server"), "variable");
+            Dictionary<string, object> svr = AsMap(variable is IDictionary<string, object>
+                ? variable : options.GetValueOrDefault("server"));
             foreach (string key in SortedKeys(svr))
             {
                 server.Add(new Dictionary<string, object>
@@ -102,26 +106,7 @@ namespace Voxgig.Station
                 });
             }
 
-            bool authActive = null != options.GetValueOrDefault("auth");
-            var auth = new Dictionary<string, object>
-            {
-                ["active"] = authActive,
-                ["prefix"] = authActive
-                    ? TextOr(GetProp(options["auth"], "prefix"), "") : "",
-                ["secretname"] = SecretnameDefault(slug),
-            };
-            // sdkgen writes these only where they differ from a header named Authorization.
-            if (authActive)
-            {
-                foreach (string key in new[] { "name", "in" })
-                {
-                    string text = TextOr(GetProp(options["auth"], key), null);
-                    if (null != text)
-                    {
-                        auth[key] = text;
-                    }
-                }
-            }
+            Dictionary<string, object> auth = AuthOf(config, slug);
 
             var entities = new Dictionary<string, object>();
             Dictionary<string, object> entdefs = AsMap(GetProp(config, "entity"));
@@ -258,6 +243,135 @@ namespace Voxgig.Station
             };
 
             return new Normalized(descriptor, warnings);
+        }
+
+        // sdkgen writes `auth.name` and `auth.in` only where they differ from
+        // a header named Authorization, and its newer configs `in` on the
+        // scheme alone.
+        internal static Dictionary<string, object> AuthOf(object config, string slug)
+        {
+            object opts = GetProp(GetProp(config, "options"), "auth");
+            bool active = opts is IDictionary<string, object>
+                && !false.Equals(GetProp(opts, "active"));
+            var auth = new Dictionary<string, object>
+            {
+                ["active"] = active,
+                ["prefix"] = opts is IDictionary<string, object> ? OrEmpty(GetProp(opts, "prefix")) : "",
+                ["secretname"] = SecretnameDefault(slug),
+                ["credential"] = new List<object>(),
+            };
+            if (!active)
+            {
+                return auth;
+            }
+
+            Dictionary<string, object> primary = PrimaryScheme(config);
+            string name = TextOr(GetProp(opts, "name"), null);
+            if (null != name)
+            {
+                auth["name"] = name;
+            }
+            object where = null != TextOr(GetProp(opts, "in"), null)
+                ? GetProp(opts, "in") : GetProp(GetProp(primary, "auth"), "in");
+            if (null != TextOr(where, null))
+            {
+                auth["in"] = where;
+            }
+
+            string kind = CredentialKind(GetProp(primary, "kind"), opts, where);
+            auth["kind"] = kind;
+
+            var options = new List<string>();
+            if (GetProp(config, "needs") is IList needs && 0 < needs.Count)
+            {
+                for (int i = 0; i < Math.Min(2, needs.Count); i++)
+                {
+                    options.Add(Attach.HeaderText(needs[i]));
+                }
+            }
+            else
+            {
+                options.Add("apikey");
+                if ("basic" == kind)
+                {
+                    options.Add("secret");
+                }
+            }
+            var credential = new List<object>();
+            for (int i = 0; i < options.Count; i++)
+            {
+                credential.Add(new Dictionary<string, object>
+                {
+                    ["option"] = options[i],
+                    ["secretname"] = SecretnameDefault(slug, i),
+                });
+            }
+            auth["credential"] = credential;
+            return auth;
+        }
+
+        // The scheme whose `needs` are the config's, else the first.
+        internal static Dictionary<string, object> PrimaryScheme(object config)
+        {
+            if (!(GetProp(config, "schemes") is IList schemes))
+            {
+                return null;
+            }
+            object needs = GetProp(config, "needs");
+            string wanted = null == needs ? null : CanonicalSerialize(needs);
+            Dictionary<string, object> first = null;
+            foreach (object scheme in schemes)
+            {
+                if (!(scheme is IDictionary<string, object> map))
+                {
+                    continue;
+                }
+                first ??= AsMap(map);
+                object own = GetProp(map, "needs");
+                if (own is IList && CanonicalSerialize(own) == wanted)
+                {
+                    return AsMap(map);
+                }
+            }
+            return first;
+        }
+
+        private static readonly string[] Kinds = { "apikey", "bearer", "basic", "hmac" };
+
+        internal static string CredentialKind(object declared, object opts, object where)
+        {
+            if (declared is string text && Array.IndexOf(Kinds, text) >= 0)
+            {
+                return text;
+            }
+            if (true.Equals(GetProp(opts, "basic")))
+            {
+                return "basic";
+            }
+            if ("bearer" == OrEmpty(GetProp(opts, "prefix")).ToLowerInvariant()
+                && (null == where || "header".Equals(where)))
+            {
+                return "bearer";
+            }
+            return "apikey";
+        }
+
+        // String(value || '').
+        internal static string OrEmpty(object value)
+        {
+            if (null == value || false.Equals(value) || "".Equals(value))
+            {
+                return "";
+            }
+            if (IsNumber(value))
+            {
+                double number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                if (0 == number || double.IsNaN(number))
+                {
+                    return "";
+                }
+            }
+            return Attach.HeaderText(value);
         }
 
         /// <summary>

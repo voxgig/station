@@ -5,7 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.voxgig.station.Allow;
 import com.voxgig.station.Station;
+import com.voxgig.station.StationError;
 
 import JAVAPACKAGE.core.Context;
 import JAVAPACKAGE.core.Feature;
@@ -13,18 +15,21 @@ import JAVAPACKAGE.core.Result;
 import JAVAPACKAGE.core.Utility;
 
 // Binds this SDK to a voxgig/station control surface: registration,
-// wire-truth http events, and placeholder credential injection. Thin by
-// design - all logic it calls lives in the station library (station
-// design 2); Station.featureBinding resolves the station from the
-// feature options or the ambient instance, verifies wrap position,
-// registers, and plans the credential placement. No station open -> null
-// binding, and the feature is an inert no-op (station design 3.1).
+// wire-truth http events, the allowlist, and placeholder credential
+// injection. Thin by design - all logic it calls lives in the station
+// library (station design 2); Station.featureBinding resolves the station
+// from the feature options or the ambient instance, verifies wrap
+// position, registers, and settles what construction took out of the
+// options. It writes nothing into this SDK's options (station design 3.6).
+// No station open -> null binding, and the feature is an inert no-op
+// (station design 3.1).
 //
 // The one piece that must live here rather than in the library is the
 // typed transport wrap: the library cannot see this SDK's generated
 // FetcherFn type, so the wrap is installed here and delegates every
-// request to Station.transport - policy, copy-on-inject, and the http
-// event all happen there (station design 3.3, 5.3).
+// request to Station.transport - the allowlist, policy, the placeholder,
+// copy-on-inject, and the http event all happen there (station design
+// 3.3, 5.3, 16).
 @SuppressWarnings({"unchecked"})
 public class StationFeature extends BaseFeature {
 
@@ -66,23 +71,31 @@ public class StationFeature extends BaseFeature {
         "live".equals(fctx.client.mode),
         corrOf(fctx),
         streams(fctx),
+        opOf(fctx),
         (url, def) -> inner.fetch(fctx, url, def));
     stn.markTransport(wrap);
     ctx.utility.fetcher = wrap;
   }
 
   // Hook bridge (station design 3 item 3): operation semantics correlated
-  // with the http events via a per-operation id on the SDK's own ctx.
+  // with the http events via a per-operation id on the SDK's own ctx. An
+  // entity operation the allowlist refuses goes where the SDK's point
+  // selection throws it, before any request (station design 16).
 
   @Override
   public void prePoint(Context ctx) {
     if (null == this.station) {
       return;
     }
+    String corr = this.station.nextCorr();
     Map<String, Object> state = new LinkedHashMap<>();
-    state.put("corr", this.station.nextCorr());
+    state.put("corr", corr);
     state.put("start", System.currentTimeMillis());
     ctx.out.put("station$", state);
+    StationError refused = this.station.refused(this.slug, opOf(ctx), corr);
+    if (null != refused) {
+      ctx.out.put("point", refused);
+    }
   }
 
   @Override
@@ -119,6 +132,14 @@ public class StationFeature extends BaseFeature {
     Object response = null == ctx.point ? null : ctx.point.get("response");
     return response instanceof Map
         && "raw".equals(((Map<String, Object>) response).get("kind"));
+  }
+
+  // An SDK names no entity as "_", and a custom action rides the op's input.
+  private static Allow.OpRef opOf(Context ctx) {
+    if (null == ctx || null == ctx.op) {
+      return null;
+    }
+    return Allow.opOf(ctx.op.entity, ctx.op.name, ctx.op.input, ctx.reqdata, ctx.reqmatch);
   }
 
   private static Long startOf(Context ctx) {

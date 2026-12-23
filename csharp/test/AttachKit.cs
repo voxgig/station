@@ -862,13 +862,14 @@ internal static partial class Program
 
     /// <summary>
     /// One SDK bound to the station as the generated feature binds it,
-    /// sending as the SDK's pipeline does: the placeholder in its auth header.
+    /// sending as the SDK's pipeline does: the placeholder in its auth
+    /// header, where construction through station planted it (design 3.6).
     /// </summary>
     private sealed class Harness
     {
         public readonly Station St;
         public readonly string Name;
-        public readonly Dictionary<string, object> Options = Map("apikey", "");
+        public readonly Dictionary<string, object> Options;
         public readonly Station.TransportFunc Base;
 
         public Harness(Station st, string slug, Station.TransportFunc base_,
@@ -876,6 +877,7 @@ internal static partial class Program
         {
             St = st;
             Base = base_;
+            Options = Map("apikey", SecretBroker.PlaceholderFor(slug));
             Dictionary<string, object> binding = st.FeatureBinding(this, new List<string> { "station" }, null,
                 AttachSdkConfig(slug), Options, fopts ?? Map("active", true));
             Name = (string)binding["plugin"];

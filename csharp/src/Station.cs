@@ -11,7 +11,8 @@
 // library has no Connect(SDK)/Adopt(SDK) sugar. The generated station
 // feature reads the handle from its feature options and delegates to
 // FeatureBinding() during construction, exactly as the ts/js adapters
-// delegate to their library's featureBinding. The typed transport wrap
+// delegate to their library's featureBinding. Nothing is written into an
+// SDK's options after construction (design 3.6). The typed transport wrap
 // itself is installed by the generated adapter (the library cannot see a
 // generated FetcherFunc type); everything the wrap DOES lives here.
 
@@ -22,6 +23,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,7 +62,41 @@ namespace Voxgig.Station
             public object Client;
             public List<string> Warnings;
             public string Secretname;
+            // One per credential position (design 5.1): Basic's password is the second.
+            public List<string> Secretnames;
+            public Construct.Place Place;
         }
+
+        /// <summary>
+        /// What a construction through station leaves in the station entry
+        /// of the SDK's options. It carries nothing a printout could show:
+        /// what construction took out waits in the station, keyed by this
+        /// handle, for the registration that names the instance (design 3.6).
+        /// </summary>
+        public sealed class Handle
+        {
+            internal readonly Station Station;
+
+            internal Handle(Station station)
+            {
+                Station = station;
+            }
+        }
+
+        private sealed class Pending
+        {
+            public readonly Dictionary<string, object> Taken;
+            public readonly bool Named;
+
+            public Pending(Dictionary<string, object> taken, bool named)
+            {
+                Taken = taken;
+                Named = named;
+            }
+        }
+
+        private readonly ConditionalWeakTable<Handle, Pending> pending =
+            new ConditionalWeakTable<Handle, Pending>();
 
         private readonly Dictionary<string, object> opts;
 
@@ -150,9 +186,14 @@ namespace Voxgig.Station
         /// </summary>
         public static Station From(object fopts)
         {
-            if (Descriptor.GetProp(fopts, "station") is Station handle)
+            object given = Descriptor.GetProp(fopts, "station");
+            if (given is Handle handle)
             {
-                return handle;
+                return handle.Station;
+            }
+            if (given is Station station)
+            {
+                return station;
             }
             return Current();
         }
@@ -315,9 +356,10 @@ namespace Voxgig.Station
 
         /// <summary>
         /// Build the plain options map a generated constructor already
-        /// accepts: the caller's options plus the station activation entry
-        /// carrying this handle. The generated station feature performs
-        /// registration and credential placement during construction.
+        /// accepts (design 3.6): the caller's options less every credential,
+        /// the block's options and base where the instance is named, the
+        /// placeholder where its descriptor is known too, and the station
+        /// activation entry carrying a handle to this construction.
         ///
         /// The instance name is optional and leading (6.1): the named
         /// instance - the leading name, else a top-level `instance` or
@@ -361,25 +403,37 @@ namespace Voxgig.Station
                 named[name.Key] = name.Value;
             }
             string ref_ = NamedRef(named);
-            Dictionary<string, object> calleropts = null == ref_
+            Dictionary<string, object> merged = null == ref_
                 ? given
                 : Profile.InstanceOptions(BlockFor(ref_), given);
 
-            var out_ = new Dictionary<string, object>(calleropts);
-            out_.Remove("as");
-            out_.Remove("instance");
+            var sdkopts = new Dictionary<string, object>(merged);
+            sdkopts.Remove("as");
+            sdkopts.Remove("instance");
 
-            var entry = StationEntryOf(out_.GetValueOrDefault("feature"));
+            IDictionary<string, object> auth = null;
+            string placeholder = "";
+            if (null != ref_)
+            {
+                placeholder = SecretBroker.PlaceholderFor(ref_);
+                auth = FactoryTable.FactoryFor(Profile.RefApi(ref_))?.Descriptor
+                    .GetValueOrDefault("auth") as IDictionary<string, object>;
+            }
+            Construct.Stripped stripped = Construct.Strip(auth, null != auth, sdkopts, placeholder);
+
+            var handle = new Handle(this);
+            pending.AddOrUpdate(handle, new Pending(stripped.Taken, null != ref_));
+
+            var entry = StationEntryOf(stripped.Options.GetValueOrDefault("feature"));
             entry["active"] = true;
-            entry["station"] = this;
-            // The entry rides in options an app may print: no caller key.
-            var keyless = new Dictionary<string, object>(calleropts);
-            keyless.Remove("apikey");
-            entry["calleropts"] = keyless;
+            entry["station"] = handle;
+            // The entry rides in options an app may print: it keeps no credential.
+            entry["calleropts"] = stripped.Calleropts;
             foreach (KeyValuePair<string, object> name in names)
             {
                 entry[name.Key] = name.Value;
             }
+            var out_ = new Dictionary<string, object>(stripped.Options);
             out_["feature"] = WithStation(out_.GetValueOrDefault("feature"), entry);
 
             return out_;
@@ -443,11 +497,12 @@ namespace Voxgig.Station
         /// the embedded config, the resolved options, and its own feature
         /// options.
         ///
-        /// Registration at init, wrap position verified, credential
-        /// placeholder planted (a resident credential is hoisted), returns
-        /// the binding - or null when this client is already bound (same
-        /// construction, second arrival must no-op; a genuinely second client
-        /// of the same SDK class still fails the slug check, design 10.2).
+        /// Registration at init, wrap position verified, what construction
+        /// took out settled (design 3.6), returns the binding - or null when
+        /// this client is already bound (same construction, second arrival
+        /// must no-op; a genuinely second client of the same SDK class still
+        /// fails the slug check, design 10.2). It writes nothing into the
+        /// SDK's options.
         /// </summary>
         public Dictionary<string, object> FeatureBinding(object client,
             IList<string> featureNames, object currentTransport,
@@ -506,30 +561,35 @@ namespace Voxgig.Station
                 }
 
                 Dictionary<string, object> profilePlugin = BlockFor(slug);
+                Dictionary<string, object> auth = Descriptor.AsMap(descriptor["auth"]);
+                string rung = Construct.RungOf(auth, Construct.SwitchedOff(options),
+                    profilePlugin.GetValueOrDefault("resolve"));
+                string declared = DeclaredRef(slug);
 
                 // Secret name precedence: the feature option (in-code, design
                 // 9 config.options.secret) beats the profile, which beats the
                 // instance-derived default (an untagged instance's is the
-                // descriptor's own).
-                Dictionary<string, object> auth = Descriptor.AsMap(descriptor["auth"]);
-                string foptSecret = Text(Descriptor.GetProp(fopts, "secret"));
-                string secretname = FirstNonEmpty(foptSecret,
-                    Text(profilePlugin.GetValueOrDefault("secret")));
-                if (null == secretname)
+                // descriptor's own). A second credential takes its default.
+                var secretnames = new List<string>();
+                if ("none" != rung)
                 {
-                    secretname = Descriptor.SecretnameDefault(DeclaredRef(slug));
+                    List<string> ids = Construct.CredentialOptions(auth);
+                    for (int i = 0; i < ids.Count; i++)
+                    {
+                        string secretname = 0 == i
+                            ? FirstNonEmpty(Text(Descriptor.GetProp(fopts, "secret")),
+                                Text(profilePlugin.GetValueOrDefault("secret")))
+                            : null;
+                        secretnames.Add(secretname ?? Descriptor.SecretnameDefault(declared, i));
+                    }
                 }
-
-                bool authActive = true.Equals(auth["active"]);
-                string rung = !authActive ? "none"
-                    : "proxy".Equals(profilePlugin.GetValueOrDefault("resolve")) ? "R2" : "R1";
 
                 var binding = new Dictionary<string, object>();
                 binding["plugin"] = slug;
-                if (authActive)
+                if ("none" != rung)
                 {
                     binding["placeholder"] = SecretBroker.PlaceholderFor(slug);
-                    binding["secretname"] = secretname;
+                    binding["secretname"] = secretnames[0];
                 }
                 binding["rung"] = rung;
 
@@ -540,14 +600,19 @@ namespace Voxgig.Station
                     Rung = rung,
                     Client = client,
                     Warnings = normalized.Warnings,
-                    Secretname = authActive ? secretname : null,
+                    Secretname = 0 == secretnames.Count ? null : secretnames[0],
+                    Secretnames = secretnames,
+                    Place = Construct.PlaceOf(auth, options, rung),
                 };
-                link?.Bind(slug, descriptor, DeclaredRef(slug));
+                link?.Bind(slug, descriptor, declared);
 
                 foreach (string warning in normalized.Warnings)
                 {
                     Warn(slug, warning);
                 }
+                SettleCredentials(slug, auth, options, rung,
+                    Descriptor.GetProp(fopts, "station") is Handle handle
+                        && pending.TryGetValue(handle, out Pending took) ? took : null);
                 var ev = Event("construct", slug, null);
                 ev["meta"] = new Dictionary<string, object>
                 {
@@ -556,39 +621,6 @@ namespace Voxgig.Station
                     ["rung"] = rung,
                 };
                 Emit(ev);
-
-                // Base URL precedence (design 3.5): caller opts (7) beat the
-                // profile (4), which beats the SDK's config default (1)
-                // already in options.base. calleropts is what st.Options()
-                // was handed, so an explicit caller base wins.
-                object calleropts = Descriptor.GetProp(fopts, "calleropts");
-                if (calleropts is IDictionary<string, object> co && null != options
-                    && null == (co.TryGetValue("base", out object cb) ? cb : null)
-                    && null != profilePlugin.GetValueOrDefault("base"))
-                {
-                    options["base"] = profilePlugin["base"];
-                }
-
-                if ("none" != rung && null != options)
-                {
-                    string placeholder = SecretBroker.PlaceholderFor(slug);
-
-                    // A real credential already resident in the options is
-                    // hoisted into the broker and replaced by the placeholder
-                    // before construction completes (design 3.1 adopt) -
-                    // Options() and Prepare() output become placeholder-safe
-                    // from here on.
-                    object resident = options.GetValueOrDefault("apikey");
-                    if (resident is string rtext && 0 != rtext.Length
-                        && placeholder != rtext)
-                    {
-                        broker.Hoist(slug, rtext);
-                        Warn(slug, "a resident credential was hoisted into the broker "
-                            + "and replaced by the placeholder; prefer configuring the "
-                            + "secret name and letting sekreto resolve it");
-                    }
-                    options["apikey"] = placeholder;
-                }
 
                 // Double-wrap guard: a station wrap already on the transport
                 // slot means another Station instance bound this client (the
@@ -601,6 +633,143 @@ namespace Voxgig.Station
 
                 return binding;
             }
+        }
+
+        // What construction took out, now that the instance is known, and
+        // what the SDK's options still hold: one warning for each (design 3.6).
+        private void SettleCredentials(string slug, Dictionary<string, object> auth,
+            Dictionary<string, object> options, string rung, Pending took)
+        {
+            string placeholder = SecretBroker.PlaceholderFor(slug);
+            Construct.Classified classified = Construct.Classify(auth, took?.Taken, options,
+                placeholder, rung);
+            List<string> ids = Construct.CredentialOptions(auth);
+
+            var hoisted = new List<string>(classified.Hoisted.Keys);
+            foreach (string option in hoisted)
+            {
+                broker.Hoist(slug, classified.Hoisted[option], ids.IndexOf(option));
+            }
+            if (0 < hoisted.Count)
+            {
+                Warn(slug, "a resident credential [" + string.Join(", ", hoisted) + "] was hoisted "
+                    + "out of the SDK's options into the broker, for instance \"" + slug + "\", "
+                    + "which places it on each request; prefer configuring the secret name and "
+                    + "letting sekreto resolve it");
+            }
+
+            foreach (string option in classified.Kept)
+            {
+                broker.Hold(Attach.HeaderText(Construct.OptionValue(options, option)));
+            }
+            var found = new List<string>();
+            if (0 < classified.Kept.Count)
+            {
+                found.Add("the SDK's options [" + string.Join(", ", classified.Kept) + "] hold a "
+                    + "credential station did not put there, which the SDK places itself and "
+                    + "station holds only to scrub"
+                    + ("hmac".Equals(auth.GetValueOrDefault("kind"))
+                        ? ", since station does not hold an hmac key" : ""));
+            }
+            if (0 < classified.Dropped.Count)
+            {
+                found.Add("construction took [" + string.Join(", ", classified.Dropped) + "] out of "
+                    + "the SDK's options, and instance \"" + slug + "\" does not use them");
+            }
+            if (0 == found.Count)
+            {
+                return;
+            }
+            string fix = null == took
+                ? "; construct the SDK through station to have it hold the credential"
+                : took.Named ? ""
+                    : "; pass { instance: \"" + slug + "\" } to name the instance before construction";
+            Warn(slug, string.Join("; ", found) + fix);
+        }
+
+        /// <summary>
+        /// Design 16: an entity operation the allowlist does not admit,
+        /// refused before its request. The generated feature calls this from
+        /// PrePoint and puts the error where the SDK's point selection
+        /// short-circuits; null admits the operation.
+        /// </summary>
+        public StationError Refused(string slug, Allow.OpRef op, string corr)
+        {
+            object policy = Descriptor.GetProp(BlockFor(slug).GetValueOrDefault("policy"), "allow");
+            if (null == policy || null == op || null == op.Entity)
+            {
+                return null;
+            }
+            string code = Allow.AllowCheck(policy, op, null);
+            if ("ok" == code)
+            {
+                return null;
+            }
+            StationError err = Allow.AllowRefusal(code, slug, op, null);
+            EmitErr(slug, corr, err);
+            return err;
+        }
+
+        /// <summary>Test seam: hold a credential for an instance at its position, as construction would.</summary>
+        public void Hoist(string slug, string value, int index = 0)
+        {
+            broker.Hoist(slug, value, index);
+        }
+
+        // A Basic credential is placed as one value, its second empty where
+        // no store has it (design 5.3).
+        private string CredentialOf(PluginEntry entry)
+        {
+            string first = broker.Value(entry.Slug, entry.Secretname, 0);
+            if (!"basic".Equals(Descriptor.GetProp(entry.Descriptor.GetValueOrDefault("auth"), "kind")))
+            {
+                return first;
+            }
+            string second = "";
+            if (1 < entry.Secretnames.Count)
+            {
+                try
+                {
+                    second = broker.Value(entry.Slug, entry.Secretnames[1], 1);
+                }
+                catch (StationError err) when ("station_secret_no_value" == err.Code)
+                {
+                }
+            }
+            string composite = Convert.ToBase64String(Encoding.UTF8.GetBytes(first + ":" + second));
+            broker.Hold(composite);
+            return composite;
+        }
+
+        // A request whose SDK placed its own credential needs no value (design 3.6).
+        private static bool Carries(string placeholder, string fullurl,
+            Dictionary<string, object> def)
+        {
+            return SecretBroker.Holds(fullurl, Descriptor.AsMap(def.GetValueOrDefault("headers")),
+                    placeholder)
+                || (def.GetValueOrDefault("url") is string defurl
+                    && SecretBroker.Holds(defurl, null, placeholder));
+        }
+
+        // Design 5.3: the placeholder where the SDK placed no credential, in the copy.
+        private static (string Url, Dictionary<string, object> Def) Filled(PluginEntry entry,
+            string fullurl, Dictionary<string, object> def)
+        {
+            if (null == entry || "none" == entry.Rung || null == entry.Place)
+            {
+                return (fullurl, def);
+            }
+            SecretBroker.Filled out_ = SecretBroker.Fill(entry.Place,
+                SecretBroker.PlaceholderFor(entry.Slug), fullurl,
+                def.GetValueOrDefault("url") as string,
+                Descriptor.AsMap(def.GetValueOrDefault("headers")));
+            var sent = new Dictionary<string, object>(def);
+            sent["headers"] = out_.Headers;
+            if (null != out_.Defurl)
+            {
+                sent["url"] = out_.Defurl;
+            }
+            return (out_.Url, sent);
         }
 
         /// <summary>Record a transport wrap so the double-wrap guard can spot it.</summary>
@@ -654,7 +823,7 @@ namespace Voxgig.Station
             Dictionary<string, object> fetchdef, bool live, string corr,
             TransportFunc inner)
         {
-            return Transport(slug, fullurl, fetchdef, live, corr, false, inner);
+            return Transport(slug, fullurl, fetchdef, live, corr, false, null, inner);
         }
 
         /// <summary>
@@ -666,6 +835,17 @@ namespace Voxgig.Station
             Dictionary<string, object> fetchdef, bool live, string corr,
             bool streams, TransportFunc inner)
         {
+            return Transport(slug, fullurl, fetchdef, live, corr, streams, null, inner);
+        }
+
+        /// <summary>
+        /// As above, for the operation the request belongs to, which the
+        /// allowlist checks (design 16). Null checks the method alone.
+        /// </summary>
+        public object Transport(string slug, string fullurl,
+            Dictionary<string, object> fetchdef, bool live, string corr,
+            bool streams, Allow.OpRef op, TransportFunc inner)
+        {
             Settle(corr);
             PluginEntry entry;
             lock (gate)
@@ -673,6 +853,22 @@ namespace Voxgig.Station
                 entry = registry.GetValueOrDefault(slug);
             }
             string rung = null == entry ? "none" : entry.Rung;
+            Dictionary<string, object> profilePlugin = BlockFor(slug);
+
+            // Design 16: the allowlist, in every mode, before every other check.
+            object policy = Descriptor.GetProp(profilePlugin.GetValueOrDefault("policy"), "allow");
+            if (null != policy)
+            {
+                string method = Text(fetchdef.GetValueOrDefault("method"));
+                method = string.IsNullOrEmpty(method) ? "GET" : method;
+                string code = Allow.AllowCheck(policy, op, method);
+                if ("ok" != code)
+                {
+                    StationError err = Allow.AllowRefusal(code, slug, op, method);
+                    EmitErr(slug, corr, err);
+                    throw err;
+                }
+            }
 
             // Fail-closed means traffic (design 2.1): under `require` every
             // operation waits, bounded, for attachment - the operation path,
@@ -681,8 +877,6 @@ namespace Voxgig.Station
             {
                 throw NoProxyRequire(slug, corr);
             }
-
-            Dictionary<string, object> profilePlugin = BlockFor(slug);
 
             // Policy mode (design 16): `block` is the kill switch, and record,
             // replay and mock need a proxy that serves them, so each fails
@@ -790,7 +984,8 @@ namespace Voxgig.Station
                 throw NoProxyR2(slug, corr);
             }
             string placeholder = SecretBroker.PlaceholderFor(slug);
-            string sendurl = fullurl;
+            (string sendurl, Dictionary<string, object> filled) = Filled(entry, fullurl, senddef);
+            senddef = filled;
             bool placed = false;
 
             // Injection: at the last boundary, below every recording feature,
@@ -798,12 +993,12 @@ namespace Voxgig.Station
             // the object graph reachable from ctx/spec/ctrl keeps the
             // placeholder, ever (design 5.3). The name is the one
             // registration resolved (design 7.4).
-            if (live && null != entry && "R1" == entry.Rung)
+            if (live && null != entry && "R1" == entry.Rung && Carries(placeholder, sendurl, senddef))
             {
                 string value;
                 try
                 {
-                    value = broker.Value(slug, entry.Secretname);
+                    value = CredentialOf(entry);
                 }
                 catch (StationError err)
                 {
@@ -812,11 +1007,11 @@ namespace Voxgig.Station
                 }
 
                 senddef = new Dictionary<string, object>(senddef);
-                SecretBroker.Substituted sent = SecretBroker.Substitute(fullurl,
+                SecretBroker.Substituted sent = SecretBroker.Substitute(sendurl,
                     Descriptor.AsMap(senddef.GetValueOrDefault("headers")), placeholder, value);
+                placed = sent.Url != sendurl;
                 sendurl = sent.Url;
                 senddef["headers"] = sent.Headers;
-                placed = sendurl != fullurl;
                 if (senddef.GetValueOrDefault("url") is string defurl)
                 {
                     string sentdef = SecretBroker.Substitute(defurl, null, placeholder, value).Url;
@@ -911,6 +1106,7 @@ namespace Voxgig.Station
         {
             string rung = null == entry ? "none" : entry.Rung;
             bool r2 = "R2" == rung;
+            (fullurl, senddef) = Filled(entry, fullurl, senddef);
 
             ProxySession session = link.Session(slug, Attach.AttachWait);
             if (null == session)
@@ -920,11 +1116,11 @@ namespace Voxgig.Station
             }
 
             string value = "";
-            if ("R1" == rung)
+            if ("R1" == rung && Carries(SecretBroker.PlaceholderFor(slug), fullurl, senddef))
             {
                 try
                 {
-                    value = broker.Value(slug, entry.Secretname);
+                    value = CredentialOf(entry);
                 }
                 catch (StationError err)
                 {

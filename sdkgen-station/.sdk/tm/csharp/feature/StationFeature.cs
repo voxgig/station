@@ -1,19 +1,21 @@
 // Binds this SDK to a voxgig/station control surface: registration,
-// wire-truth http events, and placeholder credential injection. Thin by
-// design - all logic it calls lives in the station library (station
-// design 2); Station.FeatureBinding resolves the station from the
-// feature options or the ambient instance, verifies wrap position,
-// registers, and plans the credential placement. No station open -> null
-// binding, and the feature is an inert no-op (station design 3.1).
+// wire-truth http events, the allowlist, and placeholder credential
+// injection. Thin by design - all logic it calls lives in the station
+// library (station design 2); Station.FeatureBinding resolves the station
+// from the feature options or the ambient instance, verifies wrap
+// position, registers, and plans the credential placement. It writes
+// nothing into the SDK's options (station design 3.6). No station open ->
+// null binding, and the feature is an inert no-op (station design 3.1).
 //
 // The one piece that must live here rather than in the library is the
 // typed transport wrap: the library cannot see this SDK's generated
 // FetcherFunc type, so the wrap is installed here and delegates every
 // request to Station.Transport - policy, copy-on-inject, and the http
-// event all happen there (station design 3.3, 5.3). The per-operation
+// event all happen there (station design 3.3, 5.3, 16). The per-operation
 // correlation id rides ctx.Meta (this SDK's Context has no dynamic
 // property bag), planted by PrePoint and read back by the wrap and the
-// op-event hooks.
+// op-event hooks. PrePoint refuses an entity operation the allowlist does
+// not admit where MakePoint surfaces it, before any request.
 
 using Voxgig.Station;
 
@@ -66,6 +68,7 @@ public class StationFeature : BaseFeature
             fctx.Client!.Mode == "live",
             CorrOf(fctx),
             Streams(fctx),
+            OpOf(fctx),
             (url, def) => inner(fctx, url, def));
         stn.MarkTransport(wrap);
         ctx.Utility.Fetcher = wrap;
@@ -80,11 +83,17 @@ public class StationFeature : BaseFeature
         {
             return;
         }
+        var corr = _station.NextCorr();
         ctx.Meta["station$"] = new Dictionary<string, object?>
         {
-            ["corr"] = _station.NextCorr(),
+            ["corr"] = corr,
             ["start"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         };
+        var refused = _station.Refused(_slug, OpOf(ctx), corr);
+        if (refused != null)
+        {
+            ctx.Out["point"] = refused;
+        }
     }
 
     public override void PreDone(Context ctx)
@@ -116,6 +125,12 @@ public class StationFeature : BaseFeature
             return ctext;
         }
         return null;
+    }
+
+    private static Allow.OpRef? OpOf(Context ctx)
+    {
+        var op = ctx.Op;
+        return op == null ? null : Allow.OpOf(op.Entity, op.Name, op.Input, ctx.Reqdata, ctx.Reqmatch);
     }
 
     // A raw response's body is read as a stream, so one relayed by the proxy is too.

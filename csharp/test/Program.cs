@@ -52,7 +52,9 @@ internal static partial class Program
     private static readonly Subject SECRETNAME = args =>
     {
         string slug = Convert.ToString(Descriptor.GetProp(args[0], "slug"));
-        string secretname = Descriptor.SecretnameDefault(slug);
+        object index = Descriptor.GetProp(args[0], "index");
+        string secretname = Descriptor.SecretnameDefault(slug,
+            index is long || index is int || index is double ? (int)Convert.ToDouble(index) : 0);
         return new Dictionary<string, object>
         {
             ["envtoken"] = Descriptor.EnvToken(slug),
@@ -76,6 +78,33 @@ internal static partial class Program
             ["url"] = sent.Url,
             ["headers"] = sent.Headers,
         };
+    };
+
+    private static readonly Subject CONSTRUCT = args =>
+    {
+        var vin = (IDictionary<string, object>)Denull(args[0]);
+        return Construct.Of(vin, SecretBroker.PlaceholderFor(TextAt(vin, "plugin")));
+    };
+
+    private static readonly Subject FILL = args =>
+    {
+        var vin = (IDictionary<string, object>)Denull(args[0]);
+        SecretBroker.Filled out_ = SecretBroker.Fill(Construct.Place.Of(At(vin, "place")),
+            TextAt(vin, "placeholder"), TextAt(vin, "url"), At(vin, "defurl") as string,
+            MapAt(vin, "headers"));
+        var sent = Map("url", out_.Url, "headers", out_.Headers);
+        if (null != out_.Defurl)
+        {
+            sent["defurl"] = out_.Defurl;
+        }
+        return sent;
+    };
+
+    private static readonly Subject ALLOW = args =>
+    {
+        var vin = (IDictionary<string, object>)Denull(args[0]);
+        return Allow.AllowCheck(At(vin, "allow"), Allow.OpRef.Of(At(vin, "op")),
+            At(vin, "method") as string);
     };
 
     private static readonly Subject DESCRIPTOR = args =>
@@ -155,23 +184,24 @@ internal static partial class Program
     private static readonly Subject SOLO = args =>
         SoloOf((IDictionary<string, object>)Denull(args[0]));
 
-    // One request through a fake SDK's transport, its credential resident in
-    // the options' apikey: what the inner transport is handed, and what the
-    // SDK's own fetchdef and options hold after the request. The generated
-    // wrap passes the client's mode as `live`.
+    // A fake SDK holding the options given, the credentials given held at
+    // their positions, then one request: what reached the wire, and what the
+    // SDK's own fetchdef and options still hold. The generated wrap passes
+    // the client's mode as `live`.
     private static Dictionary<string, object> InjectOf(IDictionary<string, object> vin)
     {
         Station st = MemoryStation(Map(), null);
         string plugin = TextAt(vin, "plugin");
-        var options = st.Options(Map());
-        options["apikey"] = TextAt(vin, "apikey");
-        var config = SdkConfig(plugin, plugin);
-        if (!true.Equals(At(vin, "auth")))
+        var config = new Dictionary<string, object>(MapAt(vin, "config"));
+        config["main"] = Map("name", plugin, "slug", plugin, "version", "0.0.1", "target", "csharp");
+        config["entity"] = Map();
+        var options = (Dictionary<string, object>)MapAt(vin, "options");
+        List<string> held = TextsOf(At(vin, "held"));
+        for (int i = 0; i < held.Count; i++)
         {
-            Descriptor.AsMap(config["options"]).Remove("auth");
+            st.Hoist(plugin, held[i], i);
         }
-        st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options,
-            Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
+        st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options, Map());
 
         var fetchdef = (Dictionary<string, object>)MapAt(vin, "fetchdef");
         var sent = new Dictionary<string, object>();
@@ -185,9 +215,8 @@ internal static partial class Program
                 return Map("status", 200);
             });
         st.Close();
-        return Map("sent", sent, "kept", Map("apikey", options.GetValueOrDefault("apikey"),
-            "url", fetchdef.GetValueOrDefault("url"),
-            "headers", fetchdef.GetValueOrDefault("headers")));
+        return Map("sent", sent, "kept", Map("headers", fetchdef.GetValueOrDefault("headers"),
+            "options", options, "url", fetchdef.GetValueOrDefault("url")));
     }
 
     // Held values over a text, or one request through a fake SDK's transport
@@ -291,7 +320,7 @@ internal static partial class Program
         try
         {
             st.Transport(plugin, TextAt(vin, "url"), Map("method", "GET", "headers", Map()),
-                "live" == TextAt(vin, "mode"), null, (url, def) =>
+                "live" == TextAt(vin, "mode"), null, false, Allow.OpRef.Of(At(vin, "op")), (url, def) =>
                 {
                     sent++;
                     return Map("status", 200, "body", "", "headers", Map("content-length", "0"));
@@ -327,10 +356,10 @@ internal static partial class Program
         return shown;
     }
 
+    // A key the caller passed to construction, which registration hoists.
     private static void BindResident(Station st, string name, string apikey)
     {
-        var options = st.Options(Map());
-        options["apikey"] = apikey;
+        var options = st.Options(Map("apikey", apikey));
         var config = SdkConfig(name, name);
         Descriptor.AsMap(config["options"])["auth"] = Map("prefix", "Bearer");
         st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options,
@@ -783,6 +812,9 @@ internal static partial class Program
         new Driver("secretname", SECRETNAME),
         new Driver("placeholder", PLACEHOLDER),
         new Driver("substitute", SUBSTITUTE),
+        new Driver("construct", CONSTRUCT),
+        new Driver("fill", FILL),
+        new Driver("allow", ALLOW),
         new Driver("descriptor", DESCRIPTOR),
         new Driver("descriptorwarnings", DESCWARN),
         new Driver("canonical", CANONICAL),
@@ -916,6 +948,40 @@ internal static partial class Program
             options.GetValueOrDefault("feature"), "station"));
         return st.FeatureBinding(client, new List<string> { "station" }, null,
             SdkConfig("TestPlug", "test-plug"), options, fopts);
+    }
+
+    // The warnings of one instance, or of every instance.
+    private static List<string> WarningsOf(Station st, string plugin)
+    {
+        var out_ = new List<string>();
+        foreach (var ev in st.Events())
+        {
+            if (Descriptor.GetProp(ev.GetValueOrDefault("meta"), "warn") is string warn
+                && (null == plugin || plugin.Equals(ev.GetValueOrDefault("plugin"))))
+            {
+                out_.Add(warn);
+            }
+        }
+        return out_;
+    }
+
+    private static bool Unchanged(Dictionary<string, object> before, Dictionary<string, object> after)
+    {
+        return before.Count == after.Count && after.All(kv =>
+            before.TryGetValue(kv.Key, out object was) && ReferenceEquals(was, kv.Value));
+    }
+
+    private static bool ReachesStation(object value)
+    {
+        if (value is Station)
+        {
+            return true;
+        }
+        if (value is IDictionary<string, object> map)
+        {
+            return map.Values.Any(ReachesStation);
+        }
+        return value is IList<object> list && list.Any(ReachesStation);
     }
 
     private static string EventText(Station st)
@@ -1232,20 +1298,81 @@ internal static partial class Program
             var options = st.Options(Map("base", "http://x:1"));
             var entry = Descriptor.AsMap(Descriptor.GetProp(options["feature"], "station"));
             Check(true.Equals(entry["active"]), "active");
-            Check(ReferenceEquals(st, entry["station"]), "handle rides the options");
+            Check(entry["station"] is Station.Handle && ReferenceEquals(st, Station.From(entry)),
+                "a handle to this station rides the options");
             Check("http://x:1".Equals(options["base"]), "caller opts kept");
         });
 
-        TestCase("options: the activation entry keeps no caller key", () =>
+        TestCase("options: construction takes the key out, and the options reach no Station", () =>
         {
             Station st = MemoryStation(Map(), null);
-            var options = st.Options(Map("apikey", "exposure-key-101"));
-            Check("exposure-key-101".Equals(options["apikey"]), "the SDK still gets its key");
+            var options = st.Options(Map("apikey", "exposure-key-101", "token", "t-102"));
+            Check(!options.ContainsKey("apikey") && !options.ContainsKey("token"),
+                "construction takes every credential option out");
+            Check(!System.Text.Json.JsonSerializer.Serialize(options).Contains("exposure-key-101"),
+                "the options serialise without the key");
+            Check(!ReachesStation(options), "the options reach no Station");
             var entry = Descriptor.AsMap(Descriptor.GetProp(options["feature"], "station"));
-            var calleropts = Descriptor.AsMap(entry["calleropts"]);
-            Check(!calleropts.ContainsKey("apikey"), "the entry keeps no key");
-            Check(!System.Text.Json.JsonSerializer.Serialize(calleropts).Contains("exposure-key-101"),
-                "the entry serialises without the key");
+            Check(ReferenceEquals(st, Station.From(entry)), "the handle names this station");
+        });
+
+        TestCase("options: a named construction places the placeholder", () =>
+        {
+            Station.ResetFactories();
+            try
+            {
+                Station.Provide("pad", new Factory(SdkConfig("Pad", "pad"), o => new object()));
+                Station st = MemoryStation(Map(), Map("pad", Map()));
+                var built = st.Options("pad", Map("apikey", "named-key-103"));
+                Check("[station:pad]".Equals(built.GetValueOrDefault("apikey")),
+                    "the placeholder where the SDK reads its key");
+                var entry = Descriptor.AsMap(Descriptor.GetProp(built["feature"], "station"));
+                Check("{}" == Descriptor.CanonicalSerialize(entry["calleropts"]),
+                    "calleropts keeps no credential");
+
+                var before = new Dictionary<string, object>(built);
+                st.FeatureBinding(new object(), new List<string> { "station" }, null,
+                    SdkConfig("Pad", "pad"), built, entry);
+                Check(Unchanged(before, built), "binding writes nothing");
+                string warns = string.Join("|", WarningsOf(st, "pad"));
+                Check("a resident credential [apikey] was hoisted out of the SDK's options into the "
+                    + "broker, for instance \"pad\", which places it on each request; prefer "
+                    + "configuring the secret name and letting sekreto resolve it" == warns,
+                    "one warning, with no fix to name: " + warns);
+                Check("x [redacted] y" == st.Redact("x named-key-103 y"), "the hoisted key is held");
+            }
+            finally
+            {
+                Station.ResetFactories();
+            }
+        });
+
+        TestCase("options: a key station did not put in the options is held, and named", () =>
+        {
+            Station.Reset();
+            try
+            {
+                Station st = Station.Open(Map("config", Map("station", 1, "profiles", Map("default",
+                    Map("secrets", Map("providers", Vals(Map("kind", "memory", "values", Map())))))),
+                    "proxy", "off"));
+                var options = Map("apikey", "own-key-104", "feature", Map("station", Map("active", true)));
+                var fopts = Descriptor.AsMap(Descriptor.GetProp(options["feature"], "station"));
+                Check(ReferenceEquals(st, Station.From(fopts)), "the ambient station");
+                var binding = st.FeatureBinding(new object(), new List<string> { "station" }, null,
+                    SdkConfig("Pad", "pad"), options, fopts);
+                Check("pad".Equals(binding["plugin"]), "bound");
+                Check("own-key-104".Equals(options["apikey"]), "the SDK keeps its own key");
+                string warns = string.Join("|", WarningsOf(st, null));
+                Check("the SDK's options [apikey] hold a credential station did not put there, which "
+                    + "the SDK places itself and station holds only to scrub; construct the SDK "
+                    + "through station to have it hold the credential" == warns,
+                    "the warning names the fix: " + warns);
+                Check("x [redacted] y" == st.Redact("x own-key-104 y"), "held only to scrub");
+            }
+            finally
+            {
+                Station.Reset();
+            }
         });
 
         TestCase("options: a named instance is constructed with its block's options", () =>
@@ -1267,8 +1394,9 @@ internal static partial class Program
                 "registered under the named ref: " + binding["plugin"]);
             Check("test_plug_eu.apikey".Equals(binding["secretname"]),
                 "the instance's own secret name: " + binding["secretname"]);
-            Check("[station:test-plug$eu]".Equals(options["apikey"]),
+            Check("[station:test-plug$eu]".Equals(binding["placeholder"]),
                 "the instance's placeholder");
+            Check(!options.ContainsKey("apikey"), "binding writes nothing into the options");
 
             var sent = new List<object>();
             st.Transport("test-plug$eu", "http://eu.example:1/api/todo",
@@ -1425,26 +1553,32 @@ internal static partial class Program
                 + "|api block \"tset-plug\" is referenced by no instance" == got, got);
         });
 
-        TestCase("binding: registers, plants placeholder, hoists a resident key", () =>
+        TestCase("binding: registers, hoists what construction took, writes nothing", () =>
         {
             Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "real-key-1"), null);
             var client = new object();
-            var options = st.Options(Map());
-            options["apikey"] = "resident-key";
+            var options = st.Options(Map("apikey", "resident-key"));
+            var before = new Dictionary<string, object>(options);
             var binding = Bind(st, client, options);
             Check("test-plug".Equals(binding["plugin"]), "slug");
             Check("R1".Equals(binding["rung"]), "rung");
-            Check("[station:test-plug]".Equals(options["apikey"]), "placeholder planted");
-            bool warned = false;
-            foreach (var ev in st.Events())
-            {
-                object meta = ev.GetValueOrDefault("meta");
-                warned = warned || (null != meta && Convert.ToString(
-                    Descriptor.GetProp(meta, "warn")).Contains("hoisted"));
-            }
-            Check(warned, "hoist warning emitted");
+            Check("[station:test-plug]".Equals(binding["placeholder"]), "the instance's placeholder");
+            Check(Unchanged(before, options), "binding writes nothing into the options");
+            List<string> warns = WarningsOf(st, "test-plug");
+            Check(1 == warns.Count, "one warning: " + string.Join("|", warns));
+            Check(warns[0].StartsWith("a resident credential [apikey] was hoisted", StringComparison.Ordinal),
+                "the hoist warning: " + warns[0]);
             Check("x [redacted] y" == st.Redact("x resident-key y"),
                 "hoisted value scrubbed");
+            var sent = new List<object>();
+            st.Transport("test-plug", "http://localhost:8000/api/todo", Map("headers", Map()), true,
+                null, (url, def) =>
+                {
+                    sent.Add(Descriptor.GetProp(def["headers"], "authorization"));
+                    return Map("status", 200);
+                });
+            Check(1 == sent.Count && "resident-key".Equals(sent[0]),
+                "the hoisted key, where the SDK placed none");
             // Same client, second arrival: inert.
             Check(null == Bind(st, client, options), "idempotent per client");
             // A second client of the same SDK: refused.
@@ -1457,6 +1591,55 @@ internal static partial class Program
             {
                 Check("station_bound_twice" == err.Code, "bound twice code");
             }
+        });
+
+        TestCase("binding: policy.allow is station's to enforce, not the SDK's", () =>
+        {
+            Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "k"), Map(
+                "test-plug", Map("policy", Map(
+                    "allow", Map("op", Vals("list", "load"), "method", Vals("GET"))))));
+            var options = st.Options(Map("allow", Map("op", "everything")));
+            Bind(st, new object(), options);
+            Check("everything".Equals(Descriptor.GetProp(options["allow"], "op")),
+                "the SDK's options are its own");
+
+            StationError refused = st.Refused("test-plug", new Allow.OpRef("todo", "create", null), "c7");
+            Check(null != refused && "station_op_allow" == refused.Code, "refused before its request");
+            Check("station_op_allow: operation \"todo.create\" denied by the allow.op policy of "
+                + "plugin \"test-plug\"" == refused.Message, "the message names the operation");
+            var last = st.Events()[st.Events().Count - 1];
+            Check("error".Equals(last["kind"]), "an error event");
+            Check("c7".Equals(last["corr"]), "with the operation's corr");
+            Check(null == st.Refused("test-plug", new Allow.OpRef("todo", "list", null), null),
+                "an admitted operation passes");
+            Check(null == st.Refused("test-plug", new Allow.OpRef(null, "direct", null), null),
+                "raw access is refused at the transport");
+            Check(null == st.Refused("test-plug", null, null), "no operation, no check");
+
+            int sent = 0;
+            foreach (object[] c in new[] {
+                new object[] { new Allow.OpRef(null, "direct", null), "GET", "station_op_allow" },
+                new object[] { new Allow.OpRef("todo", "load", null), "POST", "station_method_allow" },
+                new object[] { new Allow.OpRef("todo", "load", null), "GET", null } })
+            {
+                string code = null;
+                try
+                {
+                    st.Transport("test-plug", "http://localhost:8000/api/todo",
+                        Map("method", c[1], "headers", Map()), false, null, false, (Allow.OpRef)c[0],
+                        (url, def) =>
+                        {
+                            sent++;
+                            return Map("status", 200);
+                        });
+                }
+                catch (StationError err)
+                {
+                    code = err.Code;
+                }
+                Check(Equals(code, c[2]), ((Allow.OpRef)c[0]).Name + " " + c[1] + ": " + code);
+            }
+            Check(1 == sent, "only the admitted request is sent");
         });
 
         TestCase("binding: inert base entries are skipped by the guard", () =>

@@ -53,7 +53,10 @@ public class StationError extends RuntimeException {
       // Features (design §8.4, §8.5).
       "station_feature_unknown",
       "station_feature_option",
-      "station_feature_order");
+      "station_feature_order",
+
+      "station_op_allow",
+      "station_method_allow");
 
   public final String code;
 
