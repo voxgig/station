@@ -1730,6 +1730,68 @@
      },
      {
       "doc": true,
+      "id": "config#text-windows-line-endings",
+      "in": "{\r\n\t\"station\": 1,\r\n\t\"profiles\": {\r\n\t\t\"default\": { \"sdk\": { \"joplin\": {\r\n\t\t\t\"options\": { \"tags\": [\r\n\t\t\t\t\"a\",\r\n\t\t\t\ttrue\r\n\t\t\t] }\r\n\t\t} } }\r\n\t}\r\n}\r\n",
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "joplin": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "tags": [
+             "a",
+             true
+            ]
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#text-a-string-that-begins-with-a-combining-mark",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"\u0301k\": \"\u0301\"}}}}}}",
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "joplin": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "\u0301k": "\u0301"
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
       "err": "station_config_invalid: station.json is not valid JSON",
       "id": "config#text-not-json",
       "in": "{\"station\": 1,"
