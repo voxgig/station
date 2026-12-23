@@ -58,6 +58,12 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 		return nil, &toolError{Code: CodeReplayLossy,
 			Message: fmt.Sprintf("capture %d cannot be reconstructed byte-for-byte: %s", id, capture.Reason)}
 	}
+	ref := capture.Plugin
+	eff := s.policy.EffectiveFor(ref)
+	// The capture names no operation, so only its method meets §16's allowlist.
+	if code := allowCheck(eff.Allow, nil, capture.ReqMethod); code != allowOK {
+		return nil, &toolError{Code: code, Message: allowRefusal(code, ref, nil, capture.ReqMethod)}
+	}
 	// Replay of a mutating capture sits behind the same write gate as a
 	// mutating station_call.
 	if mutatingMethod(capture.ReqMethod) {
@@ -69,21 +75,20 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 			return nil, &toolError{Code: CodeAgentAllow,
 				Message: "this daemon was started without --agent-write"}
 		}
-		if !s.policy.EffectiveFor(capture.Plugin).AgentWrite {
+		if !eff.AgentWrite {
 			return nil, &toolError{Code: CodeAgentAllow,
 				Message: fmt.Sprintf("instance %q has no agent.write policy opt-in (§16)", capture.Plugin)}
 		}
 	}
 
-	ref := capture.Plugin
-	eff := s.policy.EffectiveFor(ref)
 	if eff.Mode == ModeBlock {
 		return nil, &toolError{Code: CodeBlocked, Message: blockedMessage(ref)}
 	}
 	rawDesc := s.sessions.LatestDescriptor(ref)
 	auth := descriptorAuth(rawDesc)
 
-	req, terr := rebuild(capture, auth)
+	takes := s.placeholders(ref)
+	req, terr := rebuild(capture, auth, takes)
 	if terr != nil {
 		return nil, terr
 	}
@@ -120,19 +125,19 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 			return nil, &toolError{Code: CodeReplayLossy,
 				Message: fmt.Sprintf("capture %d carried a credential, and %s", id, why)}
 		}
-		value, rerr := s.broker.value(ref, eff.Secret)
+		value, rerr := s.broker.credential(ref, eff.Secrets, eff.Kind)
 		if rerr != nil {
 			return nil, &toolError{Code: rerr.code, Message: rerr.message}
 		}
 		fill := len(req.restore) == 0 && !req.placeholder
 		for _, name := range req.restore {
 			sendHeaders.Set(name, credential(auth, value))
-			capHeaders.Set(name, credential(auth, "[station:"+ref+"]"))
+			capHeaders.Set(name, credential(auth, placeholderFor(ref)))
 		}
-		sendURL, _ = inject(sendHeaders, sendURL, value)
+		sendURL, _ = inject(sendHeaders, sendURL, takes, value)
 		if fill {
 			sendURL = fillCredential(auth, sendHeaders, sendURL, value)
-			capURL = fillCredential(auth, capHeaders, capURL, "[station:"+ref+"]")
+			capURL = fillCredential(auth, capHeaders, capURL, placeholderFor(ref))
 		}
 		injected = true
 		credentialNote = "sent: resolved proxy-side and placed where the captured request had it"
@@ -229,7 +234,7 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 // holds redacted comes back only when it is the credential's own place,
 // which the credential path restores, or a one-time header, which is
 // minted afresh; anything else redacted is gone, and so is the replay.
-func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
+func rebuild(c *CaptureEntry, auth *mcpAuth, takes func(string) bool) (*replayRequest, *toolError) {
 	lossy := func(why string) *toolError {
 		return &toolError{Code: CodeReplayLossy,
 			Message: fmt.Sprintf("capture %d cannot be reconstructed: %s", c.ID, why)}
@@ -267,7 +272,7 @@ func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
 	for _, k := range sortedKeysOf(r.headers) {
 		for _, v := range r.headers[k] {
 			if !strings.Contains(v, redactedMarker) {
-				if placeholderRe.MatchString(v) {
+				if _, holds := swapHeader(v, takes, ""); holds {
 					r.placeholder = true
 				}
 				continue
@@ -282,7 +287,7 @@ func rebuild(c *CaptureEntry, auth *mcpAuth) (*replayRequest, *toolError) {
 	for _, k := range r.restore {
 		r.headers.Del(k)
 	}
-	if _, has := swapQuery(c.ReqURL, ""); has {
+	if _, has := swapQuery(c.ReqURL, takes, ""); has {
 		r.placeholder = true
 	}
 	return r, nil
@@ -296,6 +301,8 @@ func cannotPlace(ref string, eff Effective, rawDesc json.RawMessage, auth *mcpAu
 		return fmt.Sprintf("no live registration of %q holds a descriptor to say where the credential goes; is the application running?", ref)
 	case auth != nil && !auth.Active:
 		return "its descriptor now switches auth off"
+	case placesNone(eff.Kind, auth):
+		return "its credential is hmac, which the SDK signs itself, so the proxy places none"
 	case eff.Resolve != "proxy":
 		return "the application resolves it (R1), so the proxy holds none to place"
 	case eff.State != StateApproved:

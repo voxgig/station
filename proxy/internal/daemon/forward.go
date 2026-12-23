@@ -73,12 +73,43 @@ func credentialHeader(h string) (string, bool) {
 	return value, true
 }
 
-// placeholderRe matches the inert credential placeholder the library
-// plants (the `placeholder` corpus section pins the exact form,
-// `[station:<instance>]`). Injection replaces the placeholder in place,
-// which is what preserves an auth scheme prefix: the envelope's
-// "Bearer [station:x]" becomes "Bearer <value>".
+// placeholderRe matches any instance's inert credential placeholder (the
+// `placeholder` corpus section pins the form, `[station:<instance>]`), which
+// a capture never mistakes for a credential. Injection replaces a
+// placeholder in place, which is what preserves an auth scheme prefix: the
+// envelope's "Bearer [station:x]" becomes "Bearer <value>".
 var placeholderRe = regexp.MustCompile(`\[station:[^\]]*\]`)
+
+func placeholderFor(ref string) string {
+	return "[station:" + ref + "]"
+}
+
+// takesPlaceholder: an instance's value goes into its own placeholder and a
+// create() clone's, which registers as the instance (station-attach.md §2)
+// and runs as `<api>$<digits>`, a ref no declared instance has; known names
+// the refs this proxy knows as instances. A sibling's stays as sent.
+func takesPlaceholder(own string, known func(string) bool) func(string) bool {
+	return func(ref string) bool {
+		if ref == own {
+			return true
+		}
+		api, tag, tagged := strings.Cut(ref, "$")
+		return tagged && api == refapi(own) && digitsOnly(tag) && !known(ref)
+	}
+}
+
+func (s *Server) placeholders(ref string) func(string) bool {
+	return takesPlaceholder(ref, s.policy.Known)
+}
+
+func digitsOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
 
 func newUpstreamClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
 	return &http.Client{
@@ -153,27 +184,64 @@ func envelopeHost(h http.Header) string {
 	return ""
 }
 
-// inject swaps the value in for every placeholder in the header values
-// and in the URL's query (§5.3: the proxy places the credential on the
-// outbound hop), and returns the URL to send and whether it placed any.
-func inject(h http.Header, rawURL string, value string) (string, bool) {
+// inject swaps the value in for each placeholder that takes it, in the
+// header values and the URL's query (§5.3), and returns the URL to send and
+// whether it placed any.
+func inject(h http.Header, rawURL string, takes func(string) bool, value string) (string, bool) {
 	placed := false
 	for k, vs := range h {
 		for i, v := range vs {
-			if placeholderRe.MatchString(v) {
-				vs[i] = placeholderRe.ReplaceAllLiteralString(v, value)
+			if swapped, ok := swapHeader(v, takes, value); ok {
+				vs[i] = swapped
 				placed = true
 			}
 		}
 		h[k] = vs
 	}
-	sendURL, inQuery := swapQuery(rawURL, value)
+	sendURL, inQuery := swapQuery(rawURL, takes, value)
 	return sendURL, placed || inQuery
 }
 
-// swapQuery replaces each placeholder in the URL's query with the value,
-// percent-encoded strictly; the path and fragment are never touched.
-func swapQuery(rawURL string, value string) (string, bool) {
+// swapHeader reads a header as the library's substitute does: raw only.
+func swapHeader(v string, takes func(string) bool, value string) (string, bool) {
+	var out strings.Builder
+	swapped := false
+	for i := 0; i < len(v); {
+		if n, ref := rawPlaceholderAt(v, i); n > 0 && takes(ref) {
+			out.WriteString(value)
+			i += n
+			swapped = true
+			continue
+		}
+		out.WriteByte(v[i])
+		i++
+	}
+	if !swapped {
+		return v, false
+	}
+	return out.String(), true
+}
+
+func rawPlaceholderAt(v string, i int) (int, string) {
+	const head = "[station:"
+	if !strings.HasPrefix(v[i:], head) {
+		return 0, ""
+	}
+	start := i + len(head)
+	for j := start; j < len(v); j++ {
+		if v[j] == ']' && j > start {
+			return j + 1 - i, v[start:j]
+		}
+		if !refByte(v[j]) {
+			return 0, ""
+		}
+	}
+	return 0, ""
+}
+
+// swapQuery puts the value, percent-encoded strictly, at each placeholder in
+// the query that takes it; the path, the fragment and the rest stay as sent.
+func swapQuery(rawURL string, takes func(string) bool, value string) (string, bool) {
 	q := strings.IndexByte(rawURL, '?')
 	hash := strings.IndexByte(rawURL, '#')
 	if q < 0 || (hash >= 0 && hash < q) {
@@ -187,7 +255,7 @@ func swapQuery(rawURL string, value string) (string, bool) {
 	var out strings.Builder
 	swapped := false
 	for i := 0; i < len(query); {
-		if n := placeholderAt(query, i); n > 0 {
+		if n, ref := placeholderAt(query, i); n > 0 && takes(ref) {
 			out.WriteString(encodeQueryValue(value))
 			i += n
 			swapped = true
@@ -202,33 +270,35 @@ func swapQuery(rawURL string, value string) (string, bool) {
 	return rawURL[:q+1] + out.String() + rawURL[end:], true
 }
 
-// placeholderAt is the length of the placeholder at q[i:], or 0. An SDK
-// may percent-encode each character, in either hex case, as it encodes
-// any query value; the ref inside is §6.1's.
-func placeholderAt(q string, i int) int {
+// placeholderAt is the length and decoded ref of the placeholder at q[i:],
+// or 0. An SDK may percent-encode each character, in either hex case, as it
+// encodes any query value; the ref inside is §6.1's.
+func placeholderAt(q string, i int) (int, string) {
 	const head = "[station:"
 	j := i
 	for k := 0; k < len(head); k++ {
 		if j >= len(q) {
-			return 0
+			return 0, ""
 		}
 		b, n := queryUnit(q, j)
 		if b != head[k] {
-			return 0
+			return 0, ""
 		}
 		j += n
 	}
-	for start := j; j < len(q); {
+	var ref []byte
+	for j < len(q) {
 		b, n := queryUnit(q, j)
-		if b == ']' && j > start {
-			return j + n - i
+		if b == ']' && len(ref) > 0 {
+			return j + n - i, string(ref)
 		}
 		if !refByte(b) {
-			return 0
+			return 0, ""
 		}
+		ref = append(ref, b)
 		j += n
 	}
-	return 0
+	return 0, ""
 }
 
 // queryUnit reads one character of a query at i: a %XX escape decoded,
@@ -335,11 +405,15 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	eff := s.policy.EffectiveFor(ref)
-	// §16's kill switch, enforced at the proxy data-plane seam. It is
-	// checked BEFORE the allowlist and before any credential is
-	// resolved, and it does not care whether the instance is approved:
-	// `block` in the proxy-side profile means this instance sends
-	// nothing, whatever the client believes or whether it checks at all.
+	// §16's allowlist, then its kill switch, in the library's order and
+	// before any credential is resolved, approved or not: the proxy-side
+	// profile decides, whatever the client believes or whether it checks
+	// at all. The envelope names no operation, so only the method is
+	// checked here.
+	if code := allowCheck(eff.Allow, nil, method); code != allowOK {
+		writeError(w, http.StatusForbidden, code, allowRefusal(code, ref, nil, method))
+		return
+	}
 	if eff.Mode == ModeBlock {
 		writeError(w, http.StatusForbidden, CodeBlocked, blockedMessage(ref))
 		return
@@ -381,8 +455,8 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 
 	// R2 injection (§5.3): a valid per-instance grant lets the proxy
 	// resolve the credential through ITS OWN sekreto by ITS OWN mapping
-	// - eff.Secret comes from proxy-side config/derivation (§8.3),
-	// never from anything the client sent.
+	// - the names and the kind come from proxy-side config and the
+	// approval (§8.3), never from anything the client sent.
 	injected := false
 	sendURL := env.URL
 	if grantToken != "" {
@@ -391,23 +465,25 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, CodeGrantExpired, reason)
 			return
 		}
-		value, rerr := s.broker.value(ref, grant.Secret)
-		if rerr != nil {
-			writeError(w, http.StatusBadGateway, rerr.code, rerr.message)
-			return
+		if auth := descriptorAuth(sess.Descriptor); !placesNone(grant.Kind, auth) {
+			value, rerr := s.broker.credential(ref, grant.Secrets, grant.Kind)
+			if rerr != nil {
+				writeError(w, http.StatusBadGateway, rerr.code, rerr.message)
+				return
+			}
+			var placed bool
+			sendURL, placed = inject(upHeaders, env.URL, s.placeholders(ref), value)
+			if !placed {
+				sendURL = fillCredential(auth, upHeaders, sendURL, value)
+			}
+			injected = true
 		}
-		var placed bool
-		sendURL, placed = inject(upHeaders, env.URL, value)
-		if !placed {
-			sendURL = fillCredential(descriptorAuth(sess.Descriptor), upHeaders, sendURL, value)
-		}
-		injected = true
 	} else if hasCredential {
 		// The library placed its headers itself (Station-Redact); what is
 		// left for the proxy is the query, which the capture records with
 		// the placeholder still in it.
 		var placed bool
-		sendURL, placed = inject(upHeaders, env.URL, credential)
+		sendURL, placed = inject(upHeaders, env.URL, s.placeholders(ref), credential)
 		if !placed {
 			writeError(w, http.StatusBadRequest, CodeForwardInvalid,
 				"Station-Credential given, but the envelope holds no placeholder to place it in")
@@ -538,9 +614,9 @@ type exchange struct {
 }
 
 // credentialHeaderNames names the headers a capture at depth headers would
-// show redacted or holding a placeholder, but for the one-time headers a
-// replay mints afresh.
-func credentialHeaderNames(headers http.Header, redactNames map[string]bool) []string {
+// show redacted or holding a placeholder that takes the instance's value,
+// but for the one-time headers a replay mints afresh.
+func credentialHeaderNames(headers http.Header, redactNames map[string]bool, takes func(string) bool) []string {
 	var names []string
 	for k, vs := range headers {
 		lk := strings.ToLower(k)
@@ -548,7 +624,8 @@ func credentialHeaderNames(headers http.Header, redactNames map[string]bool) []s
 			continue
 		}
 		for _, v := range vs {
-			if v != "" && (redactHeaderList[lk] || redactNames[lk] || placeholderRe.MatchString(v)) {
+			_, holds := swapHeader(v, takes, "")
+			if v != "" && (redactHeaderList[lk] || redactNames[lk] || holds) {
 				names = append(names, http.CanonicalHeaderKey(k))
 				break
 			}
@@ -672,7 +749,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 	replayable := true
 	reason := ""
 	if depth == "meta" {
-		entry.CredentialHeaders = credentialHeaderNames(envHdr, x.redactNames)
+		entry.CredentialHeaders = credentialHeaderNames(envHdr, x.redactNames, s.placeholders(x.sess.Plugin))
 	}
 	if depth == "headers" || depth == "full" {
 		entry.ReqHeaders = scrubHeaders(envHdr, x.redactNames, values)
