@@ -23,7 +23,7 @@
 --
 -- Canonical serialization does not - cannot - rely on pairs() order
 -- (design station.md 4 calls Lua out by name): keys are collected and
--- sorted bytewise, which Lua's default string comparison already is.
+-- sorted by `bytes_less`, as Lua's own `<` follows the process's locale.
 -- Lua tables also cannot hold nil and cannot tell an empty list from an
 -- empty map, so the module carries the standard sentinels: M.NULL for a
 -- present JSON null, and M.map{}/M.list{} taggers using the dkjson
@@ -106,6 +106,37 @@ local function getk(t, k)
   return v
 end
 
+-- An application may set a locale, and string.upper, string.lower, `<` on
+-- strings and the classes %a, %w and %s follow it: in Turkish the capital
+-- of `i` is not `I`. These do as the C locale does.
+local UPPER, LOWER = {}, {}
+for b = string.byte('A'), string.byte('Z') do
+  local capital, small = string.char(b), string.char(b + 32)
+  UPPER[small], LOWER[capital] = capital, small
+end
+
+local function upper(s)
+  return (string.gsub(s, '[a-z]', UPPER))
+end
+
+local function lower(s)
+  return (string.gsub(s, '[A-Z]', LOWER))
+end
+
+local function trim(s)
+  return (string.match(s, '^[ \t-\r]*(.-)[ \t-\r]*$'))
+end
+
+local function bytes_less(a, b)
+  for i = 1, math.min(#a, #b) do
+    local x, y = string.byte(a, i), string.byte(b, i)
+    if x ~= y then
+      return x < y
+    end
+  end
+  return #a < #b
+end
+
 -- Sorted string keys of a map (byte order - never pairs() order).
 local function sortedkeys(t)
   local keys = {}
@@ -116,7 +147,7 @@ local function sortedkeys(t)
       end
     end
   end
-  table.sort(keys)
+  table.sort(keys, bytes_less)
   return keys
 end
 
@@ -261,7 +292,7 @@ M.fail = fail
 -- `secretname` corpus section pins the round-trip against sekreto's
 -- envkey() and sdkgen's envName() - the one place three grammars meet.
 function M.envtoken(name)
-  local s = string.upper(tostring(name == nil and '' or name))
+  local s = upper(tostring(name == nil and '' or name))
   s = string.gsub(s, '[^A-Z0-9]+', '_')
   s = string.gsub(s, '^_+', '')
   s = string.gsub(s, '_+$', '')
@@ -273,7 +304,7 @@ end
 -- exactly the env var the SDK's README documents:
 -- gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
 function M.secretname_default(slug)
-  return string.lower(M.envtoken(slug)) .. '.apikey'
+  return lower(M.envtoken(slug)) .. '.apikey'
 end
 
 -- Best-effort slug from a camel name, for SDKs whose embedded config
@@ -282,7 +313,7 @@ end
 -- 'voxgig-solardemo' - callers surface a warning event when this path
 -- is taken.
 local function legacy_slug(name)
-  return string.lower(tostring(name == nil and '' or name))
+  return lower(tostring(name == nil and '' or name))
 end
 
 -- Is this a well-formed secret name? sekreto's grammar, restated for a
@@ -306,7 +337,7 @@ function M.envkey(name)
   if not M.validname(name) then
     fail('station_secret_error', 'invalid secret name: ' .. tostring(name))
   end
-  return string.upper((string.gsub(name, '%.', '_')))
+  return upper((string.gsub(name, '%.', '_')))
 end
 
 
@@ -388,6 +419,28 @@ local function number_text(v)
     .. (0 <= exp and 'e+' or 'e-') .. math.abs(exp)
 end
 
+-- What String(value) gives in the canonical.
+local function value_text(v)
+  if v == nil or v == M.NULL then
+    return 'null'
+  end
+  if type(v) == 'number' then
+    return number_text(v)
+  end
+  return tostring(v)
+end
+
+-- The number a decimal text names, or nil. tonumber wants the locale's own
+-- point in a text of more than 200 characters, so it is given none.
+local function decimal(text)
+  local whole, part, exp = string.match(text, '^(-?%d+)%.(%d*)(.*)$')
+  if whole == nil then
+    return tonumber(text)
+  end
+  local shift = '' == exp and 0 or tonumber(string.match(exp, '^[eE]([+-]?%d+)$'))
+  return shift and tonumber(whole .. part .. 'e' .. string.format('%.0f', shift - #part))
+end
+
 local function serialize_number(v)
   if v ~= v or v == math.huge or v == -math.huge then
     return 'null'
@@ -396,12 +449,11 @@ local function serialize_number(v)
 end
 
 -- Canonical serialization (design station.md 4): UTF-8, object keys
--- sorted bytewise (Lua string order IS byte order), no insignificant
--- whitespace, minimal JSON escaping. The proxy dedupes registrations by
--- a hash of this, so every language must produce identical bytes - the
--- `canonical` corpus section carries the adversarial cases. nil never
--- occurs inside a Lua table (absent is absent by construction); a
--- present null is the M.NULL sentinel.
+-- sorted bytewise, no insignificant whitespace, minimal JSON escaping.
+-- The proxy dedupes registrations by a hash of this, so every language
+-- must produce identical bytes - the `canonical` corpus section carries
+-- the adversarial cases. nil never occurs inside a Lua table (absent is
+-- absent by construction); a present null is the M.NULL sentinel.
 function M.canonical_serialize(value)
   if value == nil or value == M.NULL then
     return 'null'
@@ -428,7 +480,7 @@ function M.canonical_serialize(value)
     for k in pairs(value) do
       keys[#keys + 1] = tostring(k)
     end
-    table.sort(keys)
+    table.sort(keys, bytes_less)
     local parts = {}
     for _, k in ipairs(keys) do
       local v = value[k]
@@ -545,7 +597,7 @@ local function json_parse(text)
         return i
       end
     end
-    local v = tonumber(numstr)
+    local v = decimal(numstr)
     if v == nil then
       err_at('bad number')
     end
@@ -689,32 +741,32 @@ function M.normalize_descriptor(config, active_features)
   local main = getk(config, 'main') or {}
   local options = getk(config, 'options') or {}
 
-  local name = tostring(getk(main, 'name') or '')
+  local name = value_text(getk(main, 'name') or '')
   local slug = getk(main, 'slug')
   if isnil(slug) or slug == '' then
     slug = legacy_slug(name)
     warnings[#warnings + 1] = 'descriptor: legacy config has no main.slug; derived "' ..
       slug .. '" from the camel name - hyphens in the original name are lost'
   else
-    slug = tostring(slug)
+    slug = value_text(slug)
   end
 
   local version = getk(main, 'version')
-  version = isnil(version) and '0.0.0' or tostring(version)
+  version = isnil(version) and '0.0.0' or value_text(version)
   local target = getk(main, 'target')
-  target = isnil(target) and 'unknown' or tostring(target)
+  target = isnil(target) and 'unknown' or value_text(target)
 
   local server = M.list({})
   local svr = getk(options, 'server') or {}
   for _, k in ipairs(sortedkeys(svr)) do
-    server[#server + 1] = M.map({ name = k, value = tostring(getk(svr, k) or '') })
+    server[#server + 1] = M.map({ name = k, value = value_text(svr[k]) })
   end
 
   local optauth = getk(options, 'auth')
   local auth_active = not isnil(optauth)
   local auth = M.map({
     active = auth_active,
-    prefix = auth_active and tostring(getk(optauth, 'prefix') or '') or '',
+    prefix = auth_active and value_text(getk(optauth, 'prefix') or '') or '',
     secretname = M.secretname_default(slug),
   })
   -- sdkgen writes these only where they differ from a header named Authorization.
@@ -769,8 +821,8 @@ function M.normalize_descriptor(config, active_features)
               end
             end
             local point = M.map({
-              method = tostring(getk(p, 'method') or ''),
-              path = tostring(getk(p, 'orig') or getk(p, 'path') or ''),
+              method = value_text(getk(p, 'method') or ''),
+              path = value_text(getk(p, 'orig') or getk(p, 'path') or ''),
               params = params,
             })
             local sel = getk(p, 'select')
@@ -808,8 +860,8 @@ function M.normalize_descriptor(config, active_features)
       row.strict = getk(fdef, 'strict')
     end
     local transport = getk(fdef, 'transport')
-    if transport ~= nil and tostring(transport) ~= '' then
-      row.transport = tostring(transport)
+    if transport ~= nil and value_text(transport) ~= '' then
+      row.transport = value_text(transport)
     end
     features[#features + 1] = row
   end
@@ -821,7 +873,7 @@ function M.normalize_descriptor(config, active_features)
     envtoken = M.envtoken(slug),
     version = version,
     target = target,
-    base = tostring(getk(options, 'base') or ''),
+    base = value_text(getk(options, 'base') or ''),
     server = server,
     auth = auth,
     entities = entities,
@@ -1071,7 +1123,7 @@ local function mergedkeys(...)
       end
     end
   end
-  table.sort(keys)
+  table.sort(keys, bytes_less)
   return keys
 end
 
@@ -2826,6 +2878,23 @@ local function forstruct(v)
   return out
 end
 
+-- struct finds a type by its marker in lower case, which string.lower gives
+-- by the locale: in Turkish `$LIST` finds none. os.setlocale would change
+-- the whole process, so there struct is lent these for the call instead.
+local function with_c_case(call, ...)
+  local lib_lower, lib_upper = string.lower, string.upper
+  if 'i' == lib_lower('I') and 'I' == lib_upper('i') then
+    call(...)
+    return
+  end
+  string.lower, string.upper = lower, upper
+  local ok, err = pcall(call, ...)
+  string.lower, string.upper = lib_lower, lib_upper
+  if not ok then
+    error(err, 0)
+  end
+end
+
 local function struct_faults(normalized)
   local S = load_struct()
   if S == nil then
@@ -2834,7 +2903,7 @@ local function struct_faults(normalized)
       'needs that SDK on package.path, or voxgig.struct', 0)
   end
   local errs = M.list({})
-  S.validate(forstruct(normalized), M.config_shape(), { errs = errs })
+  with_c_case(S.validate, forstruct(normalized), M.config_shape(), { errs = errs })
   local out = {}
   for i, e in ipairs(errs) do
     out[i] = tostring(e)
@@ -2917,7 +2986,7 @@ local RUN_BOUND = 24
 local BUDGET_KEYS = { concurrency = true, rps = true }
 
 local function credentialkey(key)
-  local low = string.gsub(string.lower(key), '[^a-z0-9]+', '')
+  local low = string.gsub(lower(key), '[^a-z0-9]+', '')
   if CREDENTIAL_KEYS[low] then
     return true
   end
@@ -2997,7 +3066,7 @@ local function scan(node, path, found)
       if 'feature' == key then
         found.reserved[#found.reserved + 1] = kpath .. ' is reserved: configure ' ..
           'features under the block\'s own `feature` key, not through `options`'
-      elseif 'secret' == string.lower(key) then
+      elseif 'secret' == lower(key) then
         secretvalue(node[key], kpath, found)
       elseif credentialkey(key) then
         found.secrets[#found.secrets + 1] = kpath .. ' is a credential-shaped key: ' ..
@@ -3267,7 +3336,7 @@ function M.resolve_order(merged)
     for _, ref in ipairs(placed.details.cycle) do
       stuck[#stuck + 1] = names[at[ref]]
     end
-    table.sort(stuck)
+    table.sort(stuck, bytes_less)
     fail('station_feature_order', 'feature ordering constraints form a cycle among [' ..
       table.concat(stuck, ', ') .. ']')
   end
@@ -3859,7 +3928,7 @@ local function sekretospec(sk, provider)
   if type(spec.values) == 'table' then
     local values = {}
     for k, v in pairs(spec.values) do
-      values[tostring(k)] = tostring(v)
+      values[tostring(k)] = value_text(v)
     end
     spec.values = values
   end
@@ -3928,7 +3997,7 @@ function SecretBroker:unsupported_kinds()
       out[#out + 1] = kind
     end
   end
-  table.sort(out)
+  table.sort(out, bytes_less)
   return out
 end
 
@@ -4277,7 +4346,7 @@ function A.read_token()
   if A.text_of(bytes) == nil then
     return nil
   end
-  bytes = string.gsub(string.gsub(bytes, '^[%s%z]+', ''), '[%s%z]+$', '')
+  bytes = string.gsub(string.gsub(bytes, '^[ \t-\r%z]+', ''), '[ \t-\r%z]+$', '')
   return '' ~= bytes and bytes or nil
 end
 
@@ -4301,11 +4370,11 @@ end
 
 -- The parts of an http(s) URL a connection needs, or nil.
 function A.http_base(url)
-  if type(url) ~= 'string' or string.find(url, '%s') then
+  if type(url) ~= 'string' or string.find(url, '[ \t-\r]') then
     return nil
   end
-  local scheme, rest = string.match(url, '^([%a][%w+.-]*)://(.*)$')
-  scheme = scheme and string.lower(scheme)
+  local scheme, rest = string.match(url, '^([A-Za-z][A-Za-z0-9+.-]*)://(.*)$')
+  scheme = scheme and lower(scheme)
   if 'http' ~= scheme and 'https' ~= scheme then
     return nil
   end
@@ -4506,13 +4575,13 @@ end
 function A.redact_names(names)
   local seen, out = {}, M.list({})
   for _, n in ipairs(type(names) == 'table' and names or {}) do
-    local name = string.lower(tostring(n))
+    local name = lower(tostring(n))
     if not seen[name] then
       seen[name] = true
       out[#out + 1] = name
     end
   end
-  table.sort(out)
+  table.sort(out, bytes_less)
   return out
 end
 
@@ -4556,33 +4625,21 @@ function A.envelope_body(body, bytes_carried)
   if 'table' == t or 'function' == t or 'userdata' == t or 'thread' == t then
     return nil
   end
-  local bytes = tostring(body)
+  local bytes = value_text(body)
   if A.text_of(bytes) ~= nil then
     return bytes
   end
   return bytes_carried and M.map({ base64 = base64(bytes) }) or nil
 end
 
--- What String(value) gives in the canonical, for the values a header holds.
-function A.header_text(value)
-  if value == nil or value == M.NULL then
-    return 'null'
-  end
-  if type(value) == 'boolean' then
-    return value and 'true' or 'false'
-  end
-  if type(value) == 'number' then
-    return number_text(value)
-  end
-  return tostring(value)
-end
+A.header_text = value_text
 
 -- The proxy's client negotiates compression itself and hands back plain bytes.
 function A.envelope_headers(headers)
   local out = M.map({})
   for _, name in ipairs(sortedkeys(headers)) do
     local value = headers[name]
-    if value ~= nil and value ~= M.NULL and 'accept-encoding' ~= string.lower(name) then
+    if value ~= nil and value ~= M.NULL and 'accept-encoding' ~= lower(name) then
       if type(value) == 'table' then
         local list = M.list({})
         for i, v in ipairs(value) do
@@ -4605,7 +4662,7 @@ function A.envelope_of(url, method, headers, body, carries)
   end
   return M.map({
     url = url,
-    method = string.upper((method == nil or '' == method or method == M.NULL) and 'GET'
+    method = upper((method == nil or '' == method or method == M.NULL) and 'GET'
       or tostring(method)),
     headers = A.envelope_headers(type(headers) == 'table' and headers or {}),
     body = sent,
@@ -4638,7 +4695,7 @@ end
 -- The first value under a name, read case-insensitively from flattened pairs.
 function A.header(raw, name)
   for i = 1, #raw - 1, 2 do
-    if string.lower(raw[i]) == name then
+    if lower(raw[i]) == name then
       return raw[i + 1]
     end
   end
@@ -4666,7 +4723,7 @@ function A.answer_of(raw, body)
 
   local headers = M.list({})
   for i = 1, #raw - 1, 2 do
-    local name = string.lower(raw[i])
+    local name = lower(raw[i])
     if 1 == string.find(name, 'station-up-', 1, true) then
       headers[#headers + 1] = M.list({ string.sub(name, 12), raw[i + 1] })
     end
@@ -4983,13 +5040,13 @@ function Exchange:_head()
     local pairs_ = {}
     for line in string.gmatch(rest, '\r\n([^\r]*)') do
       local name, value = string.match(line, '^([^:]*):(.*)$')
-      name = name and string.match(name, '^%s*(.-)%s*$')
+      name = name and trim(name)
       if name == nil or '' == name then
         self:_fail({ kind = 'broken', message = 'a malformed header' })
         return false
       end
       pairs_[#pairs_ + 1] = name
-      pairs_[#pairs_ + 1] = string.match(value, '^%s*(.-)%s*$')
+      pairs_[#pairs_ + 1] = trim(value)
     end
     self.status = tonumber(status)
     self.pairs = pairs_
@@ -5006,7 +5063,7 @@ function Exchange:_frame()
   local coding = A.header(raw, 'transfer-encoding')
   local lengths = {}
   for i = 1, #raw - 1, 2 do
-    if 'content-length' == string.lower(raw[i]) then
+    if 'content-length' == lower(raw[i]) then
       lengths[#lengths + 1] = raw[i + 1]
     end
   end
@@ -5025,8 +5082,8 @@ function Exchange:_frame()
     return self:_finish()
   end
   if coding ~= nil then
-    local last = string.match(string.lower(coding), '([^,]*)$')
-    if 'chunked' == string.match(last, '^%s*(.-)%s*$') then
+    local last = string.match(lower(coding), '([^,]*)$')
+    if 'chunked' == trim(last) then
       self.framing = 'chunked'
       return
     end
@@ -5089,7 +5146,7 @@ function Exchange:_chunks()
           return self:_finish()
         end
       else
-        local size = string.match(string.match(line, '^([^;]*)'), '^%s*(.-)%s*$')
+        local size = trim(string.match(line, '^([^;]*)'))
         local digits_ = string.gsub(size, '^0+', '')
         if string.match(size, '^%x+$') == nil or #digits_ > 15 then
           return self:_fail({ kind = 'broken', message = 'a malformed chunk size' })
@@ -5165,7 +5222,7 @@ local function parse_json(text)
   local has, dkjson = pcall(require, 'dkjson')
   if has and type(dkjson) == 'table' and type(dkjson.decode) == 'function' then
     local value, at, err = dkjson.decode(text)
-    if err ~= nil or (at ~= nil and string.find(text, '%S', at)) then
+    if err ~= nil or (at ~= nil and string.find(text, '[^ \t-\r]', at)) then
       error(tostring(err or 'trailing text'), 0)
     end
     return value
@@ -5472,8 +5529,7 @@ local function fetched(status, headers, raw, stream)
     }
   end
   local body = raw
-  local encoding = string.match(string.lower(tostring(headers['content-encoding'] or '')),
-    '^%s*(.-)%s*$')
+  local encoding = trim(lower(tostring(headers['content-encoding'] or '')))
   if body ~= '' and (encoding == 'gzip' or encoding == 'x-gzip' or encoding == 'deflate') then
     local ok, plain = pcall(decoded, body, encoding)
     if not ok then
@@ -5482,7 +5538,7 @@ local function fetched(status, headers, raw, stream)
     body = plain
   end
   local parsed, unreadable = nil, false
-  if string.find(body, '%S') then
+  if string.find(body, '[^ \t-\r]') then
     local ok, value = pcall(parse_json, body)
     if ok then
       parsed = value
@@ -6332,7 +6388,7 @@ M.DEFAULT_EXPORT = 'SDK'
 function M.camelify(slug)
   local out = {}
   for part in string.gmatch(tostring(slug == nil and '' or slug), '[A-Za-z0-9]+') do
-    out[#out + 1] = string.upper(string.sub(part, 1, 1)) .. string.sub(part, 2)
+    out[#out + 1] = upper(string.sub(part, 1, 1)) .. string.sub(part, 2)
   end
   return table.concat(out)
 end
@@ -6344,7 +6400,7 @@ function M.check_package(api, pkg)
   local p = type(pkg) == 'string' and pkg or ''
   local good = p ~= ''
   for segment in string.gmatch(p .. '.', '([^.]*)%.') do
-    if string.find(segment, '^[%a_][%w_%-]*$') == nil then
+    if string.find(segment, '^[A-Za-z_][A-Za-z0-9_%-]*$') == nil then
       good = false
     end
   end
@@ -6980,13 +7036,13 @@ local function parse_url(fullurl)
   if scheme == nil then
     return '', '', url
   end
-  scheme = string.lower(scheme)
+  scheme = lower(scheme)
   authority = string.gsub(authority, '^.*@', '')
   local hostname, port = string.match(authority, '^(.*):(%d*)$')
   if hostname == nil then
     hostname = authority
   end
-  hostname = string.lower(hostname)
+  hostname = lower(hostname)
   port = port ~= nil and port ~= '' and tostring(math.tointeger(tonumber(port))) or nil
   local default = scheme == 'http' and '80' or (scheme == 'https' and '443' or '')
   local host = hostname
@@ -7034,7 +7090,7 @@ local function header_value(headers, name)
   end
   for _, key in ipairs(sortedkeys(headers)) do
     local value = headers[key]
-    if type(key) == 'string' and string.lower(key) == name and value ~= nil then
+    if type(key) == 'string' and lower(key) == name and value ~= nil then
       return value
     end
   end
@@ -7050,7 +7106,7 @@ local function bytes_of(res)
   local declared = header_value(res.headers, 'content-length')
   if declared ~= nil then
     local n = (type(declared) == 'string' or type(declared) == 'number') and
-      string.match(tostring(declared), '^%s*([+-]?%d+)') or nil
+      string.match(tostring(declared), '^[ \t-\r]*([+-]?%d+)') or nil
     return n ~= nil and math.floor(tonumber(n)) or 0
   end
   return type(res.body) == 'string' and #res.body or 0
@@ -7938,8 +7994,8 @@ function Station:warm(names)
       into[#into + 1] = name
     end
   end
-  table.sort(warmed)
-  table.sort(missed)
+  table.sort(warmed, bytes_less)
+  table.sort(missed, bytes_less)
   return { warmed = warmed, missed = missed }
 end
 
@@ -8324,6 +8380,7 @@ function M.adapter_anchor(fmap)
         names[#names + 1] = name
       end
     end
+    -- As the generated constructor sorts them, so by the locale.
     table.sort(names)
   end
   for _, name in ipairs(names) do

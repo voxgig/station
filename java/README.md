@@ -253,6 +253,8 @@ The conformance suite runs [`spec/station.json`](../spec/station.json)
 and `redact`. What needs live SDK machinery (the correlation `event`
 leaves out) is covered by the focused unit cases here against the
 library's own seam, and end-to-end by the generated-SDK consumer suites.
+`make test` runs `StationTest` and `AttachTest` a second time in Turkish,
+where the capital of `i` is not `I`.
 
 **The completeness guard.** `DRIVERS` names every corpus section this
 port runs and the per-section tests are REGISTERED FROM IT, never written

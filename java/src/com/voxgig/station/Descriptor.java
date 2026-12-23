@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -39,7 +40,7 @@ public final class Descriptor {
    */
   public static String envtoken(Object name) {
     return (null == name ? "" : String.valueOf(name))
-        .toUpperCase()
+        .toUpperCase(Locale.ROOT)
         .replaceAll("[^A-Z0-9]+", "_")
         .replaceAll("^_+|_+$", "");
   }
@@ -51,7 +52,7 @@ public final class Descriptor {
    * GNARLY_PETS_APIKEY.
    */
   public static String secretnameDefault(String slug) {
-    return envtoken(slug).toLowerCase() + ".apikey";
+    return envtoken(slug).toLowerCase(Locale.ROOT) + ".apikey";
   }
 
   // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -59,7 +60,7 @@ public final class Descriptor {
   // real: 'VoxgigSolardemo' -> 'voxgigsolardemo', NOT 'voxgig-solardemo' -
   // callers surface a warning event when this path is taken.
   static String legacySlug(String name) {
-    return (null == name ? "" : name).toLowerCase();
+    return (null == name ? "" : name).toLowerCase(Locale.ROOT);
   }
 
   /**

@@ -40,6 +40,22 @@
       "out": "{\"n\":9007199254740991}"
      },
      {
+      "id": "canonical#capitals-and-marks-sort-by-byte",
+      "in": {
+       "B": 2,
+       "I": 10,
+       "Z": 8,
+       "a-b": 6,
+       "a1": 7,
+       "aB": 4,
+       "a_b": 3,
+       "ab": 5,
+       "b": 1,
+       "i": 9
+      },
+      "out": "{\"B\":2,\"I\":10,\"Z\":8,\"a-b\":6,\"a1\":7,\"aB\":4,\"a_b\":3,\"ab\":5,\"b\":1,\"i\":9}"
+     },
+     {
       "id": "canonical#integer-no-double-holds",
       "in": {
        "n": 9007199254740993
@@ -1310,6 +1326,24 @@
           "solar": {
            "options": {
             "access_key": "v"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.solar.options.APIKEY",
+      "id": "config#credential-key-in-capitals",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "APIKEY": "v"
            }
           }
          }
@@ -3472,6 +3506,42 @@
       }
      },
      {
+      "id": "descriptor#legacy-name-with-an-i",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "InvoiceIndex"
+        },
+        "options": {
+         "auth": {
+          "prefix": ""
+         },
+         "base": "http://localhost:8901"
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "prefix": "",
+        "secretname": "invoiceindex.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {},
+       "envtoken": "INVOICEINDEX",
+       "features": [],
+       "name": "InvoiceIndex",
+       "server": [],
+       "slug": "invoiceindex",
+       "station": 1,
+       "target": "unknown",
+       "version": "0.0.0"
+      }
+     },
+     {
       "id": "descriptor#noauth",
       "in": {
        "config": {
@@ -3506,6 +3576,55 @@
        "station": 1,
        "target": "ts",
        "version": "1.2.3"
+      }
+     },
+     {
+      "id": "descriptor#numbers-as-text",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Solardemo",
+         "slug": "solardemo",
+         "target": 2.5,
+         "version": 1.5
+        },
+        "options": {
+         "base": "http://localhost:8901",
+         "server": {
+          "Max": 0.25,
+          "depth": 100
+         }
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": false,
+        "prefix": "",
+        "secretname": "solardemo.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {},
+       "envtoken": "SOLARDEMO",
+       "features": [],
+       "name": "Solardemo",
+       "server": [
+        {
+         "name": "Max",
+         "value": "0.25"
+        },
+        {
+         "name": "depth",
+         "value": "100"
+        }
+       ],
+       "slug": "solardemo",
+       "station": 1,
+       "target": "2.5",
+       "version": "1.5"
       }
      },
      {

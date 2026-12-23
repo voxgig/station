@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -577,7 +578,7 @@ public final class Feature {
     if (isfunction(val)) {
       return "function";
     }
-    return val.getClass().getSimpleName().toLowerCase();
+    return val.getClass().getSimpleName().toLowerCase(Locale.ROOT);
   }
 
   // A lambda or method reference has a synthetic class, whatever interface it implements.

@@ -628,7 +628,7 @@ end)
 
 testcase('the feature check catches unknown features and options', function()
   local descriptor = st.normalize_descriptor(st.parse_config('{ "main": { "name": "Pad", ' ..
-    '"slug": "pad" }, "feature": { "retry": { "options": { "max": 1, "spread": true }, ' ..
+    '"slug": "pad" }, "feature": { "retry": { "options": { "max": 1, "maxDelay": 2, "maxage": 3 }, ' ..
     '"strict": true } } }'), nil)
   check(descriptor.features[1].options ~= nil, 'the schema rides the descriptor')
 
@@ -639,7 +639,8 @@ testcase('the feature check catches unknown features and options', function()
     'sorted by feature, then by option key')
   check(has(faults[1].message, 'it declares [retry]'), faults[1].message)
   check(has(faults[2].message, 'expects number, but found string'), faults[2].message)
-  check(has(faults[3].message, 'declares no option "retires"'), faults[3].message)
+  check(has(faults[3].message, 'declares no option "retires"; it declares [max, maxDelay, maxage]'),
+    faults[3].message)
   for _, f in ipairs(faults) do
     check(f.key ~= 'active', 'reserved keys are never options')
   end
@@ -805,19 +806,19 @@ end)
 local SHARED = ', "api": { "taskpad": { "secret": "stationtest_one.apikey" } }'
 
 testcase('warm resolves declared names and misses the rest', function()
-  local blocks = SHARED .. ', "sdk": { "taskpad": {}, "taskpad$eu": {}, ' ..
+  local blocks = SHARED .. ', "sdk": { "taskpad$eu": {}, "taskpad": {}, "taskpad$US": {}, ' ..
     '"taskpad$off": { "active": false } }'
 
   local cold = profile_station(blocks)
   local report = cold:warm()
   checkeq(joined(report.warmed), '')
-  checkeq(joined(report.missed), 'taskpad,taskpad$eu')
+  checkeq(joined(report.missed), 'taskpad,taskpad$US,taskpad$eu')
 
   ENV[SECRET] = 'v-one'
   local station = profile_station(blocks)
   checkeq(station:redact('[v-one]'), '[v-one]', 'nothing held before warm')
   report = station:warm()
-  checkeq(joined(report.warmed), 'taskpad,taskpad$eu')
+  checkeq(joined(report.warmed), 'taskpad,taskpad$US,taskpad$eu')
   checkeq(joined(report.missed), '')
   checkeq(station:redact('[v-one]'), '[[redacted]]', 'warm resolved into the broker')
 
@@ -1017,7 +1018,7 @@ modecase('sekreto', 'a provider\'s keys reach sekreto as its spec, nested auth a
     chain_station('[ { "kind": "probe", "name": "vault1", "addr": "http://vault.test", ' ..
       '"kv": 1, "token": "t-probe", "gone": null, ' ..
       '"auth": { "method": "approle", "roleid": "r1", "secretid": "s-probe" }, ' ..
-      '"values": { "B_KEY": "b", "A_KEY": 7 } } ]', { probe })
+      '"values": { "B_KEY": "b", "A_KEY": 7.5 } } ]', { probe })
 
     checkeq(seen.kind, 'probe')
     checkeq(seen.name, 'vault1')
@@ -1026,7 +1027,7 @@ modecase('sekreto', 'a provider\'s keys reach sekreto as its spec, nested auth a
     check(rawget(seen, 'gone') == nil, 'a JSON null is no option')
     checkeq(seen.auth.method, 'approle')
     checkeq(seen.auth.roleid, 'r1')
-    checkeq(seen.values.A_KEY, '7')
+    checkeq(seen.values.A_KEY, '7.5')
     checkeq(seen.values.B_KEY, 'b')
     check(getmetatable(seen.values) == nil, 'values are a plain table')
 

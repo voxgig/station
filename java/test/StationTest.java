@@ -1423,6 +1423,22 @@ public final class StationTest {
           "a function is not a string");
     });
 
+    testcase("a value JSON has no kind for goes by its class", () -> {
+      java.net.URI uri = java.net.URI.create("a:b");
+      Map<String, Object> d = map("features", List.of(map(
+          "name", "retry", "optspec", map("label", "`$STRING`"))));
+      check(Feature.checkfeatures(map("retry", map("label", uri)), d).get(0).message
+          .contains("expects string, but found uri"), "as a feature's option");
+
+      try {
+        Shape.validateConfig(Shape.normalizeConfig(map("station", 1L, "profiles", map(
+            "default", map("sdk", map("pad", map("options", map("secret", uri))))))));
+        check(false, "a secret's name is a string");
+      } catch (StationError err) {
+        check(err.getMessage().contains("(a string), but found uri"), err.getMessage());
+      }
+    });
+
     testcase("front door: sdk() takes the test feature options its optspec declares", () -> {
       Factory.resetFactories();
       try {
