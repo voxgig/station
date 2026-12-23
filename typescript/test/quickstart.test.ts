@@ -126,7 +126,7 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
     }
   })
 
-  test('options() and prepare() are placeholder-safe (R1)', async () => {
+  test('options() and prepare() never hold the key (R1)', async () => {
     process.env.TASKPAD_APIKEY = APIKEY
     try {
       const station = Station.open({ config: null })
@@ -134,14 +134,32 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
 
       // The key is out of app code's way: options() never exposes the
       // value, prepare() output is safe to hand to an agent (§5.3, §11).
-      const opts = pad.options()
-      equal('[station:taskpad]', opts.apikey)
+      ok(!JSON.stringify(pad.options()).includes(APIKEY))
+      const fetchdef = await pad.prepare({ path: '/api/todo', method: 'GET' })
+      ok(!JSON.stringify(fetchdef).includes(APIKEY))
 
+      // And the wire still gets the real value, which the transport places.
+      const result = await pad.Todo().list()
+      ok(Array.isArray(result))
+
+      station.close()
+    }
+    finally {
+      delete process.env.TASKPAD_APIKEY
+    }
+  })
+
+  test('a named instance is constructed with the placeholder (R1)', async () => {
+    process.env.TASKPAD_APIKEY = APIKEY
+    try {
+      const station = Station.open({ config: null })
+      const pad = station.connect(loadSDK(), { instance: 'taskpad' })
+
+      equal('[station:taskpad]', pad.options().apikey)
       const fetchdef = await pad.prepare({ path: '/api/todo', method: 'GET' })
       match(JSON.stringify(fetchdef.headers), /\[station:taskpad\]/)
       ok(!JSON.stringify(fetchdef).includes(APIKEY))
 
-      // And the wire still gets the real value.
       const result = await pad.Todo().list()
       ok(Array.isArray(result))
 
@@ -173,7 +191,7 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
     const station = Station.open({ config: null })
     const pad = station.adopt(loadSDK(), { apikey: APIKEY })
 
-    equal('[station:taskpad]', pad.options().apikey)
+    ok(!JSON.stringify(pad.options()).includes(APIKEY), 'the SDK never holds the key')
 
     const result = await pad.Todo().list()
     ok(Array.isArray(result))

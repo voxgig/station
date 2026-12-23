@@ -68,7 +68,14 @@ against real generated SDKs: `make fixtures` generates them into
 failing rather than skipping when one is missing. `make e2e-test` runs
 TypeScript end to end through the proxy daemon, the quickstarts and the
 agent transcript among them, against the same SDKs. CI's ports job
-generates neither, so there both skip.
+generates neither, so there both skip. Those SDKs come from sdkgen
+4.60, whose SDKs do not yet read their options once, at construction.
+`make fixtures-4.80` and `make fixtures-5.0` generate the TypeScript
+ones with sdkgen 4.80.1 and 5.0.0, under `test/sdk/sdkgen-<generation>/`,
+and `make fixtures-test-4.80` and `make fixtures-test-5.0` run the
+TypeScript suites against them. Until 5.0.0 is published,
+`make fixtures-5.0 SDKGEN_HOME=<sdkgen>/ts` links an sdkgen checkout
+instead.
 
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference

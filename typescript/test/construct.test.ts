@@ -76,7 +76,7 @@ describe('construct', () => {
     equal(JSON.stringify(client._ctx.options), before, 'nothing is written into the options')
 
     deepStrictEqual(notes.wire.map((w) => w.headers.authorization), ['Bearer ' + VALUE])
-    ok(warns(st, 'notes').some((w) => w.includes('[apikey]') && w.includes('holds it')))
+    ok(warns(st, 'notes').some((w) => w.includes('[apikey]') && w.includes('hoisted')))
     ok(!JSON.stringify(st.events()).includes(VALUE))
     st.close()
   })

@@ -1,0 +1,33 @@
+From 45b6c92f0e1c8aaa0e3f805515ab1f5315146781 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:49:01 +0000
+Subject: [PATCH 2/2] ci: run the typescript suites against SDKs of sdkgen
+ 5.0.0
+
+The generations workflow gains 5.0. With no SDKGEN_HOME, `make
+fixtures-5.0` takes sdkgen 5.0.0 from npm, so this applies once 5.0.0
+is published. Before then the generation is made by hand, from an
+sdkgen checkout: make fixtures-5.0 SDKGEN_HOME=<checkout>/ts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgQpr46b7DryQFu8ia1
+---
+ .github/workflows/generations.yml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.github/workflows/generations.yml b/.github/workflows/generations.yml
+index b5dd4f6..6533686 100644
+--- a/.github/workflows/generations.yml
++++ b/.github/workflows/generations.yml
+@@ -31,7 +31,7 @@ jobs:
+     strategy:
+       fail-fast: false
+       matrix:
+-        generation: ['4.80']
++        generation: ['4.80', '5.0']
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+         with:
+-- 
+2.43.0
+

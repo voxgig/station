@@ -1670,10 +1670,11 @@ ignores what station's init wrote into them, so no credential, base or
 allowlist of station's reached a request (`station.md` §3.6). Its item
 1, the corpus and the design text, is on the branch `p8s-ts`, with
 typescript's part of W11.2 to W11.4 and the range of W11.6, not yet
-pushed: typescript runs all twenty-two sections. Until a port's own
-W11.2 to W11.4 land, its suite fails on `construct`, `fill`, `allow`
-and the cases W11.1 added to five sections it runs. javascript and go
-follow.
+pushed: typescript runs all twenty-two sections, and its suites pass
+against SDKs of sdkgen 4.60.0, 4.80.1 and 5.0.0 (W11.7), whose CI
+lanes are patches. Until a port's own W11.2 to W11.4 land, its suite
+fails on `construct`, `fill`, `allow` and the cases W11.1 added to
+five sections it runs. javascript and go follow.
 
 **W8.4 is done**: python, ruby, php, java, perl, rust, c, csharp, cpp,
 swift, dart, elixir and lua take voxgig/plugin for their ref grammar,

@@ -442,9 +442,9 @@ export class Station {
     const took = Object.keys(hoisted)
     for (const option of took) { this.broker.hoist(name, hoisted[option], ids.indexOf(option)) }
     if (0 < took.length) {
-      warn('construction took a resident credential out of the SDK\'s options [' +
-        took.join(', ') + '] and holds it for instance "' + name + '", which places it ' +
-        'on each request; prefer configuring the secret name and letting sekreto resolve it')
+      warn('a resident credential [' + took.join(', ') + '] was hoisted out of the SDK\'s ' +
+        'options into the broker, for instance "' + name + '", which places it on each ' +
+        'request; prefer configuring the secret name and letting sekreto resolve it')
     }
 
     for (const option of kept) { this.broker.hold(String(optionValue(options, option))) }
