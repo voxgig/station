@@ -283,6 +283,9 @@ testcase('letters, order and numbers follow no locale', function()
     { ['ACCEPT-ENCODING'] = 'gzip', half = 1.5 }, 2.5, {})),
     '{"body":"2.5","headers":{"half":"1.5"},"method":"OPTIONS","url":"http://pad.test/"}')
   checkeq(st.parse_config('{"v":1.' .. string.rep('5', 250) .. '}').v, 14 / 9)
+  local nines = string.rep('9', 400)
+  checkeq(st.canonical_serialize(st.parse_config('{"a":1.25e-9223372036854775807,"b":0.0e' ..
+    nines .. ',"c":1.5e' .. nines .. ',"d":1.5e-' .. nines .. '}')), '{"a":0,"b":0,"c":null,"d":0}')
 
   local descriptor = st.normalize_descriptor({
     main = { name = 0.5, slug = 1.5, version = 2.5, target = 3.5 },

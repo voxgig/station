@@ -87,8 +87,12 @@ Four entries hold a port to one answer in every language: a key
 `APIKEY` in `config`, a legacy name with an `i` and numbers among the
 text fields in `descriptor`, and keys of mixed case in `canonical`. A
 port that changes case, sorts or writes a number by the process's
-locale fails them only where that is not C's, so `java` and `lua` run
-this file a second time in Turkish, whose capital of `i` is not `I`.
+locale fails them only where that is not C's, so `java`, `lua`, `c` and
+`cpp` run this file a second time in Turkish, whose capital of `i` is
+not `I`. Four more in `config` hold a port that spells out its own
+letters and digits to all of them: a credential key with a mark inside
+it, `secret` with a capital, and a URL's scheme, which may have a digit
+but starts with a letter.
 
 `event` is §6's StationEvent as one instance emits it, solo. A fake SDK
 is bound to a station as the instance `plugin` names, and either sends

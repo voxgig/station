@@ -1353,6 +1353,126 @@
       }
      },
      {
+      "err": "station_config_secret: profiles.default.sdk.solar.options.pass-word",
+      "id": "config#credential-key-with-a-mark-inside",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "pass-word": "v"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#secret-key-in-any-case-holds-a-name",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "Secret": "acme.apikey"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "solar": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "Secret": "acme.apikey"
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.solar.options.bucket is a URL carrying userinfo",
+      "id": "config#url-userinfo-under-a-scheme-with-a-digit",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "bucket": "s3://user:pass@store.internal"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#a-scheme-starts-with-a-letter",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "solar": {
+           "options": {
+            "bucket": "3s://user:pass@store.internal"
+           }
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "solar": {
+           "active": true,
+           "feature": {},
+           "options": {
+            "bucket": "3s://user:pass@store.internal"
+           }
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
       "err": "station_config_secret: profiles.default.sdk.solar.options.access_key is a credential-shaped key: station.json holds secret NAMES, never values (\u00a75.2)",
       "id": "config#credential-key-refusal-message-in-full",
       "in": {

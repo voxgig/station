@@ -299,14 +299,14 @@ every language, and can ship in 0.3.x:
   (D-2026-12-23-1).
 - Found by comparing the ports' JSON with node's for that record, with
   no issue: swift refused a `station.json` with Windows line endings,
-  which its reader takes now, eight more ports read texts
-  `JSON.parse` refuses, and go and php escape two characters
-  `JSON.stringify` does not (W2.28).
+  which its reader takes now, c and cpp read numbers and line breaks
+  `JSON.parse` refuses, and refuse them now, six more ports still read
+  such texts, and go and php escape two characters `JSON.stringify`
+  does not (W2.28).
 - Found while W2.28's c and cpp part was prepared, with no issue: with
   the machine's language set to Turkish, java, lua and cpp built the
   wrong credential names, and with it set to German, c and cpp read
-  `1.5` as 1. java and lua answer the same in every language now
-  (W2.29).
+  `1.5` as 1. Each answers the same in every language now (W2.29).
 - Found while W2.29's corpus entries were written, with no issue: where
   a descriptor's text field holds a number or a boolean, every port but
   javascript writes some of them otherwise than the canonical (W2.30).

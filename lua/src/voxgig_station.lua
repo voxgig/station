@@ -430,6 +430,9 @@ local function value_text(v)
   return tostring(v)
 end
 
+-- Past any double.
+local EXPONENT_MAX = 1000000000
+
 -- The number a decimal text names, or nil. tonumber wants the locale's own
 -- point in a text of more than 200 characters, so it is given none.
 local function decimal(text)
@@ -438,7 +441,11 @@ local function decimal(text)
     return tonumber(text)
   end
   local shift = '' == exp and 0 or tonumber(string.match(exp, '^[eE]([+-]?%d+)$'))
-  return shift and tonumber(whole .. part .. 'e' .. string.format('%.0f', shift - #part))
+  if shift == nil then
+    return nil
+  end
+  shift = math.max(-EXPONENT_MAX, math.min(EXPONENT_MAX, shift))
+  return tonumber(whole .. part .. 'e' .. string.format('%.0f', shift - #part))
 end
 
 local function serialize_number(v)

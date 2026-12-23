@@ -15,6 +15,7 @@
 #endif
 
 #include <dirent.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -301,6 +302,33 @@ static void test_vault_missing_file(void) {
   free(absent);
 }
 
+/* `create` and `iterations` reach sekreto as the boolean and the number they
+   are, so a lookup makes the vault, and misses. */
+static void test_vault_created(void) {
+  char* fresh = workpath("fresh.skmv");
+  char* path = quoted(fresh);
+  size_t n = strlen(path) + 160;
+  char* provider = (char*)malloc(n);
+  vxstn_error* err = NULL;
+  vxstn_station* st;
+
+  snprintf(provider, n,
+           "{\"kind\":\"minivault\",\"file\":%s,\"passphrase\":\"%s\",\"create\":true,"
+           "\"iterations\":%d}",
+           path, MASTER, ROUNDS);
+  st = open_one(provider, true, &err);
+  CHECK(NULL != st);
+  bind_taskpad(st, NULL);
+  CHECK(NULL == vxstn_secret_value(st, "taskpad", &err));
+  CHECK(NULL != err && 0 == strcmp(err->code, "station_secret_no_value"));
+  CHECK(0 == access(fresh, F_OK));
+  vxstn_error_free(err);
+  vxstn_station_free(st);
+  free(provider);
+  free(path);
+  free(fresh);
+}
+
 /* Linking the plugin is not enough: a kind joins the catalog only when
    its definition is handed in, as sekreto's own options require. */
 static void test_vault_not_handed_in(void) {
@@ -410,6 +438,7 @@ static void test_ambient_plugins(void) {
 }
 
 int main(void) {
+  setlocale(LC_ALL, "");
   if (NULL == mkdtemp(WORK)) {
     printf("station c secrets: cannot make a work directory\n");
     return 1;
@@ -421,6 +450,7 @@ int main(void) {
     test_vault_restricted_key();
     test_vault_wrong_passphrase();
     test_vault_missing_file();
+    test_vault_created();
   } else {
     FAILS++;
   }

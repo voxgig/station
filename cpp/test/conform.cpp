@@ -32,6 +32,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <locale>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -717,6 +718,14 @@ int main(int argc, char** argv) {
 
   std::string path = specfile();
   omni::RunPack R = omni::makeRunner(path).runner("station");
+
+  // An application may set any locale, so the suite takes the machine's,
+  // where it is installed. Only now, as omni's reader takes a number's
+  // point from the locale.
+  try {
+    std::locale::global(std::locale(""));
+  } catch (const std::runtime_error&) {
+  }
 
   testcase("sections-covered", [&path] { sections_covered(path); });
 

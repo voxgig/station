@@ -85,16 +85,15 @@ Secrets resolve through the sekreto a generated SDK compiles for its
 own `secrets` feature, and are env-only, saying so, without it - see
 below. Nothing else is taken.
 
-### One recorded workaround, in `pin_spec_names`
+### The thread's locale, while struct validates
 
-Canonical struct lowers a spec term's `` `$NAME` `` to a bare `name`
-across the whole joined description, so a `$NOF` failure reads
-`[exact,library]`. The **C++ port of struct applies that only to a
-top-level string term**, so a nested list or map term keeps its
-backticked names. Five corpus entries pin the canonical spelling, so
-this port finishes the replacement itself, over canonical's own scope
-and no wider. Remove it when struct's C++ port lowers the joined
-description - those corpus entries are what will say so.
+No answer of this port follows the locale an application sets. struct
+finds a type by its marker in lower case, which it makes by the locale:
+in Turkish `$LIST` finds none, and struct refuses a valid
+`station.json`. So `open()` holds its thread in the C locale while
+struct validates, and gives the thread its own back. Windows has no such
+calls, so an application there that sets a Turkish locale meets that
+refusal still.
 
 ## Tier C scope (design station.md §2.2, §10.1)
 
@@ -299,7 +298,7 @@ attaches to the proxy, and tier C has no wire client in v1 (design
 ## Test
 
 ```sh
-make test            # both builds of each suite, and the payload check
+make test            # the payload check, and both builds of each suite, twice: the second time in Turkish
 ./build/unit         # unit suite, env-only
 ./build/unit-sekreto # unit suite, through sekreto
 ./build/conform      # corpus only (16 sections + the guard)
