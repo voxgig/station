@@ -11,7 +11,6 @@ use warnings;
 use utf8;
 
 use Cwd ();
-use Encode ();
 use File::Basename ();
 use File::Spec ();
 use JSON::PP ();
@@ -67,12 +66,13 @@ sub load_config {
     close($handle);
 
     # RFC 8259 8.1: the text is UTF-8. A byte order mark stays in the
-    # text, where the JSON parse refuses it.
-    my $text = eval { Encode::decode( 'UTF-8', $bytes, Encode::FB_CROAK ) };
+    # text, where the JSON parse refuses it. Encode's own strict UTF-8
+    # refuses a noncharacter such as U+FFFF, which JSON may hold.
     Voxgig::Station::Error::fail( 'station_config_invalid',
         'station.json at ' . $file . ' is not UTF-8' )
-      unless defined $text;
-    return parse_config( $text, $file );
+      unless utf8::decode($bytes)
+      && $bytes !~ /[\x{D800}-\x{DFFF}]|[^\x{0}-\x{10FFFF}]/;
+    return parse_config( $bytes, $file );
 }
 
 # A file that is not JSON is a CONFIG error, not a raw parse error
@@ -85,7 +85,8 @@ sub load_config {
 # hash has no order at all, so JSON::PP would turn that tie-break into a
 # per-process accident. `jsonform` then puts the tree back into this
 # port's spelling (JSON::PP booleans, undef for null) with the ordering
-# intact.
+# intact. That reader takes much that is not JSON, an empty text as 0
+# even, so JSON::PP's reads the text first.
 sub parse_config {
     my ( $text, $file ) = @_;
     my $where = 'station.json' . ( defined $file ? ' at ' . $file : '' );
@@ -94,7 +95,10 @@ sub parse_config {
         $where . ' has an unpaired surrogate escape in ' . $literal )
       if defined $literal;
 
-    my $parsed = eval { jsonform( struct_parse($text) ) };
+    my $parsed = eval {
+        JSON::PP->new->allow_nonref->max_depth->decode($text);
+        jsonform( struct_parse($text) );
+    };
     if ( my $err = $@ ) {
         my $msg = "$err";
         $msg =~ s/ at \S+ line \d+\.?\n?\z//;

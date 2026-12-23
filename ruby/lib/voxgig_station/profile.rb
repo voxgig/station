@@ -61,11 +61,22 @@ module VoxgigStation
     end
 
     begin
-      JSON.parse(text)
+      parse_json(text)
     rescue JSON::ParserError => e
       raise StationError.new('station_config_invalid',
         where + ' is not valid JSON: ' + e.message.to_s)
     end
+  end
+
+  # No slash outside a string, and none but JSON's escapes inside one:
+  # ruby's JSON.parse skips a comment, and reads any escape.
+  JSON_TEXT = %r{\A(?:[^"/]++|"(?:[^"\\]++|\\(?:["\\/bfnrt]|u\h{4}))*+")*+\z}.freeze
+
+  def parse_json(text)
+    parsed = JSON.parse(text)
+    return parsed if JSON_TEXT.match?(text.b)
+
+    raise JSON::ParserError, 'a comment, or an escape JSON does not define'
   end
 
   # The first closed string literal, quotes included, holding a \u escape

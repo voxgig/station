@@ -90,7 +90,11 @@ function parse_config(string $text, ?string $file = null): ?array
         throw new StationError('station_config_invalid',
             $where . ' is not valid JSON: ' . $e->getMessage());
     }
-    return is_array($out) ? $out : null;
+    // `[]` decodes as `{}` does, so the text tells the two apart.
+    if (null !== $out && !str_starts_with(ltrim($text), '{')) {
+        validate_config($out);
+    }
+    return $out;
 }
 
 /**

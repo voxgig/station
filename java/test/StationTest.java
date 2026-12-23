@@ -2172,6 +2172,37 @@ public final class StationTest {
           "default"), "s"), "\u00e9\n\"/", "valid JSON still decodes as before");
     });
 
+    testcase("open: a station.json holds an object, or null for no config", () -> {
+      File dir = Files.createTempDirectory("station-config-").toFile();
+      File file = new File(dir, "station.json");
+      String invalid = "station_config_invalid: Expected field station to be exactly "
+          + "equal to 1, but found no value.; Expected map, but found ";
+      Map<String, String> texts = new LinkedHashMap<>();
+      texts.put("null", null);
+      texts.put(" \r\n{ }\t", null);
+      texts.put("[]", "list: [].");
+      texts.put(" [1]", "list: [1].");
+      texts.put("1", "integer: 1.");
+      texts.put("\"{\"", "string: {.");
+      texts.put("true", "boolean: true.");
+      try {
+        for (Map.Entry<String, String> entry : texts.entrySet()) {
+          Files.writeString(file.toPath(), entry.getKey());
+          String said = null;
+          try {
+            new Station(map("folder", dir.getPath(), "proxy", "off"));
+          } catch (StationError err) {
+            said = err.getMessage();
+          }
+          checkeq(said, null == entry.getValue() ? null : invalid + entry.getValue(),
+              entry.getKey());
+        }
+      } finally {
+        file.delete();
+        dir.delete();
+      }
+    });
+
     // The corpus is JSON text, so it cannot carry these bytes.
     testcase("loadConfig: station.json is read as UTF-8, and refused when it is not", () -> {
       File dir = Files.createTempDirectory("station-config-").toFile();

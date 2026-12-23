@@ -433,17 +433,11 @@ end
 -- Past any double.
 local EXPONENT_MAX = 1000000000
 
--- The number a decimal text names, or nil. tonumber wants the locale's own
--- point in a text of more than 200 characters, so it is given none.
-local function decimal(text)
-  local whole, part, exp = string.match(text, '^(-?%d+)%.(%d*)(.*)$')
-  if whole == nil then
-    return tonumber(text)
-  end
-  local shift = '' == exp and 0 or tonumber(string.match(exp, '^[eE]([+-]?%d+)$'))
-  if shift == nil then
-    return nil
-  end
+-- The number a whole part, a fraction and an exponent make. tonumber wants
+-- the locale's own point in a text of more than 200 characters, so it is
+-- given none.
+local function decimal(whole, part, exp)
+  local shift = '' == exp and 0 or tonumber(exp)
   shift = math.max(-EXPONENT_MAX, math.min(EXPONENT_MAX, shift))
   return tonumber(whole .. part .. 'e' .. string.format('%.0f', shift - #part))
 end
@@ -585,6 +579,8 @@ local function json_parse(text)
         else
           err_at('bad escape')
         end
+      elseif string.byte(c) < 32 then
+        err_at('control character in string')
       else
         out[#out + 1] = c
         pos = pos + 1
@@ -592,23 +588,24 @@ local function json_parse(text)
     end
   end
 
+  -- What this leaves of `01` or `1.` cannot follow a value.
   local function parse_number()
-    local numstr = string.match(text, '^-?%d+%.?%d*[eE]?[+-]?%d*', pos)
-    if numstr == nil or numstr == '' then
+    local whole = string.match(text, '^-?[1-9]%d*', pos) or string.match(text, '^-?0', pos)
+    if whole == nil then
       err_at('bad number')
     end
-    pos = pos + #numstr
-    if string.match(numstr, '^-?%d+$') then
-      local i = math.tointeger(tonumber(numstr))
+    pos = pos + #whole
+    local part = string.match(text, '^%.(%d+)', pos)
+    pos = pos + (part and 1 + #part or 0)
+    local exp = string.match(text, '^[eE]([+-]?%d+)', pos)
+    pos = pos + (exp and 1 + #exp or 0)
+    if part == nil and exp == nil then
+      local i = math.tointeger(tonumber(whole))
       if i ~= nil then
         return i
       end
     end
-    local v = decimal(numstr)
-    if v == nil then
-      err_at('bad number')
-    end
-    return v
+    return decimal(whole, part or '', exp or '')
   end
 
   parse_value = function()

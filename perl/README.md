@@ -219,9 +219,11 @@ something rather than the design:
 - **A perl hash has no key order**, and design 8.4 makes declaration
   order load-bearing — it is the LAST tie-break of the feature order. So
   `station.json` is read through struct's own order-preserving JSON
-  reader rather than `JSON::PP`'s, every feature map station builds is
-  an insertion-ordered map, and `mapkeys` answers insertion order where
-  there is one and sorted keys where there is none.
+  reader rather than `JSON::PP`'s, which reads the text first only to
+  refuse what is not JSON, since struct's takes much of it. Every
+  feature map station builds is an insertion-ordered map, and `mapkeys`
+  answers insertion order where there is one and sorted keys where
+  there is none.
   **The divergence:** a config passed IN CODE (`Voxgig::Station->new({
   config => {...} })`) is a plain perl hash and has no order to read, so
   for those instances the tie-break falls back to sorted keys.

@@ -1908,6 +1908,38 @@ class TestLoadConfig(unittest.TestCase):
         self._write('{ "station": 1 }')
         self.assertEqual({'station': 1}, load_config(self._dir))
 
+    def test_a_text_is_json_if_json_parse_takes_it(self):
+        # JSON.parse's answers, each text it takes beside JSON.stringify's
+        # text of what it read.
+        taken = [
+            ('0', '0'), ('-0', '0'), ('-1.50', '-1.5'), ('1E5', '100000'), ('1e+05', '100000'),
+            ('0.5e-0', '0.5'), ('0e0', '0'), ('1e400', 'null'), ('-1.5e-400', '0'),
+            ('9007199254740993.0', '9007199254740992'), ('0.1', '0.1'),
+            ('1234.5678e-2', '12.345678'), ('1.5e99999999999999999999', 'null'),
+            ('1.25e-99999999999999999999', '0'), ('0.0e99999999999999999999', '0'),
+            ('\t\r\n null \n', 'null'), ('[ ]', '[]'), ('{\r\n}', '{}'),
+            ('"/* 1 // 2"', '"/* 1 // 2"'), (r'"\"\\\/\b\f\n\r\t\u00E9"', r'"\"\\/\b\f\n\r\té"'),
+            ('"\x7f\u2028\uffff"', '"\x7f\u2028\uffff"'), (r'"a\u0000b"', r'"a\u0000b"'),
+            ('{"a":1,"b":2,"a":3}', '{"a":3,"b":2}'), ('1' + '0' * 5000, 'null'),
+        ]
+        for text, out in taken:
+            with self.subTest(text=text):
+                self.assertEqual(out, canonical_serialize(parse_config(text)))
+
+        refused = [
+            '+1', '01', '-01', '00', '1.', '.5', '-.5', '1.e5', '1e', '1e+', '1e+-5', '1e5.5', '-',
+            '--1', '1-2', '1.2.3', '0x10', '1_000', '1,5', 'NaN', 'Infinity', '-Infinity', 'nul',
+            'nulls', 'True', '"a\tb"', '"a\nb"', '"a\r\nb"', '"\0"', '"\x1f"', r'"\v"', r'"\x41"',
+            r'"\'"', r'"\0"', r'"\u12"', r'"\u12G4"', r'"\u+123"', r'"\u 123"', '"a', r'"\"', "'a'",
+            '[1,]', '[,1]', '[1 2]', '[1', '[1}', '{"a":1,}', '{,}', '{"a":}', '{"a"}', '{"a" 1}',
+            '{a:1}', '{1:2}', '1 // c', '/* c */1', '1 1', '\xa01', '\x0b1', '\ufeff1', '1\0', '',
+            ' ', '[' * 100000,
+        ]
+        for text in refused:
+            with self.subTest(text=text), self.assertRaises(StationError) as caught:
+                parse_config(text)
+            self.assertEqual('station_config_invalid', caught.exception.code)
+
 
 class TestCanonicalNumber(unittest.TestCase):
     # Each text is node's JSON.stringify of the number, or its String().

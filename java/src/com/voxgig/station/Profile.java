@@ -99,13 +99,18 @@ public final class Profile {
       throw new StationError("station_config_invalid",
           where + " has an unpaired surrogate escape in " + literal);
     }
+    Object parsed;
     try {
       StrictJson.check(text);
-      return Descriptor.asmap(Json.parse(text));
+      parsed = Json.parse(text);
     } catch (RuntimeException err) {
       throw new StationError("station_config_invalid",
           where + " is not valid JSON: " + err.getMessage());
     }
+    if (null != parsed && !(parsed instanceof Map)) {
+      Shape.validateConfig(parsed);
+    }
+    return Descriptor.asmap(parsed);
   }
 
   // The first closed string literal, quotes included, holding a \\u escape
