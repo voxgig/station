@@ -78,6 +78,133 @@ defmodule Voxgig.Station.Secrets do
 
   defp match_at(_text, _placeholder), do: :nomatch
 
+  # The placeholder in a header value, or in the URL query as substitute/4
+  # finds it.
+  def holds(url, headers, placeholder) do
+    "" != placeholder and
+      (Enum.any?(mapv(headers), fn {_name, v} -> is_binary(v) and String.contains?(v, placeholder) end) or
+         query_holds(url, placeholder))
+  end
+
+  defp query_holds(url, placeholder) when is_binary(url) do
+    hash = cut(url, "#")
+
+    case :binary.match(url, "?") do
+      {q, 1} when q < hash -> scan_holds(binary_part(url, q + 1, hash - q - 1), placeholder)
+      _ -> false
+    end
+  end
+
+  defp query_holds(_url, _placeholder), do: false
+
+  defp scan_holds("", _placeholder), do: false
+
+  defp scan_holds(<<_, rest::binary>> = query, placeholder),
+    do: match?({:ok, _}, match_at(query, placeholder)) or scan_holds(rest, placeholder)
+
+  # The placeholder where the SDK placed no credential, by the proxy's rules
+  # (`fillCredential`): a request that holds one keeps what it holds.
+  def fill(place, placeholder, url, defurl, headers) do
+    out = mapv(headers)
+    filled = %{"url" => url, "headers" => out}
+    filled = if is_binary(defurl), do: Map.put(filled, "defurl", defurl), else: filled
+
+    cond do
+      not is_map(place) or holds(url, out, placeholder) or
+          (is_binary(defurl) and holds(defurl, nil, placeholder)) ->
+        filled
+
+      "query" == place["in"] ->
+        filled = Map.put(filled, "url", fill_query(url, place["name"], placeholder))
+
+        if is_binary(defurl),
+          do: Map.put(filled, "defurl", fill_query(defurl, place["name"], placeholder)),
+          else: filled
+
+      "cookie" == place["in"] ->
+        Map.put(filled, "headers", fill_cookie(out, place["name"], placeholder))
+
+      true ->
+        Map.put(filled, "headers", fill_header(out, place, placeholder))
+    end
+  end
+
+  defp fill_cookie(headers, name, placeholder) do
+    pair = name <> "=" <> placeholder
+
+    case Enum.find(Map.keys(headers), &("cookie" == String.downcase(to_string(&1)))) do
+      nil ->
+        Map.put(headers, "cookie", pair)
+
+      at ->
+        jar = if is_binary(headers[at]), do: headers[at], else: ""
+        names = for c <- String.split(jar, ";"), do: hd(String.split(String.trim(c), "="))
+
+        cond do
+          name in names -> headers
+          "" == jar -> Map.put(headers, at, pair)
+          true -> Map.put(headers, at, jar <> "; " <> pair)
+        end
+    end
+  end
+
+  defp fill_header(headers, place, placeholder) do
+    name = String.downcase(place["name"])
+    same = Enum.filter(Map.keys(headers), &(name == String.downcase(to_string(&1))))
+
+    if Enum.any?(same, &(is_binary(headers[&1]) and "" != headers[&1])) do
+      headers
+    else
+      value = if "" == place["prefix"], do: placeholder, else: place["prefix"] <> " " <> placeholder
+      headers |> Map.drop(same) |> Map.put(name, value)
+    end
+  end
+
+  # A URL holding a parameter of that name, as a form decoder reads it,
+  # keeps it.
+  defp fill_query(url, name, placeholder) do
+    hash = cut(url, "#")
+    head = binary_part(url, 0, hash)
+
+    sep =
+      case :binary.match(head, "?") do
+        :nomatch ->
+          "?"
+
+        {q, 1} ->
+          query = binary_part(head, q + 1, hash - q - 1)
+
+          if Enum.any?(String.split(query, "&"), &(name == form_decode(hd(String.split(&1, "=", parts: 2))))),
+            do: :present,
+            else: if(q == hash - 1, do: "", else: "&")
+      end
+
+    if :present == sep,
+      do: url,
+      else:
+        head <> sep <> encode_query_value(name) <> "=" <> encode_query_value(placeholder) <>
+          binary_part(url, hash, byte_size(url) - hash)
+  end
+
+  # A key with a malformed escape names no parameter, as Go's ParseQuery
+  # skips it.
+  defp form_decode(text) do
+    decoded = URI.decode(String.replace(text, "+", " "))
+    if String.valid?(decoded), do: decoded
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp cut(text, char) do
+    case :binary.match(text, char) do
+      {at, 1} -> at
+      :nomatch -> byte_size(text)
+    end
+  end
+
+  defp mapv(v) when is_map(v) and not is_struct(v), do: v
+  defp mapv(_), do: %{}
+
   # sekreto's validname: dot-separated lowercase segments.
   def validname(name) do
     is_binary(name) and name != "" and
@@ -93,11 +220,11 @@ defmodule Voxgig.Station.Secrets do
   def sekreto?, do: Code.ensure_loaded?(Sekreto)
 
   # -- broker state (held by the station instance's ETS slot) --
-  # overrides: values hoisted by adopt() from a resident options apikey
-  # (design station.md 3.1), by instance; cache: one resolved value per
-  # secret name, which instances may share; held: every value this broker
-  # ever held, for the exact-value scrub; refreshes: how many refreshes
-  # there have been; sekreto: nil when env-only.
+  # overrides: the resident credentials construction took out, by instance
+  # and position; cache: one resolved value per secret name, which
+  # instances may share; held: every value this broker ever held, for the
+  # exact-value scrub; refreshes: how many refreshes there have been;
+  # sekreto: nil when env-only.
   defstruct overrides: %{}, cache: %{}, held: [], refreshes: 0, chain: [], sekreto: nil
 
   # `plugins` are the sekreto plugin definitions a chain may name beyond
@@ -156,21 +283,34 @@ defmodule Voxgig.Station.Secrets do
   defp pairs(values) when is_list(values), do: values
   defp pairs(_other), do: []
 
-  def hoist(broker, instance, value) do
-    %{broker | overrides: Map.put(broker.overrides, instance, value), held: [value | broker.held]}
+  # A resident credential construction took out, by instance and position
+  # (design station.md 3.6). An empty one is held for its position, as a
+  # blank Basic password is.
+  def hoist(broker, instance, value, index \\ 0) do
+    held = Map.put(Map.get(broker.overrides, instance, %{}), index, value)
+    hold(%{broker | overrides: Map.put(broker.overrides, instance, held)}, value)
   end
 
-  def hoisted?(broker, instance), do: Map.has_key?(broker.overrides, instance)
+  def hoisted?(broker, instance, index \\ 0), do: nil != override(broker, instance, index)
+
+  # A value the scrub keeps out of events and errors, never placed.
+  def hold(broker, value) do
+    if is_binary(value) and "" != value and value not in broker.held,
+      do: %{broker | held: [value | broker.held]},
+      else: broker
+  end
+
+  defp override(broker, instance, index), do: get_in(broker.overrides, [instance, index])
 
   # Resolve the value for a plugin's secret name against the profile's
   # provider chain. Returns {:ok, value, broker'} | {:error, error} -
   # misses and store errors keep sekreto's distinction (design station.md
   # 5.2): a miss is station_secret_no_value, a store that could not answer
   # is station_secret_error, and never a retry against a weaker store.
-  def value(broker, instance, name) do
+  def value(broker, instance, name, index \\ 0) do
     cond do
-      nil != broker.overrides[instance] ->
-        {:ok, broker.overrides[instance], broker}
+      nil != override(broker, instance, index) ->
+        {:ok, override(broker, instance, index), broker}
 
       nil != broker.cache[name] ->
         {:ok, broker.cache[name], broker}
@@ -185,8 +325,7 @@ defmodule Voxgig.Station.Secrets do
       true ->
         case lookup(broker, name) do
           {:ok, value} ->
-            {:ok, value,
-             %{broker | cache: Map.put(broker.cache, name, value), held: [value | broker.held]}}
+            {:ok, value, hold(%{broker | cache: Map.put(broker.cache, name, value)}, value)}
 
           :miss ->
             {:error,
@@ -332,7 +471,7 @@ defmodule Voxgig.Station.Secrets do
         do: Map.merge(current.cache, Map.drop(later.cache, Map.keys(before.cache))),
         else: current.cache
 
-    %{current | cache: cache, held: read ++ current.held}
+    Enum.reduce(read, %{current | cache: cache}, &hold(&2, &1))
   end
 
   # A stopped chain has no cache to drop, and its next lookup says so.

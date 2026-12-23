@@ -88,6 +88,17 @@ station feature:
 solar = Voxgig.Station.connect(st, Solardemo)
 ```
 
+The SDK's options never hold the value: construction takes any
+credential out of them, and an instance named before construction is
+built with the `[station:voxgig-solardemo]` placeholder in its place. The
+transport places the placeholder where the SDK put none, and swaps in
+the real value at send time (design station.md §3.6, §5). A Basic
+instance is sent the composite of its two secret names; an hmac
+instance keeps its key options, which the SDK places itself. A
+profile's `policy.allow` is station's own: an entity operation it does
+not admit ends at `PrePoint`, before its request, and every request
+meets it in the transport, in every mode (design station.md §16).
+
 ## Secrets
 
 The profile's `secrets.providers` chain goes to sekreto, as in every
@@ -231,6 +242,8 @@ section pins every code for every port) and is never raised.
 | `lib/voxgig/station/attach.ex` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `lib/voxgig/station/proxylink.ex` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over HTTP/1.1 it reads and writes itself |
 | `lib/voxgig/station/adapter.ex` | the struct-facing half: feature binding, wrap-position guard, transport middleware and each operation's route, directly or through the proxy, hook bridge, carried adapter |
+| `lib/voxgig/station/construct.ex` | what construction hands an SDK's constructor: the credentials taken out, the placeholder put in, and where the transport places it (design station.md 3.6) |
+| `lib/voxgig/station/allow.ex` | the allowlist station enforces at `PrePoint` and in its transport (design station.md 16) |
 | `lib/voxgig/station/descriptor.ex` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
 | `lib/voxgig/station/profile.ex` | station.json lookup + profile resolution, over plugin's ladder |
 | `lib/voxgig/station/shape.ex` | `normalize_config` + `validate_config`, over struct's validate (ports `shape.ts`) |
@@ -239,7 +252,7 @@ section pins every code for every port) and is never raised.
 | `lib/voxgig/station/feature.ex` | the three-level feature merge, the constraint-and-band order through plugin, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `lib/voxgig/station/ref.ex` | the instance ref grammar, plugin's, and the registry key an SDK binds as (ports `ref.ts`) |
 | `lib/voxgig/station/plugin/` | five modules of voxgig/plugin's elixir port, renamed into `Voxgig.Station.Plugin`: the grammar, the order and the ladder ([plugin's three pieces](#plugins-three-pieces)) |
-| `lib/voxgig/station/secrets.ex` | the broker: over the SDK's sekreto, or env-only without it, and saying so |
+| `lib/voxgig/station/secrets.ex` | the placeholder, its fill, and the broker: over the SDK's sekreto, or env-only without it, and saying so |
 | `lib/voxgig/station/events.ex` | bounded ring + taps |
 | `lib/voxgig/station/error.ex` | the station.md 14 error catalog |
 | `lib/voxgig/station/json.ex` | dependency-free JSON parser for station.json |
@@ -251,10 +264,11 @@ this port runs, and `@pending`, the sections it deliberately does not,
 each with its reason. `conform: sections covered` reads
 `spec/station.json` and asserts that the two together cover exactly the
 sections the corpus carries, so a section added to the corpus and not
-picked up here fails, and so does a stale driver or pin. All nineteen
+picked up here fails, and so does a stale driver or pin. All twenty-two
 sections run, and `@pending` is empty: the wire's three, `degrade`,
 `envelope` and `redact`, run with the rest, since this port attaches to
-the proxy.
+the proxy. `test/construct_test.exs` constructs against an SDK that
+reads its options once, as sdkgen 4.67.0 and later build it.
 
 `make test` runs the suites twice. The first compiles sekreto's elixir
 core and its mini vault, with plugin's port under them, from the
