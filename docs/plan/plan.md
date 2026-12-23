@@ -298,9 +298,14 @@ every language, and can ship in 0.3.x:
   the text `JSON.stringify` writes, and the corpus pins it past 2^53
   (D-2026-12-23-1).
 - Found by comparing the ports' JSON with node's for that record, with
-  no issue: swift refuses a `station.json` with Windows line endings,
-  nine ports read texts `JSON.parse` refuses, and go and php escape
-  two characters `JSON.stringify` does not (W2.28).
+  no issue: swift refused a `station.json` with Windows line endings,
+  which its reader takes now, eight more ports read texts
+  `JSON.parse` refuses, and go and php escape two characters
+  `JSON.stringify` does not (W2.28).
+- Found while W2.28's c and cpp part was prepared, with no issue: with
+  the machine's language set to Turkish, java, lua and cpp build the
+  wrong credential names, and with it set to German, c and cpp read
+  `1.5` as 1 (W2.29).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

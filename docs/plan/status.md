@@ -1,6 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.27's sixth
+Snapshot, **2026-12-17**. `main`'s last code change is W2.28's first
+part: swift reads a `station.json` as `JSON.parse` does. It refused
+one with Windows line endings, or with a string that begins with a
+combining accent, and read numbers such as `01` that are not JSON.
+Before it came W2.27's corpus and D-2026-12-23-1
+(voxgig/station#229), and before them W2.27's sixth
 part: go's and elixir's serializers, and perl's link, write a number
 as the canonical's `JSON.stringify` does, so every port now writes the
 canonical's text of a number. go wrote negative zero as `-0` and an
@@ -607,6 +612,14 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.28's first part, run here on its branch**, on Swift 6.4.1 and
+  node v22.23.5, with the daemon built: swift's whole suite passes, 150
+  tests, three of them new, and the conformance suite of each of the
+  sixteen ports passes the corpus's two new texts. `main`'s swift
+  fails the three tests, and each text alone. Over 200,177 texts the
+  new reader answers as node does but for 15, each an object with one
+  accented letter composed two ways among its names. Twenty-five
+  deliberate breaks each fail the suite.
 - **W2.27's corpus, run here on its branch**: the conformance suite of
   each of the sixteen ports passes `canonical`'s eleven new entries.
   On the source before W2.27, with one new entry in the corpus at a
@@ -1699,11 +1712,17 @@ drops an event holding one, and go's registers an instance whose
 options hold one. The corpus pins it, integers past 2^53 among them,
 as the owner ruled (D-2026-12-23-1).
 
-**W2.28 is not started**: the same record has every port read and
-write JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. swift
-refuses a `station.json` with Windows line endings, nine ports read
-texts `JSON.parse` refuses, and go and php escape U+2028 and U+2029.
-Its row lists each.
+**W2.28 is under way**: the same record has every port read and write
+JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. swift's
+reader does, but for two names that differ only in how an accented
+letter is composed. Eight ports still read texts `JSON.parse` refuses,
+and go and php escape U+2028 and U+2029. Its row lists each.
+
+**W2.29 is not started**: java, lua and cpp change letter case, and c
+and cpp read a decimal point, by the process's locale. In Turkish the
+first three look credentials up under the wrong name, and java's check
+lets a key named `APIKEY` through; in German the last two read `1.5`
+as 1.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1754,14 +1773,17 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 waits on
-nobody. The rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.29 and W2.28
+wait on nobody. The rest waits on the owner.
 
-1. **W2.28**, every port's JSON against JavaScript's, which its row
-   lists port by port. swift's refusal of a `station.json` with
-   Windows line endings comes first: such a file is ordinary JSON, and
-   only swift cannot open it.
-2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+1. **W2.29**, what the machine's language changes in java, lua, c and
+   cpp. On a Turkish machine java finds no credential whose name it
+   derives from a slug with an `i`.
+2. **W2.28**, every port's JSON against JavaScript's, which its row
+   lists port by port. The readers of c and cpp come next: they are
+   station's own code, and read numbers such as `01` and a raw newline
+   in a string.
+3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -2246,8 +2268,14 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.28's first part: swift reads a `station.json` as `JSON.parse`
+  does** (2026-12-23). swift refused a file with Windows line endings,
+  or with a string that begins with a combining accent, because it
+  walked the text by `Character`, and read `01`, `1.` and a raw newline
+  in a string, which are not JSON. It reads by byte now, by JSON's own
+  grammar. The corpus holds one file of each refused kind.
 - **W2.27's corpus, and D-2026-12-23-1: station's JSON is JavaScript's
-  in every port** (2026-12-23). The owner ruled that the corpus pins
+  in every port** (2026-12-23, voxgig/station#229). The owner ruled that the corpus pins
   integers past 2^53, and that a port reads and writes JSON as
   `JSON.parse` and `JSON.stringify` do, whatever its language's
   library does. `canonical` has eleven more numbers. Every port passes

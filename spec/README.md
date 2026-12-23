@@ -59,13 +59,17 @@ what `sdk(name)`, `create`, and a named `connect`, `adopt` or
 the port reads it with the same function that reads the file, which is
 where an unpaired surrogate escape is refused before decoding, and a
 text that is not JSON is refused at all, however much of it a lenient
-decoder could read. One of
-those entries spells its expected value with a raw UTF-8 character
-rather than an escape, on purpose: omni's rust, c and cpp runners, at
-the commit CI pins, decode each `\u` escape on its own, so an escaped
-pair in an `out` would reach them as two broken halves. A text that is
-not UTF-8 cannot be written here at all, since this file is JSON, so
-each port's own suite pins that refusal, and a byte order mark's.
+decoder could read. Two of those entries are ordinary JSON: one has
+Windows line endings, and one a string that begins with a combining
+accent, spelled as an escape because omni's swift runner, at the
+commit CI pins, cannot read one raw after a quote. Another spells its
+expected value with a raw UTF-8 character rather than an escape, on
+purpose: at that commit omni's rust, c and cpp runners decode each
+`\u` escape on its own, so an escaped pair in an `out` would reach
+them as two broken halves, and its swift runner refuses one. A text
+that is not UTF-8 cannot be written here at all, since this file is
+JSON, so each port's own suite pins that refusal, and a byte order
+mark's.
 
 `canonical` is §4's canonical form. Its numbers hold a port to
 D-2026-12-23-1, that it writes a number as JavaScript's
