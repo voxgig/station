@@ -355,8 +355,27 @@ local JSON_ESCAPE = {
   ['\t'] = '\\t',
 }
 
+-- Bytes read as UTF-8, each malformed byte replaced, as a reader would.
+local function as_text(s)
+  if utf8.len(s) ~= nil then
+    return s
+  end
+  local out, i = {}, 1
+  while i <= #s do
+    local _, bad = utf8.len(s, i)
+    if bad == nil then
+      out[#out + 1] = string.sub(s, i)
+      break
+    end
+    out[#out + 1] = string.sub(s, i, bad - 1)
+    out[#out + 1] = '\239\191\189'
+    i = bad + 1
+  end
+  return table.concat(out)
+end
+
 local function escape_string(s)
-  return (string.gsub(s, '[%z\1-\31"\\]', function(c)
+  return (string.gsub(as_text(s), '[%z\1-\31"\\]', function(c)
     return JSON_ESCAPE[c] or string.format('\\u%04x', string.byte(c))
   end))
 end
@@ -518,7 +537,11 @@ local function json_parse(text)
     end
   end
 
+  -- A surrogate with no partner has no UTF-8 form and reads as U+FFFD.
   local function utf8_encode(cp)
+    if cp >= 0xD800 and cp <= 0xDFFF then
+      cp = 0xFFFD
+    end
     if cp < 0x80 then
       return string.char(cp)
     elseif cp < 0x800 then
@@ -4259,25 +4282,6 @@ function A.text_of(bytes)
   return bytes
 end
 
--- Bytes read as UTF-8, each malformed byte replaced, as a reader would.
-local function as_text(s)
-  if utf8.len(s) ~= nil then
-    return s
-  end
-  local out, i = {}, 1
-  while i <= #s do
-    local _, bad = utf8.len(s, i)
-    if bad == nil then
-      out[#out + 1] = string.sub(s, i)
-      break
-    end
-    out[#out + 1] = string.sub(s, i, bad - 1)
-    out[#out + 1] = '\239\191\189'
-    i = bad + 1
-  end
-  return table.concat(out)
-end
-
 -- What goes on the wire as JSON, as JSON.stringify writes it: a function
 -- is left out of an object and is null in a list, a number that is not
 -- finite is null, and a string is the UTF-8 it holds.
@@ -4293,7 +4297,7 @@ local function wire_json(v)
     end
     return serialize_number(v)
   elseif t == 'string' then
-    return '"' .. escape_string(as_text(v)) .. '"'
+    return '"' .. escape_string(v) .. '"'
   elseif t ~= 'table' then
     return 'null'
   end
@@ -4307,7 +4311,7 @@ local function wire_json(v)
   for _, k in ipairs(sortedkeys(v)) do
     local item = v[k]
     if type(item) ~= 'function' then
-      parts[#parts + 1] = '"' .. escape_string(as_text(k)) .. '":' .. wire_json(item)
+      parts[#parts + 1] = '"' .. escape_string(k) .. '":' .. wire_json(item)
     end
   end
   return '{' .. table.concat(parts, ',') .. '}'

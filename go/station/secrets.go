@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -148,7 +149,7 @@ type secretBroker struct {
 // ProviderSpec form - the profile's providers array, passed through
 // untouched (design §5.2).
 func newSecretBroker(providers []any) (*secretBroker, error) {
-	text, err := json.Marshal(providers)
+	text, err := json.Marshal(exactNames(providers))
 	if nil != err {
 		return nil, fail("station_secret_error", "invalid provider chain: "+err.Error())
 	}
@@ -168,6 +169,33 @@ func newSecretBroker(providers []any) (*secretBroker, error) {
 		overrides: map[string]string{},
 		cache:     map[string]string{},
 	}, nil
+}
+
+// encoding/json takes a member's name in any case, `Kind` for `kind`. Every
+// name of sekreto's is lower case, so no other is one of them.
+var specName = regexp.MustCompile(`^[a-z0-9]+$`)
+
+func exactNames(value any) any {
+	switch v := value.(type) {
+	case []any:
+		out := []any{}
+		for _, item := range v {
+			out = append(out, exactNames(item))
+		}
+		return out
+	case map[string]any:
+		out := map[string]any{}
+		for name, member := range v {
+			if "auth" == name {
+				member = exactNames(member)
+			}
+			if specName.MatchString(name) {
+				out[name] = member
+			}
+		}
+		return out
+	}
+	return value
 }
 
 func (broker *secretBroker) hoist(instance string, value string) {

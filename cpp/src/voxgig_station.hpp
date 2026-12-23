@@ -485,10 +485,36 @@ inline std::string envkey(const std::string& name) {
 // JSON: canonical serializer + a small strict parser
 // ---------------------------------------------------------------------
 
+// The bytes of the character that starts at `at`, or 0. UTF-8 is read
+// strictly, as RFC 8259 §8.1 asks: no overlong form, no surrogate, nothing
+// past U+10FFFF.
+inline size_t utf8_char(const std::string& text, size_t at) {
+  unsigned char lead = static_cast<unsigned char>(text[at]);
+  size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
+              : 0xF0 == (lead & 0xF8) ? 3 : 4;
+  if (4 == more || at + more >= text.size()) {
+    return 0;
+  }
+  uint32_t cp = 0 == more ? lead : lead & (0x3F >> more);
+  for (size_t k = 1; k <= more; k++) {
+    unsigned char next = static_cast<unsigned char>(text[at + k]);
+    if (0x80 != (next & 0xC0)) {
+      return 0;
+    }
+    cp = (cp << 6) | (next & 0x3F);
+  }
+  static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
+  if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
+    return 0;
+  }
+  return more + 1;
+}
+
 inline std::string escape_json_string(const std::string& s) {
   std::string out;
   out.reserve(s.size() + 2);
-  for (unsigned char c : s) {
+  for (size_t i = 0; i < s.size(); i++) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
     switch (c) {
       case '"': out += "\\\""; break;
       case '\\': out += "\\\\"; break;
@@ -502,8 +528,11 @@ inline std::string escape_json_string(const std::string& s) {
           char buf[8];
           std::snprintf(buf, sizeof(buf), "\\u%04x", c);
           out += buf;
+        } else if (size_t took = utf8_char(s, i)) {
+          out.append(s, i, took);
+          i += took - 1;
         } else {
-          out.push_back(static_cast<char>(c));
+          out += "\xEF\xBF\xBD";
         }
     }
   }
@@ -3095,30 +3124,13 @@ inline std::string find_config_file(const std::string& from = "") {
   return "";
 }
 
-// RFC 8259 §8.1 asks for UTF-8, read strictly: no overlong form, no
-// surrogate, nothing past U+10FFFF.
 inline bool valid_utf8(const std::string& text) {
-  size_t i = 0;
-  while (i < text.size()) {
-    unsigned char lead = static_cast<unsigned char>(text[i]);
-    size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
-                : 0xF0 == (lead & 0xF8) ? 3 : 4;
-    if (4 == more || i + more >= text.size()) {
+  size_t took = 0;
+  for (size_t i = 0; i < text.size(); i += took) {
+    took = utf8_char(text, i);
+    if (0 == took) {
       return false;
     }
-    uint32_t cp = 0 == more ? lead : lead & (0x3F >> more);
-    for (size_t k = 1; k <= more; k++) {
-      unsigned char next = static_cast<unsigned char>(text[i + k]);
-      if (0x80 != (next & 0xC0)) {
-        return false;
-      }
-      cp = (cp << 6) | (next & 0x3F);
-    }
-    static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
-    if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
-      return false;
-    }
-    i += more + 1;
   }
   return true;
 }

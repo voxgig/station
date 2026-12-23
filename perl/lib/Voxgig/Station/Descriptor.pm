@@ -285,7 +285,7 @@ sub canonical_serialize {
 
     if ( '' eq $r ) {
         return number_text($value) if created_as_number($value);
-        my $out = $SCALAR_JSON->encode($value);
+        my $out = _scalar_json($value);
         return $out =~ /\A["tf]/ ? $out : number_text($value);
     }
 
@@ -296,7 +296,7 @@ sub canonical_serialize {
     if ( 'HASH' eq $r ) {
         return '{'
           . join( ',',
-            map { $SCALAR_JSON->encode("$_") . ':' . canonical_serialize( $value->{$_} ) }
+            map { _scalar_json("$_") . ':' . canonical_serialize( $value->{$_} ) }
             sort keys %$value )
           . '}';
     }
@@ -311,6 +311,13 @@ sub canonical_serialize {
     # Everything else (code refs, bare scalar refs) is not data: null,
     # like the canonical port's fall-through.
     return 'null';
+}
+
+# JSON.stringify escapes a surrogate that has no partner.
+sub _scalar_json {
+    my $out = $SCALAR_JSON->encode( $_[0] );
+    $out =~ s/([\x{D800}-\x{DFFF}])/sprintf '\\u%04x', ord $1/ge;
+    return $out;
 }
 
 # JSON::PP's guess, which compares the number's text with its sum with 0,

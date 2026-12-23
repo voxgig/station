@@ -310,6 +310,26 @@ internal static partial class Program
             Eq(st.Status()["mode"], "attached", "a refusal is not a lost proxy");
         });
 
+        TestCase("attach: an escaped surrogate with no partner in an answer reads as U+FFFD", () =>
+        {
+            WithToken(AttachToken);
+            string message = null;
+            FakeProxy fake = Fake(f => f.Forward = (env, call, n) => ReplyWith(403,
+                "{\"error\":{\"code\":\"station_host_allow\",\"message\":\"" + message + "\"}}"));
+            Station st = AttachStation(fake.Url, null, null, null);
+            Until("attached", 3000, AttachedOf(st));
+            Harness h = BoundAcme(st, new List<Direct>());
+            foreach (var (escaped, text) in new[]
+            {
+                (@"\ud83d", "\ufffd"), (@"\uDE00x\ud83d\ud83d", "\ufffdx\ufffd\ufffd"),
+                (@"\ud83d\ude00", "\ud83d\ude00"), (@"\\ud83d", @"\ud83d"),
+            })
+            {
+                message = escaped;
+                Eq(h.Code("http://api.test/x").Message, "station_host_allow: " + text, escaped);
+            }
+        });
+
         TestCase("attach: an expired grant re-registers once", () =>
         {
             WithToken(AttachToken);

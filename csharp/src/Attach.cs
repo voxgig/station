@@ -12,6 +12,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace Voxgig.Station
@@ -576,11 +577,19 @@ namespace Voxgig.Station
             return out_.ToString();
         }
 
-        /// <summary>The JSON text as plain values, or null for text that is not strictly JSON.</summary>
+        // An escaped pair, an escaped surrogate with no partner, or another escape.
+        private static readonly Regex Escaped = new Regex(
+            @"\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(?<lone>u[dD][89a-fA-F][0-9a-fA-F]{2})|.)");
+
+        /// <summary>
+        /// The JSON text as plain values, or null for text that is not strictly
+        /// JSON. System.Text.Json reads no surrogate that has no partner.
+        /// </summary>
         internal static object ParseJson(string text)
         {
             try
             {
+                text = Escaped.Replace(text, found => found.Groups["lone"].Success ? @"\ufffd" : found.Value);
                 using (JsonDocument doc = JsonDocument.Parse(text))
                 {
                     return Plain(doc.RootElement);

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -1042,6 +1044,39 @@ func TestAByteThatIsNotUTF8IsWrittenAsTheReplacementCharacter(t *testing.T) {
 	want := "{\"a\ufffd\":\"\ufffd\u2028\\\\ufffd\"}"
 	if got := station.CanonicalSerialize(map[string]any{"a\xff": "\xff\u2028\\ufffd"}); want != got {
 		t.Fatalf("%s, not %s", got, want)
+	}
+}
+
+// encoding/json alone takes `Kind` for `kind`, which the canonical does not.
+func TestAProviderIsReadByItsExactNames(t *testing.T) {
+	asked := false
+	vault := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	defer vault.Close()
+	values := map[string]any{"ACME_APIKEY": "v"}
+	for _, c := range []struct {
+		want     string
+		provider map[string]any
+	}{
+		{"warmed", map[string]any{"kind": "memory", "values": values}},
+		{"missed", map[string]any{"kind": "memory", "Values": values}},
+		{"refused", map[string]any{"Kind": "memory", "values": values}},
+		{"refused", map[string]any{"\u212aind": "memory", "values": values}},
+		{"missed", map[string]any{"kind": "hashicorp", "addr": vault.URL, "auth": map[string]any{"Method": "approle"}}},
+	} {
+		got := "refused"
+		st, err := station.New(&station.Options{NoConfig: true, Config: map[string]any{
+			"station": 1,
+			"profiles": map[string]any{"default": map[string]any{
+				"secrets": map[string]any{"providers": []any{c.provider}},
+				"sdk":     map[string]any{"acme": map[string]any{}},
+			}},
+		}})
+		if nil == err {
+			got = map[bool]string{true: "warmed", false: "missed"}[1 == len(st.Warm(nil).Warmed)]
+		}
+		if c.want != got || asked {
+			t.Fatalf("%v: %s (%v), not %s; vault asked: %v", c.provider, got, err, c.want, asked)
+		}
 	}
 }
 

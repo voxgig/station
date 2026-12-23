@@ -5441,6 +5441,42 @@
       }
      },
      {
+      "id": "envelope#answer-json-surrogate-with-no-partner",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"},\"n\":\"\\ud83d\"}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "egress denied",
+       "refused": "station_blocked"
+      }
+     },
+     {
+      "id": "envelope#answer-json-number-past-the-largest-double",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"},\"n\":1e400}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "egress denied",
+       "refused": "station_blocked"
+      }
+     },
+     {
       "id": "envelope#answer-no-body",
       "in": {
        "answer": {

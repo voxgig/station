@@ -223,14 +223,21 @@ module VoxgigStation
     value.is_a?(Integer) || value.is_a?(Float) ? number_text(value) : value.to_s
   end
 
+  # JSON.stringify's text of a string, a byte of no character as U+FFFD.
+  def string_json(text)
+    JSON.generate(text)
+  rescue JSON::GeneratorError, EncodingError
+    JSON.generate(text.dup.force_encoding(Encoding::UTF_8).scrub)
+  end
+
   # JSON.stringify's text, each number as the canonical writes it.
   def json_text(value)
     case value
     when Hash
-      '{' + value.map { |k, v| JSON.generate(k.to_s) + ':' + json_text(v) }.join(',') + '}'
+      '{' + value.map { |k, v| string_json(k.to_s) + ':' + json_text(v) }.join(',') + '}'
     when Array
       '[' + value.map { |v| json_text(v) }.join(',') + ']'
-    when Integer, Float
+    when Integer, Float, String
       canonical_serialize(value)
     else
       JSON.generate(value)
@@ -244,8 +251,10 @@ module VoxgigStation
   # the adversarial cases.
   def canonical_serialize(value)
     case value
-    when nil, true, false, String
+    when nil, true, false
       JSON.generate(value)
+    when String
+      string_json(value)
     when Integer, Float
       value.to_f.finite? ? number_text(value) : 'null'
     when Array
@@ -256,7 +265,7 @@ module VoxgigStation
       # so mixed encodings cannot change the order).
       keys = value.keys.sort_by { |k| k.to_s.dup.force_encoding(Encoding::BINARY) }
       '{' + keys.map { |k|
-        JSON.generate(k.to_s) + ':' + canonical_serialize(value[k])
+        string_json(k.to_s) + ':' + canonical_serialize(value[k])
       }.join(',') + '}'
     else
       'null'

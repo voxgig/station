@@ -1381,6 +1381,11 @@ has rules:**
   U+FFFD, read them as Latin-1, or took the file for no file at all. A
   byte order mark is not stripped: it stays part of the text, so a file
   that begins with one is not JSON.
+- **A file nested no deeper than 64 levels reads in every language.**
+  `JSON.parse` has no limit, RFC 8259 §9 lets a reader set one, and the
+  ports share none: each keeps its library's, of which csharp's 64 is
+  the lowest. A deeper file is `station_config_invalid` where the limit
+  is passed.
 - **Availability errors are fatal at first use.** A package that will not
   import, an api with no factory, an instance marked inactive — these
   fail at `station.sdk(name)`, not at `open()`. At 20 SDKs a process

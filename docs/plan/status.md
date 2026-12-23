@@ -1,18 +1,23 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.31: the
-daemon refuses a path parameter of `.` or `..`, as a generated SDK does.
-An agent that asked for planet `..` had it ask the API for `/planet/..`,
-which a server reads as another route. Before it came W2.28's fifth part
-(voxgig/station#236): the daemon reads and writes JSON as JavaScript
-does. It asked for planet 1234567 as `/planet/1.234567e+06`, sent an
-agent's `data` with its names sorted, and searched and answered in text
-with `&`, `<` and `>` escaped. Its scrub also passed a credential that
-an upstream's JSON echoed with escapes, `a\/b` for `a/b`, into a full
-capture and to the agent, and finds it now. Before it came W2.28's
-fourth part (voxgig/station#234): every port writes JSON as
-`JSON.stringify` does, in its canonical text, on its link and in the
-messages that show a value. go and php
+Snapshot, **2026-12-17**. `main`'s last code change is W2.28's sixth and
+last part: every link reads a proxy's answer as `JSON.parse` would, and
+a value whose text is not UTF-8 comes out as valid JSON. swift, csharp,
+elixir, perl and ruby took an answer with an unpaired surrogate escape
+for none, ruby raised on a letter cut in two and elixir dropped the text
+after it, and go opened a store that a config names `Kind`. Before
+it came W2.31 (voxgig/station#237): the daemon refuses a path parameter
+of `.` or `..`, as a generated SDK does. An agent that asked for planet
+`..` had it ask the API for `/planet/..`, which a server reads as
+another route. Before it came W2.28's fifth part (voxgig/station#236):
+the daemon reads and writes JSON as JavaScript does. It asked for planet
+1234567 as `/planet/1.234567e+06`, sent an agent's `data` with its names
+sorted, and searched and answered in text with `&`, `<` and `>` escaped.
+Its scrub also passed a credential that an upstream's JSON echoed with
+escapes, `a\/b` for `a/b`, into a full capture and to the agent, and
+finds it now. Before it came W2.28's fourth part (voxgig/station#234):
+every port writes JSON as `JSON.stringify` does, in its canonical text,
+on its link and in the messages that show a value. go and php
 escaped U+2028 and U+2029, java, csharp, dart and python wrote a
 surrogate with no partner raw, and twelve ports showed a refused secret
 name or feature option in their own way. python's, ruby's and rust's
@@ -646,6 +651,22 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.28's sixth part, run here on its branch**, with the daemon built,
+  on the toolchains of the parts before it. `make -C <port> test` passes
+  in each of the ten ports whose source changed, c, cpp, csharp, elixir,
+  go, lua, perl, php, ruby and swift, and so do the conformance suite of
+  all sixteen, `make e2e-test` and `make fixtures-test`. Over 78,753
+  answers beside node's, swift, elixir and lua part on none, and go on
+  one, perl on three, and csharp and ruby on four, each nested past the
+  reader's limit. Over 24,000 random byte strings no port's text is
+  other than UTF-8. Fifty-nine deliberate breaks each fail a suite.
+  `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
+- **W2.31, run here on its branch**, on go 1.24.7. The daemon's 155
+  tests pass, one more than before, and so do `make e2e-test`, `make
+  fixtures-test`, for the first time here in all its seven languages,
+  and python's whole suite. The new test fails on `main`'s source, and
+  eight deliberate breaks each fail it.
 - **W2.28's fifth part, run here on its branch**, on go 1.24.7 and node
   v22.23.5. The daemon's 154 tests pass, 23 more than before, and `go
   vet` with the workspace and without. `make -C <port> test`, or `npm
@@ -1799,7 +1820,7 @@ one, and on a struct from before the change each refuses it.
 | part | state |
 |---|---|
 | `sdkgen-station/` | The feature model and an adapter per target. Never published. Since sdkgen 4.56.0 go, py, rb, php and perl SDKs register themselves when they load, as ts and js do, and W3.10 saw each do it against this checkout's ports. Since W3.15 a Perl SDK shares one copy of station and of struct with its application, in whichever order they load, and since W3.9 its payload carries voxgig/plugin, so it loads with no plugin checkout in reach. |
-| `proxy/` | About 15,700 lines with their 154 tests. Builds against CI's sekreto pin since W5.1. W5.3 added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)), and since W2.28 `internal/jsjson` reads and writes its JSON as JavaScript does. No CI lane until its patch is applied. |
+| `proxy/` | About 15,700 lines with their 155 tests. Builds against CI's sekreto pin since W5.1. W5.3 added `voxgig-station testkit`, the daemon in deterministic mode ([`station-testkit.md`](../design/station-testkit.md)), and since W2.28 `internal/jsjson` reads and writes its JSON as JavaScript does. No CI lane until its patch is applied. |
 | attach | In typescript (W5.5), javascript (W5.6), go, python, ruby, java, perl, swift, dart, csharp, elixir, rust and lua (W5.8), each held by the corpus's wire sections (W5.4). typescript runs end to end against generated SDKs and the real daemon since W5.7, and javascript's, go's, python's, ruby's, java's, perl's, swift's, dart's, csharp's, elixir's, rust's and lua's suites run against a fake proxy and the real daemon. All thirteen renew a grant the testkit's clock expires (W5.3). Since W5.10 a credential in the URL and a binary request body go through a proxy whose binding says it `carries` them, as `proxy/`'s does. php's part waits on the owner. In every other port `proxy: 'auto'` records that the proxy is absent without looking for one. |
 | plugin conformance (C4) | Runs in the typescript lane: 144 pass, 0 pinned divergences, 128 skipped with reasons. |
 
@@ -1829,16 +1850,15 @@ drops an event holding one, and go's registers an instance whose
 options hold one. The corpus pins it, integers past 2^53 among them,
 as the owner ruled (D-2026-12-23-1).
 
-**W2.28 is under way**: the same record has every port read and write
-JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. Every port's
-reader now refuses what `JSON.parse` refuses, every port writes what
-`JSON.stringify` writes, and the daemon does both. Three readers still
-part from it: swift takes two names for one where they differ only in
-how an accented letter is composed, c refuses `\u0000`, and php reads
-`{}` as an empty list. Five refuse a file nested deeper than their
-limit, seven links misread an answer with an unpaired surrogate escape,
-a number past the largest double or U+FFFF in it, and six ports
-mishandle a value whose text is not UTF-8. Its row lists each.
+**W2.28 is done**: the same record has every port read and write JSON as
+JavaScript's `JSON.parse` and `JSON.stringify` do. Every port's reader
+and link refuses what `JSON.parse` refuses, every port writes what
+`JSON.stringify` writes, and the daemon does both. What stays is a
+language's own: swift takes two names for one where they differ only in
+how an accented letter is composed, c refuses `\u0000` and php a name
+that starts with it, php reads `{}` as an empty list, and each port
+keeps its own limit on nesting, of which csharp's 64 levels is the
+lowest. Its row lists each.
 
 **W2.29 is done**: java, lua, c and cpp answer the same whatever the
 machine's language and the locale an application sets, and their suites
@@ -1904,14 +1924,11 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. W2.28 and W2.30
-wait on nobody. The rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. W2.30 waits on
+nobody. The rest waits on the owner.
 
-1. **W2.28**, what is left of every port's JSON against JavaScript's:
-   what the links' readers refuse, and text that is not UTF-8, port by
-   port in its row.
-2. **W2.30**, a number or a boolean in a descriptor's text fields.
-3. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+1. **W2.30**, a number or a boolean in a descriptor's text fields.
+2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -1919,8 +1936,8 @@ wait on nobody. The rest waits on the owner.
    starts it, and what a write scope is (below). csharp's, elixir's
    and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W2.27, W2.29, W2.31, W8.7, W4.2, W3.12, W4.6, W6.2 and all of
-   W6.4 but its config reload.
+   W2.26, W2.27, W2.28, W2.29, W2.31, W8.7, W4.2, W3.12, W4.6, W6.2 and
+   all of W6.4 but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -2396,8 +2413,24 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.28's sixth part: every link reads an answer, and every port
+  writes text, as JavaScript would** (2026-12-23). swift, csharp, elixir
+  and perl took a proxy's answer with an unpaired surrogate escape for
+  no JSON, ruby refused some, and lua kept bytes that are not UTF-8; go
+  read no refusal that held `1e400`. Each reads it now. A letter cut in
+  two raised in ruby and lost the rest of its text in elixir, and in
+  perl, lua, c and cpp went out as it was; each writes U+FFFD now. go
+  took a provider's names in any case, and refuses `Kind` now, as the
+  canonical does, and php refuses a name that starts with `\u0000`
+  rather than raise.
+- **W2.31: the daemon refuses a path parameter of `.` or `..`**
+  (2026-12-23, voxgig/station#237). `station_call` and `station_replay`
+  sent it, and a server reads such a path as another route. A generated
+  SDK refuses one too. python's suites also look for sekreto and plugin
+  where `SEKRETO_HOME` and `PLUGIN_HOME` point, so `make fixtures-test`
+  runs whole where they are kept elsewhere.
 - **W2.28's fifth part: the daemon reads and writes JSON as JavaScript
-  does** (2026-12-23). `station_call` wrote a number of a million or more
+  does** (2026-12-23, voxgig/station#236). `station_call` wrote a number of a million or more
   in exponent form, a null as `<nil>` and a list as `[a]`, and sorted
   the names in `data`; `grep` missed any text with `&`, `<`, `>` or a
   quote in it; and answers and output showed them escaped. Each is as

@@ -79,10 +79,9 @@ public indirect enum Json {
 
   // ---- parsing (station.json, and the proxy's answers) ----
 
-  /// Takes the texts JSON.parse takes, but for an escape of an unpaired
-  /// surrogate, which a Swift string cannot hold. Read by byte, as a
-  /// Character can be a carriage return and its line feed, or a quote and
-  /// the combining mark after it.
+  /// Takes the texts JSON.parse takes. Read by byte, as a Character can be
+  /// a carriage return and its line feed, or a quote and the combining mark
+  /// after it.
   public static func parse(_ text: String) throws -> Json {
     let bytes = Array(text.utf8)
     var pos = 0
@@ -246,16 +245,17 @@ public indirect enum Json {
       case UInt8(ascii: "u"):
         var code = Profile.escapedUnit(bytes, pos - 2)
         pos += 4
-        // An escaped pair is one character; a lone surrogate is no scalar.
+        // An escaped pair is one character. A Swift string cannot hold a
+        // surrogate with no partner, which reads as U+FFFD.
         let low = Profile.escapedUnit(bytes, pos)
         if Profile.isHighSurrogate(code) && Profile.isLowSurrogate(low) {
           code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
           pos += 6
         }
-        guard let scalar = Unicode.Scalar(code) else {
+        guard 0 <= code else {
           throw JsonError("station: bad JSON unicode escape")
         }
-        out.append(contentsOf: String(scalar).utf8)
+        out.append(contentsOf: String(Unicode.Scalar(code) ?? "\u{FFFD}").utf8)
       default:
         throw JsonError("station: bad JSON escape at \(pos)")
       }

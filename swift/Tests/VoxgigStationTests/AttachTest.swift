@@ -325,6 +325,16 @@ final class AttachTest: XCTestCase {
     XCTAssertEqual("NaN", Attach.headerText(.num(.nan)))
   }
 
+  func testAnEscapedSurrogateWithNoPartnerReadsAsTheReplacementCharacter() throws {
+    for (escaped, text) in [
+      (#"\ud83d"#, "\u{FFFD}"), (#"\uDE00x\ud83d\ud83d"#, "\u{FFFD}x\u{FFFD}\u{FFFD}"),
+      (#"\ud83d\ude00"#, "\u{1F600}"), (#"\\ud83d"#, #"\ud83d"#),
+    ] {
+      let body = #"{"error":{"code":"c","message":""# + escaped + #""}}"#
+      XCTAssertEqual(text, Attach.wireError(body)?.message, escaped)
+    }
+  }
+
   func testALostProxyDegradesR1ToDirect() throws {
     withToken(attachToken)
     let fake = try self.fake { $0.closes = true }

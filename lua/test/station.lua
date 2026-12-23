@@ -254,6 +254,18 @@ testcase('canonical', function()
   -- Untagged non-empty sequences read as lists; bytewise key order.
   checkeq(st.canonical_serialize({ 3, 1, 2 }), '[3,1,2]')
   checkeq(st.canonical_serialize(st.map({ ['é'] = 1, e = 2 })), '{"e":2,"é":1}')
+  -- JavaScript holds no such byte: it reads one as U+FFFD.
+  checkeq(st.canonical_serialize(st.map({ ['a\xFF'] = '\xFFé\xC3' })), '{"a\u{FFFD}":"\u{FFFD}é\u{FFFD}"}')
+end)
+
+testcase('an escaped surrogate with no partner in an answer reads as U+FFFD', function()
+  for _, case in ipairs({
+    { '\\ud83d', '\u{FFFD}' }, { '\\uDE00x\\ud83d\\ud83d', '\u{FFFD}x\u{FFFD}\u{FFFD}' },
+    { '\\ud83d\\ude00', '\u{1F600}' }, { '\\\\ud83d', '\\ud83d' },
+  }) do
+    local failure = st.attach.wire_error('{"error":{"code":"c","message":"' .. case[1] .. '"}}')
+    checkeq(failure.message, case[2], case[1])
+  end
 end)
 
 testcase('canonical: a number is written as the canonical writes it', function()
