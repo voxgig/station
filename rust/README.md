@@ -124,6 +124,13 @@ let todos = pad.todo(Value::Noval).list(Value::Noval, Value::Noval)?;
 st.close();
 ```
 
+A credential goes through `st.options(&extra)` or
+`st.options_for(name, &extra)`, converted to the SDK's `Value` as the
+front door's factory below converts it: construction takes it out of
+what the SDK holds, and the transport places it on each live request
+(design §3.6). In options of the application's own, it stays with the
+SDK, which places it itself, and station warns once.
+
 There is no `connect`/`adopt`: a hand-written library cannot implement
 each generated SDK's own `Feature` trait (every SDK crate vendors its
 own `Value`), so the retrofit path for a pre-station Rust SDK is
