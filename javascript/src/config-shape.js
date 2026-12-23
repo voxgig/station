@@ -42,7 +42,11 @@ module.exports.CONFIG_SHAPE = {
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",
@@ -253,7 +257,11 @@ module.exports.CONFIG_SHAPE = {
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",

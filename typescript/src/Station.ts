@@ -11,7 +11,7 @@ import type { BoundSdk, Definition, ExtensionRow, Extensions, SdkInfo } from './
 import {
   classify, credentialOptions, optionValue, placeOf, rungOf, strip, switchedOff,
 } from './construct'
-import { canonicalSerialize, normalizeDescriptor, secretnameDefault } from './descriptor'
+import { canonicalSerialize, normalizeDescriptor, secretnameOf } from './descriptor'
 import {
   blockOf, configScope, instanceOptions, loadConfig, refapi, resolveProfile,
   selectProfile, ResolvedProfile,
@@ -374,9 +374,8 @@ export class Station {
     const auth = descriptor.auth
     const rung = rungOf(auth, switchedOff(options), profilePlugin?.resolve)
     const declared = this.declaredRef(name)
-    const secretnames = 'none' === rung ? [] : auth.credential.map((_c: unknown, i: number) => 0 === i
-      ? firstNonEmpty(fopts?.secret, profilePlugin?.secret) || secretnameDefault(declared)
-      : secretnameDefault(declared, i))
+    const secretnames = 'none' === rung ? [] : auth.credential.map((_c: unknown, i: number) =>
+      secretnameOf(declared, i, profilePlugin?.secret, fopts?.secret))
     const placeholder = placeholderFor(name)
 
     const binding: Binding = {
@@ -1247,8 +1246,7 @@ export class Station {
         continue
       }
       const secretname = entry?.secretname ??
-        (this.blockFor(name)?.secret ||
-          secretnameDefault(this.declaredRef(name)))
+        secretnameOf(this.declaredRef(name), 0, this.blockFor(name)?.secret)
       plan.push({ name, secretname })
     }
 
@@ -1397,6 +1395,8 @@ export class Station {
             : 'none: auth is switched off for this client'
         continue
       }
+      const names = this.registry.get(p.name)?.secretnames ?? []
+      if (1 < names.length) { row.secrets = names.slice() }
       if ('R2' === p.rung) {
         row.placement = 'proxy (R2): the proxy resolves the secret, and this process never holds it'
         row.chain = []

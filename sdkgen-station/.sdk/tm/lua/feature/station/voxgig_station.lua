@@ -2378,7 +2378,11 @@ local CONFIG_SHAPE_TEXT = [==[
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",
@@ -2589,7 +2593,11 @@ local CONFIG_SHAPE_TEXT = [==[
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",

@@ -33,7 +33,7 @@ export type SdkBlock = {
   package?: string
   export?: string
   base?: string
-  secret?: string
+  secret?: string | string[]
   resolve?: 'library' | 'proxy'
   policy?: PolicyBlock
   capture?: 'meta' | 'headers' | 'full'
@@ -151,6 +151,7 @@ export type PolicyStatus = {
 export type SecretStatus = {
   plugin: string
   secret?: string
+  secrets?: string[]
   placement: string
   chain: string[]
   store?: string

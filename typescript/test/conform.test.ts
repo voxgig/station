@@ -13,7 +13,7 @@ import {
   canonicalSerialize,
   envtoken,
   normalizeDescriptor,
-  secretnameDefault,
+  secretnameOf,
 } from '../src/descriptor'
 import { allowCheck } from '../src/allow'
 import { construct } from '../src/construct'
@@ -55,7 +55,8 @@ const denull = (v: any): any => {
 // cannot go unrun; `sections-covered` closes the other direction.
 const DRIVERS: Record<string, (vin: any) => any> = {
   secretname: (vin) => {
-    const secretname = secretnameDefault(vin.slug, vin.index)
+    const secretname = secretnameOf(
+      vin.slug, vin.index ?? 0, denull(vin.secret), denull(vin.option))
     return {
       envtoken: envtoken(vin.slug),
       secretname,

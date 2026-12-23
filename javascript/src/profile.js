@@ -6,7 +6,7 @@ const Path = require('node:path')
 
 const { validname } = require('@voxgig/sekreto-js')
 
-const { secretnameDefault } = require('./descriptor')
+const { secretnameDefault, writtenSecret } = require('./descriptor')
 const { StationError } = require('./error')
 const { BLOCK_DEFAULTS } = require('./shape')
 
@@ -219,41 +219,71 @@ function resolveProfile(config, profileName) {
 
 // A configured secret name sekreto would reject is caught at profile
 // load, not first request (§14 station_secret_name) - and then the
-// DERIVED names are checked for uniqueness, because envtoken is lossy:
+// RESOLVED names are checked for uniqueness, because envtoken is lossy:
 // it collapses any run of non-alphanumerics to `_`, so `stripe$test` and
 // an untagged instance of a `stripe-test` api both derive
 // `stripe_test.apikey` and would silently share one credential.
 //
 // Two instances that EXPLICITLY name one secret are not a collision -
-// that is the shared-key case the api-level `secret` exists for.
+// that is the shared-key case the api-level `secret` exists for. Both
+// positions count, the second derived as `.secret` (§5.1).
+const ORDINAL = ['first', 'second']
+
 function checksecrets(sdk, profileName) {
   const refs = Object.keys(sdk).sort()
+  const where = (ref) => 'profile "' + profileName + '" sdk "' + ref + '": '
 
   for (const ref of refs) {
-    const name = sdk[ref].secret
-    if (null != name && !validname(name)) {
-      throw new StationError('station_secret_name',
-        'profile "' + profileName + '" sdk "' + ref +
-        '": secret name rejected by sekreto: ' + JSON.stringify(name))
+    const secret = sdk[ref].secret
+    if (null == secret) { continue }
+    if (!Array.isArray(secret)) {
+      if (!validname(secret)) {
+        throw new StationError('station_secret_name',
+          where(ref) + 'secret name rejected by sekreto: ' + JSON.stringify(secret))
+      }
+      continue
     }
+    if (ORDINAL.length < secret.length) {
+      throw new StationError('station_config_invalid',
+        where(ref) + 'secret lists ' + secret.length + ' secret names, but an ' +
+        'instance has at most two credentials (§5.1)')
+    }
+    secret.forEach((name, i) => {
+      if (!validname(name)) {
+        throw new StationError('station_secret_name',
+          where(ref) + ORDINAL[i] + ' secret name rejected by sekreto: ' +
+          JSON.stringify(name))
+      }
+    })
   }
 
+  // Every first name before any second, so a collision of first names
+  // reads the same whatever the second names hold.
   const seen = new Map()
-  for (const ref of refs) {
-    const written = sdk[ref].secret
-    const derived = null == written || '' === written
-    const name = derived ? secretnameDefault(ref) : written
+  for (let index = 0; index < ORDINAL.length; index++) {
+    for (const ref of refs) {
+      const written = writtenSecret(sdk[ref].secret, index)
+      const derived = undefined === written
+      const name = written ?? secretnameDefault(ref, index)
 
-    const prior = seen.get(name)
-    if (undefined !== prior && (derived || prior.derived)) {
-      throw new StationError('station_secret_collision',
-        'profile "' + profileName + '": instances "' + prior.ref + '" and "' +
-        ref + '" both resolve to secret name "' + name +
-        '", so they would share one credential; name it explicitly on ' +
-        'each, or at the api level to share it deliberately (§5.1)')
+      const prior = seen.get(name)
+      if (undefined !== prior && (derived || prior.derived)) {
+        throw new StationError('station_secret_collision', prior.ref === ref
+          ? 'profile "' + profileName + '": instance "' + ref + '" resolves ' +
+            'both its credentials to secret name "' + name + '", so they ' +
+            'would be one value; name the second explicitly too, as a list (§5.1)'
+          : 'profile "' + profileName + '": instances ' + credentialOf(prior) +
+            ' and ' + credentialOf({ ref, index }) + ' both resolve to secret name "' +
+            name + '", so they would share one credential; name it explicitly on ' +
+            'each, or at the api level to share it deliberately (§5.1)')
+      }
+      if (undefined === prior) { seen.set(name, { ref, index, derived }) }
     }
-    if (undefined === prior) { seen.set(name, { ref, derived }) }
   }
+}
+
+function credentialOf(at) {
+  return '"' + at.ref + '"' + (0 === at.index ? '' : ' (second credential)')
 }
 
 // The block that governs an instance: its own, else its api's.

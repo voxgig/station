@@ -172,3 +172,45 @@ test('policies() reports each bound plugin\'s gates as solo mode applies them', 
   ])
   st.close()
 })
+
+test('secrets() names both credentials of an instance that has two, by position', async () => {
+  const config: any = {
+    main: { slug: 'lob', name: 'lob', version: '1.0.0' },
+    needs: ['username', 'password'],
+    options: { auth: { prefix: 'Basic' }, server: {} },
+    schemes: [{ kind: 'basic', name: 'BasicAuth', needs: ['username', 'password'], auth: { prefix: 'Basic' } }],
+    entity: {},
+  }
+  class SDK {
+    _features = [{ name: 'station' }]
+    _mode = 'test'
+    constructor(options: any) {
+      featureBinding({
+        client: this,
+        utility: { fetcher: async () => ({ status: 200 }) },
+        options: { feature: {} },
+        config,
+      }, options?.feature?.station)
+    }
+  }
+  const st = new Station({
+    config: {
+      station: 1, profiles: {
+        default: {
+          secrets: { providers: [{ kind: 'memory', values: { LOB_USER: 'alice' } }] },
+          sdk: { lob: { secret: ['lob.user', 'lob.pass'] } },
+        },
+      },
+    },
+    proxy: 'off', load: false,
+  })
+  st.connect(SDK, { instance: 'lob' })
+  st.connect(fakeSDK('solar'), { instance: 'solar' })
+
+  const rows = await st.secrets()
+  Assert.deepStrictEqual(rows.map((r) => [r.plugin, r.secret, r.secrets, r.resolution]), [
+    ['lob', 'lob.user', ['lob.user', 'lob.pass'], 'resolved by memory'],
+    ['solar', 'solar.apikey', undefined, 'unresolved: no store in the chain has "solar.apikey"'],
+  ])
+  st.close()
+})
