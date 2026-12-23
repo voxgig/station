@@ -243,6 +243,36 @@ def normalize_descriptor(config, active_features=None):
     return descriptor, warnings
 
 
+# A surrogate pair held as two characters, or a surrogate with no partner.
+_SURROGATES = re.compile('[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]')
+
+
+def _paired(text, lone):
+    """The text with each pair as the character it names, and each
+    surrogate with no partner as `lone` gives it."""
+    return _SURROGATES.sub(
+        lambda found: lone(found[0]) if 1 == len(found[0]) else
+        found[0].encode('utf-16', 'surrogatepass').decode('utf-16'), text)
+
+
+def _json_string(text):
+    return _paired(json.dumps(text, ensure_ascii=False),
+                   lambda unit: '\\u%04x' % ord(unit))
+
+
+def json_text(value, default=None):
+    """JSON.stringify's text; `default` gives a value it has none for."""
+    if isinstance(value, dict):
+        return '{' + ','.join(
+            _json_string(str(k)) + ':' + json_text(v, default)
+            for k, v in value.items()) + '}'
+    if isinstance(value, (list, tuple)):
+        return '[' + ','.join(json_text(v, default) for v in value) + ']'
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return canonical_serialize(value)
+    return json.dumps(value, ensure_ascii=False, default=default)
+
+
 def canonical_serialize(value):
     """Canonical serialization (design station.md 4): UTF-8, object keys
     sorted bytewise, no insignificant whitespace, minimal JSON escaping.
@@ -252,18 +282,17 @@ def canonical_serialize(value):
     if value is None or value is True or value is False:
         return json.dumps(value)
     if isinstance(value, str):
-        # ensure_ascii=False keeps non-ASCII literal, exactly like
-        # JSON.stringify's minimal escaping in the reference.
-        return json.dumps(value, ensure_ascii=False)
+        return _json_string(value)
     if isinstance(value, (int, float)):
         return number_text(value) if math.isfinite(_double(value)) else 'null'
     if isinstance(value, (list, tuple)):
         return '[' + ','.join(canonical_serialize(v) for v in value) + ']'
     if isinstance(value, dict):
-        # Bytewise sort: compare UTF-8 byte sequences, not code points
-        # (identical for str keys, but stated as the rule).
-        keys = sorted(value.keys(), key=lambda k: str(k).encode('utf-8'))
+        # Bytewise sort: compare UTF-8 byte sequences, in which node
+        # writes a surrogate with no partner as U+FFFD.
+        keys = sorted(value.keys(), key=lambda k: _paired(
+            str(k), lambda _: '\ufffd').encode('utf-8'))
         return '{' + ','.join(
-            json.dumps(str(k), ensure_ascii=False) + ':' +
-            canonical_serialize(value[k]) for k in keys) + '}'
+            _json_string(str(k)) + ':' + canonical_serialize(value[k])
+            for k in keys) + '}'
     return 'null'

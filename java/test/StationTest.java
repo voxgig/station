@@ -190,6 +190,9 @@ public final class StationTest {
         if (null != fault.key) {
           one.put("key", fault.key);
         }
+        if (Boolean.TRUE.equals(vin.get("message"))) {
+          one.put("message", fault.message);
+        }
         out.add(one);
       }
       return out;
@@ -1391,6 +1394,10 @@ public final class StationTest {
       check(1 == faults.size()
           && faults.get(0).message.contains("expects map, but found string"),
           "and checked against its type");
+      faults = Feature.checkfeatures(
+          map("test", map("net", List.of(map("b", 1, "a", 2)))), test);
+      check(faults.get(0).message.endsWith("found list: [{\"b\":1,\"a\":2}]"),
+          "and shown in the order it was written: " + faults.get(0).message);
       checkeq(Feature.checkfeatures(map("test", map("seed", 1L)), test).size(), 0,
           "a feature that is not strict accepts what its SDK accepts");
 
@@ -2386,6 +2393,17 @@ public final class StationTest {
       for (String key : maps) {
         checkeq(Profile.BLOCK_SHAPE.get(key), Map.of("$MERGE", "replace"), key);
       }
+    });
+
+    testcase("canonical: a surrogate with no partner is escaped, a pair is kept", () -> {
+      checkeq(Descriptor.canonicalSerialize("a\ud800b\udc00\ud83d\ude00"),
+          "\"a\\ud800b\\udc00\ud83d\ude00\"", "text");
+      // Node sorts such a surrogate as U+FFFD, so the two here are equal
+      // and keep their order.
+      checkeq(Descriptor.canonicalSerialize(map("\ud83d\ude00", 1, "\uffff", 2,
+              "\udfff", 3, "\ud800", 4, "\ue000", 5)),
+          "{\"\ue000\":5,\"\\udfff\":3,\"\\ud800\":4,\"\uffff\":2,\"\ud83d\ude00\":1}",
+          "names");
     });
 
     // Each text is node's JSON.stringify of the number.

@@ -49,6 +49,9 @@ vxstn_val* vxstn_getk(const vxstn_val* map, const char* key);
  * array, not the strings. */
 const char** vxstn_sortedkeys(const vxstn_val* map, size_t* n_out);
 
+/* JSON.stringify's text, a map's names in the order they were written. Owned. */
+char* vxstn_json_text(const vxstn_val* v);
+
 /* String() of a scalar config value. Owned. */
 char* vxstn_val_to_string(const vxstn_val* v);
 

@@ -20,10 +20,10 @@
 # A port of typescript/src/loader.ts, which is canonical.
 
 import importlib
-import json
 import re
 import types
 
+from .descriptor import json_text
 from .error import StationError
 from .factory import factory_for, provide
 
@@ -72,7 +72,7 @@ def check_package(api, pkg):
             'station_sdk_load',
             'api "' + api + '": `package` must be a module name resolved '
             'from the application root, not a path or URL: ' +
-            json.dumps(pkg, ensure_ascii=False, separators=(',', ':')))
+            json_text(pkg))
     return p
 
 

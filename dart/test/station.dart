@@ -793,6 +793,17 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         '"a\\u0001b\\nc"', 'escapes');
   });
 
+  testcase('canonical serializer escapes a surrogate with no partner', () {
+    eq(canonicalSerialize('a\uD800b\uDC00\u{1F600}'), '"a\\ud800b\\udc00\u{1F600}"', 'text');
+    // Node sorts such a surrogate as U+FFFD, so the two here are equal and
+    // keep their order.
+    eq(
+        canonicalSerialize(
+            {'\u{1F600}': 1, '\uFFFF': 2, '\uDFFF': 3, '\uD800': 4, '\uE000': 5}),
+        '{"\uE000":5,"\\udfff":3,"\\ud800":4,"\uFFFF":2,"\u{1F600}":1}',
+        'names');
+  });
+
   // Each text is node's JSON.stringify of the number, or its String().
   testcase('canonical: a number is written as the canonical writes it', () {
     final cases = <List<Object>>[

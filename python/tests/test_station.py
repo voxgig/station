@@ -66,7 +66,10 @@ from voxgig_station import (  # noqa: E402
 )
 from voxgig_station import proxylink  # noqa: E402
 from voxgig_station.attach import _header_text  # noqa: E402
-from voxgig_station.descriptor import canonical_serialize  # noqa: E402
+from voxgig_station.descriptor import (  # noqa: E402
+    canonical_serialize,
+    json_text,
+)
 from voxgig_station.events import EventBuffer  # noqa: E402
 from voxgig_station.profile import parse_config  # noqa: E402
 from voxgig_station.secrets import SecretBroker  # noqa: E402
@@ -1673,6 +1676,10 @@ class TestFeatureChecker(unittest.TestCase):
         self.assertEqual(1, len(faults))
         self.assertEqual('station_feature_option', faults[0]['code'])
         self.assertIn('expects number, but found string', faults[0]['message'])
+        faults = check_features({'retry': {'retries': {'b': 1.0, 'a': repr}}},
+                                self.descriptor())
+        self.assertIn('found map: {"b":1,"a":"<built-in function repr>"}',
+                      faults[0]['message'])
 
     def test_reserved_keys_are_not_options(self):
         self.assertEqual([], check_features(
@@ -1999,8 +2006,8 @@ class TestCanonicalNumber(unittest.TestCase):
 
         # The link writes JSON.stringify's text, in the order it was given.
         self.assertEqual('{"t":1e+21,"none":null,"big":9223372036854776000,"list":[0.000001,null]}',
-                         proxylink._json_text({'t': 1e21, 'none': nan, 'big': 2 ** 63,
-                                               'list': [1e-6, -inf]}))
+                         json_text({'t': 1e21, 'none': nan, 'big': 2 ** 63,
+                                    'list': [1e-6, -inf]}))
 
         descriptor = normalize_descriptor({
             'main': {'name': 'Pad', 'slug': 'pad', 'version': 100.0, 'target': 1e21},
@@ -2010,6 +2017,18 @@ class TestCanonicalNumber(unittest.TestCase):
                          (descriptor['version'], descriptor['target'],
                           descriptor['server'][0]['value']))
 
+    # A pair may be held as two characters. Node sorts a surrogate with no
+    # partner as U+FFFD, so the two here are equal and keep their order.
+    def test_a_surrogate_with_no_partner_is_escaped(self):
+        for text in ('a\ud800b\udc00\U0001f600', 'a\ud800b\udc00\ud83d\ude00'):
+            self.assertEqual('"a\\ud800b\\udc00\U0001f600"', canonical_serialize(text))
+            self.assertEqual(b'["a\\ud800b\\udc00\xf0\x9f\x98\x80"]',
+                             proxylink._json_bytes([text]))
+        self.assertEqual(
+            '{"\ue000":5,"\\udfff":3,"\\ud800":4,"\uffff":2,"\U0001f600":1}',
+            canonical_serialize({'\ud83d\ude00': 1, '\uffff': 2, '\udfff': 3,
+                                 '\ud800': 4, '\ue000': 5}))
+
     def test_a_number_is_written_alike_under_any_decimal_context(self):
         with decimal.localcontext() as ctx:
             ctx.prec = 6
@@ -2017,7 +2036,7 @@ class TestCanonicalNumber(unittest.TestCase):
             self.assertEqual('123456.789', canonical_serialize(123456.789))
             self.assertEqual('0.30000000000000004', _header_text(0.1 + 0.2))
             self.assertEqual('{"amount":123456.789,"big":9223372036854776000}',
-                             proxylink._json_text({'amount': 123456.789, 'big': 2 ** 63}))
+                             json_text({'amount': 123456.789, 'big': 2 ** 63}))
 
 
 

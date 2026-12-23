@@ -589,11 +589,11 @@ my @DRIVERS = (
             if ( defined $vin->{check} ) {
                 my $faults = checkfeatures( denull( $vin->{check} ),
                     { features => denull( $vin->{features} ) } );
+                my @keys = ( qw(code feature key), $vin->{message} ? 'message' : () );
                 return [
                     map {
                         my $f = $_;
-                        +{ map { exists $f->{$_} ? ( $_ => $f->{$_} ) : () }
-                              qw(code feature key) }
+                        +{ map { exists $f->{$_} ? ( $_ => $f->{$_} ) : () } @keys }
                     } @$faults
                 ];
             }

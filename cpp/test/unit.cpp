@@ -1752,6 +1752,12 @@ int main(int argc, char** argv) {
               std::string::npos != kind[0].message.find("expects map, but found string"),
           "an optspec key is checked against its type");
 
+    auto shown = vs::check_features(
+        vs::parse_json(R"({ "test": { "net": [{ "b": 1, "a": 2 }] } })"), descriptor);
+    check(1 == shown.size() &&
+              std::string::npos != shown[0].message.find(R"(found list: [{"b":1,"a":2}])"),
+          "the value is shown as written, its names in their own order");
+
     auto typo = vs::check_features(vs::parse_json(R"({ "retry": { "retires": 5 } })"),
                                    descriptor);
     check(1 == typo.size() && "retires" == typo[0].key,

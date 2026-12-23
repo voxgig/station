@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use voxgig_sekreto::voxgig_plugin::value::{parse, Value as Json};
+use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 use voxgig_sekreto_plugins::aws::crypto::{hex, hmac};
 
 use crate::error::is_known_code;
 use crate::jsonx::{jget, jobj, js_number, jtext};
+use crate::profile::parse_json;
 use crate::secrets::{encode_query_value, substitute};
 
 pub const PROTOCOL: &str = "1";
@@ -483,7 +484,7 @@ pub fn raw_header(raw: &[(String, String)], name: &str) -> Option<String> {
 
 /// The proxy's own error answer: its code, and its message or "".
 pub fn wire_error(body: &str) -> Option<(String, String)> {
-    let parsed = parse(body).ok()?;
+    let parsed = parse_json(body).ok()?;
     let err = jget(&parsed, "error")?;
     let code = match jget(err, "code") {
         Some(Json::Str(code)) => code.clone(),

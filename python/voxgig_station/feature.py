@@ -4,12 +4,12 @@
 #
 # A port of typescript/src/feature.ts, which is canonical.
 
-import json
 import re
 
 from voxgig_plugin import PluginError
 from voxgig_plugin import resolve_order as plugin_order
 
+from .descriptor import json_text
 from .error import StationError
 
 # ---------------------------------------------------------------------
@@ -307,7 +307,7 @@ def check_features(merged, descriptor):
                     'key': key,
                     'message': 'feature "' + name + '" option "' + key +
                                '" expects ' + ' or '.join(want) +
-                               ', but found ' + got + ': ' + _json(entry[key]),
+                               ', but found ' + got + ': ' + json_text(entry[key], repr),
                 })
 
     return faults
@@ -362,10 +362,6 @@ def _speckinds(spec):
     return [_kindof(spec)]
 
 
-def _json(v):
-    # JSON.stringify's spacing, so the pinned messages read the same in
-    # every port.
-    return json.dumps(v, ensure_ascii=False, separators=(',', ':'), default=repr)
 
 
 def _kindof(v):

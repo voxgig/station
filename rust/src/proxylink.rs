@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use voxgig_sekreto::voxgig_plugin::value::{parse, Value as Json};
+use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::attach::{
     answer_of, js_string, lossy_text, new_nonce, next_backoff, opening, probe_request, raw_header,
@@ -22,6 +22,7 @@ use crate::attach::{
 };
 use crate::descriptor::canonical_serialize;
 use crate::jsonx::{jget, jlist, jobj, jstr, jtext};
+use crate::profile::parse_json;
 
 /// What a registration's answer says the proxy holds for an instance.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -658,7 +659,7 @@ fn register(core: &mut Core, shared: &Arc<Shared>, reference: &str, tag: Option<
         None => return,
     };
     let body = canonical_serialize(&jobj(vec![
-        ("descriptor", parse(&known.descriptor).unwrap_or(Json::Null)),
+        ("descriptor", parse_json(&known.descriptor).unwrap_or(Json::Null)),
         (
             "process",
             jobj(vec![
@@ -710,7 +711,7 @@ fn registration(
     ) {
         Exchanged::Answer { status, body, .. } => {
             let text = lossy_text(&body);
-            let answer = parse(&text).ok();
+            let answer = parse_json(&text).ok();
             match answer.as_ref().and_then(|answer| jget(answer, "session")) {
                 Some(Json::Str(id)) if 200 == status => Ok(Session {
                     id: id.clone(),
@@ -829,7 +830,7 @@ fn policy_version(sent: Exchanged) -> Option<f64> {
         } => body,
         _ => return None,
     };
-    match jget(&parse(&lossy_text(&body)).ok()?, "version") {
+    match jget(&parse_json(&lossy_text(&body)).ok()?, "version") {
         Some(Json::Num(version)) => Some(*version),
         _ => None,
     }

@@ -8,7 +8,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 
 using PluginException = Voxgig.Plugin.PluginException;
@@ -320,7 +319,7 @@ namespace Voxgig.Station
                         faults.Add(new Fault("station_feature_option", name, key,
                             "feature \"" + name + "\" option \"" + key + "\" expects "
                             + string.Join(" or ", want) + ", but found " + got + ": "
-                            + Stringify(value)));
+                            + Attach.JsonText(value)));
                     }
                 }
             }
@@ -457,52 +456,6 @@ namespace Voxgig.Station
                 return "function";
             }
             return "object";
-        }
-
-        // JSON.stringify's rendering: the map's own key order, unlike the
-        // canonical serialization, which sorts.
-        private static string Stringify(object v)
-        {
-            var out_ = new StringBuilder();
-            Stringify(v, out_);
-            return out_.ToString();
-        }
-
-        private static void Stringify(object v, StringBuilder out_)
-        {
-            if (v is IDictionary<string, object> map)
-            {
-                out_.Append('{');
-                bool first = true;
-                foreach (KeyValuePair<string, object> e in map)
-                {
-                    if (!first)
-                    {
-                        out_.Append(',');
-                    }
-                    first = false;
-                    Descriptor.Quote(e.Key, out_);
-                    out_.Append(':');
-                    Stringify(e.Value, out_);
-                }
-                out_.Append('}');
-                return;
-            }
-            if (v is IList list && !(v is string))
-            {
-                out_.Append('[');
-                for (int i = 0; i < list.Count; i++)
-                {
-                    if (0 < i)
-                    {
-                        out_.Append(',');
-                    }
-                    Stringify(list[i], out_);
-                }
-                out_.Append(']');
-                return;
-            }
-            out_.Append(Descriptor.CanonicalSerialize(v));
         }
 
         /// <summary>

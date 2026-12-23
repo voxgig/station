@@ -1117,6 +1117,8 @@ class TestStation < Minitest::Test
 
     faults = VoxgigStation.check_features({ 'test' => { 'net' => 'offline' } }, d)
     assert_includes faults[0]['message'], 'expects map, but found string'
+    faults = VoxgigStation.check_features({ 'test' => { 'net' => [{ 'b' => 1.0, 'a' => 2 }] } }, d)
+    assert_includes faults[0]['message'], 'found list: [{"b":1,"a":2}]'
   end
 
   # --- the ref grammar (design station.md 6.1) ---

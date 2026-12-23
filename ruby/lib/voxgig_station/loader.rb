@@ -75,7 +75,7 @@ module VoxgigStation
     if bad
       raise StationError.new('station_sdk_load',
         'api "' + api.to_s + '": `package` must be a module name resolved ' \
-        'from the application root, not a path or URL: ' + JSON.generate(pkg))
+        'from the application root, not a path or URL: ' + json_text(pkg))
     end
 
     p

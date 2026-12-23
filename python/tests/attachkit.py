@@ -122,11 +122,12 @@ class FakeProxy:
     a request, given its path, its body and its count on that path from 1,
     a wait a stop cuts short; policy, a long-poll's answer, given its
     instance, the version it holds from and its count from 1: a version, a
-    status, a cut, or None, which holds it until it is cut."""
+    status, a cut, or None, which holds it until it is cut; raw, what goes
+    out for the JSON an answer would have been, given its path."""
 
     def __init__(self, proof='good', binding=None, forward=None, stall=(),
                  trickle=(), hold=(), closes=False, delay=None, policy=None,
-                 port=0):
+                 raw=None, port=0):
         self.proof = proof
         self.binding = binding
         self.forward = forward
@@ -136,6 +137,7 @@ class FakeProxy:
         self.closes = closes
         self.delay = delay
         self.policy = policy
+        self.raw = raw
         self._polls = 0
         self._counts = {}
         self._stopping = threading.Event()
@@ -279,9 +281,11 @@ class FakeProxy:
             return
 
         def answer(status, value, extra=()):
-            data = json.dumps(value, separators=(',', ':')).encode('utf-8')
+            text = json.dumps(value, separators=(',', ':'))
+            if self.raw is not None:
+                text = self.raw(path, text)
             pairs = [('Content-Type', 'application/json')] + list(extra)
-            self._send(req, status, pairs, data)
+            self._send(req, status, pairs, text.encode('utf-8'))
 
         if '/v1/health' == path:
             nonce = (parse_qs(parts.query).get('nonce') or [''])[0]

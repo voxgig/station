@@ -515,7 +515,8 @@ defmodule Voxgig.Station.ConformTest do
       nil != vin["check"] ->
         for f <- Feature.check(denull(vin["check"]), %{"features" => denull(vin["features"])}) do
           row = %{"code" => f.code, "feature" => f.feature}
-          if nil == f.key, do: row, else: Map.put(row, "key", f.key)
+          row = if nil == f.key, do: row, else: Map.put(row, "key", f.key)
+          if vin["message"], do: Map.put(row, "message", f.message), else: row
         end
 
       nil != vin["merged"] ->

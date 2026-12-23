@@ -133,8 +133,9 @@ def _feature(vin):
     if vin.get('check') is not None:
         faults = check_features(denull(vin['check']),
                                 {'features': denull(vin['features'])})
-        return [{k: f[k] for k in ('code', 'feature', 'key') if k in f}
-                for f in faults]
+        keys = ('code', 'feature', 'key') + (
+            ('message',) if vin.get('message') else ())
+        return [{k: f[k] for k in keys if k in f} for f in faults]
     if vin.get('merged') is not None:
         ordered = resolve_order(denull(vin['merged']))
         check_pin(ordered)

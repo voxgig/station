@@ -455,7 +455,7 @@ module VoxgigStation
     end
     unless VoxgigSekreto.validname(val)
       secrets << (path + ' is not a valid sekreto name, so it cannot be a ' \
-        'name and must not be a value: ' + json_of(val))
+        'name and must not be a value: ' + json_text(val))
       return
     end
     return unless UNBROKEN_RUN.match?(val)
@@ -506,11 +506,5 @@ module VoxgigStation
     end
 
     v.class.name.to_s.downcase
-  end
-
-  # JSON.stringify's spacing, so the pinned messages read the same in
-  # every port.
-  def json_of(v)
-    JSON.generate(v)
   end
 end

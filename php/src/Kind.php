@@ -37,6 +37,8 @@ declare(strict_types=1);
 
 namespace Voxgig\Station;
 
+require_once __DIR__ . '/Descriptor.php';
+
 /**
  * A map, for reading data: an empty array counts, because a JSON `{}`
  * arrives that way.
@@ -111,9 +113,18 @@ function plain(mixed $val): mixed
     return $val;
 }
 
-/** JSON.stringify, for the message bodies the corpus pins. */
+/** JSON.stringify's text, for the messages that show a value. */
 function jsonify(mixed $val): string
 {
-    $out = json_encode($val, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-    return false === $out ? '' : $out;
+    if (is_array($val) && array_is_list($val)) {
+        return '[' . implode(',', array_map('Voxgig\Station\jsonify', $val)) . ']';
+    }
+    if (is_array($val) || $val instanceof \stdClass) {
+        $parts = [];
+        foreach (map_entries($val) as $k => $v) {
+            $parts[] = jsonify((string) $k) . ':' . jsonify($v);
+        }
+        return '{' . implode(',', $parts) . '}';
+    }
+    return canonical_serialize($val);
 }

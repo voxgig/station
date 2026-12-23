@@ -1679,7 +1679,7 @@ func TestAttachLosingTheProxyEndsTheHeldPoll(t *testing.T) {
 	}
 }
 
-func TestAttachARegistrationAndAPollCarryEachNumberAsTheCanonicalWritesIt(t *testing.T) {
+func TestAttachARegistrationAndAPollCarryEachValueAsTheCanonicalWritesIt(t *testing.T) {
 	withToken(t, attachToken)
 	fake := startFake(t, fakeOpts{
 		binding: always(map[string]any{"state": "approved", "resolve": "library", "ttlSeconds": 300, "version": 1e21}),
@@ -1689,11 +1689,12 @@ func TestAttachARegistrationAndAPollCarryEachNumberAsTheCanonicalWritesIt(t *tes
 	config["feature"].(map[string]any)["test"] = map[string]any{"options": map[string]any{
 		"n": 100.0, "big": int64(math.MaxInt64), "tiny": 5e-324, "list": []any{1e21, 0.1},
 		"none": math.NaN(), "over": math.Inf(-1), "typed": []float64{math.Copysign(0, -1), 1e-7},
+		"text": "<a&b>\u2028\xff",
 	}}
 	bindConfig(t, st, config, []string{"station"}, okResponse(), "")
 	until(t, "a poll", 3000, func() bool { return 1 == len(fake.calls("/v1/policy/acme")) })
 	want := `"options":{"big":9223372036854776000,"list":[1e+21,0.1],"n":100,"none":null,` +
-		`"over":null,"tiny":5e-324,"typed":[0,1e-7]}`
+		`"over":null,"text":"<a&b>` + "\u2028\ufffd" + `","tiny":5e-324,"typed":[0,1e-7]}`
 	if body := fake.calls("/v1/register")[0].body; !strings.Contains(body, want) {
 		t.Fatalf("registration %s", body)
 	}

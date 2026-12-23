@@ -607,6 +607,9 @@ const omni::Subject FEATURE = [](const std::vector<omni::Json>& args) {
       if (!fault.key.empty()) {
         one.set("key", omni::Json::str(fault.key));
       }
+      if (args[0].has("message")) {
+        one.set("message", omni::Json::str(fault.message));
+      }
       faults.push(one);
     }
     return faults;
