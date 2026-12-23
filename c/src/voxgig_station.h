@@ -198,6 +198,10 @@ char* vxstn_envtoken(const char* name); /* owned */
  * gnarly_pets.apikey -> GNARLY_PETS_APIKEY. */
 char* vxstn_secretname_default(const char* slug); /* owned */
 
+/* The default name of the credential at `index`: '.apikey' for the
+ * first, '.secret' for the second (a Basic password, an hmac secret). */
+char* vxstn_secretname_default_at(const char* slug, size_t index); /* owned */
+
 /* Is this a well-formed secret name? sekreto's grammar: dot-separated
  * segments of [a-z0-9_]+, restated so these identity functions build
  * without sekreto; the `secretname` corpus section pins the two
@@ -223,6 +227,51 @@ char* vxstn_encode_query_value(const char* value); /* owned */
  * touched. An owned map { url, headers }, the headers a copy. */
 vxstn_val* vxstn_substitute(const char* url, const vxstn_val* headers,
                             const char* placeholder, const char* value);
+
+/* Whether the placeholder is where vxstn_substitute would find it: in a
+ * string header value, or in the URL query, encoded or not. */
+bool vxstn_holds(const char* url, const vxstn_val* headers, const char* placeholder);
+
+/* design 5.1: the placeholder where the SDK placed no credential, by the
+ * proxy's rules. `place` is { in, name, prefix }, or NULL or false for
+ * nothing to place. A request that holds the placeholder anywhere keeps
+ * what it holds, and a header or query parameter that holds a value is
+ * never replaced. An owned map { url, headers, defurl }, the headers a
+ * copy; `defurl`, the fetchdef's own url, is filled on its own and
+ * returned only when given. */
+vxstn_val* vxstn_fill(const vxstn_val* place, const char* placeholder, const char* url,
+                      const char* defurl, const vxstn_val* headers);
+
+/* =========================================================================
+ * Construction (design station.md 3.6) and the allowlist (design 16)
+ * =========================================================================*/
+
+/* What construction hands an SDK's constructor, as the `construct`
+ * corpus section states it. `spec` is { auth, known, opts, resolve }:
+ * the descriptor's auth, whether the api is known before construction,
+ * the caller's options and the block's `resolve`. The five credential
+ * option names, and for a known api its own credential options, are
+ * taken out of the options; a known API key or bearer token gets the
+ * placeholder in their place. An owned map { calleropts, dropped,
+ * hoisted, kept, options, place, rung }, `place` false where station
+ * places nothing. Nothing is written into an SDK's options after this. */
+vxstn_val* vxstn_construct(const vxstn_val* spec, const char* placeholder);
+
+/* "ok", or "station_op_allow" / "station_method_allow" for an operation
+ * or a method the policy's `allow` lists do not admit. `op` is
+ * { name, entity, action } (NULL: no operation check), `method` NULL for
+ * no method check; entries match trimmed and in any case. Static. */
+const char* vxstn_allow_check(const vxstn_val* policy, const vxstn_val* op,
+                              const char* method);
+
+/* The keys an operation is admitted by, most specific first; raw access
+ * (`direct`, `graphql`) by its own name alone. An owned list. */
+vxstn_val* vxstn_op_keys(const vxstn_val* op);
+
+/* The operation an SDK context names: { name, entity, action }, each
+ * part only when named (an SDK names no entity as "" or "_"). NULL when
+ * `name` names none. Owned. */
+vxstn_val* vxstn_op_ref(const char* entity, const char* name, const char* action);
 
 /* =========================================================================
  * Descriptor (design station.md 4): a view over the SDK's embedded
@@ -531,39 +580,40 @@ typedef struct vxstn_binding {
                       * siblings; equal to `plugin` when untagged */
   char* placeholder; /* NULL when auth is inactive; keyed on the INSTANCE
                       * so two live instances of one api never share one */
-  char* secretname;  /* effective secret name; NULL when auth inactive */
+  char* secretname;  /* the first credential's secret name; NULL at "none" */
   char* rung;        /* "R1" | "R2" | "none" */
-  /* design 16's solo half: the profile policy's allowlists, joined with
-   * "," for the SDK's own `options.allow`, or NULL when the block sets
-   * none. An allowlist is ENFORCEMENT, not a default: the adapter
-   * applies these OVER whatever the options already carry, unlike
-   * `base`, which the caller may override. */
-  char* allow_op;
-  char* allow_method;
 } vxstn_binding;
 
 void vxstn_binding_free(vxstn_binding* b);
 
-/* Register an INSTANCE from its SDK's embedded config (as JSON text -
- * the adapter serializes the SDK's config value) plus the client's
- * options.feature map as JSON, and the feature-options secret override
- * ('' / NULL = none). `client` is an opaque identity pointer for the
- * bound-twice check.
+/* Register an INSTANCE from its SDK's embedded config, the options the
+ * SDK was constructed with and the station feature's own options, each
+ * as JSON text (NULL reads as {}). `client` is an opaque identity
+ * pointer for the bound-twice check. Registration reads the SDK's
+ * options and writes nothing into them (design 3.6).
  *
- * THE INSTANCE NAME comes from `feature.station` in the features JSON -
- * `instance` if present, else the api plus `$` plus `as`, else the api
- * slug (design 6.1). The registry, the placeholder, the secret name and
- * every event key on it, so two clients of one api are ordinary and two
- * bindings of one instance are still station_bound_twice.
+ * THE INSTANCE NAME comes from the feature options - `instance` if
+ * present, else the api plus `$` plus `as`, else the api slug (design
+ * 6.1). The registry, the placeholder, the secret names and every event
+ * key on it, so two clients of one api are ordinary and two bindings of
+ * one instance are still station_bound_twice. Their `secret` names the
+ * first credential's secret, over the profile block's; their `station`
+ * names the construction vxstn_options made, whose credentials it took
+ * out are hoisted or dropped here.
  *
- * Emits the legacy warnings and the construct event. NULL + *err on
- * station_bound_twice, station_instance_api (a bad ref) or an
- * unparseable config. */
+ * Emits the legacy warnings, the credential warnings and the construct
+ * event. NULL + *err on station_bound_twice, station_instance_api (a bad
+ * ref) or an unparseable config. */
 vxstn_binding* vxstn_register(vxstn_station* st, void* client,
                               const char* config_json,
-                              const char* features_json,
-                              const char* secret_opt,
+                              const char* options_json,
+                              const char* fopts_json,
                               vxstn_error** err);
+
+/* The station whose vxstn_options() made a feature options' `station`
+ * token, while that station lives, else NULL. The generated feature
+ * binds there, else to the ambient instance. */
+vxstn_station* vxstn_token_station(const char* token);
 
 /* Is this client already bound? (Idempotency seam: one client, one
  * binding - a second arrival must no-op; a second CLIENT of the same
@@ -594,13 +644,22 @@ bool vxstn_host_allowed(vxstn_station* st, const char* name,
 const char* vxstn_mode_refusal(vxstn_station* st, const char* name, char** msg);
 
 /* Every refusal a solo station makes before a request goes out, in the
- * canonical order: `require` in any mode, then, for a live request, the
- * policy mode, the hosts allowlist, and an R2 instance (design 14),
- * which never falls back to this process's own chain. NULL when the
- * request may go; else an owned error, its message as the event and the
- * SDK carry it. *has_policy as vxstn_host_allowed sets it. */
+ * canonical order: the allowlist (design 16) and `require` in any mode,
+ * then, for a live request, the policy mode, the hosts allowlist, and an
+ * R2 instance (design 14), which never falls back to this process's own
+ * chain. `op` is the request's operation (vxstn_op_ref; NULL for none)
+ * and `method` its method (NULL reads as GET). NULL when the request may
+ * go; else an owned error, its message as the event and the SDK carry
+ * it. *has_policy as vxstn_host_allowed sets it. */
 vxstn_error* vxstn_solo_refusal(vxstn_station* st, const char* name, bool live,
-                                const char* fullurl, bool* has_policy);
+                                const char* fullurl, const vxstn_val* op,
+                                const char* method, bool* has_policy);
+
+/* An entity operation the allowlist does not admit, refused at PrePoint
+ * before its request (design 16), with its error event under `corr`.
+ * NULL when the operation may go, or names no entity. Owned. */
+vxstn_error* vxstn_refused(vxstn_station* st, const char* name, const char* corr,
+                           const vxstn_val* op);
 
 /* The instance's isolation rung: "R1" | "R2" | "none" (borrowed; NULL
  * when the INSTANCE NAME is unknown). Injection happens only on R1 -
@@ -619,21 +678,25 @@ const char* vxstn_rung(vxstn_station* st, const char* name);
 const char* vxstn_secret_value(vxstn_station* st, const char* name,
                                vxstn_error** err);
 
-/* Hoist a resident credential (found in options.apikey at bind time)
- * into the broker and emit the one-time warning event (design 3.1).
- * Keyed by INSTANCE: a hoisted credential belongs to the one client it
- * was resident in. */
+/* Hoist a resident credential into the broker as the instance's first
+ * credential (design 3.6). Keyed by INSTANCE: a hoisted credential
+ * belongs to the one client it was resident in. Registration hoists what
+ * construction took out, and warns of it. */
 void vxstn_hoist(vxstn_station* st, const char* name, const char* value);
 
-/* At R1 or R2, hoists a real resident credential and returns the
- * placeholder the SDK's options.apikey then holds (owned); NULL at
- * "none", where the options keep what they hold. */
-char* vxstn_plant(vxstn_station* st, const char* name, const char* resident);
+/* The same, at the credential's position: 0 for the first, 1 for the
+ * second (a Basic password). */
+void vxstn_hoist_at(vxstn_station* st, const char* name, const char* value,
+                    size_t index);
 
-/* Copy-on-inject (design 5.3): live and at R1, an owned map { url,
- * headers, defurl, placed } to send in place of the arguments, which are
- * never written (defurl, the fetchdef's own url, only when given). NULL
- * when nothing is injected, or with *err when the broker has no value. */
+/* Copy-on-inject (design 5.1, 5.3): an owned map { url, headers, defurl,
+ * placed } to send in place of the arguments, which are never written
+ * (defurl, the fetchdef's own url, only when given), the headers the
+ * whole set to send. The placeholder goes where the SDK placed no
+ * credential, in any mode; live and at R1, a request that holds it gets
+ * the value, a Basic credential as one composite. `placed` is true where
+ * a URL changed. NULL when there is nothing to do, or with *err when the
+ * broker has no value. */
 vxstn_val* vxstn_inject(vxstn_station* st, const char* name, bool live,
                         const char* url, const vxstn_val* headers,
                         const char* defurl, vxstn_error** err);
@@ -816,9 +879,15 @@ const char* vxstn_declared_ref(vxstn_station* st, const char* name);
  * constructor accepts, with the station activation entry and the
  * instance name in it. `instance` is OPTIONAL (NULL) and LEADING; a
  * named instance's block options sit under `extra` (design 3.5).
- * The station HANDLE does not ride the map - a C value tree holds JSON,
- * not pointers - so the generated feature binds to the ambient instance
- * or to a handle the host gives it. Owned. */
+ *
+ * Construction takes the credentials out (design 3.6, vxstn_construct):
+ * where the api is provided, its own credential options, with the
+ * placeholder in their place for an API key or bearer token; otherwise
+ * the five fixed names. The activation entry's `station` is a token
+ * naming this construction and this station, a string because a C value
+ * tree holds JSON, not pointers. The first registration that reads it
+ * settles what construction took out, so one options map constructs one
+ * client. Owned. */
 vxstn_val* vxstn_options(vxstn_station* st, const char* instance,
                          const vxstn_val* extra);
 
