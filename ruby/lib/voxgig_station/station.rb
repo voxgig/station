@@ -11,7 +11,9 @@ require 'uri'
 
 require 'voxgig_plugin'
 
+require_relative 'allow'
 require_relative 'attach'
+require_relative 'construct'
 require_relative 'descriptor'
 require_relative 'error'
 require_relative 'events'
@@ -289,15 +291,14 @@ module VoxgigStation
 
     # adopt(SDK, opts): the retrofit path - construction-time sugar, not
     # post-hoc attachment (3.1). In rb it is the same construction as
-    # connect; a resident options apikey is hoisted by the adapter.
+    # connect; a resident credential is taken out before construction.
     def adopt(sdk_class, opts = nil)
       construct(sdk_class, opts)
     end
 
     # Inverted binding (design station.md 3.1): build the plain options
-    # hash a generated constructor already accepts - the handle and the
-    # activation entry; the profile's per-instance base is applied by the
-    # adapter at init (caller opts still win).
+    # hash a generated constructor already accepts - the handle, the
+    # activation entry, and the caller's own opts, less their credential.
     #
     # design 6.1: `options(instance_name?, extra?)`. The name is OPTIONAL
     # AND LEADING, so every existing `options({...})` call is unchanged -
@@ -310,12 +311,41 @@ module VoxgigStation
       names = extra.slice('as', 'instance').compact
       names['instance'] = a if named
       sopts = VoxgigStation.station_entry_of(extra['feature'])
-      ref = VoxgigStation.named_ref(sopts.merge(names))
-      extra = VoxgigStation.instance_options(block_for(ref), extra) unless ref.nil?
-
-      feature = VoxgigStation.with_station(extra['feature'], _activation(extra).merge(names))
-      extra.except('as', 'instance').merge('feature' => feature)
+      assemble(VoxgigStation.named_ref(sopts.merge(names)), names, extra, false)
     end
+
+    # 3.6: what a construction path hands the SDK's constructor. The
+    # values it takes out wait, in the handle, for the registration that
+    # names them.
+    def assemble(ref, names, given, carry)
+      merged = ref.nil? ? given : VoxgigStation.instance_options(block_for(ref), given)
+      sdkopts = merged.except('as', 'instance')
+      factory = ref.nil? ? nil : VoxgigStation.factory_for(VoxgigStation.refapi(ref))
+      auth = factory.nil? ? nil : factory[:descriptor]['auth']
+      stripped = VoxgigStation.strip(auth, !auth.nil?, sdkopts,
+                                     ref.nil? ? '' : VoxgigStation.placeholder_for(ref))
+      options = stripped[:options]
+      calleropts = stripped[:calleropts]
+
+      # The handle rides options an app may inspect: a lambda, never the
+      # Station, carrying this construction's pending record.
+      station = self
+      pending = { 'taken' => stripped[:taken], 'named' => !ref.nil? }
+      handle = ->(ask = nil) { PENDING.equal?(ask) ? pending : station }
+
+      own = { 'active' => true, 'station' => handle, 'calleropts' => calleropts }.merge(names)
+      out = options.merge('feature' => VoxgigStation.with_station(options['feature'], own))
+      return out unless carry
+
+      # The carried adapter rides extend for SDKs generated WITHOUT the
+      # station feature; when the generated class exists the constructor
+      # uses it and the extend copy's bind is made inert by _bound_entry.
+      extend_list = options['extend'].is_a?(Array) ? options['extend'] : []
+      out.merge('extend' => extend_list + [VoxgigStation.adapter_feature(handle, calleropts)])
+    end
+
+    # Asks a handle for its pending record; a Station or a plain lambda has none.
+    PENDING = Object.new.freeze
 
     # --- registration (design station.md 3 item 1, called by the adapter) ---
 
@@ -326,14 +356,6 @@ module VoxgigStation
     # construction reaches feature_binding twice - the second arrival
     # must no-op, while a genuinely second client of the same instance
     # still fails _register's key check (10.2).
-    # The activation entry rides in the SDK's options, which an app may
-    # inspect: it carries a lambda, never the Station, and no caller key.
-    def _activation(calleropts)
-      station = self
-      { 'active' => true, 'station' => -> { station },
-        'calleropts' => VoxgigStation.keyless(calleropts) }
-    end
-
     def _bound_entry(client)
       @registry_mutex.synchronize do
         @registry.each_value do |entry|
@@ -370,11 +392,12 @@ module VoxgigStation
       @alias_of.fetch(name, name)
     end
 
-    def _register(client, config, _options, _calleropts, fopts = nil)
+    def _register(client, config, options, _calleropts, fopts = nil)
       normalized = describe(config)
       descriptor = normalized[:descriptor]
       warnings = normalized[:warnings]
       api = descriptor['slug']
+      auth = descriptor['auth']
 
       fopts = fopts.is_a?(Hash) ? fopts : {}
 
@@ -411,39 +434,44 @@ module VoxgigStation
         # default and is NOT used here (7.4): one descriptor is shared by
         # every instance of an api and cannot hold two instance-derived
         # names.
-        secretname = first_non_empty(fopts['secret'],
-          profile_plugin.is_a?(Hash) ? profile_plugin['secret'] : nil) ||
-          VoxgigStation.secretname_default(declared_ref(name))
+        declared = declared_ref(name)
+        rung = VoxgigStation.rung_of(auth, VoxgigStation.switched_off(options),
+          profile_plugin.is_a?(Hash) ? profile_plugin['resolve'] : nil)
+        # 5.1: one secret name per credential; the profile names the first.
+        secretnames = []
+        unless 'none' == rung
+          secretnames = auth['credential'].each_index.map do |i|
+            next VoxgigStation.secretname_default(declared, i) unless i.zero?
 
-        auth_active = true == descriptor['auth']['active']
-        via_proxy = profile_plugin.is_a?(Hash) && 'proxy' == profile_plugin['resolve']
-        rung = if auth_active
-                 via_proxy ? 'R2' : 'R1'
-               else
-                 'none'
-               end
+            first_non_empty(fopts['secret'], profile_plugin.is_a?(Hash) ? profile_plugin['secret'] : nil) ||
+              VoxgigStation.secretname_default(declared)
+          end
+        end
         binding = {
           'plugin' => name,
           'api' => api,
           # 7.2: two live instances of one api MUST have distinct
           # placeholders or the injection seam cannot tell which
           # credential a header wants.
-          'placeholder' => auth_active ? VoxgigStation.placeholder_for(name) : nil,
-          'secretname' => auth_active ? secretname : nil,
+          'placeholder' => 'none' == rung ? nil : VoxgigStation.placeholder_for(name),
+          'secretname' => secretnames[0],
           'rung' => rung,
         }
 
         @registry[name] = {
           name: name, api: api, descriptor: descriptor, rung: rung,
           client: client, warnings: warnings,
-          secretname: auth_active ? secretname : nil,
+          secretname: secretnames[0],
+          secretnames: secretnames,
+          place: VoxgigStation.place_of(auth, options, rung),
         }
-        @link&.bind(name, descriptor, declared_ref(name))
+        @link&.bind(name, descriptor, declared)
 
         warnings.each do |w|
           emit('t' => now_ms, 'kind' => 'station', 'plugin' => name,
                'api' => api, 'meta' => { 'warn' => w })
         end
+        settle_credentials(name, api, auth, options, rung, fopts)
         emit('t' => now_ms, 'kind' => 'construct', 'plugin' => name,
              'api' => api,
              'meta' => {
@@ -481,15 +509,118 @@ module VoxgigStation
       out
     end
 
-    def _hoist(name, value)
-      @broker.hoist(name, value)
-      emit('t' => now_ms, 'kind' => 'station', 'plugin' => name,
-           'api' => VoxgigStation.refapi(name),
-           'meta' => {
-             'warn' => 'a resident credential was hoisted into the broker ' \
-               'and replaced by the placeholder; prefer configuring the ' \
-               'secret name and letting sekreto resolve it',
-           })
+    def _hoist(name, value, index = 0)
+      @broker.hoist(name, value, index)
+    end
+
+    # What construction took out, now that the instance is known, and what
+    # the SDK's options still hold: one warning for each (3.6).
+    def settle_credentials(name, api, auth, options, rung, fopts)
+      pending = pending_of(fopts['station'])
+      placeholder = VoxgigStation.placeholder_for(name)
+      found = VoxgigStation.classify(auth, pending.nil? ? {} : pending['taken'], options,
+                                     placeholder, rung)
+      ids = VoxgigStation.credential_options(auth)
+      warn = lambda do |text|
+        emit('t' => now_ms, 'kind' => 'station', 'plugin' => name, 'api' => api,
+             'meta' => { 'warn' => text })
+      end
+
+      took = found[:hoisted].keys
+      took.each { |option| @broker.hoist(name, found[:hoisted][option], ids.index(option)) }
+      unless took.empty?
+        warn.call('a resident credential [' + took.join(', ') + '] was hoisted out of the ' \
+                  'SDK\'s options into the broker, for instance "' + name + '", which places ' \
+                  'it on each request; prefer configuring the secret name and letting ' \
+                  'sekreto resolve it')
+      end
+
+      kept = found[:kept]
+      kept.each { |option| @broker.hold(VoxgigStation.option_value(options, option).to_s) }
+      said = []
+      unless kept.empty?
+        said << ('the SDK\'s options [' + kept.join(', ') + '] hold a credential station did ' \
+                 'not put there, which the SDK places itself and station holds only to scrub' +
+                 ('hmac' == auth['kind'] ? ', since station does not hold an hmac key' : ''))
+      end
+      unless found[:dropped].empty?
+        said << ('construction took [' + found[:dropped].join(', ') + '] out of the SDK\'s ' \
+                 'options, and instance "' + name + '" does not use them')
+      end
+      return if said.empty?
+
+      fix = if pending.nil?
+              '; construct the SDK through station to have it hold the credential'
+            elsif pending['named']
+              ''
+            else
+              '; pass { instance: "' + name + '" } to name the instance before construction'
+            end
+      warn.call(said.join('; ') + fix)
+    end
+
+    def pending_of(handle)
+      return nil unless handle.is_a?(Proc) && !handle.parameters.empty?
+
+      got = handle.call(PENDING)
+      got.is_a?(Hash) ? got : nil
+    end
+
+    # 16: an entity operation the allowlist does not admit, refused before
+    # its request.
+    def _refused(name, opctx)
+      block = block_for(name)
+      policy = block.is_a?(Hash) && block['policy'].is_a?(Hash) ? block['policy']['allow'] : nil
+      op = VoxgigStation.op_of(opctx)
+      return nil if policy.nil? || op.nil? || op['entity'].nil?
+
+      code = VoxgigStation.allow_check(policy, op, nil)
+      return nil if 'ok' == code
+
+      err = VoxgigStation.allow_refusal(code, name, op, nil)
+      emit_err(name, opctx, err)
+      err
+    end
+
+    # A Basic credential is placed as one value, its second empty where no
+    # store has it (5.3).
+    def credential_of(name, entry)
+      names = entry[:secretnames]
+      first = @broker.value(name, names[0], 0)
+      return first unless 'basic' == entry[:descriptor]['auth']['kind']
+
+      second = ''
+      unless names[1].nil?
+        begin
+          second = @broker.value(name, names[1], 1)
+        rescue StationError => e
+          raise unless 'station_secret_no_value' == e.code
+        end
+      end
+      composite = [first + ':' + second].pack('m0')
+      @broker.hold(composite)
+      composite
+    end
+
+    # A request whose SDK placed its own credential needs no value (3.6).
+    def carries(placeholder, url, fetchdef)
+      fetchdef = {} unless fetchdef.is_a?(Hash)
+      defurl = fetchdef['url']
+      VoxgigStation.holds(url, fetchdef['headers'], placeholder) ||
+        (defurl.is_a?(String) && VoxgigStation.holds(defurl, nil, placeholder))
+    end
+
+    # 5.3: the placeholder where the SDK placed no credential, in the copy.
+    def filled(name, entry, url, fetchdef)
+      return [url, fetchdef] if entry.nil? || 'none' == entry[:rung] || false == entry[:place]
+
+      fetchdef = {} unless fetchdef.is_a?(Hash)
+      defurl = fetchdef['url'].is_a?(String) ? fetchdef['url'] : nil
+      out = VoxgigStation.fill(entry[:place], VoxgigStation.placeholder_for(name), url, defurl,
+                               fetchdef['headers'])
+      senddef = fetchdef.merge('headers' => out['headers'])
+      senddef['url'] = out['defurl'] unless defurl.nil?
+      [out['url'], senddef]
     end
 
     # --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -502,14 +633,28 @@ module VoxgigStation
       entry = @registry_mutex.synchronize { @registry[name] }
       rung = entry.nil? ? 'none' : entry[:rung]
       live = 'live' == fctx.client.mode
+      profile_plugin = block_for(name)
+      policy = profile_plugin.is_a?(Hash) ? profile_plugin['policy'] : nil
+
+      # 16: the allowlist holds in every mode, before anything else is
+      # decided about the request.
+      allow = policy.is_a?(Hash) ? policy['allow'] : nil
+      unless allow.nil?
+        op = VoxgigStation.op_of(fctx)
+        method = fetchdef.is_a?(Hash) ? fetchdef['method'] : nil
+        method = method.nil? || '' == method ? 'GET' : method.to_s
+        code = VoxgigStation.allow_check(allow, op, method)
+        unless 'ok' == code
+          err = VoxgigStation.allow_refusal(code, name, op, method)
+          emit_err(name, fctx, err)
+          return nil, err
+        end
+      end
 
       # Fail-closed means traffic (2.1): under `require` every operation
       # waits, bounded, for attachment - the operation path, never the
       # constructor.
       return nil, no_proxy_require(name, fctx) if @require_proxy && routed(rung, live).key?('raise')
-
-      profile_plugin = block_for(name)
-      policy = profile_plugin.is_a?(Hash) ? profile_plugin['policy'] : nil
 
       # Policy mode (design station.md 16): `block` is the kill switch,
       # and record, replay and mock need a proxy that serves them, so
@@ -725,13 +870,12 @@ module VoxgigStation
       # station feature and skips the extend copy by name, and both
       # delegate to feature_binding, whose _bound_entry check no-ops a
       # second arrival for the same client.
-      extend_list = opts['extend'].is_a?(Array) ? opts['extend'] : []
-      with_adapter = opts.merge(
-        'extend' => extend_list + [VoxgigStation.adapter_feature(self, VoxgigStation.keyless(opts))])
-
+      #
       # The instance name reaches the adapter the same way it does on the
       # imperative path, so registration has one spelling (7.5).
-      entry[:construct].call(options(as.nil? ? name : as, with_adapter))
+      names = { 'instance' => as.nil? ? name : as }
+      ref = VoxgigStation.named_ref(VoxgigStation.station_entry_of(feature).merge(names))
+      entry[:construct].call(assemble(ref, names, opts, true))
     end
 
     # 6.2's three paths, in order of preference: self-registration,
@@ -1214,45 +1358,30 @@ module VoxgigStation
       end
 
       opts = opts.is_a?(Hash) ? opts : {}
-      sopts = VoxgigStation.station_entry_of(opts['feature'])
-      sopts['as'] = opts['as'] unless opts['as'].nil?
-      sopts['instance'] = opts['instance'] unless opts['instance'].nil?
-      ref = VoxgigStation.named_ref(sopts)
-      opts = VoxgigStation.instance_options(block_for(ref), opts) unless ref.nil?
-
-      own = _activation(opts)
       # 6.1: `as` is a TAG, resolved against the api in _register - the
       # api comes from the SDK being passed and is not knowable here
       # until that SDK's config has been normalized.
-      own['as'] = opts['as'] unless opts['as'].nil?
-      own['instance'] = opts['instance'] unless opts['instance'].nil?
-
-      extend_list = opts['extend'].is_a?(Array) ? opts['extend'] : []
-
-      # The carried adapter rides extend for SDKs generated WITHOUT the
-      # station feature; when the generated class exists the constructor
-      # uses it and the extend copy's bind is made inert by _bound_entry
-      # (both delegate to feature_binding, so behavior is identical).
-      options = opts.except('as', 'instance').merge(
-        'feature' => VoxgigStation.with_station(opts['feature'], own),
-        'extend' => extend_list + [VoxgigStation.adapter_feature(self, VoxgigStation.keyless(opts))])
-
-      client = sdk_class.new(options)
-      warn_unapplied(client, options) if ref.nil?
+      names = opts.slice('as', 'instance').compact
+      ref = VoxgigStation.named_ref(VoxgigStation.station_entry_of(opts['feature']).merge(names))
+      client = sdk_class.new(assemble(ref, names, opts, true))
+      warn_unapplied(client, opts) if ref.nil?
       client
     end
 
     # An unnamed connect learns its api from the SDK's config during
-    # construction: too late for the block's options to reach the SDK.
-    def warn_unapplied(client, options)
+    # construction: too late for the block's options or base to reach the
+    # SDK.
+    def warn_unapplied(client, given)
       entry = _bound_entry(client)
       return if entry.nil?
 
       name = entry[:name]
-      declared = (block_for(name) || {})['options']
-      return unless declared.is_a?(Hash)
+      block = block_for(name)
+      return unless block.is_a?(Hash)
 
-      missed = declared.keys.map(&:to_s).reject { |k| options.key?(k) }.sort
+      declared = block['options'].is_a?(Hash) ? block['options'].keys.map(&:to_s) : []
+      declared << 'base' unless block['base'].nil?
+      missed = declared.reject { |k| given.key?(k) }.sort
       return if missed.empty?
 
       emit('t' => now_ms, 'kind' => 'station', 'plugin' => name, 'api' => entry[:api],
@@ -1367,33 +1496,29 @@ module VoxgigStation
       return nil, no_proxy_r2(name, fctx) if live && !entry.nil? && 'R2' == entry[:rung]
 
       placeholder = VoxgigStation.placeholder_for(name)
-      sendurl = fullurl
+      sendurl, senddef = filled(name, entry, fullurl, senddef)
       placed = false
 
       # Injection: at the last boundary, below every recording feature,
       # and never into mock transports (3.3). Copy-on-inject: the headers
       # hash IS spec.headers, and ctrl.explain holds the fetchdef, so the
-      # object graph reachable from ctx keeps the placeholder (5.3).
-      if live && !entry.nil? && 'R1' == entry[:rung]
-        # 7.4: the name resolved once at registration, never re-derived
-        # from the api-level descriptor, which every instance shares.
-        secretname = entry[:secretname]
-
+      # object graph reachable from ctx keeps what the SDK put there (5.3).
+      if live && !entry.nil? && 'R1' == entry[:rung] && carries(placeholder, sendurl, senddef)
         begin
-          value = @broker.value(name, secretname)
+          value = credential_of(name, entry)
         rescue StandardError => e
           emit_err(name, fctx, e)
           return nil, e
         end
 
-        sent = VoxgigStation.substitute(fullurl, senddef['headers'], placeholder, value)
-        sendurl = sent['url']
-        senddef = senddef.merge('headers' => sent['headers'])
+        sent = VoxgigStation.substitute(sendurl, senddef['headers'], placeholder, value)
         defurl = senddef['url']
+        senddef = senddef.merge('headers' => sent['headers'])
         if defurl.is_a?(String)
           senddef['url'] = VoxgigStation.substitute(defurl, nil, placeholder, value)['url']
         end
-        placed = sendurl != fullurl || senddef['url'] != defurl
+        placed = sent['url'] != sendurl || senddef['url'] != defurl
+        sendurl = sent['url']
       end
 
       corr = corr_of(fctx)
@@ -1469,6 +1594,7 @@ module VoxgigStation
     def via_proxy(link, name, entry, inner, fctx, fullurl, senddef)
       rung = entry.nil? ? 'none' : entry[:rung]
       r2 = 'R2' == rung
+      fullurl, senddef = filled(name, entry, fullurl, senddef)
 
       sideways = lambda do |why|
         if Attach.aside(@proxy_mode, rung).key?('raise')
@@ -1484,9 +1610,9 @@ module VoxgigStation
       return sideways.call('instance "' + name + '" is not registered with the proxy' + cause_of) if session.nil?
 
       value = ''
-      if 'R1' == rung
+      if 'R1' == rung && carries(VoxgigStation.placeholder_for(name), fullurl, senddef)
         begin
-          value = @broker.value(name, entry[:secretname])
+          value = credential_of(name, entry)
         rescue StandardError => e
           emit_err(name, fctx, e)
           return nil, e

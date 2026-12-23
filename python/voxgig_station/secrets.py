@@ -6,8 +6,9 @@
 # throughout - the py SDK pipeline is synchronous, and so is sekreto's
 # python port.
 
+import re
 import threading
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from voxgig_sekreto import Sekreto, SekretoError
 from voxgig_sekreto.plugins import ALL as SEKRETO_PLUGINS
@@ -78,6 +79,90 @@ def substitute(url, headers, placeholder, value):
     return {'url': url[:q + 1] + ''.join(query) + url[end:], 'headers': out}
 
 
+def holds(url, headers, placeholder):
+    """Whether the placeholder is where `substitute` would find it."""
+    if '' == placeholder:
+        return False
+    for v in (headers or {}).values():
+        if isinstance(v, str) and placeholder in v:
+            return True
+    q = url.find('?')
+    hash_at = url.find('#')
+    if -1 == q or (-1 != hash_at and hash_at < q):
+        return False
+    end = len(url) if -1 == hash_at else hash_at
+    return any(0 < _match_at(url, i, end, placeholder) for i in range(q + 1, end))
+
+
+def fill(place, placeholder, url, defurl, headers):
+    """The placeholder where the SDK placed no credential, by the proxy's
+    rules (`fillCredential`): a request that holds one keeps what it holds.
+    The headers are a copy."""
+    out = dict(headers or {})
+    filled = {'url': url, 'headers': out}
+    if defurl is not None:
+        filled['defurl'] = defurl
+    if not place or holds(url, out, placeholder) or \
+            (isinstance(defurl, str) and holds(defurl, None, placeholder)):
+        return filled
+
+    if 'query' == place['in']:
+        filled['url'] = _fill_query(url, place['name'], placeholder)
+        if isinstance(defurl, str):
+            filled['defurl'] = _fill_query(defurl, place['name'], placeholder)
+        return filled
+
+    if 'cookie' == place['in']:
+        pair = place['name'] + '=' + placeholder
+        at = next((h for h in out if 'cookie' == h.lower()), None)
+        if at is None:
+            out['cookie'] = pair
+            return filled
+        jar = out[at] if isinstance(out[at], str) else ''
+        if any(c.strip().split('=')[0] == place['name'] for c in jar.split(';')):
+            return filled
+        out[at] = pair if '' == jar else jar + '; ' + pair
+        return filled
+
+    name = place['name'].lower()
+    same = [h for h in out if name == h.lower()]
+    if any(isinstance(out[h], str) and '' != out[h] for h in same):
+        return filled
+    for h in same:
+        del out[h]
+    out[name] = placeholder if '' == place['prefix'] else \
+        place['prefix'] + ' ' + placeholder
+    return filled
+
+
+# A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+def _fill_query(url, name, placeholder):
+    hash_at = url.find('#')
+    end = len(url) if -1 == hash_at else hash_at
+    q = url.find('?', 0, end)
+    if -1 != q:
+        for pair in url[q + 1:end].split('&'):
+            if name == _form_decode(pair.split('=', 1)[0]):
+                return url
+    sep = '?' if -1 == q else '' if q == end - 1 else '&'
+    return url[:end] + sep + encode_query_value(name) + '=' + \
+        encode_query_value(placeholder) + url[end:]
+
+
+_ESCAPE_OK = re.compile(r'%[0-9A-Fa-f]{2}')
+
+
+# A key with a malformed escape names no parameter, as Go's ParseQuery
+# skips it.
+def _form_decode(text):
+    if len(_ESCAPE_OK.findall(text)) != text.count('%'):
+        return None
+    try:
+        return unquote(text.replace('+', ' '), errors='strict')
+    except UnicodeDecodeError:
+        return None
+
+
 def _redact_values(text, values):
     """Every form of every value is matched against the original text and
     the union of the matches redacted, so no replacement can hide another
@@ -125,8 +210,8 @@ class SecretBroker:
         # one, so refresh() reaches a lookup in flight.
         self._sekreto = Sekreto({'plugins': SEKRETO_PLUGINS, 'providers': providers,
                                  'cache': False})
-        # Values hoisted by adopt() from resident options.apikey
-        # (design station.md 3.1).
+        # Resident credentials construction took out, by instance and
+        # position (design station.md 3.6).
         self._overrides = {}
         self._cache = {}
         self._refreshes = 0
@@ -134,16 +219,28 @@ class SecretBroker:
         self._held = []
         self._lock = threading.Lock()
 
-    def hoist(self, instance, value):
+    def hoist(self, instance, value, index=0):
         with self._lock:
-            self._overrides[instance] = value
-            self._held.append(value)
+            held = self._overrides.setdefault(instance, [])
+            held.extend([None] * (index + 1 - len(held)))
+            held[index] = value
+        self.hold(value)
 
-    def hoisted(self, instance):
+    def hoisted(self, instance, index=0):
         with self._lock:
-            return instance in self._overrides
+            return self._override(instance, index) is not None
 
-    def value(self, instance, name):
+    def hold(self, value):
+        """A value the scrub keeps out of events and errors, never placed."""
+        with self._lock:
+            if isinstance(value, str) and '' != value and value not in self._held:
+                self._held.append(value)
+
+    def _override(self, instance, index):
+        held = self._overrides.get(instance) or []
+        return held[index] if index < len(held) else None
+
+    def value(self, instance, name, index=0):
         """Resolve the value for an instance's secret name. Misses and
         store errors keep sekreto's distinction (design station.md 5.2):
         a miss is station_secret_no_value, a store that could not answer
@@ -160,7 +257,7 @@ class SecretBroker:
         cache by instance instead is the defect this replaces: at 26
         instances over 20 apis it turns one store round-trip into 26."""
         with self._lock:
-            override = self._overrides.get(instance)
+            override = self._override(instance, index)
             if override is not None:
                 return override
 
@@ -183,7 +280,7 @@ class SecretBroker:
         with self._lock:
             if refreshes == self._refreshes:
                 self._cache[name] = value
-            self._held.append(value)
+        self.hold(value)
         return value
 
     def scrub(self, text):

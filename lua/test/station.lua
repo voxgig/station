@@ -184,6 +184,11 @@ local function bind(station, spec)
   -- The generated feature_init: init when the options entry is active.
   adapter:init(ctx, options.feature.station)
 
+  -- What construction would have hoisted, for a binding made without it.
+  if spec.held ~= nil then
+    station:_hoist(adapter._binding.slug, spec.held)
+  end
+
   return {
     adapter = adapter, client = client, ctx = ctx, utility = utility,
     options = options, inner_calls = inner_calls, config = config,
@@ -489,8 +494,13 @@ testcase('register', function()
   checkeq(plugins[1].descriptor.auth.secretname, 'taskpad.apikey')
   checkeq(plugins[1].descriptor.target, 'lua')
 
-  -- The placeholder was planted at construction.
-  checkeq(b.options.apikey, '[station:taskpad]')
+  -- Registration writes nothing into the SDK's options; the transport
+  -- places the placeholder where the SDK put none.
+  checkeq(b.options.apikey, '')
+  b.client.mode = 'test'
+  b.utility.fetcher({ client = b.client }, 'http://localhost:8901/api/task/x',
+    { method = 'GET', headers = {} })
+  checkeq(b.inner_calls[1].fetchdef.headers.authorization, 'Bearer [station:taskpad]')
 
   -- The canonical descriptor serializes (a smoke of tagging: entities
   -- is an object, server an array).
@@ -514,11 +524,8 @@ end)
 
 testcase('inject', function()
   local station = st.new({ config = st.NULL, proxy = 'off' })
-  local b = bind(station, { options = {
-    apikey = 'real-secret', base = 'http://localhost:8901' } })
-
-  -- The resident credential was hoisted; options holds the placeholder.
-  checkeq(b.options.apikey, '[station:taskpad]')
+  local b = bind(station, { held = 'real-secret', options = {
+    apikey = '[station:taskpad]', base = 'http://localhost:8901' } })
 
   -- Drive the wrapped transport the way the pipeline does.
   local fctx = { client = b.client }
@@ -555,8 +562,8 @@ end)
 
 testcase('query-inject', function()
   local station = st.new({ config = st.NULL, proxy = 'off' })
-  local b = bind(station, { options = {
-    apikey = 'tok!en 1', base = 'http://localhost:8901' } })
+  local b = bind(station, { held = 'tok!en 1', options = {
+    apikey = '[station:taskpad]', base = 'http://localhost:8901' } })
 
   local url = 'http://localhost:8901/api/task/x?fields=id%2Ctitle&token=' ..
     '%5Bstation%3Ataskpad%5D'
@@ -580,7 +587,7 @@ testcase('query-error-scrubbed', function()
   -- An error value (the SDKs' convention), and a raised one.
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local b = bind(station, {
-    options = { apikey = 'tok!en 1', base = 'http://localhost:8901' },
+    held = 'tok!en 1', options = { apikey = '[station:taskpad]', base = 'http://localhost:8901' },
     inner = function(_fctx, fullurl)
       return nil, { msg = 'failed: GET ' .. fullurl }
     end,
@@ -595,7 +602,7 @@ testcase('query-error-scrubbed', function()
 
   local station2 = st.new({ config = st.NULL, proxy = 'off' })
   local b2 = bind(station2, {
-    options = { apikey = 'tok!en 1', base = 'http://localhost:8901' },
+    held = 'tok!en 1', options = { apikey = '[station:taskpad]', base = 'http://localhost:8901' },
     inner = function(_fctx, fullurl)
       error('failed: GET ' .. fullurl, 0)
     end,
@@ -619,7 +626,7 @@ testcase('query-error-cause-scrubbed', function()
   local function fail(make)
     local station = st.new({ config = st.NULL, proxy = 'off' })
     local b = bind(station, {
-      options = { apikey = 'tok!en 1', base = 'http://localhost:8901' },
+      held = 'tok!en 1', options = { apikey = '[station:taskpad]', base = 'http://localhost:8901' },
       inner = function(_fctx, fullurl) return nil, make(fullurl) end,
     })
     local _, err = b.utility.fetcher({ client = b.client }, url,
@@ -652,7 +659,7 @@ testcase('defurl-error-scrubbed', function()
 
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local b = bind(station, {
-    options = { apikey = 'tok!en 1', base = 'http://localhost:8901' },
+    held = 'tok!en 1', options = { apikey = '[station:taskpad]', base = 'http://localhost:8901' },
     inner = function(_fctx, _fullurl, fetchdef)
       return nil, { msg = 'failed: GET ' .. fetchdef.url }
     end,
@@ -665,7 +672,7 @@ testcase('defurl-error-scrubbed', function()
 
   local station2 = st.new({ config = st.NULL, proxy = 'off' })
   local b2 = bind(station2, {
-    options = { apikey = 'tok!en 1', base = 'http://localhost:8901' },
+    held = 'tok!en 1', options = { apikey = '[station:taskpad]', base = 'http://localhost:8901' },
     inner = function(_fctx, _fullurl, fetchdef)
       error('failed: GET ' .. fetchdef.url, 0)
     end,
@@ -770,7 +777,7 @@ testcase('mock-no-inject', function()
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local b = bind(station, {
     mode = 'test',
-    options = { apikey = 'real-secret', base = 'http://x' },
+    held = 'real-secret', options = { apikey = '[station:taskpad]', base = 'http://x' },
   })
 
   local fctx = { client = b.client }
@@ -781,6 +788,111 @@ testcase('mock-no-inject', function()
   -- credentials never enter in-memory mock stores (design 3.3).
   checkeq(b.inner_calls[1].fetchdef.headers.authorization,
     'Bearer [station:taskpad]')
+end)
+
+testcase('binding-finds-a-credential', function()
+  local station = st.new({ config = st.NULL, proxy = 'off' })
+  local b = bind(station, { options = { apikey = 'resident-9', base = 'http://x' } })
+  checkeq(b.options.apikey, 'resident-9', 'the binding writes nothing')
+
+  local warns = {}
+  for _, ev in ipairs(station:events()) do
+    if ev.plugin == 'taskpad' and ev.meta ~= nil and ev.meta.warn ~= nil then
+      warns[#warns + 1] = ev.meta.warn
+    end
+  end
+  checkeq(#warns, 1, 'one warning')
+  check(string.find(warns[1], '[apikey]', 1, true) ~= nil, warns[1])
+  check(string.find(warns[1], 'through station', 1, true) ~= nil, warns[1])
+
+  -- The SDK places what it holds; station places nothing over it, and
+  -- scrubs it.
+  b.utility.fetcher({ client = b.client }, 'http://x/api/task',
+    { method = 'GET', headers = { authorization = 'Bearer resident-9' } })
+  checkeq(b.inner_calls[1].fetchdef.headers.authorization, 'Bearer resident-9')
+  checkeq(station:redact('Bearer resident-9'), 'Bearer [redacted]')
+end)
+
+local function allow_station(profile)
+  return st.new({ proxy = 'off', config = { station = 1, profiles = { default = profile } } })
+end
+
+-- An operation context as the generated Lua SDK builds it.
+local function opctx(entity, name, reqmatch)
+  return { op = { entity = entity, name = name, input = 'match' },
+    reqmatch = reqmatch or {}, out = {},
+    make_error = function(_, code, msg)
+      return { is_sdk_error = true, code = code, msg = msg }
+    end }
+end
+
+testcase('allow-prepoint', function()
+  local station = allow_station({ sdk = { taskpad = { policy = {
+    allow = { op = { 'load', 'task.list' } } } } } })
+  local b = bind(station)
+  local binding = b.adapter._binding
+
+  local refused = opctx('task', 'create')
+  binding.PrePoint(refused)
+  check(refused.out.point.is_sdk_error, 'an SDK error, which make_point short-circuits on')
+  checkeq(refused.out.point.code, 'station_op_allow')
+  checkeq(refused.out.point.msg, 'station_op_allow: operation "task.create" denied by ' ..
+    'the allow.op policy of plugin "taskpad"')
+
+  for _, name in ipairs({ 'load', 'list' }) do
+    local admitted = opctx('task', name)
+    binding.PrePoint(admitted)
+    checkeq(admitted.out.point, nil, 'task.' .. name)
+  end
+
+  local acted = opctx('task', 'create', { ['$action'] = 'adopt' })
+  binding.PrePoint(acted)
+  checkeq(acted.out.point.msg, 'station_op_allow: operation "task.create:adopt" denied by ' ..
+    'the allow.op policy of plugin "taskpad"')
+
+  -- Raw access is the transport's to check, with its method.
+  local raw = opctx('_', 'direct')
+  binding.PrePoint(raw)
+  checkeq(raw.out.point, nil, 'direct')
+
+  local codes = {}
+  for _, ev in ipairs(station:events()) do
+    if 'error' == ev.kind then
+      codes[#codes + 1] = ev.err.code
+    end
+  end
+  checkeq(table.concat(codes, ','), 'station_op_allow,station_op_allow')
+end)
+
+testcase('allow-transport-in-test-mode', function()
+  local station = allow_station({ sdk = { taskpad = { policy = {
+    allow = { op = { 'task.load', 'direct' }, method = { 'get' } } } } } })
+  local b = bind(station, { mode = 'test' })
+  local function send(op, method)
+    return b.utility.fetcher({ client = b.client, op = op }, 'https://api.x.com/v1',
+      { method = method, headers = {} })
+  end
+
+  checkeq(send({ entity = 'task', name = 'load' }, 'GET').status, 200)
+  checkeq(send({ entity = '_', name = 'direct' }, 'GET').status, 200)
+  local _, err = send({ entity = 'task', name = 'remove' }, 'GET')
+  checkeq(err.code, 'station_op_allow')
+  _, err = send({ entity = '_', name = 'direct' }, 'POST')
+  checkeq(err.code, 'station_method_allow')
+  _, err = send(nil, 'DELETE')
+  checkeq(err.code, 'station_method_allow')
+  checkeq(#b.inner_calls, 2, 'a refused request reaches no transport')
+end)
+
+testcase('allow-api-level-reaches-a-tagged-instance', function()
+  local station = allow_station({ api = { taskpad = { policy = {
+    allow = { method = { 'GET' } } } } } })
+  local b = bind(station, { options = { apikey = '', feature = {
+    station = { active = true, as = 'eu' } } } })
+  local _, err = b.utility.fetcher({ client = b.client }, 'https://api.x.com/v1',
+    { method = 'POST', headers = {} })
+  checkeq(err.message, 'station_method_allow: method "POST" denied by the ' ..
+    'allow.method policy of plugin "taskpad$eu"')
 end)
 
 testcase('http-whole-without-userinfo', function()
@@ -942,7 +1054,6 @@ testcase('hosts-policy', function()
 
   -- An allowed host passes, with manual redirects asked of the
   -- transport.
-  b.options.apikey = '[station:taskpad]'
   station.broker:hoist('taskpad', 'v')
   local res2 = b.utility.fetcher({ client = b.client },
     'http://api.good.example/api/task', { headers = {} })
@@ -969,7 +1080,6 @@ testcase('hosts-policy-hostname', function()
       profiles = { default = { sdk = { taskpad = { policy = { hosts = { c[1] } } } } } },
     } })
     local b = bind(station)
-    b.options.apikey = '[station:taskpad]'
     station.broker:hoist('taskpad', 'v')
     local _, err = b.utility.fetcher({ client = b.client }, c[2], { headers = {} })
     local code = type(err) == 'table' and err.code or nil
@@ -983,7 +1093,6 @@ local function mode_request(policy, mode)
     profiles = { default = { sdk = { taskpad = { policy = policy } } } },
   } })
   local b = bind(station)
-  b.options.apikey = '[station:taskpad]'
   station.broker:hoist('taskpad', 'v')
   b.client.mode = mode or 'live'
   local _, err = b.utility.fetcher({ client = b.client },
@@ -1019,7 +1128,6 @@ testcase('policy-from-the-api-block', function()
       profiles = { default = { api = { taskpad = { policy = c[1] } } } },
     } })
     local b = bind(station)
-    b.options.apikey = '[station:taskpad]'
     station.broker:hoist('taskpad', 'v')
     local _, err = b.utility.fetcher({ client = b.client }, c[2], { headers = {} })
     checkeq(type(err) == 'table' and err.code or nil, c[3], c[3])
@@ -1269,21 +1377,15 @@ testcase('profile-base', function()
     profiles = { default = { sdk = { taskpad = {
       base = 'http://from-profile' } } } },
   } })
-  -- No caller base: the profile's per-plugin base wins over the SDK
-  -- config default (design 3.5 rungs 4 over 1).
+  -- A named instance is constructed with the profile's base (design 3.5
+  -- rung 4 over 1), and the caller's own (rung 7) beats it.
+  checkeq(station:options('taskpad', {}).base, 'http://from-profile')
+  checkeq(station:options('taskpad', { base = 'http://mine' }).base, 'http://mine')
+
+  -- The binding writes no base into the SDK's options.
   local b = bind(station, { calleropts = {},
     options = { apikey = '', base = 'http://localhost:8901' } })
-  checkeq(b.options.base, 'http://from-profile')
-
-  -- Caller base (rung 7) beats the profile.
-  local station2 = st.new({ proxy = 'off', config = {
-    station = 1,
-    profiles = { default = { sdk = { taskpad = {
-      base = 'http://from-profile' } } } },
-  } })
-  local b2 = bind(station2, { calleropts = { base = 'http://mine' },
-    options = { apikey = '', base = 'http://mine' } })
-  checkeq(b2.options.base, 'http://mine')
+  checkeq(b.options.base, 'http://localhost:8901')
 end)
 
 testcase('options-form', function()
@@ -1604,8 +1706,8 @@ testcase('exposure-inverted', function()
   local secret = 'exposure-key-101'
   local station = st.new({ config = st.NULL, proxy = 'off' })
   local options = station:options({ apikey = secret })
-  checkeq(options.apikey, secret, 'the SDK still gets the key it is given')
-  check(not holds_once(options.feature.station, secret), 'the entry holds no secret')
+  checkeq(options.apikey, nil, 'construction takes the key out')
+  check(not holds_once(options, secret), 'the options hold no secret')
 end)
 
 print('\n' .. PASSCOUNT .. ' passed, ' .. FAILCOUNT .. ' failed')

@@ -17,12 +17,13 @@ def envtoken(name):
     return _ENVTOKEN_RE.sub('_', str(name or '').upper()).strip('_')
 
 
-def secretname_default(slug):
+def secretname_default(slug, index=None):
     """The default sekreto name for a plugin (design station.md 5.1):
     envtoken(slug) lowercased, plus '.apikey'. sekreto's envkey() then
     yields exactly the env var the SDK's README documents:
-    gnarly_pets.apikey -> GNARLY_PETS_APIKEY."""
-    return envtoken(slug).lower() + '.apikey'
+    gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential,
+    Basic's password, takes '.secret'."""
+    return envtoken(slug).lower() + ('.secret' if 1 == index else '.apikey')
 
 
 def _double(value):
@@ -126,20 +127,12 @@ def normalize_descriptor(config, active_features=None):
 
     server = []
     svr = options.get('server') or {}
+    if isinstance(svr, dict) and isinstance(svr.get('variable'), dict):
+        svr = svr['variable']
     for k in sorted(svr.keys()):
         server.append({'name': k, 'value': _text(svr[k])})
 
-    auth_active = options.get('auth') is not None
-    auth = {
-        'active': auth_active,
-        'prefix': _text(options['auth'].get('prefix') or '') if auth_active else '',
-        'secretname': secretname_default(slug),
-    }
-    # sdkgen writes these only where they differ from a header named Authorization.
-    if auth_active:
-        for key in ('name', 'in'):
-            if _nonempty(options['auth'].get(key)):
-                auth[key] = options['auth'][key]
+    auth = _auth_of(config, slug)
 
     entities = {}
     entdefs = config.get('entity') or {}
@@ -224,6 +217,68 @@ def normalize_descriptor(config, active_features=None):
     }
 
     return descriptor, warnings
+
+
+_KINDS = ('apikey', 'bearer', 'basic', 'hmac')
+
+
+def _auth_of(config, slug):
+    # sdkgen writes `auth.name` and `auth.in` only where they differ from
+    # a header named Authorization, and its newer configs `in` on the
+    # scheme alone.
+    opts = (config.get('options') or {}).get('auth')
+    active = isinstance(opts, dict) and opts.get('active') is not False
+    auth = {
+        'active': active,
+        'prefix': _text(opts.get('prefix') or '') if isinstance(opts, dict) else '',
+        'secretname': secretname_default(slug),
+        'credential': [],
+    }
+    if not active:
+        return auth
+
+    primary = _primary_scheme(config) or {}
+    if _nonempty(opts.get('name')):
+        auth['name'] = opts['name']
+    scheme_auth = primary.get('auth') if isinstance(primary.get('auth'), dict) else {}
+    where = opts['in'] if _nonempty(opts.get('in')) else scheme_auth.get('in')
+    if _nonempty(where):
+        auth['in'] = where
+
+    auth['kind'] = _credential_kind(primary.get('kind'), opts, where)
+
+    needs = config.get('needs')
+    if isinstance(needs, list) and 0 < len(needs):
+        names = [_text(n) for n in needs[:2]]
+    else:
+        names = ['apikey', 'secret'] if 'basic' == auth['kind'] else ['apikey']
+    auth['credential'] = [{'option': option,
+                           'secretname': secretname_default(slug, i)}
+                          for i, option in enumerate(names)]
+    return auth
+
+
+def _primary_scheme(config):
+    # The scheme whose `needs` are the config's, else the first.
+    schemes = config.get('schemes')
+    schemes = [s for s in schemes if isinstance(s, dict)] \
+        if isinstance(schemes, list) else []
+    needs = config.get('needs')
+    for scheme in schemes:
+        if isinstance(scheme.get('needs'), list) and scheme['needs'] == needs:
+            return scheme
+    return schemes[0] if schemes else None
+
+
+def _credential_kind(declared, opts, where):
+    if declared in _KINDS:
+        return declared
+    if opts.get('basic') is True:
+        return 'basic'
+    if 'bearer' == str(opts.get('prefix') or '').lower() \
+            and (where is None or 'header' == where):
+        return 'bearer'
+    return 'apikey'
 
 
 def canonical_serialize(value):

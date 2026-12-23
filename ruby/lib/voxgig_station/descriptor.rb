@@ -25,9 +25,10 @@ module VoxgigStation
   # The default sekreto name for a plugin (design station.md 5.1):
   # envtoken(slug) lowercased, plus '.apikey'. sekreto's envkey() then
   # yields exactly the env var the SDK's README documents:
-  # gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-  def secretname_default(slug)
-    envtoken(slug).downcase + '.apikey'
+  # gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential, Basic's
+  # password, takes '.secret'.
+  def secretname_default(slug, index = nil)
+    envtoken(slug).downcase + (1 == index ? '.secret' : '.apikey')
   end
 
   # Best-effort slug from a camel name, for SDKs whose embedded config
@@ -85,22 +86,12 @@ module VoxgigStation
 
     server = []
     svr = options['server'].is_a?(Hash) ? options['server'] : {}
+    svr = svr['variable'] if svr['variable'].is_a?(Hash)
     svr.keys.sort.each do |k|
       server << { 'name' => k, 'value' => string_text(svr[k]) }
     end
 
-    auth_active = !options['auth'].nil?
-    auth = {
-      'active' => auth_active,
-      'prefix' => auth_active ? string_text(options['auth']['prefix'] || '') : '',
-      'secretname' => secretname_default(slug),
-    }
-    # sdkgen writes these only where they differ from a header named Authorization.
-    if auth_active
-      %w[name in].each do |key|
-        auth[key] = options['auth'][key] if descriptor_nonempty(options['auth'][key])
-      end
-    end
+    auth = descriptor_auth(config, slug)
 
     entities = {}
     entdefs = config['entity'].is_a?(Hash) ? config['entity'] : {}
@@ -187,6 +178,57 @@ module VoxgigStation
     }
 
     { descriptor: descriptor, warnings: warnings }
+  end
+
+  CREDENTIAL_KINDS = %w[apikey bearer basic hmac].freeze
+
+  # sdkgen writes `auth.name` and `auth.in` only where they differ from a
+  # header named Authorization, and its newer configs `in` on the scheme
+  # alone.
+  def descriptor_auth(config, slug)
+    opts = config['options'].is_a?(Hash) ? config['options']['auth'] : nil
+    active = opts.is_a?(Hash) && false != opts['active']
+    auth = {
+      'active' => active,
+      'prefix' => opts.is_a?(Hash) ? string_text(opts['prefix'] || '') : '',
+      'secretname' => secretname_default(slug),
+      'credential' => [],
+    }
+    return auth unless active
+
+    primary = descriptor_primary_scheme(config) || {}
+    auth['name'] = opts['name'] if descriptor_nonempty(opts['name'])
+    scheme_auth = primary['auth'].is_a?(Hash) ? primary['auth'] : {}
+    where = descriptor_nonempty(opts['in']) ? opts['in'] : scheme_auth['in']
+    auth['in'] = where if descriptor_nonempty(where)
+
+    auth['kind'] = descriptor_credential_kind(primary['kind'], opts, where)
+
+    needs = config['needs']
+    names = if needs.is_a?(Array) && !needs.empty?
+              needs[0, 2].map { |n| string_text(n) }
+            else
+              'basic' == auth['kind'] ? %w[apikey secret] : ['apikey']
+            end
+    auth['credential'] = names.each_with_index.map do |option, i|
+      { 'option' => option, 'secretname' => secretname_default(slug, i) }
+    end
+    auth
+  end
+
+  # The scheme whose `needs` are the config's, else the first.
+  def descriptor_primary_scheme(config)
+    schemes = config['schemes'].is_a?(Array) ? config['schemes'].select { |s| s.is_a?(Hash) } : []
+    needs = config['needs']
+    schemes.find { |s| s['needs'].is_a?(Array) && s['needs'] == needs } || schemes.first
+  end
+
+  def descriptor_credential_kind(declared, opts, where)
+    return declared if CREDENTIAL_KINDS.include?(declared)
+    return 'basic' if true == opts['basic']
+    return 'bearer' if 'bearer' == (opts['prefix'] || '').to_s.downcase && (where.nil? || 'header' == where)
+
+    'apikey'
   end
 
   # Number::toString's text of the double nearest the number, which

@@ -46,6 +46,10 @@ CODES = (
     'station_feature_unknown',
     'station_feature_option',
     'station_feature_order',
+
+    # The allowlist, station's own (design 16).
+    'station_op_allow',
+    'station_method_allow',
 )
 
 

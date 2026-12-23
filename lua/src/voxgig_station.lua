@@ -209,6 +209,10 @@ local CODES = {
   'station_feature_unknown',
   'station_feature_option',
   'station_feature_order',
+
+  -- The allowlist, station's own (design 16).
+  'station_op_allow',
+  'station_method_allow',
 }
 
 local CODESET = {}
@@ -271,9 +275,10 @@ end
 -- The default sekreto name for a plugin (design station.md 5.1):
 -- envtoken(slug) lowercased, plus '.apikey'. envkey() then yields
 -- exactly the env var the SDK's README documents:
--- gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-function M.secretname_default(slug)
-  return string.lower(M.envtoken(slug)) .. '.apikey'
+-- gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential, Basic's
+-- password, takes '.secret'.
+function M.secretname_default(slug, index)
+  return string.lower(M.envtoken(slug)) .. (index == 1 and '.secret' or '.apikey')
 end
 
 -- Best-effort slug from a camel name, for SDKs whose embedded config
@@ -684,6 +689,88 @@ local function kind_of(t)
   return ''
 end
 
+local CREDENTIAL_KINDS = { apikey = true, bearer = true, basic = true, hmac = true }
+
+-- The scheme whose `needs` are the config's, else the first.
+local function primary_scheme(config)
+  local schemes = {}
+  local declared = getk(config, 'schemes')
+  if M.islist(declared) then
+    for _, scheme in ipairs(declared) do
+      if M.ismap(scheme) then
+        schemes[#schemes + 1] = scheme
+      end
+    end
+  end
+  local needs = getk(config, 'needs')
+  for _, scheme in ipairs(schemes) do
+    local own = getk(scheme, 'needs')
+    if M.islist(own) and needs ~= nil and M.canonical_serialize(own) == M.canonical_serialize(needs) then
+      return scheme
+    end
+  end
+  return schemes[1]
+end
+
+local function credential_kind(declared, opts, where)
+  if CREDENTIAL_KINDS[declared] then
+    return declared
+  end
+  if getk(opts, 'basic') == true then
+    return 'basic'
+  end
+  local prefix = getk(opts, 'prefix')
+  if string.lower(tostring(prefix or '')) == 'bearer' and (where == nil or where == 'header') then
+    return 'bearer'
+  end
+  return 'apikey'
+end
+
+-- sdkgen writes `auth.name` and `auth.in` only where they differ from a
+-- header named Authorization, and its newer configs `in` on the scheme
+-- alone.
+local function auth_of(config, slug)
+  local opts = getk(getk(config, 'options') or {}, 'auth')
+  local active = M.ismap(opts) and getk(opts, 'active') ~= false
+  local auth = M.map({
+    active = active,
+    prefix = M.ismap(opts) and tostring(getk(opts, 'prefix') or '') or '',
+    secretname = M.secretname_default(slug),
+    credential = M.list({}),
+  })
+  if not active then
+    return auth
+  end
+
+  local primary = primary_scheme(config) or {}
+  if nonempty(getk(opts, 'name')) then
+    auth.name = getk(opts, 'name')
+  end
+  local where = getk(opts, 'in')
+  if not nonempty(where) then
+    where = getk(getk(primary, 'auth') or {}, 'in')
+  end
+  if nonempty(where) then
+    auth['in'] = where
+  end
+
+  auth.kind = credential_kind(getk(primary, 'kind'), opts, where)
+
+  local names = {}
+  local needs = getk(config, 'needs')
+  if M.islist(needs) and #needs > 0 then
+    for i = 1, math.min(2, #needs) do
+      names[i] = tostring(needs[i])
+    end
+  else
+    names = auth.kind == 'basic' and { 'apikey', 'secret' } or { 'apikey' }
+  end
+  for i, option in ipairs(names) do
+    auth.credential[i] = M.map({ option = option, secretname = M.secretname_default(slug, i - 1) })
+  end
+  return auth
+end
+
 function M.normalize_descriptor(config, active_features)
   local warnings = {}
   local main = getk(config, 'main') or {}
@@ -706,25 +793,14 @@ function M.normalize_descriptor(config, active_features)
 
   local server = M.list({})
   local svr = getk(options, 'server') or {}
+  if M.ismap(getk(svr, 'variable')) then
+    svr = getk(svr, 'variable')
+  end
   for _, k in ipairs(sortedkeys(svr)) do
     server[#server + 1] = M.map({ name = k, value = tostring(getk(svr, k) or '') })
   end
 
-  local optauth = getk(options, 'auth')
-  local auth_active = not isnil(optauth)
-  local auth = M.map({
-    active = auth_active,
-    prefix = auth_active and tostring(getk(optauth, 'prefix') or '') or '',
-    secretname = M.secretname_default(slug),
-  })
-  -- sdkgen writes these only where they differ from a header named Authorization.
-  if auth_active then
-    for _, key in ipairs({ 'name', 'in' }) do
-      if nonempty(getk(optauth, key)) then
-        auth[key] = getk(optauth, key)
-      end
-    end
-  end
+  local auth = auth_of(config, slug)
 
   local entities = M.map({})
   local entdefs = getk(config, 'entity') or {}
@@ -3824,6 +3900,440 @@ function M.substitute(url, headers, placeholder, value)
   return string.sub(url, 1, q) .. table.concat(parts) .. string.sub(url, stop), out
 end
 
+-- Whether the placeholder is where `substitute` would find it.
+function M.holds(url, headers, placeholder)
+  if placeholder == '' then
+    return false
+  end
+  if type(headers) == 'table' then
+    for _, v in pairs(headers) do
+      if type(v) == 'string' and string.find(v, placeholder, 1, true) then
+        return true
+      end
+    end
+  end
+  local q = string.find(url, '?', 1, true)
+  local hash = string.find(url, '#', 1, true)
+  if q == nil or (hash ~= nil and hash < q) then
+    return false
+  end
+  local query = string.sub(url, q + 1, (hash or #url + 1) - 1)
+  for i = 1, #query do
+    if match_at(query, i, placeholder) ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+-- A key with a malformed escape names no parameter, as Go's ParseQuery skips it.
+local function form_decode(text)
+  if string.find(text, '%%') and string.find((string.gsub(text, '%%%x%x', '')), '%%') then
+    return nil
+  end
+  local out = string.gsub(string.gsub(text, '%+', ' '), '%%(%x%x)', function(h)
+    return string.char(tonumber(h, 16))
+  end)
+  return utf8.len(out) ~= nil and out or nil
+end
+
+-- A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+local function fill_query(url, name, placeholder)
+  local hash = string.find(url, '#', 1, true)
+  local stop = hash or #url + 1
+  local head = string.sub(url, 1, stop - 1)
+  local q = string.find(head, '?', 1, true)
+  if q ~= nil then
+    for pair in string.gmatch(string.sub(head, q + 1) .. '&', '([^&]*)&') do
+      local cut = string.find(pair, '=', 1, true)
+      if form_decode(cut == nil and pair or string.sub(pair, 1, cut - 1)) == name then
+        return url
+      end
+    end
+  end
+  local sep = q == nil and '?' or (q == #head and '' or '&')
+  return head .. sep .. M.encode_query_value(name) .. '=' .. M.encode_query_value(placeholder) ..
+    string.sub(url, stop)
+end
+
+-- The placeholder where the SDK placed no credential, by the proxy's rules
+-- (`fillCredential`): a request that holds one keeps what it holds. Returns
+-- { url, headers, defurl? }, the headers a copy.
+function M.fill(place, placeholder, url, defurl, headers)
+  local out = shallowcopy(headers)
+  local filled = { url = url, headers = out, defurl = defurl }
+  if type(place) ~= 'table' or M.holds(url, out, placeholder) or
+      (type(defurl) == 'string' and M.holds(defurl, nil, placeholder)) then
+    return filled
+  end
+
+  if place['in'] == 'query' then
+    filled.url = fill_query(url, place.name, placeholder)
+    if type(defurl) == 'string' then
+      filled.defurl = fill_query(defurl, place.name, placeholder)
+    end
+    return filled
+  end
+
+  if place['in'] == 'cookie' then
+    local pair = place.name .. '=' .. placeholder
+    local at = nil
+    for _, h in ipairs(sortedkeys(out)) do
+      if at == nil and string.lower(h) == 'cookie' then
+        at = h
+      end
+    end
+    if at == nil then
+      out.cookie = pair
+      return filled
+    end
+    local jar = type(out[at]) == 'string' and out[at] or ''
+    for cookie in string.gmatch(jar .. ';', '([^;]*);') do
+      local trimmed = string.match(cookie, '^%s*(.-)%s*$')
+      if (string.match(trimmed, '^([^=]*)')) == place.name then
+        return filled
+      end
+    end
+    out[at] = jar == '' and pair or jar .. '; ' .. pair
+    return filled
+  end
+
+  local name = string.lower(place.name)
+  local same = {}
+  for _, h in ipairs(sortedkeys(out)) do
+    if string.lower(h) == name then
+      if type(out[h]) == 'string' and out[h] ~= '' then
+        return filled
+      end
+      same[#same + 1] = h
+    end
+  end
+  for _, h in ipairs(same) do
+    out[h] = nil
+  end
+  out[name] = place.prefix == '' and placeholder or place.prefix .. ' ' .. placeholder
+  return filled
+end
+
+
+-- ---------------------------------------------------------------------
+-- Construction (design station.md 3.6, the `construct` corpus section):
+-- what station hands an SDK's constructor. Nothing is written into an
+-- SDK's options after this.
+-- ---------------------------------------------------------------------
+
+-- The names any sdkgen SDK has used for a credential option.
+M.CREDENTIAL_OPTIONS = { 'apikey', 'token', 'username', 'password', 'secret' }
+
+local function contains(list, value)
+  for _, v in ipairs(list) do
+    if v == value then
+      return true
+    end
+  end
+  return false
+end
+
+-- A copy keeps a map's JSON tag, and no other metatable.
+local function copymap(t)
+  local out = shallowcopy(t)
+  if jsontype(t) ~= nil then
+    setmetatable(out, getmetatable(t))
+  end
+  return out
+end
+
+local function splitdots(id)
+  local keys = {}
+  for key in string.gmatch(id .. '.', '(.-)%.') do
+    keys[#keys + 1] = key
+  end
+  return keys
+end
+
+-- The map without the path, as a copy: map, had, value.
+local function take_out(map, keys, i)
+  i = i or 1
+  local key = keys[i]
+  if not M.ismap(map) or map[key] == nil then
+    return map, false, nil
+  end
+  local out = copymap(map)
+  if i == #keys then
+    local value = out[key]
+    out[key] = nil
+    return out, true, value
+  end
+  local inner, had, value = take_out(map[key], keys, i + 1)
+  if not had then
+    return map, false, nil
+  end
+  if M.ismap(inner) and next(inner) == nil then
+    out[key] = nil
+  else
+    out[key] = inner
+  end
+  return out, true, value
+end
+
+local function put_in(map, keys, value, i)
+  i = i or 1
+  local out = M.ismap(map) and copymap(map) or {}
+  local key = keys[i]
+  out[key] = i == #keys and value or put_in(out[key], keys, value, i + 1)
+  return out
+end
+
+function M.option_value(options, id)
+  local at = options
+  for _, key in ipairs(splitdots(id)) do
+    if not M.ismap(at) or at[key] == nil then
+      return nil
+    end
+    at = at[key]
+  end
+  return at
+end
+
+function M.credential_options(auth)
+  local out = {}
+  if type(auth) ~= 'table' or not auth.active then
+    return out
+  end
+  for _, c in ipairs(getk(auth, 'credential') or {}) do
+    out[#out + 1] = getk(c, 'option')
+  end
+  return out
+end
+
+-- Auth is switched off where the options' `auth` is null or not active.
+function M.switched_off(opts)
+  if not M.ismap(opts) then
+    return false
+  end
+  local auth = opts.auth
+  return auth == M.NULL or (M.ismap(auth) and auth.active == false)
+end
+
+-- The credential options taken out of `opts`, the options without them,
+-- and, for a known API key or bearer token, the placeholder at each.
+-- `taken` holds every credential option taken out, whatever its value.
+function M.strip(auth, known, opts, placeholder)
+  local ids = M.credential_options(auth)
+  local signs = type(auth) == 'table' and auth.kind == 'hmac'
+  local names = M.CREDENTIAL_OPTIONS
+  if known then
+    local set = {}
+    for _, name in ipairs(M.CREDENTIAL_OPTIONS) do
+      set[name] = true
+    end
+    for _, id in ipairs(ids) do
+      set[id] = true
+    end
+    names = {}
+    for _, name in ipairs(sortedkeys(set)) do
+      if not (signs and contains(ids, name)) then
+        names[#names + 1] = name
+      end
+    end
+  end
+
+  local options = M.ismap(opts) and opts or {}
+  local taken = {}
+  for _, name in ipairs(names) do
+    local out, had, value = take_out(options, splitdots(name))
+    if had then
+      options = out
+      taken[name] = value
+    end
+  end
+
+  local calleropts = options
+  local dropped = { 'key' }
+  for _, name in ipairs(M.CREDENTIAL_OPTIONS) do
+    dropped[#dropped + 1] = name
+  end
+  if known then
+    for _, id in ipairs(ids) do
+      dropped[#dropped + 1] = id
+    end
+  end
+  for _, name in ipairs(dropped) do
+    calleropts = (take_out(calleropts, splitdots(name)))
+  end
+
+  if known and type(auth) == 'table' and auth.active and not M.switched_off(opts) and
+      (auth.kind == 'apikey' or auth.kind == 'bearer') then
+    for _, id in ipairs(ids) do
+      options = put_in(options, splitdots(id), placeholder)
+    end
+  end
+
+  return { options = options, calleropts = calleropts, taken = taken }
+end
+
+function M.rung_of(auth, switched, resolve)
+  if type(auth) ~= 'table' or not auth.active or auth.kind == 'hmac' or switched then
+    return 'none'
+  end
+  return resolve == 'proxy' and 'R2' or 'R1'
+end
+
+-- What became of the values construction took out, once the instance's
+-- auth is known, and which credential options the SDK still holds.
+function M.classify(auth, taken, options, placeholder, rung)
+  local ids = M.credential_options(auth)
+  local hoisted, dropped, kept = M.map({}), M.list({}), M.list({})
+  for _, name in ipairs(sortedkeys(taken)) do
+    local value = taken[name]
+    if type(value) == 'string' and value ~= '' and value ~= placeholder then
+      if rung ~= 'none' and contains(ids, name) then
+        hoisted[name] = value
+      else
+        dropped[#dropped + 1] = name
+      end
+    end
+  end
+  for _, id in ipairs(ids) do
+    local value = M.option_value(options, id)
+    if type(value) == 'string' and value ~= '' and value ~= placeholder then
+      kept[#kept + 1] = id
+    end
+  end
+  table.sort(kept)
+  return { hoisted = hoisted, dropped = dropped, kept = kept }
+end
+
+-- Where the transport wrap puts the placeholder the SDK did not.
+function M.place_of(auth, opts, rung)
+  if rung == 'none' or type(auth) ~= 'table' then
+    return false
+  end
+  local own = M.ismap(getk(opts, 'auth')) and getk(opts, 'auth') or {}
+  local where = string.lower(tostring(getk(auth, 'in') or 'header'))
+  local at = (where == 'query' or where == 'cookie') and where or 'header'
+  local name = nonempty(own.name) and own.name or (nonempty(auth.name) and auth.name or 'Authorization')
+  return M.map({
+    ['in'] = at,
+    name = at == 'header' and string.lower(name) or name,
+    prefix = type(own.prefix) == 'string' and own.prefix or tostring(getk(auth, 'prefix') or ''),
+  })
+end
+
+-- The whole construction step, as the corpus states it.
+function M.construct(spec, placeholder)
+  local stripped = M.strip(spec.auth, spec.known, spec.opts, placeholder)
+  local rung = M.rung_of(spec.auth, M.switched_off(spec.opts), spec.resolve)
+  local found = M.classify(spec.auth, stripped.taken, stripped.options, placeholder, rung)
+  return M.map({
+    calleropts = stripped.calleropts,
+    dropped = found.dropped,
+    hoisted = found.hoisted,
+    kept = found.kept,
+    options = stripped.options,
+    place = M.place_of(spec.auth, stripped.options, rung),
+    rung = rung,
+  })
+end
+
+
+-- ---------------------------------------------------------------------
+-- The allowlist, as station enforces it (design station.md 16, the
+-- `allow` corpus section): the keys a generated SDK checks against its
+-- own `allow.op`.
+-- ---------------------------------------------------------------------
+
+local RAW_OPS = { direct = true, graphql = true }
+
+local function allow_entries(list)
+  local out = {}
+  for _, e in ipairs(list) do
+    if type(e) == 'string' then
+      local trimmed = string.upper(string.match(e, '^%s*(.-)%s*$'))
+      if trimmed ~= '' then
+        out[trimmed] = true
+      end
+    end
+  end
+  return out
+end
+
+-- The keys an operation is admitted by, most specific first. Raw access
+-- is admitted by its own name alone.
+function M.op_keys(op)
+  local entity, name = getk(op, 'entity'), getk(op, 'name')
+  if entity == nil and RAW_OPS[name] then
+    return { name }
+  end
+  local keys = {}
+  if entity ~= nil then
+    local base = entity .. '.' .. name
+    if getk(op, 'action') ~= nil then
+      keys[#keys + 1] = base .. ':' .. getk(op, 'action')
+    end
+    keys[#keys + 1] = base
+  end
+  keys[#keys + 1] = name
+  keys[#keys + 1] = '*'
+  return keys
+end
+
+function M.allow_check(policy, op, method)
+  if not M.ismap(policy) then
+    return 'ok'
+  end
+  if op ~= nil and M.islist(getk(policy, 'op')) then
+    local admitted = allow_entries(getk(policy, 'op'))
+    local found = false
+    for _, key in ipairs(M.op_keys(op)) do
+      if admitted[string.upper(key)] then
+        found = true
+      end
+    end
+    if not found then
+      return 'station_op_allow'
+    end
+  end
+  if method ~= nil and M.islist(getk(policy, 'method')) and
+      not allow_entries(getk(policy, 'method'))[string.upper(method)] then
+    return 'station_method_allow'
+  end
+  return 'ok'
+end
+
+local function op_named(v)
+  return type(v) == 'string' and v ~= '' and v ~= '_'
+end
+
+-- The operation a context names, if it names one. The generated Lua SDKs
+-- name their absent entity '_'.
+function M.op_of(ctx)
+  local op = type(ctx) == 'table' and ctx.op or nil
+  if type(op) ~= 'table' or not op_named(op.name) then
+    return nil
+  end
+  local req = op.input == 'data' and ctx.reqdata or ctx.reqmatch
+  local action = type(req) == 'table' and req['$action'] or nil
+  local out = { name = op.name }
+  if op_named(op.entity) then
+    out.entity = op.entity
+  end
+  if type(action) == 'string' and action ~= '' then
+    out.action = action
+  end
+  return out
+end
+
+function M.allow_refusal(code, plugin, op, method)
+  if code == 'station_op_allow' then
+    return M.make_error(code, 'operation "' .. M.op_keys(op)[1] ..
+      '" denied by the allow.op policy of plugin "' .. plugin .. '"')
+  end
+  return M.make_error(code, 'method "' .. string.upper(tostring(method)) ..
+    '" denied by the allow.method policy of plugin "' .. plugin .. '"')
+end
+
+
 -- A generated SDK carries sekreto as feature.secrets.sekreto; a checkout
 -- on package.path offers it as sekreto.
 local function load_sekreto()
@@ -3884,8 +4394,8 @@ SecretBroker.__index = SecretBroker
 function SecretBroker.new(providers, plugins)
   local self = setmetatable({}, SecretBroker)
   self.providers = type(providers) == 'table' and providers or {}
-  -- Values hoisted by adopt() from a resident options.apikey (design
-  -- station.md 3.1), by instance; resolved values by secret name (5.3).
+  -- Resident credentials construction took out, by instance and position
+  -- (design station.md 3.6); resolved values by secret name (5.3).
   self.overrides = {}
   self.cache = {}
   -- Every value this broker ever held, for the exact-value scrub.
@@ -3932,13 +4442,28 @@ function SecretBroker:unsupported_kinds()
   return out
 end
 
-function SecretBroker:hoist(instance, value)
-  self.overrides[instance] = value
-  self.held[#self.held + 1] = value
+function SecretBroker:hoist(instance, value, index)
+  local held = self.overrides[instance] or {}
+  held[(index or 0) + 1] = value
+  self.overrides[instance] = held
+  self:hold(value)
 end
 
-function SecretBroker:hoisted(instance)
-  return self.overrides[instance] ~= nil
+function SecretBroker:hoisted(instance, index)
+  return (self.overrides[instance] or {})[(index or 0) + 1] ~= nil
+end
+
+-- A value the scrub keeps out of events and errors, never placed.
+function SecretBroker:hold(value)
+  if type(value) ~= 'string' or value == '' then
+    return
+  end
+  for _, held in ipairs(self.held) do
+    if held == value then
+      return
+    end
+  end
+  self.held[#self.held + 1] = value
 end
 
 -- Without sekreto: the chain's env stores, in order. A store of another
@@ -3968,8 +4493,8 @@ end
 --
 -- A hoisted credential belongs to its one instance, a resolved value to
 -- the name it was resolved for: instances sharing a secret read it once.
-function SecretBroker:value(instance, name)
-  local override = self.overrides[instance]
+function SecretBroker:value(instance, name, index)
+  local override = (self.overrides[instance] or {})[(index or 0) + 1]
   if override ~= nil then
     return override
   end
@@ -3999,7 +4524,7 @@ function SecretBroker:value(instance, name)
   end
 
   self.cache[name] = value
-  self.held[#self.held + 1] = value
+  self:hold(value)
   return value
 end
 
@@ -6582,6 +7107,9 @@ function M.new(opts)
   self.alias_of = {}
   -- One descriptor per api, shared by its instances (7.4).
   self.descriptors = {}
+  -- What each construction took out of the options it built, by the
+  -- handle its activation entry carries, until registration (3.6).
+  self.pending = setmetatable({}, { __mode = 'k' })
   self.closed = false
 
   local proxy = opts.proxy == nil and 'auto' or opts.proxy
@@ -6631,15 +7159,6 @@ end
 -- the way through - a function passes by reference, so the handle
 -- survives (the perl port's device, for the same reason).
 -- It rides in the SDK's options, which an app may dump: no caller key.
-local function keyless(opts)
-  if type(opts) ~= 'table' then
-    return opts
-  end
-  local out = shallowcopy(opts)
-  out.apikey = nil
-  return out
-end
-
 -- sdkgen's ordered form: a sequence of { name = ..., ... } entries, or
 -- a list tagged as one, which may be empty.
 local function feature_list(feature)
@@ -6690,16 +7209,6 @@ local function with_station(feature, own)
   return rest
 end
 
-local function activation(self, feature, calleropts, ident)
-  local own = shallowcopy(ident)
-  own.active = true
-  own.station = function()
-    return self
-  end
-  own.calleropts = keyless(calleropts)
-  return with_station(feature, own)
-end
-
 -- The names a caller gives: its own `as` and `instance` over its station
 -- entry's.
 local function named_of(opts, ident)
@@ -6717,19 +7226,24 @@ local function named_of(opts, ident)
 end
 
 -- An unnamed connect learns its api from the SDK's config during
--- construction: too late for the block's options to reach the SDK.
-local function warn_unapplied(self, client, options)
+-- construction: too late for the block's options or base to reach the SDK.
+local function warn_unapplied(self, client, given)
   local entry = self:_bound_entry(client)
-  local declared = entry and getk(self:block_for(entry.name), 'options')
-  if not M.ismap(declared) then
+  local block = entry and self:block_for(entry.name)
+  if block == nil then
     return
   end
+  local declared = getk(block, 'options')
   local missed = {}
-  for _, key in ipairs(sortedkeys(declared)) do
-    if options[key] == nil then
+  for _, key in ipairs(M.ismap(declared) and sortedkeys(declared) or {}) do
+    if given[key] == nil then
       missed[#missed + 1] = key
     end
   end
+  if getk(block, 'base') ~= nil and given.base == nil then
+    missed[#missed + 1] = 'base'
+  end
+  table.sort(missed)
   if #missed == 0 then
     return
   end
@@ -6744,45 +7258,66 @@ local function warn_unapplied(self, client, options)
   })
 end
 
+-- 3.6: what a construction path hands the SDK's constructor. The values
+-- it takes out wait for the registration that names them.
+local function assemble(self, ref, names, given, carry)
+  local sdkopts = shallowcopy(ref == nil and given or M.instance_options(self:block_for(ref), given))
+  sdkopts.as = nil
+  sdkopts.instance = nil
+  local factory = ref ~= nil and M.factory_for(M.refapi(ref)) or nil
+  local auth = factory ~= nil and factory.descriptor.auth or nil
+  local stripped = M.strip(auth, auth ~= nil, sdkopts, ref == nil and '' or M.placeholder_for(ref))
+  local options = stripped.options
+
+  -- The handle is the activation entry's closure, so it rides options an
+  -- app may serialise and names this construction alone.
+  local handle = function()
+    return self
+  end
+  self.pending[handle] = { taken = stripped.taken, named = ref ~= nil }
+
+  -- `as` and `instance` are station's own: they ride the feature entry,
+  -- never the SDK's options, which a generated SDK checks as closed.
+  local own = shallowcopy(names)
+  own.active = true
+  own.station = handle
+  own.calleropts = stripped.calleropts
+  local out = shallowcopy(options)
+  out.feature = with_station(options.feature, own)
+  if carry then
+    -- The carried adapter rides extend for SDKs generated WITHOUT the
+    -- station feature; when the generated class exists the constructor
+    -- uses it and the extend copy's bind is made inert by _bound_entry.
+    local extend = {}
+    if type(options.extend) == 'table' then
+      for i, f in ipairs(options.extend) do
+        extend[i] = f
+      end
+    end
+    extend[#extend + 1] = M.adapter_feature(handle, stripped.calleropts)
+    out.extend = extend
+  end
+  return out
+end
+
 local function construct(self, SDK, opts)
   if self.closed then
     fail('station_no_plugin', 'station is closed')
   end
   opts = type(opts) == 'table' and opts or {}
-  local ref = M.named_ref(named_of(opts))
-  if ref ~= nil then
-    opts = M.instance_options(self:block_for(ref), opts)
-  end
-  local options = shallowcopy(opts)
-
-  -- `as` and `instance` are station's own: they ride the feature entry,
-  -- never the SDK's options, which a generated SDK checks as closed.
-  local ident = {}
-  for _, key in ipairs({ 'as', 'instance' }) do
-    ident[key] = options[key]
-    options[key] = nil
-  end
-  options.feature = activation(self, options.feature, opts, ident)
-
-  -- The carried adapter rides extend for SDKs generated WITHOUT the
-  -- station feature; when the generated class exists the constructor
-  -- uses it and the extend copy's bind is made inert by _bound_entry
-  -- (both delegate to feature_binding, so behavior is identical).
-  local extend = {}
-  if type(opts.extend) == 'table' then
-    for i, f in ipairs(opts.extend) do
-      extend[i] = f
-    end
-  end
-  extend[#extend + 1] = M.adapter_feature(self, keyless(opts))
-  options.extend = extend
-
   if not constructable(SDK) then
     fail('station_no_plugin', 'connect: not a constructable SDK')
   end
-  local client = construct_with(SDK, options)
+  local names = {}
+  for _, key in ipairs({ 'as', 'instance' }) do
+    if getk(opts, key) ~= nil then
+      names[key] = opts[key]
+    end
+  end
+  local ref = M.named_ref(named_of(opts))
+  local client = construct_with(SDK, assemble(self, ref, names, opts, true))
   if ref == nil then
-    warn_unapplied(self, client, options)
+    warn_unapplied(self, client, opts)
   end
   return client
 end
@@ -6796,40 +7331,30 @@ end
 
 -- adopt(SDK, opts): the retrofit path - construction-time sugar, not
 -- post-hoc attachment (design 3.1). In lua it is the same construction
--- as connect; a resident options.apikey is hoisted by the adapter.
+-- as connect, which takes a resident credential out of the options.
 function Station:adopt(SDK, opts)
   return construct(self, SDK, opts)
 end
 
 -- Inverted binding (design station.md 3.1): build the plain options map
 -- a generated constructor already accepts - the handle and the
--- activation entry; the profile's per-plugin base is applied by the
--- adapter at init (caller opts still win). options(name, extra) names the
--- instance first, so the declared block's options reach the SDK.
+-- activation entry. options(name, extra) names the instance first, so the
+-- declared block's options and base reach the SDK.
 function Station:options(a, b)
   local named = type(a) == 'string'
-  local extra = named and b or a
-  extra = type(extra) == 'table' and extra or {}
+  local given = named and b or a
+  given = type(given) == 'table' and given or {}
 
-  local ident = {}
+  local names = {}
   for _, key in ipairs({ 'as', 'instance' }) do
-    if getk(extra, key) ~= nil then
-      ident[key] = extra[key]
+    if getk(given, key) ~= nil then
+      names[key] = given[key]
     end
   end
   if named then
-    ident.instance = a
+    names.instance = a
   end
-  local ref = M.named_ref(named_of(extra, ident))
-  if ref ~= nil then
-    extra = M.instance_options(self:block_for(ref), extra)
-  end
-
-  local out = shallowcopy(extra)
-  out.as = nil
-  out.instance = nil
-  out.feature = activation(self, extra.feature, extra, ident)
-  return out
+  return assemble(self, M.named_ref(named_of(given, names)), names, given, false)
 end
 
 -- --- registration (design station.md 3 item 1, called by the adapter) ---
@@ -6890,7 +7415,7 @@ local function first_non_empty(...)
   return nil
 end
 
-function Station:_register(client, config, _options, _calleropts, fopts)
+function Station:_register(client, config, options, _calleropts, fopts)
   fopts = type(fopts) == 'table' and fopts or {}
 
   local descriptor, warnings = self:describe(config)
@@ -6906,24 +7431,28 @@ function Station:_register(client, config, _options, _calleropts, fopts)
   end
 
   local block = self:block_for(name)
+  local auth = descriptor.auth
+  local rung = M.rung_of(auth, M.switched_off(options), getk(block, 'resolve'))
+  local declared = self:declared_ref(name)
 
   -- Secret name precedence: the feature option (in-code, design
   -- station.md 9 config.options.secret) beats the block, which beats the
   -- name derived from the DECLARED instance, so every client create()
   -- makes of one instance shares its cache entry (5.3).
-  local secretname = first_non_empty(textual(fopts.secret), textual(getk(block, 'secret')))
-    or M.secretname_default(self:declared_ref(name))
-
-  local auth_active = descriptor.auth.active == true
-  local rung = 'none'
-  if auth_active then
-    rung = 'proxy' == getk(block, 'resolve') and 'R2' or 'R1'
+  local secretnames = {}
+  if rung ~= 'none' then
+    for i = 1, #auth.credential do
+      secretnames[i] = i == 1
+        and (first_non_empty(textual(fopts.secret), textual(getk(block, 'secret')))
+          or M.secretname_default(declared))
+        or M.secretname_default(declared, i - 1)
+    end
   end
   local binding = {
     plugin = name,
     api = api,
-    placeholder = auth_active and M.placeholder_for(name) or nil,
-    secretname = auth_active and secretname or nil,
+    placeholder = rung ~= 'none' and M.placeholder_for(name) or nil,
+    secretname = secretnames[1],
     rung = rung,
   }
 
@@ -6935,11 +7464,13 @@ function Station:_register(client, config, _options, _calleropts, fopts)
     rung = rung,
     client = client,
     warnings = warnings,
-    secretname = auth_active and secretname or nil,
+    secretname = secretnames[1],
+    secretnames = secretnames,
+    place = M.place_of(auth, options, rung),
   }
   self.order[#self.order + 1] = name
   if self.link ~= nil then
-    self.link:bind(name, descriptor, self:declared_ref(name))
+    self.link:bind(name, descriptor, declared)
   end
 
   for _, warning in ipairs(warnings) do
@@ -6948,6 +7479,7 @@ function Station:_register(client, config, _options, _calleropts, fopts)
       meta = { warn = warning },
     })
   end
+  self:_settle_credentials(name, api, auth, options, rung, fopts)
   self:_emit({
     t = now_ms(), kind = 'construct', plugin = name, api = api,
     meta = { name = descriptor.name, version = descriptor.version, rung = rung },
@@ -6956,16 +7488,120 @@ function Station:_register(client, config, _options, _calleropts, fopts)
   return binding, block
 end
 
-function Station:_hoist(name, value)
-  self.broker:hoist(name, value)
-  self:_emit({
-    t = now_ms(), kind = 'station', plugin = name, api = M.refapi(name),
-    meta = {
-      warn = 'a resident credential was hoisted into the broker and ' ..
-        'replaced by the placeholder; prefer configuring the secret ' ..
-        'name and letting the environment resolve it',
-    },
-  })
+function Station:_hoist(name, value, index)
+  self.broker:hoist(name, value, index)
+end
+
+-- What construction took out, now that the instance is known, and what the
+-- SDK's options still hold: one warning for each (3.6).
+function Station:_settle_credentials(name, api, auth, options, rung, fopts)
+  local pending = type(fopts.station) == 'function' and self.pending[fopts.station] or nil
+  local found = M.classify(auth, pending ~= nil and pending.taken or {}, options,
+    M.placeholder_for(name), rung)
+  local ids = M.credential_options(auth)
+  local function warn(text)
+    self:_emit({ t = now_ms(), kind = 'station', plugin = name, api = api, meta = { warn = text } })
+  end
+
+  local took = sortedkeys(found.hoisted)
+  for _, option in ipairs(took) do
+    for i, id in ipairs(ids) do
+      if id == option then
+        self.broker:hoist(name, found.hoisted[option], i - 1)
+      end
+    end
+  end
+  if #took > 0 then
+    warn('a resident credential [' .. table.concat(took, ', ') .. '] was hoisted out of the ' ..
+      'SDK\'s options into the broker, for instance "' .. name .. '", which places it on each ' ..
+      'request; prefer configuring the secret name and letting sekreto resolve it')
+  end
+
+  for _, option in ipairs(found.kept) do
+    self.broker:hold(tostring(M.option_value(options, option)))
+  end
+  local said = {}
+  if #found.kept > 0 then
+    said[#said + 1] = 'the SDK\'s options [' .. table.concat(found.kept, ', ') .. '] hold a ' ..
+      'credential station did not put there, which the SDK places itself and station holds ' ..
+      'only to scrub' .. (auth.kind == 'hmac' and ', since station does not hold an hmac key' or '')
+  end
+  if #found.dropped > 0 then
+    said[#said + 1] = 'construction took [' .. table.concat(found.dropped, ', ') .. '] out of ' ..
+      'the SDK\'s options, and instance "' .. name .. '" does not use them'
+  end
+  if #said == 0 then
+    return
+  end
+  local fix = ''
+  if pending == nil then
+    fix = '; construct the SDK through station to have it hold the credential'
+  elseif not pending.named then
+    fix = '; pass { instance: "' .. name .. '" } to name the instance before construction'
+  end
+  warn(table.concat(said, '; ') .. fix)
+end
+
+-- 16: an entity operation the allowlist does not admit, refused before its
+-- request.
+function Station:_denied(name, opctx)
+  local policy = getk(getk(self:block_for(name), 'policy'), 'allow')
+  local op = M.op_of(opctx)
+  if policy == nil or op == nil or op.entity == nil then
+    return nil
+  end
+  local code = M.allow_check(policy, op, nil)
+  if code == 'ok' then
+    return nil
+  end
+  local err = M.allow_refusal(code, name, op, nil)
+  self:_emit_err(name, opctx, err)
+  return err
+end
+
+-- A Basic credential is placed as one value, its second empty where no
+-- store has it (5.3).
+function Station:_credential_of(name, entry)
+  local first = self.broker:value(name, entry.secretnames[1], 0)
+  if entry.descriptor.auth.kind ~= 'basic' then
+    return first
+  end
+  local second = ''
+  if entry.secretnames[2] ~= nil then
+    local ok, got = pcall(function()
+      return self.broker:value(name, entry.secretnames[2], 1)
+    end)
+    if ok then
+      second = got
+    elseif not (M.is_station_error(got) and got.code == 'station_secret_no_value') then
+      error(got, 0)
+    end
+  end
+  local composite = base64(first .. ':' .. second)
+  self.broker:hold(composite)
+  return composite
+end
+
+-- A request whose SDK placed its own credential needs no value (3.6).
+local function carries(placeholder, url, def)
+  return M.holds(url, def.headers, placeholder) or
+    (type(def.url) == 'string' and M.holds(def.url, nil, placeholder))
+end
+
+-- 5.3: the placeholder where the SDK placed no credential, in the copy.
+local function filled(name, entry, url, def)
+  if entry == nil or entry.rung == 'none' or entry.place == false then
+    return url, def
+  end
+  local defurl = type(def) == 'table' and type(def.url) == 'string' and def.url or nil
+  local out = M.fill(entry.place, M.placeholder_for(name), url, defurl,
+    type(def) == 'table' and def.headers or nil)
+  local senddef = shallowcopy(def)
+  senddef.headers = out.headers
+  if defurl ~= nil then
+    senddef.url = out.defurl
+  end
+  return out.url, senddef
 end
 
 -- --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -7065,16 +7701,30 @@ function Station:_transport(slug, inner, fctx, fullurl, fetchdef)
   local rung = entry ~= nil and entry.rung or 'none'
   local live = is_live(fctx)
 
+  local block = self:block_for(slug)
+  local policy = type(block) == 'table' and
+    type(block.policy) == 'table' and block.policy or {}
+
+  -- 16: the allowlist, in every mode, before every other check.
+  local allow = getk(policy, 'allow')
+  if allow ~= nil then
+    local op = M.op_of(fctx)
+    local method = type(fetchdef) == 'table' and fetchdef.method or nil
+    method = (method == nil or method == '') and 'GET' or tostring(method)
+    local code = M.allow_check(allow, op, method)
+    if code ~= 'ok' then
+      local err = op_error_from(fctx, M.allow_refusal(code, slug, op, method))
+      self:_emit_err(slug, fctx, err)
+      return nil, err
+    end
+  end
+
   -- Fail-closed means traffic (design 2.1): under `require` every
   -- operation waits, bounded, for attachment - the operation path, never
   -- the constructor.
   if self.require_proxy and self:_routed(rung, live).raise ~= nil then
     return nil, self:_no_proxy_require(slug, fctx)
   end
-
-  local block = self:block_for(slug)
-  local policy = type(block) == 'table' and
-    type(block.policy) == 'table' and block.policy or {}
 
   -- Policy mode (design station.md 16): `block` is the kill switch, and
   -- record, replay and mock need a proxy that serves them, so each fails
@@ -7194,7 +7844,8 @@ function Station:_direct(slug, entry, inner, fctx, fullurl, senddef)
   end
 
   local placeholder = M.placeholder_for(slug)
-  local sendurl = fullurl
+  local sendurl
+  sendurl, senddef = filled(slug, entry, fullurl, senddef)
   local placed = false
 
   -- Injection: at the last boundary, below every recording feature, and
@@ -7204,11 +7855,9 @@ function Station:_direct(slug, entry, inner, fctx, fullurl, senddef)
   -- generated request machinery shares references - fetchdef.headers IS
   -- spec.headers, and ctrl.explain holds the fetchdef - so the fetchdef
   -- and its headers map are duplicated before the swap; the object
-  -- graph reachable from ctx/spec/ctrl holds only the placeholder, ever.
-  if live and entry ~= nil and 'R1' == entry.rung then
-    local ok, value = pcall(function()
-      return self.broker:value(slug, entry.secretname)
-    end)
+  -- graph reachable from ctx/spec/ctrl keeps what the SDK put there.
+  if live and entry ~= nil and 'R1' == entry.rung and carries(placeholder, sendurl, senddef) then
+    local ok, value = pcall(self._credential_of, self, slug, entry)
     if not ok then
       local err = op_error_from(fctx, value)
       self:_emit_err(slug, fctx, err)
@@ -7217,9 +7866,10 @@ function Station:_direct(slug, entry, inner, fctx, fullurl, senddef)
 
     senddef = shallowcopy(senddef)
     local headers
-    sendurl, headers = M.substitute(fullurl, senddef.headers, placeholder, value)
+    local before = sendurl
+    sendurl, headers = M.substitute(sendurl, senddef.headers, placeholder, value)
     senddef.headers = headers
-    placed = sendurl ~= fullurl
+    placed = sendurl ~= before
     local defurl = senddef.url
     if type(defurl) == 'string' then
       senddef.url = M.substitute(defurl, nil, placeholder, value)
@@ -7267,6 +7917,7 @@ end
 function Station:_via_proxy(link, slug, entry, inner, fctx, fullurl, senddef)
   local rung = entry ~= nil and entry.rung or 'none'
   local r2 = 'R2' == rung
+  fullurl, senddef = filled(slug, entry, fullurl, senddef)
   local def = type(senddef) == 'table' and senddef or {}
 
   local function sideways(why)
@@ -7286,10 +7937,8 @@ function Station:_via_proxy(link, slug, entry, inner, fctx, fullurl, senddef)
   end
 
   local value = ''
-  if 'R1' == rung then
-    local ok, got = pcall(function()
-      return self.broker:value(slug, entry.secretname)
-    end)
+  if 'R1' == rung and carries(M.placeholder_for(slug), fullurl, def) then
+    local ok, got = pcall(self._credential_of, self, slug, entry)
     if not ok then
       local err = op_error_from(fctx, got)
       self:_emit_err(slug, fctx, err)
@@ -7666,18 +8315,11 @@ function Station:build(name, as, overrides)
     self.alias_of[as] = name
   end
 
-  -- The carried adapter rides extend, for an SDK generated without the
-  -- station feature, exactly as on connect().
-  local extend = {}
-  if type(opts.extend) == 'table' then
-    for i, f in ipairs(opts.extend) do
-      extend[i] = f
-    end
-  end
-  extend[#extend + 1] = M.adapter_feature(self, keyless(opts))
-  opts.extend = extend
-
-  return construct_with(entry.construct, self:options(as or name, opts))
+  -- The instance name reaches the adapter as on the imperative path
+  -- (7.5), and the carried adapter rides extend, as on connect().
+  local names = { instance = as or name }
+  local ref = M.named_ref(named_of({ feature = feature }, names))
+  return construct_with(entry.construct, assemble(self, ref, names, opts, true))
 end
 
 -- 6.2's paths in order: Station.provide, then the loader.
@@ -8157,8 +8799,6 @@ function M.feature_binding(ctx, fopts)
   end
 
   local utility = ctx.utility
-  local options = ctx.options
-  local calleropts = fopts.calleropts
 
   -- Position guard (design station.md 3.3): the wrap must sit
   -- immediately outside the base transport - inside retry/cache/
@@ -8215,32 +8855,10 @@ function M.feature_binding(ctx, fopts)
       'feature order is [' .. table.concat(names, ', ') .. ']')
   end
 
-  local binding, block = station:_register(
-    client, ctx.config, options, calleropts, fopts)
+  -- Registration reads the SDK's options and writes nothing into them:
+  -- an SDK reads its options once, before any feature inits (3.6).
+  local binding = station:_register(client, ctx.config, ctx.options, fopts.calleropts, fopts)
   local slug = binding.plugin
-
-  -- Base URL precedence (design station.md 3.5): caller opts (7) beat
-  -- the profile (4), which beats the SDK's config default (1) already
-  -- in options.base. calleropts is knowable on every binding form
-  -- (connect/adopt and st:options() all pass it).
-  if type(calleropts) == 'table' and calleropts.base == nil and
-    type(block) == 'table' and block.base ~= nil then
-    options.base = block.base
-  end
-
-  if 'none' ~= binding.rung then
-    local placeholder = binding.placeholder
-
-    -- A real credential already resident in the options is hoisted into
-    -- the broker and replaced by the placeholder before construction
-    -- completes (design station.md 3.1 adopt) - options_map() and
-    -- prepare() output become placeholder-safe from here on.
-    local resident = options.apikey
-    if type(resident) == 'string' and resident ~= '' and resident ~= placeholder then
-      station:_hoist(slug, resident)
-    end
-    options.apikey = placeholder
-  end
 
   -- Wrap the transport. Copy-on-inject (design station.md 5.3) happens
   -- inside Station:_transport; auth-inactive plugins skip credential
@@ -8266,6 +8884,11 @@ function M.feature_binding(ctx, fopts)
     PrePoint = function(opctx)
       CORR_SEQ = CORR_SEQ + 1
       opctx['station$'] = { corr = 'c' .. CORR_SEQ, start = now_ms() }
+      -- The SDK short-circuits only on an error of its own making.
+      local refused = station:_denied(slug, opctx)
+      if refused ~= nil and type(opctx.out) == 'table' then
+        opctx.out.point = op_error_from(opctx, refused)
+      end
     end,
 
     PreDone = function(opctx)
@@ -8337,15 +8960,21 @@ function M.adapter_anchor(fmap)
   return { __before__ = names[1] }
 end
 
+-- A construction path hands the handle its activation entry carries; a
+-- caller may hand the Station.
 function M.adapter_feature(station, calleropts)
+  local handle = station
+  if type(station) ~= 'function' then
+    handle = function()
+      return station
+    end
+  end
   local feature = {
     name = 'station',
     version = '0.0.1',
     active = true,
     _binding = nil,
-    _station = function()
-      return station
-    end,
+    _station = handle,
     _calleropts = calleropts,
     _options = M.adapter_anchor(type(calleropts) == 'table' and calleropts.feature or nil),
   }

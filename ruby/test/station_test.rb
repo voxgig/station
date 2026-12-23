@@ -346,12 +346,13 @@ class TestStation < Minitest::Test
 
   # --- binding (design station.md 3) ---
 
-  def test_binding_plants_placeholder_and_registers
+  def test_binding_registers_and_writes_nothing_into_options
     ENV['GNARLY_PETS_APIKEY'] = 'k-123'
     st = VoxgigStation::Station.new('config' => nil)
     b = bind(st, ->(_c, _u, _d) { [okres, nil] })
 
-    assert_equal PLACEHOLDER, b[:options]['apikey']
+    assert_equal({ 'apikey' => '', 'base' => 'http://localhost:8903',
+                   'feature' => { 'station' => { 'active' => true } } }, b[:options])
     assert_equal 1, st.plugins.length
     assert_equal 'gnarly-pets', st.plugins[0]['slug']
     assert_equal 'R1', st.plugins[0]['rung']
@@ -360,7 +361,7 @@ class TestStation < Minitest::Test
     assert_equal 'rb', st.descriptor_of('gnarly-pets')['target']
   end
 
-  def test_binding_hoists_a_resident_credential
+  def test_a_credential_the_binding_finds_is_the_sdks_and_scrubbed
     st = VoxgigStation::Station.new('config' => nil)
     seen = nil
     b = bind(st, lambda { |_c, _u, d|
@@ -368,15 +369,16 @@ class TestStation < Minitest::Test
       [okres, nil]
     }, 'apikey' => 'resident-1')
 
-    assert_equal PLACEHOLDER, b[:options]['apikey']
-    warns = st.events.select do |e|
-      'station' == e['kind'] && e.dig('meta', 'warn').to_s.include?('hoisted')
-    end
+    assert_equal 'resident-1', b[:options]['apikey']
+    warns = st.events.select { |e| 'station' == e['kind'] && 'gnarly-pets' == e['plugin'] }
+              .map { |e| e.dig('meta', 'warn') }.compact
     assert_equal 1, warns.length
+    assert_includes warns[0], '[apikey]'
+    assert_includes warns[0], 'through station'
 
-    # The hoisted value is injected on the wire without any store.
+    # The SDK places what it holds; station places nothing over it.
     res, err = b[:utility].fetcher.call(b[:ctx], 'http://localhost:8903/x',
-      'method' => 'GET', 'headers' => { 'authorization' => 'Bearer ' + PLACEHOLDER })
+      'method' => 'GET', 'headers' => { 'authorization' => 'Bearer resident-1' })
     assert_nil err
     assert_equal 200, res['status']
     assert_equal 'Bearer resident-1', seen
@@ -389,7 +391,7 @@ class TestStation < Minitest::Test
     b = bind(st, ->(_c, _u, _d) { [okres, nil] },
       'pre_features' => [FakeFeature.new('base')])
     assert_equal 1, st.plugins.length
-    assert_equal PLACEHOLDER, b[:options]['apikey']
+    assert b[:utility].fetcher.instance_variable_get(:@__station__)
   end
 
   def test_second_bind_of_same_client_is_inert
@@ -417,7 +419,7 @@ class TestStation < Minitest::Test
     assert_equal 'station_bound_twice', err.code
   end
 
-  def test_profile_base_applied_unless_caller_base_wins
+  def test_profile_base_reaches_the_constructor_unless_the_callers_wins
     config = {
       'station' => 1,
       'profiles' => { 'default' => {
@@ -425,14 +427,13 @@ class TestStation < Minitest::Test
       } },
     }
     st = VoxgigStation::Station.new('config' => config)
-    b = bind(st, ->(_c, _u, _d) { [okres, nil] }, 'calleropts' => {})
-    assert_equal 'http://profile:9', b[:options]['base']
+    assert_equal 'http://profile:9', st.options('gnarly-pets', {})['base']
+    assert_equal 'http://caller:7',
+                 st.options('gnarly-pets', { 'base' => 'http://caller:7' })['base']
 
-    VoxgigStation::Station.reset
-    st2 = VoxgigStation::Station.new('config' => config)
-    b2 = bind(st2, ->(_c, _u, _d) { [okres, nil] },
-      'calleropts' => { 'base' => 'http://caller:7' })
-    assert_equal 'http://localhost:8903', b2[:options]['base']
+    # The binding writes nothing: the base the SDK was built with stays.
+    b = bind(st, ->(_c, _u, _d) { [okres, nil] }, 'calleropts' => {})
+    assert_equal 'http://localhost:8903', b[:options]['base']
   end
 
   # --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -1890,17 +1891,119 @@ class TestStation < Minitest::Test
     assert_includes err.message, 'expects map, but found string'
   end
 
-  def test_policy_allow_is_enforcement_and_reaches_the_sdk_options
+  def test_the_sdks_own_options_allow_are_left_as_they_were
     VoxgigStation::Station.provide('solar', SOLAR_FACTORY)
     st = solar_station(
       'api' => { 'solar' => { 'policy' => {
-        'allow' => { 'op' => %w[find list], 'method' => ['GET'] },
+        'allow' => { 'op' => %w[load list], 'method' => ['GET'] },
       } } },
-      'sdk' => { 'solar' => {} })
+      'sdk' => { 'solar' => { 'options' => {
+        'allow' => { 'op' => 'create,load,list', 'method' => 'GET,POST' },
+      } } })
 
     client = st.sdk('solar')
-    assert_equal({ 'op' => 'find,list', 'method' => 'GET' },
-      client.options['allow'])
+    assert_equal({ 'op' => 'create,load,list', 'method' => 'GET,POST' }, client.options['allow'])
+  end
+
+  PolicyOp = Struct.new(:entity, :name, :input, keyword_init: true)
+  PolicyCtx = Struct.new(:client, :op, :reqmatch, :reqdata, :out, keyword_init: true)
+
+  # The SDK's own error class, which its point short-circuit alone accepts.
+  class PolicySdkError < StandardError
+    attr_reader :code
+
+    def initialize(msg, code:)
+      super(msg)
+      @code = code
+    end
+  end
+
+  class PolicyErrCtx < PolicyCtx
+    def make_error(code, msg)
+      PolicySdkError.new(msg, code: code)
+    end
+  end
+
+  def policy_binding(allow, api_level: false, tag: nil)
+    where = api_level ? 'api' : 'sdk'
+    st = VoxgigStation::Station.new('config' => {
+      'station' => 1,
+      'profiles' => { 'default' => { where => { 'gnarly-pets' => { 'policy' => { 'allow' => allow } } } } },
+    })
+    log = []
+    client = FakeClient.new
+    client.features = [FakeFeature.new('station')]
+    utility = FakeUtility.new
+    utility.fetcher = lambda { |_c, url, d|
+      log << { 'url' => url, 'fetchdef' => d }
+      [okres, nil]
+    }
+    ctx = FakeCtx.new(client, utility, { 'apikey' => '' }, CONFIG.dup)
+    fopts = { 'active' => true, 'station' => st }
+    fopts['as'] = tag unless tag.nil?
+    [st, VoxgigStation.feature_binding(ctx, fopts), ctx, log]
+  end
+
+  def test_an_entity_op_the_policy_does_not_admit_is_refused_at_prepoint
+    st, binding, = policy_binding({ 'op' => %w[load pet.list] })
+    opctx = lambda do |entity, name, reqmatch = {}|
+      PolicyErrCtx.new(op: PolicyOp.new(entity: entity, name: name, input: 'match'),
+                       reqmatch: reqmatch, reqdata: {}, out: {})
+    end
+
+    refused = opctx.call('pet', 'create')
+    binding.PrePoint(refused)
+    assert_instance_of PolicySdkError, refused.out['point']
+    assert_equal 'station_op_allow', refused.out['point'].code
+    assert_equal 'station_op_allow: operation "pet.create" denied by the allow.op policy ' \
+                 'of plugin "gnarly-pets"', refused.out['point'].message
+
+    [%w[pet load], %w[pet list]].each do |entity, name|
+      admitted = opctx.call(entity, name)
+      binding.PrePoint(admitted)
+      refute admitted.out.key?('point'), entity + '.' + name
+    end
+
+    acted = opctx.call('pet', 'create', { '$action' => 'adopt' })
+    binding.PrePoint(acted)
+    assert_equal 'station_op_allow: operation "pet.create:adopt" denied by the allow.op ' \
+                 'policy of plugin "gnarly-pets"', acted.out['point'].message
+
+    # A context with no error of the SDK's own takes station's.
+    bare = PolicyCtx.new(op: PolicyOp.new(entity: 'pet', name: 'remove', input: 'match'),
+                         reqmatch: {}, reqdata: {}, out: {})
+    binding.PrePoint(bare)
+    assert_equal 'station_op_allow', bare.out['point'].code
+
+    assert_equal %w[station_op_allow station_op_allow station_op_allow],
+                 st.events.select { |e| 'error' == e['kind'] }.map { |e| e['err']['code'] }
+    st.close
+  end
+
+  def test_each_request_meets_the_policy_in_the_transport_in_test_mode_too
+    st, _binding, ctx, log = policy_binding({ 'op' => %w[pet.load direct], 'method' => ['get'] })
+    ctx.client.mode = 'test'
+    send = lambda do |op, method|
+      fctx = PolicyCtx.new(client: ctx.client, op: op.nil? ? nil : PolicyOp.new(**op))
+      ctx.utility.fetcher.call(fctx, 'https://api.x.com/v1', { 'method' => method, 'headers' => {} })
+    end
+
+    assert_equal 200, send.call({ entity: 'pet', name: 'load' }, 'GET')[0]['status']
+    assert_equal 200, send.call({ entity: '_', name: 'direct' }, 'GET')[0]['status']
+    assert_equal 'station_op_allow', send.call({ entity: 'pet', name: 'remove' }, 'GET')[1].code
+    assert_equal 'station_method_allow', send.call({ entity: '_', name: 'direct' }, 'POST')[1].code
+    assert_equal 'station_method_allow', send.call(nil, 'DELETE')[1].code
+    assert_equal 2, log.length
+    st.close
+  end
+
+  def test_an_api_level_allow_reaches_a_tagged_instance
+    st, _binding, ctx, = policy_binding({ 'method' => ['GET'] }, api_level: true, tag: 'eu')
+    _res, err = ctx.utility.fetcher.call(PolicyCtx.new(client: ctx.client), 'https://api.x.com/v1',
+                                         { 'method' => 'POST', 'headers' => {} })
+    assert_equal 'station_method_allow: method "POST" denied by the allow.method policy of ' \
+                 'plugin "gnarly-pets$eu"', err.message
+    st.close
   end
 
   def test_options_takes_an_optional_leading_instance_name
