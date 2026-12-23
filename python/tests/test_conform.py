@@ -92,7 +92,9 @@ from voxgig_station.attach import (  # noqa: E402
     verdict,
     wire_headers,
 )
-from voxgig_station.secrets import substitute  # noqa: E402
+from voxgig_station.allow import allow_check  # noqa: E402
+from voxgig_station.construct import construct  # noqa: E402
+from voxgig_station.secrets import fill, substitute  # noqa: E402
 # omnihome lives beside the tests, NOT in voxgig_station: `[tool.setuptools]
 # packages = ["voxgig_station"]` ships that whole directory, so a PyPI
 # consumer of voxgig-station was receiving a module whose only job is to
@@ -116,7 +118,7 @@ def denull(v):
 
 
 def _secretname(vin):
-    secretname = secretname_default(vin['slug'])
+    secretname = secretname_default(vin['slug'], vin.get('index'))
     return {
         'envtoken': envtoken(vin['slug']),
         'secretname': secretname,
@@ -262,9 +264,9 @@ def _event(vin):
     return shown
 
 
-# One request through a fake SDK's transport, its credential resident in
-# options['apikey']: what the inner transport is handed, and what the SDK's
-# own fetchdef and options hold after the request.
+# One request through a fake SDK's transport, its credentials hoisted by
+# position: what the inner transport is handed, and what the SDK's own
+# fetchdef and options hold after the request.
 def _inject(vin):
     d = denull(vin)
     station = Station({'config': None})
@@ -278,25 +280,26 @@ def _inject(vin):
         return {'status': 200, 'headers': {'content-length': '0'}}, None
 
     utility = _Fake(fetcher=inner)
-    options = {'server': {}}
-    if d['auth']:
-        options['auth'] = {'prefix': 'Bearer'}
-    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
-                       'version': '1.0.0', 'target': 'py'},
-              'feature': {}, 'options': options, 'entity': {}}
-    sdkoptions = {'apikey': d['apikey']}
+    config = dict(d['config'])
+    config.update({'main': {'name': d['plugin'], 'slug': d['plugin'],
+                            'version': '1.0.0', 'target': 'py'},
+                   'feature': {}, 'entity': {}})
+    sdkoptions = json.loads(json.dumps(d['options']))
     ctx = _Fake(client=client, utility=utility, options=sdkoptions,
                 config=config, op=None, entity=None, result=None)
+    for i, value in enumerate(d['held']):
+        station._hoist(d['plugin'], value, i)
     adapter = adapter_feature(station, None)
     client.features.append(adapter)
     adapter.init(ctx, {'active': True})
 
-    fetchdef = d['fetchdef']
-    utility.fetcher(ctx, d['url'], fetchdef)
+    fetchdef = dict(d['fetchdef'])
+    fetchdef['headers'] = dict(fetchdef['headers'])
+    utility.fetcher(_Fake(client=client), d['url'], fetchdef)
     station.close()
     return {'sent': sent,
-            'kept': {'apikey': sdkoptions['apikey'], 'url': fetchdef['url'],
-                     'headers': fetchdef['headers']}}
+            'kept': {'headers': fetchdef['headers'], 'options': sdkoptions,
+                     'url': fetchdef['url']}}
 
 
 # A fake SDK whose features init in the order given, each wrapping the
@@ -378,8 +381,8 @@ def _order(vin):
 
 
 # A text through the scrub, the held values hoisted; or one request
-# through a fake SDK's transport, its credential resident in
-# options.apikey, that fails quoting the URLs it was handed or answers:
+# through a fake SDK's transport, its credential hoisted before it binds,
+# that fails quoting the URLs it was handed or answers:
 # the error the SDK sees, the http and error events, and whether every
 # event reads clean.
 def _scrub(vin):
@@ -406,8 +409,9 @@ def _scrub(vin):
                        'version': '1.0.0', 'target': 'py'},
               'feature': {}, 'options': {'server': {}, 'auth': {'prefix': 'Bearer'}},
               'entity': {}}
-    ctx = _Fake(client=client, utility=utility, options={'apikey': d['apikey']},
+    ctx = _Fake(client=client, utility=utility, options={'feature': {}},
                 config=config, op=None, entity=None, result=None)
+    station._hoist(d['plugin'], d['apikey'])
     adapter = adapter_feature(station, None)
     client.features.append(adapter)
     adapter.init(ctx, {'active': True})
@@ -432,8 +436,9 @@ def _scrub(vin):
 
 
 # One request through a fake SDK's transport with no proxy anywhere, the
-# instance's block in the station's profile: how many requests reached the
-# wire, the error the SDK gets back, and the http and error events.
+# instance's block in the station's profile, as the operation `op` where it
+# is given: how many requests reached the wire, the error the SDK gets back,
+# and the http and error events.
 def _solo(vin):
     d = denull(vin)
     station = Station({'proxy': d['proxy'], 'config': {
@@ -457,9 +462,11 @@ def _solo(vin):
     client.features.append(adapter)
     adapter.init(ctx, {'active': True})
 
+    op = d.get('op')
+    fctx = _Fake(client=client, op=None if op is None else _Fake(**op))
     err = None
     try:
-        _res, failure = utility.fetcher(ctx, d['url'], {'method': 'GET', 'headers': {}})
+        _res, failure = utility.fetcher(fctx, d['url'], {'method': 'GET', 'headers': {}})
         if failure is not None:
             err = str(failure)
     except Exception as e:
@@ -487,6 +494,15 @@ DRIVERS = {
 
     'substitute': lambda vin: substitute(
         vin['url'], vin['headers'], vin['placeholder'], vin['value']),
+
+    'construct': lambda vin: construct(
+        denull(vin), placeholder_for(vin['plugin'])),
+
+    'fill': lambda vin: fill(vin['place'], vin['placeholder'], vin['url'],
+                             vin.get('defurl'), vin['headers']),
+
+    'allow': lambda vin: allow_check(
+        denull(vin.get('allow')), vin.get('op'), vin.get('method')),
 
     'descriptor': lambda vin: normalize_descriptor(
         vin['config'], vin['feature'])[0],

@@ -404,14 +404,15 @@ AttachOpName = Struct.new(:entity, :name)
 AttachResult = Struct.new(:ok, :err)
 
 # One SDK bound to the station as the carried adapter binds it, sending as
-# the SDK's pipeline does: the placeholder in its auth header.
+# the SDK's pipeline does: the placeholder in its auth header, as station's
+# construction plants it.
 class Harness
   attr_reader :client, :utility, :options, :ctx, :adapter
 
   def initialize(st, slug, fetcher)
     @client = AttachClient.new
     @utility = AttachUtility.new(fetcher)
-    @options = { 'apikey' => '' }
+    @options = { 'apikey' => VoxgigStation.placeholder_for(slug) }
     @ctx = AttachCtx.new(@client, @utility, @options, sdk_config(slug))
     @adapter = VoxgigStation.adapter_feature(st, nil)
     @client.features << @adapter

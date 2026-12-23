@@ -64,10 +64,13 @@ library's `http.client`, and keeps its heartbeats, event batches and
 reprobes on threads of its own, so attaching adds no dependency.
 
 Secrets resolve through [voxgig/sekreto](https://github.com/voxgig/sekreto)'s
-Python port (`voxgig-sekreto`); the SDK's `options["apikey"]` holds only
-the `[station:<instance>]` placeholder and the middleware swaps the real
-value in at send time, into a copied fetchdef (copy-on-inject —
-`ctrl.explain`/`ctx.spec` never see the value).
+Python port (`voxgig-sekreto`). The SDK's options never hold the value:
+construction takes any credential out of them, and an instance named
+before construction is built with the `[station:<instance>]`
+placeholder in its place. The middleware places the placeholder where
+the SDK put none, and swaps the real value in at send time, into a
+copied fetchdef (copy-on-inject — `ctrl.explain`/`ctx.spec` never see
+the value).
 
 The config grammar validates through the Python port of
 [voxgig/struct](https://github.com/voxgig/struct). An installed station
@@ -86,18 +89,21 @@ under test. sekreto and struct are the two this port declares.
 | `voxgig_station/proxylink.py` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward` |
 | `voxgig_station/ref.py` | the ref grammar, and the wording of its two rules |
 | `voxgig_station/adapter.py` | `feature_binding` (both entry paths) + the carried adapter for `connect`/`adopt` |
+| `voxgig_station/construct.py` | what construction hands an SDK's constructor: the credentials taken out, the placeholder put in, and where the transport places it (§3.6) |
+| `voxgig_station/allow.py` | the allowlist station enforces at `PrePoint` and in its transport (§16) |
 | `voxgig_station/shape.py` | `normalize_config`/`validate_config`: the §4 grammar, the §4.4 workarounds, the §5.2 credential scans, and each `api` and `sdk` key held to what its map is keyed by |
 | `voxgig_station/feature.py` | the §8 three-level merge, the order resolver, the descriptor-derived checker |
 | `voxgig_station/factory.py` | the process-global factory table (`provide`, §6.2) |
 | `voxgig_station/loader.py` | `load_sync`: `importlib` by module name, behind `check_package` (§6.3) |
 | `voxgig_station/descriptor.py` | descriptor normalizer, canonical serializer, `envtoken`/`secretname_default` |
-| `voxgig_station/secrets.py` | the sekreto-backed broker: miss vs error, exact-value scrub (no length floor) |
+| `voxgig_station/secrets.py` | the sekreto-backed broker: miss vs error, exact-value scrub (no length floor), and the placeholder's fill |
 | `voxgig_station/profile.py` | `station.json` lookup, config scope, profile selection + merge (providers replace wholesale) |
 | `voxgig_station/structhome.py` | finds voxgig/struct: the installed package, else a sibling checkout |
 | `voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as package data; `make sync-shape` writes it |
 | `voxgig_station/events.py` | the bounded ring + tap |
 | `voxgig_station/error.py` | the pinned error-code catalog |
-| `tests/test_conform.py` | the corpus (`spec/station.json`), all nineteen sections, through the Python voxgig/omni runner |
+| `tests/test_conform.py` | the corpus (`spec/station.json`), all twenty-two sections, through the Python voxgig/omni runner |
+| `tests/test_construct.py` | construction against an SDK that reads its options once, as sdkgen 4.67.0 and later build it |
 | `tests/test_attach.py` | attaching, against a fake proxy that speaks the wire (`tests/attachkit.py`) |
 | `tests/test_attach_daemon.py` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
 | `tests/test_bytes.py` | the bytes an `http` event counts |
@@ -176,7 +182,7 @@ The suite carries a **completeness guard**: `test_sections_covered`
 asserts that the sections it runs (the `DRIVERS` table, from which the
 per-section tests are registered) plus its explicit `PENDING` list
 exactly cover the sections in the spec file, read as raw JSON. A corpus
-section silently not running is a failure, not a gap. All nineteen
+section silently not running is a failure, not a gap. All twenty-two
 sections run, the wire's three, `degrade`, `envelope` and `redact`,
 among them, since this port attaches to the proxy, so `PENDING` is
 empty.

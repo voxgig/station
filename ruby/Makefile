@@ -7,6 +7,7 @@ test:
 	ruby test/placement_test.rb
 	ruby test/exposure_test.rb
 	ruby test/conform_test.rb
+	ruby test/construct_test.rb
 	ruby test/quickstart_test.rb
 	ruby test/retrofit_test.rb
 	ruby test/attach_test.rb

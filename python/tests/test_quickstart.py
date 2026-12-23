@@ -140,6 +140,13 @@ st.close()
 '''
 
 
+def options_of(pad):
+    """sdkgen 5.0 names the accessor `options`, a property; earlier SDKs
+    `options_map()`."""
+    om = getattr(pad, 'options_map', None)
+    return om() if callable(om) else pad.options
+
+
 def kinds(st, kind):
     return [e for e in st.events() if kind == e['kind']]
 
@@ -178,14 +185,31 @@ class QuickstartPy(unittest.TestCase):
 
         st.close()
 
-    def test_options_and_prepare_are_placeholder_safe_r1(self):
+    def test_options_and_prepare_never_hold_the_key_r1(self):
         os.environ['TASKPAD_APIKEY'] = APIKEY
 
         st = Station.open({'config': None})
         pad = st.connect(TaskpadSDK, {'base': BASE})
 
-        self.assertEqual(PLACEHOLDER, pad.options_map()['apikey'])
+        # The key is out of app code's way: options() never exposes the
+        # value, prepare() output is safe to hand to an agent (5.3, 11).
+        self.assertNotIn(APIKEY, repr(options_of(pad)))
+        fetchdef = pad.prepare({'path': '/api/todo', 'method': 'GET'})
+        self.assertNotIn(APIKEY, str(fetchdef))
 
+        # And the wire still gets the real value, which the transport places.
+        self.assertIsInstance(pad.Todo().list(), list)
+        self.assertNotIn(APIKEY, json.dumps(st.events()))
+
+        st.close()
+
+    def test_a_named_instance_is_constructed_with_the_placeholder_r1(self):
+        os.environ['TASKPAD_APIKEY'] = APIKEY
+
+        st = Station.open({'config': None})
+        pad = st.connect(TaskpadSDK, {'instance': 'taskpad', 'base': BASE})
+
+        self.assertEqual(PLACEHOLDER, options_of(pad)['apikey'])
         fetchdef = pad.prepare({'path': '/api/todo', 'method': 'GET'})
         self.assertIn(PLACEHOLDER, str(fetchdef['headers']))
         self.assertNotIn(APIKEY, str(fetchdef))
@@ -199,7 +223,8 @@ class QuickstartPy(unittest.TestCase):
         st = Station.open({'config': None})
         pad = st.adopt(TaskpadSDK, {'apikey': APIKEY, 'base': BASE})
 
-        self.assertEqual(PLACEHOLDER, pad.options_map()['apikey'])
+        self.assertNotIn(APIKEY, repr(options_of(pad)),
+                         'the SDK never holds the key')
         self.assertIsInstance(pad.Todo().list(), list)
 
         warns = [e for e in kinds(st, 'station')
@@ -275,9 +300,9 @@ class QuickstartPy(unittest.TestCase):
         os.environ['TASKPAD_APIKEY'] = APIKEY
 
         st = Station.open({'config': None})
-        pad = TaskpadSDK(st.options({'base': BASE}))
+        pad = TaskpadSDK(st.options('taskpad', {'base': BASE}))
 
-        self.assertEqual(PLACEHOLDER, pad.options_map()['apikey'])
+        self.assertEqual(PLACEHOLDER, options_of(pad)['apikey'])
         self.assertIsInstance(pad.Todo().list(), list)
 
         http = kinds(st, 'http')
@@ -336,8 +361,8 @@ class QuickstartPy(unittest.TestCase):
         pad = st.connect(TaskpadSDK, {'base': BASE})
         pad.Todo().list()
 
-        self.assertNotIn(APIKEY, repr(pad.options_map()))
-        self.assertNotIn(APIKEY, pprint.pformat(pad.options_map()))
+        self.assertNotIn(APIKEY, repr(options_of(pad)))
+        self.assertNotIn(APIKEY, pprint.pformat(options_of(pad)))
 
         st.close()
 

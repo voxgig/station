@@ -77,6 +77,88 @@ module VoxgigStation
     { 'url' => url[0..q] + query + url[stop..], 'headers' => out }
   end
 
+  # Whether the placeholder is where `substitute` would find it.
+  def holds(url, headers, placeholder)
+    return false if '' == placeholder
+    return true if headers.is_a?(Hash) && headers.each_value.any? { |v| v.is_a?(String) && v.include?(placeholder) }
+
+    q = url.index('?')
+    hash_at = url.index('#')
+    return false if q.nil? || (!hash_at.nil? && hash_at < q)
+
+    stop = hash_at.nil? ? url.length : hash_at
+    ((q + 1)...stop).any? { |i| query_match_at(url, i, stop, placeholder).positive? }
+  end
+
+  # The placeholder where the SDK placed no credential, by the proxy's rules
+  # (`fillCredential`): a request that holds one keeps what it holds. The
+  # headers are a copy.
+  def fill(place, placeholder, url, defurl, headers)
+    out = headers.is_a?(Hash) ? headers.dup : {}
+    filled = { 'url' => url, 'headers' => out }
+    filled['defurl'] = defurl unless defurl.nil?
+    if !place.is_a?(Hash) || holds(url, out, placeholder) ||
+       (defurl.is_a?(String) && holds(defurl, nil, placeholder))
+      return filled
+    end
+
+    if 'query' == place['in']
+      filled['url'] = fill_query(url, place['name'], placeholder)
+      filled['defurl'] = fill_query(defurl, place['name'], placeholder) if defurl.is_a?(String)
+      return filled
+    end
+
+    if 'cookie' == place['in']
+      pair = place['name'] + '=' + placeholder
+      at = out.keys.find { |h| 'cookie' == h.to_s.downcase }
+      if at.nil?
+        out['cookie'] = pair
+        return filled
+      end
+      jar = out[at].is_a?(String) ? out[at] : ''
+      return filled if jar.split(';').any? { |c| c.strip.split('=', -1).fetch(0, '') == place['name'] }
+
+      out[at] = '' == jar ? pair : jar + '; ' + pair
+      return filled
+    end
+
+    name = place['name'].downcase
+    same = out.keys.select { |h| name == h.to_s.downcase }
+    return filled if same.any? { |h| out[h].is_a?(String) && '' != out[h] }
+
+    same.each { |h| out.delete(h) }
+    out[name] = '' == place['prefix'] ? placeholder : place['prefix'] + ' ' + placeholder
+    filled
+  end
+
+  # A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+  def fill_query(url, name, placeholder)
+    hash_at = url.index('#')
+    stop = hash_at.nil? ? url.length : hash_at
+    q = url[0, stop].index('?')
+    unless q.nil?
+      url[(q + 1)...stop].split('&', -1).each do |pair|
+        cut = pair.index('=')
+        return url if name == form_decode(cut.nil? ? pair : pair[0, cut])
+      end
+    end
+    sep = if q.nil?
+            '?'
+          else
+            q == stop - 1 ? '' : '&'
+          end
+    url[0, stop] + sep + encode_query_value(name) + '=' + encode_query_value(placeholder) + url[stop..]
+  end
+
+  # A key with a malformed escape names no parameter, as Go's ParseQuery skips it.
+  def form_decode(text)
+    return nil if text.match?(/%(?![0-9A-Fa-f]{2})/)
+
+    out = text.b.tr('+', ' ').gsub(/%([0-9A-Fa-f]{2})/n) { [Regexp.last_match(1).hex].pack('C') }
+    out.force_encoding(Encoding::UTF_8)
+    out.valid_encoding? ? out : nil
+  end
+
   # Every form of every value is matched against the original text and the
   # union of the matches redacted, so no replacement can hide another form.
   # Bytes, not characters: indexing a multibyte string by character is linear.
@@ -120,8 +202,8 @@ module VoxgigStation
       # flight.
       @sekreto = VoxgigSekreto::Sekreto.new('plugins' => VoxgigSekreto::Plugins::ALL,
                                             'providers' => providers, 'cache' => false)
-      # Values hoisted by adopt() from resident options apikey
-      # (design station.md 3.1).
+      # Resident credentials construction took out, by instance and
+      # position (design station.md 3.6).
       @overrides = {}
       @cache = {}
       @refreshes = 0
@@ -130,15 +212,23 @@ module VoxgigStation
       @mutex = Mutex.new
     end
 
-    def hoist(instance, value)
+    def hoist(instance, value, index = 0)
       @mutex.synchronize do
-        @overrides[instance] = value
-        @held << value
+        held = (@overrides[instance] ||= [])
+        held[index] = value
       end
+      hold(value)
     end
 
-    def hoisted?(instance)
-      @mutex.synchronize { @overrides.key?(instance) }
+    def hoisted?(instance, index = 0)
+      @mutex.synchronize { !(@overrides[instance] || [])[index].nil? }
+    end
+
+    # A value the scrub keeps out of events and errors, never placed.
+    def hold(value)
+      return unless value.is_a?(String) && '' != value
+
+      @mutex.synchronize { @held << value unless @held.include?(value) }
     end
 
     # Resolve the value for a plugin's secret name. Misses and store
@@ -156,9 +246,9 @@ module VoxgigStation
     #
     # Keying the cache by instance instead is the defect this replaces:
     # at 26 instances over 20 apis it turns one store round-trip into 26.
-    def value(instance, name)
+    def value(instance, name, index = 0)
       refreshes = @mutex.synchronize do
-        override = @overrides[instance]
+        override = (@overrides[instance] || [])[index]
         return override unless override.nil?
 
         cached = @cache[name]
@@ -177,10 +267,8 @@ module VoxgigStation
         raise StationError.new('station_secret_error', e.message.to_s)
       end
 
-      @mutex.synchronize do
-        @cache[name] = value if refreshes == @refreshes
-        @held << value
-      end
+      @mutex.synchronize { @cache[name] = value if refreshes == @refreshes }
+      hold(value)
       value
     end
 

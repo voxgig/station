@@ -37,7 +37,12 @@ except ImportError:
                 sys.path.insert(0, os.path.abspath(os.path.join(cand, 'python')))
                 break
 
-from voxgig_station import Station, StationError, adapter_feature  # noqa: E402
+from voxgig_station import (  # noqa: E402
+    Station,
+    StationError,
+    adapter_feature,
+    placeholder_for,
+)
 
 ATTACH_TOKEN = 'token-attach-5f1e2d3c4b5a6978'
 ATTACH_VALUE = 'sk_live_attach_1'
@@ -401,12 +406,13 @@ class FakeCtx:
 
 class Harness:
     """One SDK bound to the station as the carried adapter binds it, sending
-    as the SDK's pipeline does: the placeholder in its auth header."""
+    as the SDK's pipeline does: the placeholder in its auth header, as
+    station's construction plants it."""
 
     def __init__(self, st, slug, fetcher):
         self.client = FakeClient()
         self.utility = FakeUtility(fetcher)
-        self.options = {'apikey': ''}
+        self.options = {'apikey': placeholder_for(slug)}
         self.ctx = FakeCtx(self.client, self.utility, self.options,
                            sdk_config(slug))
         self.adapter = adapter_feature(st, None)
