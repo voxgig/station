@@ -305,7 +305,9 @@ every language, and can ship in 0.3.x:
   now; and go and php escaped two characters `JSON.stringify` does not,
   four ports wrote an unpaired surrogate raw, and twelve showed a
   refused value in their own way, where each writes the canonical's
-  text now (W2.28).
+  text now. The daemon wrote a numeric id of a million or more in
+  exponent form, and kept a credential that an upstream's JSON echoed
+  with escapes; it does neither now (W2.28).
 - Found while W2.28's c and cpp part was prepared, with no issue: with
   the machine's language set to Turkish, java, lua and cpp built the
   wrong credential names, and with it set to German, c and cpp read
@@ -313,6 +315,9 @@ every language, and can ship in 0.3.x:
 - Found while W2.29's corpus entries were written, with no issue: where
   a descriptor's text field holds a number or a boolean, every port but
   javascript writes some of them otherwise than the canonical (W2.30).
+- Found while W2.28's daemon part was prepared, with no issue: the
+  daemon sends a path parameter of `.` or `..`, which a generated SDK
+  refuses, so that a server reads the path as another route (W2.31).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

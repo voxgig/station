@@ -14,6 +14,7 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	_ "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // captureSchema is the layout this daemon writes; a file from a later one
@@ -156,7 +157,7 @@ func (d *captureDB) add(e *CaptureEntry, next uint64, gone uint64) error {
 	}
 	defer tx.Rollback()
 	if e.ID > gone {
-		text, err := json.Marshal(e)
+		text, err := jsjson.Marshal(e)
 		if err != nil {
 			return err
 		}

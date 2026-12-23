@@ -187,10 +187,3 @@ func decodeOrError(resp *http.Response) (map[string]any, error) {
 	}
 	return m, nil
 }
-
-// jsonEncoder is the shared indenting encoder for verb output.
-func jsonEncoder(w io.Writer) *json.Encoder {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc
-}

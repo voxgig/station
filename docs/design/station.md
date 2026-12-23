@@ -1184,7 +1184,10 @@ value *that* sekreto instance resolved — and without sekreto's
 four-character readability floor, which is right for logs and wrong
 here. On this boundary and in capture redaction, station scrubs
 every resolved credential exactly, whatever its length, because the
-promise is absolute. With that in place, an agent given full
+promise is absolute. An echo may stand inside JSON, whose writer can
+escape any character of it (`/` as `\/` in PHP, `+` as `\u002B` in
+.NET), so a value is found with a JSON string's escapes too, as it is
+or percent-encoded. With that in place, an agent given full
 station access can
 operate every integration without being *able* to read a credential
 — the §5 caveats about in-process code do not apply on the MCP side

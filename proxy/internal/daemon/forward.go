@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // forwardEnvelope is §8.2's request envelope. Header values may be a
@@ -313,7 +315,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var env forwardEnvelope
-	if err := json.Unmarshal(body, &env); err != nil {
+	if err := jsjson.Unmarshal(body, &env); err != nil {
 		writeError(w, http.StatusBadRequest, CodeForwardInvalid,
 			"envelope is not a JSON object: "+err.Error())
 		return
@@ -508,7 +510,7 @@ func descriptorBase(descriptor json.RawMessage) string {
 	var probe struct {
 		Base string `json:"base"`
 	}
-	_ = json.Unmarshal(descriptor, &probe)
+	_ = jsjson.Unmarshal(descriptor, &probe)
 	return probe.Base
 }
 
@@ -516,7 +518,7 @@ func descriptorAuth(descriptor json.RawMessage) *mcpAuth {
 	var probe struct {
 		Auth *mcpAuth `json:"auth"`
 	}
-	_ = json.Unmarshal(descriptor, &probe)
+	_ = jsjson.Unmarshal(descriptor, &probe)
 	return probe.Auth
 }
 
@@ -578,10 +580,9 @@ func hasUnscrubbableCredential(headers http.Header, redactNames map[string]bool,
 }
 
 // bodyCredentialRe finds credential-shaped assignments in a request
-// body - `client_secret=...` in a form post, `"refresh_token": "..."`
-// in JSON - covering the token-exchange shape §15's header rule cannot
-// see. It is the body analogue of redactHeaderList: a shape test, not a
-// value test, because the proxy has no other way to know.
+// body, `client_secret=...` in a form post or `"refresh_token": "..."`
+// in JSON, which §15's header rule cannot see. It tests the shape, as the
+// proxy cannot know the value.
 var bodyCredentialRe = regexp.MustCompile(
 	`(?i)"?\b(client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
 		`access[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|` +
@@ -592,19 +593,13 @@ func hasUnscrubbableBodyCredential(body string, values []string) bool {
 	if body == "" {
 		return false
 	}
+	forms := formsOf(values)
 	for _, m := range bodyCredentialRe.FindAllStringSubmatch(body, -1) {
 		value := m[2]
 		if value == "" || placeholderRe.MatchString(value) {
 			continue
 		}
-		covered := false
-		for _, form := range scrubForms(values) {
-			if strings.Contains(value, form) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
+		if _, covered := forms.redact(value); !covered {
 			return true
 		}
 	}

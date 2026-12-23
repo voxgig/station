@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // Each verb here is the CLI form of an MCP tool (§6, §7, §11): one
@@ -34,7 +36,7 @@ func (e *toolFailure) Error() string {
 }
 
 func callTool(c *client, name string, args map[string]any) (map[string]any, error) {
-	msg, err := json.Marshal(map[string]any{
+	msg, err := jsjson.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": name, "arguments": args},
 	})
@@ -100,7 +102,7 @@ func connect(urlF, tokenF, tokenFileF *string) (*client, error) {
 }
 
 func printPayload(payload map[string]any) error {
-	return jsonEncoder(stdout).Encode(payload)
+	return printJSON(payload)
 }
 
 func describeCmd(args []string) error {
@@ -160,7 +162,7 @@ func callCmd(args []string) error {
 		toolArgs["query"] = map[string]any(query)
 	}
 	if *dataF != "" {
-		var data any
+		var data json.RawMessage
 		if err := json.Unmarshal([]byte(*dataF), &data); err != nil {
 			return fmt.Errorf("--data is not JSON: %v", err)
 		}

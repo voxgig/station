@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -44,7 +45,9 @@ func TestStationCallBuildsTheRequestAsTheSDKDoes(t *testing.T) {
 }
 
 func TestCanonicalPointFallsBackToTheFirst(t *testing.T) {
-	action := func(name string) map[string]any { return map[string]any{"$action": name} }
+	action := func(name string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"$action": json.RawMessage(`"` + name + `"`)}
+	}
 	points := []mcpPoint{{Path: "/a", Select: action("a")}, {Path: "/b", Select: action("b")}}
 	if got := canonicalPoint(points).Path; got != "/a" {
 		t.Errorf("all action routes: got %q, want the first, /a", got)

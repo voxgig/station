@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 var acceptedProtocols = map[string]bool{"1": true}
@@ -365,7 +367,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req registerRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := jsjson.Unmarshal(body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, CodeRegisterInvalid,
 			"register body is not a JSON object: "+err.Error())
 		return
@@ -422,7 +424,7 @@ func pluginLabel(descriptor json.RawMessage) string {
 		Name string `json:"name"`
 		Slug string `json:"slug"`
 	}
-	if err := json.Unmarshal(descriptor, &probe); err == nil {
+	if err := jsjson.Unmarshal(descriptor, &probe); err == nil {
 		if probe.Slug != "" {
 			return probe.Slug
 		}
@@ -517,7 +519,7 @@ func eventPlugin(line []byte) string {
 	var probe struct {
 		Plugin string `json:"plugin"`
 	}
-	_ = json.Unmarshal(line, &probe)
+	_ = jsjson.Unmarshal(line, &probe)
 	return probe.Plugin
 }
 

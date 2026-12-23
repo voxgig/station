@@ -74,6 +74,7 @@ func TestTranscriptIsReadStrictly(t *testing.T) {
 		{"another version", `{"transcript":2,"exchanges":[]}`, `"transcript" must be 1`},
 		{"an unknown field", `{"transcript":1,"exchange":[]}`, `unknown field "exchange"`},
 		{"an unknown request field", ex(`{"method":"GET","url":"https://a.test/","hedaers":{}}`, `{}`), `unknown field "hedaers"`},
+		{"a field in other letters", `{"Transcript":1,"exchanges":[]}`, `unknown field "Transcript"`},
 		{"trailing data", `{"transcript":1} {}`, "trailing data"},
 		{"no method", ex(`{"url":"https://a.test/"}`, `{}`), "exchange #0: request.method is required"},
 		{"a relative url", ex(`{"method":"GET","url":"/item"}`, `{}`), "absolute http or https URL"},
