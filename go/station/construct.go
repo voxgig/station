@@ -1,5 +1,7 @@
 // What station hands an SDK's constructor (design §3.6). Nothing is written
 // into an SDK's options after this.
+//
+// A port of typescript/src/construct.ts, which is canonical.
 package station
 
 import (

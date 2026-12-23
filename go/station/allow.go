@@ -1,4 +1,6 @@
 // The allowlist station enforces itself (design §16).
+//
+// A port of typescript/src/allow.ts, which is canonical.
 package station
 
 import "strings"
