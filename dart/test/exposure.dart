@@ -19,10 +19,11 @@ void exposureCases(void Function(String, FutureOr<void> Function()) testcase) {
         'the entry keeps no key');
   });
 
-  testcase('exposure: inverted binding, the activation entry holds no key', () {
+  testcase('exposure: inverted binding, the options hold neither', () {
     final st = Station({'config': null, 'proxy': 'off'});
     final options = st.options({'apikey': SECRET});
-    eq(options['apikey'], SECRET, 'the SDK still gets the key it is given');
+    check(!options.containsKey('apikey'), 'construction takes the key out');
+    check(!options.toString().contains(SECRET), 'the options hold no secret');
     check(!options['feature']['station'].toString().contains(SECRET), 'the entry holds no secret');
   });
 }

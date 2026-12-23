@@ -21,9 +21,10 @@ String envtoken(dynamic name) {
 // The default sekreto name for a plugin (design station.md 5.1):
 // envtoken(slug) lowercased, plus '.apikey'. sekreto's envkey() then
 // yields exactly the env var the SDK's README documents:
-// gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-String secretnameDefault(dynamic slug) {
-  return envtoken(slug).toLowerCase() + '.apikey';
+// gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential, Basic's
+// password, takes '.secret'.
+String secretnameDefault(dynamic slug, [dynamic index]) {
+  return envtoken(slug).toLowerCase() + (1 == index ? '.secret' : '.apikey');
 }
 
 // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -101,7 +102,8 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
       : 'unknown';
 
   final server = <Map<String, dynamic>>[];
-  final svr = _mget(options, 'server') ?? {};
+  final variable = _mget(_mget(options, 'server'), 'variable');
+  final svr = variable is Map ? variable : _mget(options, 'server') ?? {};
   if (svr is Map) {
     final skeys = svr.keys.map((k) => k.toString()).toList()..sort();
     for (final k in skeys) {
@@ -109,22 +111,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
     }
   }
 
-  final authActive = null != _mget(options, 'auth');
-  final auth = <String, dynamic>{
-    'active': authActive,
-    'prefix':
-        authActive ? _text(_mget(_mget(options, 'auth'), 'prefix') ?? '') : '',
-    'secretname': secretnameDefault(slug),
-  };
-  // sdkgen writes these only where they differ from a header named Authorization.
-  if (authActive) {
-    for (final key in ['name', 'in']) {
-      final value = _mget(_mget(options, 'auth'), key);
-      if (_nonempty(value)) {
-        auth[key] = value;
-      }
-    }
-  }
+  final auth = _authOf(config, slug);
 
   final entities = <String, dynamic>{};
   final entdefs = _mget(config, 'entity') ?? {};
@@ -237,6 +224,96 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   };
 
   return Normalized(descriptor, warnings);
+}
+
+// sdkgen writes `auth.name` and `auth.in` only where they differ from a
+// header named Authorization, and its newer configs `in` on the scheme alone.
+Map<String, dynamic> _authOf(dynamic config, String slug) {
+  final opts = _mget(_mget(config, 'options'), 'auth');
+  final active = opts is Map && false != opts['active'];
+  final auth = <String, dynamic>{
+    'active': active,
+    'prefix': opts is Map ? _truthyText(opts['prefix']) : '',
+    'secretname': secretnameDefault(slug),
+    'credential': <dynamic>[],
+  };
+  if (!active) {
+    return auth;
+  }
+
+  final primary = _primaryScheme(config);
+  if (_nonempty(opts['name'])) {
+    auth['name'] = opts['name'];
+  }
+  final where =
+      _nonempty(opts['in']) ? opts['in'] : _mget(_mget(primary, 'auth'), 'in');
+  if (_nonempty(where)) {
+    auth['in'] = where;
+  }
+
+  auth['kind'] = _credentialKind(_mget(primary, 'kind'), opts, where);
+
+  final needs = _mget(config, 'needs');
+  final options = needs is List && needs.isNotEmpty
+      ? [for (final n in needs.take(2)) _text(n)]
+      : 'basic' == auth['kind']
+          ? ['apikey', 'secret']
+          : ['apikey'];
+  auth['credential'] = [
+    for (var i = 0; i < options.length; i++)
+      <String, dynamic>{
+        'option': options[i],
+        'secretname': secretnameDefault(slug, i),
+      }
+  ];
+  return auth;
+}
+
+// The scheme whose `needs` are the config's, else the first.
+dynamic _primaryScheme(dynamic config) {
+  final listed = _mget(config, 'schemes');
+  final schemes = listed is List ? listed.whereType<Map>().toList() : <Map>[];
+  final needs = _jsonOf(_mget(config, 'needs'));
+  for (final s in schemes) {
+    final own = s['needs'] is List ? _jsonOf(s['needs']) : null;
+    if (null != own && own == needs) {
+      return s;
+    }
+  }
+  return schemes.isEmpty ? null : schemes.first;
+}
+
+const List<String> _KINDS = ['apikey', 'bearer', 'basic', 'hmac'];
+
+String _credentialKind(dynamic declared, Map opts, dynamic where) {
+  if (_KINDS.contains(declared)) {
+    return declared as String;
+  }
+  if (true == opts['basic']) {
+    return 'basic';
+  }
+  if ('bearer' == _truthyText(opts['prefix']).toLowerCase() &&
+      (null == where || 'header' == where)) {
+    return 'bearer';
+  }
+  return 'apikey';
+}
+
+// JavaScript's String(v || ''): a falsy value reads as empty.
+String _truthyText(dynamic v) =>
+    null == v || false == v || '' == v || (v is num && (0 == v || v.isNaN))
+        ? ''
+        : _text(v);
+
+String? _jsonOf(dynamic v) {
+  if (null == v) {
+    return null;
+  }
+  try {
+    return jsonEncode(v);
+  } catch (_e) {
+    return null;
+  }
 }
 
 // Canonical serialization (design station.md 4): UTF-8, object keys

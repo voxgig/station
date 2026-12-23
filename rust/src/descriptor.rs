@@ -30,7 +30,14 @@ pub fn envtoken(name: &str) -> String {
 /// lowercased, plus '.apikey'. sekreto's envkey() then yields exactly the
 /// env var the SDK's README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
 pub fn secretname_default(slug: &str) -> String {
-    format!("{}.apikey", envtoken(slug).to_lowercase())
+    secretname_at(slug, 0)
+}
+
+/// The default name of the credential at `index`: Basic's password, the
+/// second, is '.secret'.
+pub fn secretname_at(slug: &str, index: usize) -> String {
+    let suffix = if 1 == index { ".secret" } else { ".apikey" };
+    format!("{}{}", envtoken(slug).to_lowercase(), suffix)
 }
 
 fn legacy_slug(name: &str) -> String {
@@ -108,7 +115,11 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
     let target = sentinel(main, "target", "unknown");
 
     let mut server: Vec<Json> = Vec::new();
-    if let Some(Json::Map(svr)) = jget(options, "server") {
+    let svr = match jget(options, "server") {
+        Some(found) if matches!(jget(found, "variable"), Some(Json::Map(_))) => jget(found, "variable"),
+        found => found,
+    };
+    if let Some(Json::Map(svr)) = svr {
         for (key, val) in svr.iter() {
             server.push(jobj(vec![
                 ("name", jtext(key.clone())),
@@ -117,27 +128,7 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
         }
     }
 
-    let auth_cfg = jget(options, "auth");
-    let auth_active = matches!(auth_cfg, Some(found) if !matches!(found, Json::Null));
-    let auth_prefix = match auth_cfg {
-        Some(found) if auth_active => strdef(found, "prefix"),
-        _ => String::new(),
-    };
-    let mut auth_entries = vec![
-        ("active", Json::Bool(auth_active)),
-        ("prefix", jtext(auth_prefix)),
-        ("secretname", jtext(secretname_default(&slug))),
-    ];
-    // sdkgen writes these only where they differ from a header named Authorization.
-    if let Some(found) = auth_cfg.filter(|_| auth_active) {
-        for key in ["name", "in"] {
-            let text = strdef(found, key);
-            if !text.is_empty() {
-                auth_entries.push((key, jtext(text)));
-            }
-        }
-    }
-    let auth = jobj(auth_entries);
+    let auth = auth_of(config, &slug);
 
     let mut entities = BTreeMap::new();
     if let Some(Json::Map(entdefs)) = jget(config, "entity") {
@@ -255,6 +246,99 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
     ]);
 
     (descriptor, warnings)
+}
+
+// sdkgen writes `auth.name` and `auth.in` only where they differ from a
+// header named Authorization, and its newer configs `in` on the scheme alone.
+fn auth_of(config: &Json, slug: &str) -> Json {
+    let own = match jget(config, "options").and_then(|o| jget(o, "auth")) {
+        Some(found @ Json::Map(_)) => Some(found),
+        _ => None,
+    };
+    let active = own.is_some_and(|o| !matches!(jget(o, "active"), Some(Json::Bool(false))));
+    let prefix = own.map(|o| strdef(o, "prefix")).unwrap_or_default();
+    let mut entries = vec![
+        ("active", Json::Bool(active)),
+        ("prefix", jtext(prefix.clone())),
+        ("secretname", jtext(secretname_default(slug))),
+    ];
+    let Some(own) = own.filter(|_| active) else {
+        entries.push(("credential", Json::List(Vec::new())));
+        return jobj(entries);
+    };
+
+    let primary = primary_scheme(config);
+    let name = strdef(own, "name");
+    if !name.is_empty() {
+        entries.push(("name", jtext(name)));
+    }
+    let own_in = strdef(own, "in");
+    let at: Option<Json> = if !own_in.is_empty() {
+        Some(jtext(own_in))
+    } else {
+        primary.and_then(|p| jget(p, "auth")).and_then(|a| jget(a, "in")).cloned()
+    };
+    if let Some(Json::Str(text)) = &at {
+        if !text.is_empty() {
+            entries.push(("in", jtext(text.clone())));
+        }
+    }
+
+    let kind = credential_kind(primary.and_then(|p| jget(p, "kind")), own, &prefix, at.as_ref());
+    let options: Vec<String> = match jget(config, "needs") {
+        Some(Json::List(needs)) if !needs.is_empty() => needs.iter().take(2).map(jtextof).collect(),
+        _ if "basic" == kind => vec!["apikey".to_string(), "secret".to_string()],
+        _ => vec!["apikey".to_string()],
+    };
+    let credential = options
+        .into_iter()
+        .enumerate()
+        .map(|(i, option)| {
+            jobj(vec![
+                ("option", jtext(option)),
+                ("secretname", jtext(secretname_at(slug, i))),
+            ])
+        })
+        .collect();
+    entries.push(("kind", jtext(kind)));
+    entries.push(("credential", Json::List(credential)));
+    jobj(entries)
+}
+
+// The scheme whose `needs` are the config's, else the first.
+fn primary_scheme(config: &Json) -> Option<&Json> {
+    let schemes: Vec<&Json> = match jget(config, "schemes") {
+        Some(Json::List(items)) => items.iter().filter(|s| matches!(s, Json::Map(_))).collect(),
+        _ => Vec::new(),
+    };
+    let needs = jget(config, "needs").map(|n| n.json());
+    schemes
+        .iter()
+        .find(|s| matches!(jget(s, "needs"), Some(own @ Json::List(_)) if needs == Some(own.json())))
+        .or(schemes.first())
+        .copied()
+}
+
+const KINDS: [&str; 4] = ["apikey", "bearer", "basic", "hmac"];
+
+fn credential_kind(declared: Option<&Json>, own: &Json, prefix: &str, at: Option<&Json>) -> String {
+    if let Some(Json::Str(kind)) = declared {
+        if KINDS.contains(&kind.as_str()) {
+            return kind.clone();
+        }
+    }
+    if matches!(jget(own, "basic"), Some(Json::Bool(true))) {
+        return "basic".to_string();
+    }
+    let header = match at {
+        None | Some(Json::Null) => true,
+        Some(Json::Str(text)) => "header" == text,
+        Some(_) => false,
+    };
+    if "bearer" == prefix.to_lowercase() && header {
+        return "bearer".to_string();
+    }
+    "apikey".to_string()
 }
 
 /// bytewise, no insignificant whitespace, minimal JSON escaping. The

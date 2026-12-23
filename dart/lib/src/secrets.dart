@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 
+import 'construct.dart' show Place;
 import 'error.dart';
 import 'vendor/sekreto/plugins/plugins.dart' show allplugins;
 import 'vendor/sekreto/src/sekreto.dart' as sekreto;
@@ -119,6 +120,165 @@ Substituted substitute(
       url.substring(0, q + 1) + query.toString() + url.substring(end), out);
 }
 
+// Whether the placeholder is where `substitute` would find it.
+bool holds(String url, dynamic headers, String placeholder) {
+  if ('' == placeholder) {
+    return false;
+  }
+  if (headers is Map) {
+    for (final v in headers.values) {
+      if (v is String && v.contains(placeholder)) {
+        return true;
+      }
+    }
+  }
+  final q = url.indexOf('?');
+  final hash = url.indexOf('#');
+  if (-1 == q || (-1 != hash && hash < q)) {
+    return false;
+  }
+  final end = -1 == hash ? url.length : hash;
+  for (var i = q + 1; i < end; i++) {
+    if (0 < _matchAt(url, i, end, placeholder)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A filled request: its URL, the fetchdef's own URL where it has one, and a
+// copy of its headers.
+class Filled {
+  String url;
+  String? defurl;
+  final Map<String, dynamic> headers;
+  Filled(this.url, this.defurl, this.headers);
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'url': url,
+        if (null != defurl) 'defurl': defurl,
+        'headers': headers,
+      };
+}
+
+// The placeholder where the SDK placed no credential, by the proxy's rules
+// (`fillCredential`): a request that holds one keeps what it holds.
+Filled fill(Place? place, String placeholder, String url, String? defurl,
+    dynamic headers) {
+  final out = <String, dynamic>{};
+  if (headers is Map) {
+    headers.forEach((k, v) => out[k.toString()] = v);
+  }
+  final filled = Filled(url, defurl, out);
+  if (null == place ||
+      holds(url, out, placeholder) ||
+      (null != defurl && holds(defurl, null, placeholder))) {
+    return filled;
+  }
+
+  if ('query' == place.at) {
+    filled.url = fillQuery(url, place.name, placeholder);
+    if (null != defurl) {
+      filled.defurl = fillQuery(defurl, place.name, placeholder);
+    }
+    return filled;
+  }
+
+  if ('cookie' == place.at) {
+    final pair = place.name + '=' + placeholder;
+    String? at;
+    for (final h in out.keys) {
+      if ('cookie' == h.toLowerCase()) {
+        at = h;
+        break;
+      }
+    }
+    if (null == at) {
+      out['cookie'] = pair;
+      return filled;
+    }
+    final jar = out[at] is String ? out[at] as String : '';
+    if (jar.split(';').any((c) => c.trim().split('=')[0] == place.name)) {
+      return filled;
+    }
+    out[at] = '' == jar ? pair : jar + '; ' + pair;
+    return filled;
+  }
+
+  final name = place.name.toLowerCase();
+  final same = out.keys.where((h) => name == h.toLowerCase()).toList();
+  if (same.any((h) => out[h] is String && '' != out[h])) {
+    return filled;
+  }
+  for (final h in same) {
+    out.remove(h);
+  }
+  out[name] = '' == place.prefix ? placeholder : place.prefix + ' ' + placeholder;
+  return filled;
+}
+
+// A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+String fillQuery(String url, String name, String placeholder) {
+  final hash = url.indexOf('#');
+  final end = -1 == hash ? url.length : hash;
+  final q = url.substring(0, end).indexOf('?');
+  if (-1 != q) {
+    for (final pair in url.substring(q + 1, end).split('&')) {
+      final cut = pair.indexOf('=');
+      if (name == _formDecode(-1 == cut ? pair : pair.substring(0, cut))) {
+        return url;
+      }
+    }
+  }
+  final sep = -1 == q
+      ? '?'
+      : q == end - 1
+          ? ''
+          : '&';
+  return url.substring(0, end) +
+      sep +
+      encodeQueryValue(name) +
+      '=' +
+      encodeQueryValue(placeholder) +
+      url.substring(end);
+}
+
+// A key with a malformed escape names no parameter, as Go's ParseQuery skips
+// it. Uri.decodeComponent refuses a raw non-ASCII character, which a form
+// decoder keeps.
+String? _formDecode(String text) {
+  final bytes = <int>[];
+  final units = text.replaceAll('+', ' ');
+  for (var i = 0; i < units.length; i++) {
+    final unit = units.codeUnitAt(i);
+    if (0x25 != unit) {
+      final end = i + 1 < units.length &&
+              0xD800 <= unit &&
+              unit < 0xDC00
+          ? i + 2
+          : i + 1;
+      bytes.addAll(utf8.encode(units.substring(i, end)));
+      i = end - 1;
+      continue;
+    }
+    if (i + 3 > units.length) {
+      return null;
+    }
+    final hi = _hexValue(units.codeUnitAt(i + 1));
+    final lo = _hexValue(units.codeUnitAt(i + 2));
+    if (hi < 0 || lo < 0) {
+      return null;
+    }
+    bytes.add(hi * 16 + lo);
+    i += 2;
+  }
+  try {
+    return utf8.decode(bytes);
+  } catch (_e) {
+    return null;
+  }
+}
+
 bool validname(dynamic name) => sekreto.validname(name);
 
 String envkey(dynamic name, [String prefix = '']) {
@@ -139,9 +299,9 @@ Map<String, dynamic> _options(dynamic provider) => provider is Map
 class SecretBroker {
   final sekreto.Sekreto _sekreto;
 
-  // Values hoisted by adopt() from a resident options apikey (design
-  // station.md 3.1).
-  final Map<String, String> _overrides = {};
+  // Resident credentials construction took out, by instance and position
+  // (design station.md 3.6).
+  final Map<String, List<String?>> _overrides = {};
 
   // One resolved value per secret name, so instances that share a secret
   // share its value. A hoisted value stays the instance's own.
@@ -172,18 +332,34 @@ class SecretBroker {
     }
   }
 
-  void hoist(String slug, String value) {
-    _overrides[slug] = value;
-    _held.add(value);
+  void hoist(String slug, String value, [int index = 0]) {
+    final held = _overrides.putIfAbsent(slug, () => <String?>[]);
+    while (held.length <= index) {
+      held.add(null);
+    }
+    held[index] = value;
+    hold(value);
   }
 
-  bool hoisted(String slug) => _overrides.containsKey(slug);
+  bool hoisted(String slug, [int index = 0]) => null != _override(slug, index);
+
+  // A value the scrub keeps out of events and errors, never placed.
+  void hold(String value) {
+    if ('' != value && !_held.contains(value)) {
+      _held.add(value);
+    }
+  }
+
+  String? _override(String slug, int index) {
+    final held = _overrides[slug];
+    return null != held && index < held.length ? held[index] : null;
+  }
 
   // A miss is station_secret_no_value, and a store that could not answer
   // is station_secret_error, never a fall-through to a weaker store
   // (design station.md 5.2).
-  Future<String> value(String slug, String name) async {
-    final override = _overrides[slug];
+  Future<String> value(String slug, String name, [int index = 0]) async {
+    final override = _override(slug, index);
     if (null != override) {
       return override;
     }
@@ -208,7 +384,7 @@ class SecretBroker {
     if (refreshes == _refreshes) {
       _cache[name] = found;
     }
-    _held.add(found);
+    hold(found);
     return found;
   }
 

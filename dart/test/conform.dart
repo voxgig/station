@@ -33,7 +33,10 @@ import '../lib/src/attach.dart'
         route,
         verdict,
         wireHeaders;
+import '../lib/src/allow.dart' show OpRef, allowCheck;
 import '../lib/src/config_shape.dart';
+import '../lib/src/construct.dart' show Place, construct;
+import '../lib/src/secrets.dart' show fill;
 import '../lib/voxgig_station.dart';
 import 'station.dart' show FakeCtx, FakeFeature, FakeOp, FakeResult, bindCtx, makeCtx;
 
@@ -73,7 +76,7 @@ dynamic denull(dynamic v) {
 
 dynamic SECRETNAME(List<dynamic> args) {
   final vin = args[0];
-  final secretname = secretnameDefault(vin['slug']);
+  final secretname = secretnameDefault(vin['slug'], vin['index']);
   return <String, dynamic>{
     'envtoken': envtoken(vin['slug']),
     'secretname': secretname,
@@ -88,6 +91,26 @@ dynamic SUBSTITUTE(List<dynamic> args) {
   final sent = substitute(vin['url'].toString(), vin['headers'],
       vin['placeholder'].toString(), vin['value'].toString());
   return <String, dynamic>{'url': sent.url, 'headers': sent.headers};
+}
+
+dynamic CONSTRUCT(List<dynamic> args) {
+  final spec = denull(args[0]) as Map;
+  return construct(spec, placeholderFor(spec['plugin']));
+}
+
+dynamic FILL(List<dynamic> args) {
+  final vin = denull(args[0]) as Map;
+  final defurl = vin['defurl'];
+  return fill(Place.of(vin['place']), '${vin['placeholder']}', '${vin['url']}',
+          defurl is String ? defurl : null, vin['headers'])
+      .toJson();
+}
+
+dynamic ALLOW(List<dynamic> args) {
+  final vin = denull(args[0]) as Map;
+  final method = vin['method'];
+  return allowCheck(
+      vin['allow'], OpRef.of(vin['op']), method is String ? method : null);
 }
 
 dynamic DESCRIPTOR(List<dynamic> args) {
@@ -297,15 +320,18 @@ Future<void> runInjects(dynamic section) async {
 
 dynamic INJECT(List<dynamic> args) => INJECTS[jsonEncode(denull(args[0]))];
 
-// One request through a fake SDK's transport, its credential resident in
-// options['apikey']: what the inner transport is handed, and what the SDK's
-// own fetchdef and options hold after the request.
+// One request through a fake SDK's transport, its credentials hoisted by
+// position: what the inner transport is handed, and what the SDK's own
+// fetchdef and options hold after the request.
 Future<Map<String, dynamic>> injectOf(Map vin) async {
   final st = Station({'config': null, 'proxy': 'off'});
   dynamic sent;
   final ctx = makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
-    sent = jsonDecode(jsonEncode(
-        {'url': url, 'defurl': def['url'], 'headers': def['headers']}));
+    sent = jsonDecode(jsonEncode({
+      'url': url,
+      if (null != def['url']) 'defurl': def['url'],
+      if (null != def['headers']) 'headers': def['headers'],
+    }));
     return <String, dynamic>{
       'status': 200,
       'statusText': 'OK',
@@ -314,24 +340,32 @@ Future<Map<String, dynamic>> injectOf(Map vin) async {
       'json': () => null,
     };
   });
-  ctx.config['main']['name'] = vin['plugin'];
-  ctx.config['main']['slug'] = vin['plugin'];
-  ctx.options['apikey'] = vin['apikey'];
-  if (true != vin['auth']) {
-    (ctx.config['options'] as Map).remove('auth');
+  ctx.options = jsonDecode(jsonEncode(vin['options']));
+  ctx.config = <String, dynamic>{
+    ...(vin['config'] as Map),
+    'main': {'slug': vin['plugin'], 'name': vin['plugin'], 'version': '1.0.0'},
+    'entity': <String, dynamic>{},
+  };
+  final held = vin['held'] as List;
+  for (var i = 0; i < held.length; i++) {
+    st.hoist(vin['plugin'], held[i], i);
   }
   ctx.client.mode = vin['mode'];
   bindCtx(st, ctx);
 
-  final fetchdef = vin['fetchdef'] as Map;
+  final given = vin['fetchdef'] as Map;
+  final fetchdef = <String, dynamic>{
+    ...given,
+    'headers': <String, dynamic>{...(given['headers'] as Map)},
+  };
   await ctx.utility.fetcher(FakeCtx(client: ctx.client), vin['url'], fetchdef);
   st.close();
   return {
     'sent': sent,
     'kept': {
-      'apikey': ctx.options['apikey'],
-      'url': fetchdef['url'],
       'headers': fetchdef['headers'],
+      'options': ctx.options,
+      'url': fetchdef['url'],
     },
   };
 }
@@ -458,8 +492,8 @@ class WireFailure implements Exception {
 }
 
 // Held values over a text, or one request through a fake SDK's transport
-// with its credential resident: the failure as the SDK sees it, and the
-// http and error events station recorded.
+// with its credential hoisted before it binds: the failure as the SDK sees
+// it, and the http and error events station recorded.
 Future<dynamic> scrubOf(Map vin) async {
   final st = Station({'config': null, 'proxy': 'off'});
   if (vin.containsKey('text')) {
@@ -488,7 +522,8 @@ Future<dynamic> scrubOf(Map vin) async {
   });
   ctx.config['main']['name'] = vin['plugin'];
   ctx.config['main']['slug'] = vin['plugin'];
-  ctx.options['apikey'] = vin['apikey'];
+  ctx.options = <String, dynamic>{'feature': <String, dynamic>{}};
+  st.hoist(vin['plugin'], vin['apikey']);
   ctx.client.mode = 'live';
   bindCtx(st, ctx);
 
@@ -526,8 +561,9 @@ Future<void> runSolos(dynamic section) async {
 
 dynamic SOLO(List<dynamic> args) => SOLOS[jsonEncode(denull(args[0]))];
 
-// One request through a fake SDK's transport with no proxy to reach:
-// refused, with its error event, or sent, with its http event.
+// One request through a fake SDK's transport with no proxy anywhere, the
+// instance's block in the station's profile, as the operation `op` where it
+// is given: refused, with its error event, or sent, with its http event.
 Future<dynamic> soloOf(Map vin) async {
   final plugin = vin['plugin'];
   final st = Station({
@@ -536,7 +572,7 @@ Future<dynamic> soloOf(Map vin) async {
       'station': 1,
       'profiles': {
         'default': {
-          'sdk': {if (vin.containsKey('block')) plugin: vin['block']}
+          'sdk': {plugin: vin['block'] ?? <String, dynamic>{}}
         }
       },
     },
@@ -560,9 +596,14 @@ Future<dynamic> soloOf(Map vin) async {
   ctx.client.mode = vin['mode'];
   bindCtx(st, ctx);
 
+  final fctx = FakeCtx(client: ctx.client);
+  final op = vin['op'];
+  if (op is Map) {
+    fctx.op = FakeOp(op['entity'], op['name']);
+  }
   final out = <String, dynamic>{};
   try {
-    final res = await ctx.utility.fetcher(FakeCtx(client: ctx.client), vin['url'],
+    final res = await ctx.utility.fetcher(fctx, vin['url'],
         <String, dynamic>{'method': 'GET', 'headers': <String, dynamic>{}});
     if (res is Error || res is Exception) {
       out['err'] = res.toString();
@@ -592,6 +633,9 @@ final Map<String, dynamic Function(List<dynamic>)> DRIVERS = {
   'secretname': SECRETNAME,
   'placeholder': PLACEHOLDER,
   'substitute': SUBSTITUTE,
+  'construct': CONSTRUCT,
+  'fill': FILL,
+  'allow': ALLOW,
   'descriptor': DESCRIPTOR,
   'descriptorwarnings': DESCRIPTORWARNINGS,
   'canonical': CANONICAL,

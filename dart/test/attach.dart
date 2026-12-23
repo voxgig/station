@@ -604,11 +604,19 @@ Bound bound(Station st,
         direct.add({'url': url.toString(), 'def': def});
         return answered('direct');
       };
+  // Constructed with the placeholder station's construction plants, the
+  // credential held for the instance as its registration would hoist it.
   final ctx = FakeCtx(
       client: client,
       utility: utility,
-      options: <String, dynamic>{'apikey': key, 'feature': <String, dynamic>{}},
+      options: <String, dynamic>{
+        'apikey': placeholderFor(slug),
+        'feature': <String, dynamic>{}
+      },
       config: acmeConfig(slug));
+  if ('' != key) {
+    st.hoist(slug, key);
+  }
   featureBinding(ctx, {'station': st, 'calleropts': <String, dynamic>{}});
   return Bound(ctx, corr, direct);
 }

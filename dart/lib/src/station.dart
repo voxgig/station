@@ -3,11 +3,13 @@
 // proxy (D2) when one answers (station-attach.md). A port of
 // typescript/src/Station.ts, which is canonical.
 
-import 'dart:convert' show utf8;
+import 'dart:convert' show base64, utf8;
 
 import 'adapter.dart';
+import 'allow.dart';
 import 'attach.dart'
     show ATTACH_WAIT, after, appName, aside, carried, envelopeOf, placed, route;
+import 'construct.dart';
 import 'descriptor.dart';
 import 'error.dart';
 import 'events.dart';
@@ -30,8 +32,26 @@ class PluginEntry {
   final dynamic client;
   final List<String> warnings;
   final String? secretname;
+  // One secret name per credential option, by position.
+  final List<String> secretnames;
+  final Place? place;
   PluginEntry(this.name, this.api, this.descriptor, this.rung, this.client,
-      this.warnings, this.secretname);
+      this.warnings, this.secretname,
+      [this.secretnames = const <String>[], this.place]);
+}
+
+// One construction's handle (design station.md 3.6). It rides the station
+// entry, and names the record of what that construction took out of the
+// SDK's options, which the station keeps where the options cannot reach.
+class Construction {
+  final Station station;
+  Construction(this.station);
+}
+
+class _Pending {
+  final Map<String, dynamic> taken;
+  final bool named;
+  _Pending(this.taken, this.named);
 }
 
 // What register() hands back to the adapter (design station.md 3 item 1).
@@ -62,6 +82,7 @@ class Station {
   late final String _proxyMode;
   ProxyLink? _link;
   final Set<(String, String)> _warned = {};
+  final Expando<_Pending> _pending = Expando();
   bool _closed = false;
 
   // Ambient instance (design station.md 10.2): open() is the idempotent
@@ -164,8 +185,8 @@ class Station {
 
   // adopt(SDK, opts): the retrofit path - construction-time sugar, not
   // post-hoc attachment (station.md 3.1). In dart it is the same
-  // construction as connect; a resident options apikey is hoisted by
-  // the adapter.
+  // construction as connect: construction takes a resident credential out
+  // of the options, and the registration hoists it.
   dynamic adopt(dynamic sdk, [dynamic opts]) => _construct(sdk, opts);
 
   dynamic _construct(dynamic ctor, dynamic opts) {
@@ -178,29 +199,48 @@ class Station {
       ..._stationEntryOf(given['feature']),
       ...ident,
     });
-    final calleropts = null == ref ? given : instanceOptions(_blockFor(ref), given);
-
-    // `as` and `instance` are station's own: they ride the feature entry,
-    // never the SDK's options, which a generated SDK checks as closed.
-    final options = _withActivation(calleropts, ident)
-      ..remove('as')
-      ..remove('instance');
-
-    final extend = <dynamic>[];
-    if (calleropts['extend'] is List) {
-      extend.addAll(calleropts['extend'] as List);
-    }
-    // The carried adapter rides extend for SDKs generated WITHOUT the
-    // station feature; when the generated class exists the constructor
-    // uses it and the extend copy is skipped by name (both delegate to
-    // featureBinding, so behavior is identical).
-    extend.add(adapterFeature(this, _keyless(calleropts)));
-    options['extend'] = extend;
-    final client = ctor(options);
+    final client = ctor(_assemble(ref, ident, given, true));
     if (null == ref) {
-      _warnUnapplied(client, options);
+      _warnUnapplied(client, given);
     }
     return client;
+  }
+
+  // What a construction path hands the SDK's constructor (design station.md
+  // 3.6). The values it takes out wait for the registration that names them.
+  // `as` and `instance` are station's own: they ride the feature entry,
+  // never the SDK's options, which a generated SDK checks as closed.
+  Map<String, dynamic> _assemble(String? ref, Map<String, dynamic> names,
+      Map<String, dynamic> given, bool carry) {
+    final merged = null == ref ? given : instanceOptions(_blockFor(ref), given);
+    final sdkopts = _copy(merged)
+      ..remove('as')
+      ..remove('instance');
+    final auth =
+        null == ref ? null : table.factoryFor(refapi(ref))?.descriptor['auth'];
+    final stripped = strip(auth, null != auth, sdkopts,
+        null == ref ? '' : placeholderFor(ref));
+    final handle = Construction(this);
+    _pending[handle] = _Pending(stripped.taken, null != ref);
+
+    final options = <String, dynamic>{...stripped.options};
+    options['feature'] = _withStation(stripped.options['feature'], <String, dynamic>{
+      'active': true,
+      'station': handle,
+      'calleropts': stripped.calleropts,
+      ...names,
+    });
+    // The carried adapter rides extend for SDKs generated WITHOUT the
+    // station feature; when the generated class exists the constructor uses
+    // it and the extend copy is skipped by name (both delegate to
+    // featureBinding, so behavior is identical).
+    if (carry) {
+      options['extend'] = <dynamic>[
+        if (stripped.options['extend'] is List) ...(stripped.options['extend'] as List),
+        adapterFeature(handle, stripped.calleropts),
+      ];
+    }
+    return options;
   }
 
   static Map<String, dynamic> _ident(Map<String, dynamic> opts) {
@@ -211,17 +251,18 @@ class Station {
   }
 
   // An unnamed connect learns its api from the SDK's config during
-  // construction: too late for the block's options to reach the SDK.
-  void _warnUnapplied(dynamic client, Map<String, dynamic> options) {
+  // construction: too late for the block's options or base to reach the SDK.
+  void _warnUnapplied(dynamic client, Map<String, dynamic> given) {
     final entry = boundEntry(client);
-    final declared = null == entry ? null : _mget(_blockFor(entry.name), 'options');
-    if (null == entry || declared is! Map) {
+    final block = null == entry ? null : _blockFor(entry.name);
+    if (null == entry || null == block) {
       return;
     }
-    final missed = declared.keys
-        .map((k) => k.toString())
-        .where((k) => !options.containsKey(k))
-        .toList()
+    final declared = block['options'];
+    final missed = <String>[
+      if (declared is Map) ...declared.keys.map((k) => k.toString()),
+      if (null != block['base']) 'base',
+    ].where((k) => !given.containsKey(k)).toList()
       ..sort();
     if (missed.isEmpty) {
       return;
@@ -247,8 +288,7 @@ class Station {
   // Inverted binding (design station.md 3.1): the plain options map a
   // generated constructor already accepts. `options('name', extra)` names
   // the instance, which takes its block's options and base under the
-  // caller's (3.5); an unnamed one gets its profile base at registration,
-  // where the slug is known.
+  // caller's (3.5).
   Map<String, dynamic> options([dynamic a, dynamic b]) {
     final named = a is String;
     final given = _copy(named ? b : a);
@@ -260,10 +300,7 @@ class Station {
       ..._stationEntryOf(given['feature']),
       ...names,
     });
-    final calleropts = null == ref ? given : instanceOptions(_blockFor(ref), given);
-    return _withActivation(calleropts, names)
-      ..remove('as')
-      ..remove('instance');
+    return _assemble(ref, names, given, false);
   }
 
   Map<String, dynamic> _copy(dynamic opts) {
@@ -272,23 +309,6 @@ class Station {
       opts.forEach((k, v) => out[k.toString()] = v);
     }
     return out;
-  }
-
-  // The activation entry rides in the SDK's options, which an app may
-  // print: it keeps no caller key.
-  Map<String, dynamic> _keyless(Map<String, dynamic> calleropts) =>
-      <String, dynamic>{...calleropts}..remove('apikey');
-
-  Map<String, dynamic> _withActivation(Map<String, dynamic> calleropts,
-      [Map<String, dynamic>? ident]) {
-    final options = <String, dynamic>{...calleropts};
-    options['feature'] = _withStation(options['feature'], <String, dynamic>{
-      'active': true,
-      'station': this,
-      'calleropts': _keyless(calleropts),
-      ...?ident,
-    });
-    return options;
   }
 
   // --- registration (design station.md 3 item 1, called by the adapter) ---
@@ -315,6 +335,8 @@ class Station {
 
   String _declaredRef(String name) => _aliasOf[name] ?? name;
 
+  // Registration reads the SDK's options and writes nothing into them: an
+  // SDK reads its options once, before any feature inits (design 3.6).
   RegisterResult register(dynamic client, dynamic config, dynamic options,
       dynamic calleropts, dynamic fopts) {
     final normalized = normalizeDescriptor(
@@ -337,30 +359,40 @@ class Station {
     }
 
     final profilePlugin = _blockFor(name);
+    final auth = descriptor['auth'];
+    final rung = rungOf(auth, switchedOff(options), profilePlugin?['resolve']);
+    final declared = _declaredRef(name);
 
-    // Secret name precedence: the feature option (in-code, station.md 9
-    // config.options.secret) beats the block, which beats the default
-    // derived from the declared instance.
-    final secretname = _firstNonEmpty([
-          fopts is Map ? fopts['secret'] : null,
-          null == profilePlugin ? null : profilePlugin['secret'],
-        ]) ??
-        secretnameDefault(_declaredRef(name));
-
-    final authActive = true == descriptor['auth']['active'];
-    final viaProxy = 'proxy' == profilePlugin?['resolve'];
-    final rung = authActive ? (viaProxy ? 'R2' : 'R1') : 'none';
+    // Secret name precedence for the first credential: the feature option
+    // (in-code, station.md 9 config.options.secret) beats the block, which
+    // beats the default derived from the declared instance.
+    final credential = auth is Map && auth['credential'] is List
+        ? auth['credential'] as List
+        : const [];
+    final secretnames = 'none' == rung
+        ? <String>[]
+        : <String>[
+            for (var i = 0; i < credential.length; i++)
+              0 == i
+                  ? _firstNonEmpty([
+                        fopts is Map ? fopts['secret'] : null,
+                        null == profilePlugin ? null : profilePlugin['secret'],
+                      ]) ??
+                      secretnameDefault(declared)
+                  : secretnameDefault(declared, i)
+          ];
+    final secretname = secretnames.isEmpty ? null : secretnames.first;
     final binding = <String, dynamic>{
       'plugin': name,
       'instance': api,
-      'placeholder': authActive ? placeholderFor(name) : null,
-      'secretname': authActive ? secretname : null,
+      'placeholder': 'none' == rung ? null : placeholderFor(name),
+      'secretname': secretname,
       'rung': rung,
     };
 
     _registry[name] = PluginEntry(name, api, descriptor, rung, client, warnings,
-        authActive ? secretname : null);
-    _link?.bind(name, descriptor, _declaredRef(name));
+        secretname, secretnames, placeOf(auth, options, rung));
+    _link?.bind(name, descriptor, declared);
 
     for (final w in warnings) {
       emit(<String, dynamic>{
@@ -371,6 +403,7 @@ class Station {
         'meta': {'warn': w},
       });
     }
+    _settleCredentials(name, api, auth, options, rung, fopts);
     emit(<String, dynamic>{
       't': _now(),
       'kind': 'construct',
@@ -386,19 +419,139 @@ class Station {
     return RegisterResult(binding, profilePlugin);
   }
 
-  void hoist(String name, String value) {
-    _broker.hoist(name, value);
-    emit(<String, dynamic>{
-      't': _now(),
-      'kind': 'station',
-      'plugin': name,
-      'api': refapi(name),
-      'meta': {
-        'warn': 'a resident credential was hoisted into the broker and '
-            'replaced by the placeholder; prefer configuring the secret '
-            'name and letting sekreto resolve it',
-      },
-    });
+  // A credential held for an instance by position, as construction hoists
+  // one; the scrub covers it from here on.
+  void hoist(String name, String value, [int index = 0]) {
+    _broker.hoist(name, value, index);
+  }
+
+  // What construction took out, now that the instance is known, and what the
+  // SDK's options still hold: one warning for each (design 3.6).
+  void _settleCredentials(String name, String api, dynamic auth,
+      dynamic options, String rung, dynamic fopts) {
+    final handle = fopts is Map ? fopts['station'] : null;
+    final pending = handle is Construction ? _pending[handle] : null;
+    final placeholder = placeholderFor(name);
+    final classified = classify(auth, pending?.taken ?? <String, dynamic>{},
+        options, placeholder, rung);
+    final ids = credentialOptions(auth);
+    void warn(String text) => emit(<String, dynamic>{
+          't': _now(),
+          'kind': 'station',
+          'plugin': name,
+          'api': api,
+          'meta': {'warn': text},
+        });
+
+    final took = classified.hoisted.keys.toList();
+    for (final option in took) {
+      _broker.hoist(name, classified.hoisted[option]!, ids.indexOf(option));
+    }
+    if (took.isNotEmpty) {
+      warn('a resident credential [' +
+          took.join(', ') +
+          '] was hoisted out of the SDK\'s options into the broker, for ' +
+          'instance "' +
+          name +
+          '", which places it on each request; prefer configuring the ' +
+          'secret name and letting sekreto resolve it');
+    }
+
+    for (final option in classified.kept) {
+      _broker.hold('${optionValue(options, option)}');
+    }
+    final found = <String>[];
+    if (classified.kept.isNotEmpty) {
+      found.add('the SDK\'s options [' +
+          classified.kept.join(', ') +
+          '] hold a credential station did not put there, which the SDK ' +
+          'places itself and station holds only to scrub' +
+          (auth is Map && 'hmac' == auth['kind']
+              ? ', since station does not hold an hmac key'
+              : ''));
+    }
+    if (classified.dropped.isNotEmpty) {
+      found.add('construction took [' +
+          classified.dropped.join(', ') +
+          '] out of the SDK\'s options, and instance "' +
+          name +
+          '" does not use them');
+    }
+    if (found.isEmpty) {
+      return;
+    }
+    final fix = null == pending
+        ? '; construct the SDK through station to have it hold the credential'
+        : pending.named
+            ? ''
+            : '; pass { instance: "' +
+                name +
+                '" } to name the instance before construction';
+    warn(found.join('; ') + fix);
+  }
+
+  // Design 16: an entity operation the allowlist does not admit, refused
+  // before its request.
+  StationError? refused(String name, dynamic opctx) {
+    final policy = _mget(_mget(_blockFor(name), 'policy'), 'allow');
+    final op = opOf(opctx);
+    if (null == policy || null == op?.entity) {
+      return null;
+    }
+    final code = allowCheck(policy, op, null);
+    if ('ok' == code) {
+      return null;
+    }
+    final err = allowRefusal(code, name, op, null);
+    _emitErr(name, opctx, err);
+    return err;
+  }
+
+  // A Basic credential is placed as one value, its second empty where no
+  // store has it (design 5.3).
+  Future<String> _credentialOf(String name, PluginEntry entry) async {
+    final first = await _broker.value(name, entry.secretnames[0], 0);
+    if ('basic' != _mget(entry.descriptor['auth'], 'kind')) {
+      return first;
+    }
+    var second = '';
+    if (1 < entry.secretnames.length) {
+      try {
+        second = await _broker.value(name, entry.secretnames[1], 1);
+      } on StationError catch (e) {
+        if ('station_secret_no_value' != e.code) {
+          rethrow;
+        }
+      }
+    }
+    final composite = base64.encode(utf8.encode(first + ':' + second));
+    _broker.hold(composite);
+    return composite;
+  }
+
+  // A request whose SDK placed its own credential needs no value (design 3.6).
+  bool _carries(String placeholder, String url, dynamic def) {
+    final defurl = def is Map ? def['url'] : null;
+    return holds(url, def is Map ? def['headers'] : null, placeholder) ||
+        (defurl is String && holds(defurl, null, placeholder));
+  }
+
+  // Design 5.3: the placeholder where the SDK placed no credential, in the
+  // copy.
+  (String, dynamic) _filled(
+      String name, PluginEntry? entry, String url, dynamic def) {
+    if (null == entry || 'none' == entry.rung || null == entry.place) {
+      return (url, def);
+    }
+    final defurl = def is Map && def['url'] is String ? def['url'] as String : null;
+    final out = fill(entry.place, placeholderFor(name), url, defurl,
+        def is Map ? def['headers'] : null);
+    final copy = _copyFetchdef(def);
+    copy['headers'] = out.headers;
+    if (null != defurl) {
+      copy['url'] = out.defurl;
+    }
+    return (out.url, copy);
   }
 
   // --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -411,6 +564,21 @@ class Station {
     final entry = _registry[name];
     final rung = entry?.rung ?? 'none';
     final live = 'live' == _clientMode(fctx);
+    final policy = _blockFor(name)?['policy'];
+
+    // Design 16: the allowlist, in every mode, before every other check.
+    final allow = _mget(policy, 'allow');
+    if (null != allow) {
+      final op = opOf(fctx);
+      final given = _mget(fetchdef, 'method');
+      final method = null == given || '' == given || false == given ? 'GET' : '$given';
+      final code = allowCheck(allow, op, method);
+      if ('ok' != code) {
+        final err = allowRefusal(code, name, op, method);
+        _emitErr(name, fctx, err);
+        return err;
+      }
+    }
 
     // Fail-closed means traffic (station.md 2.1): under `require` every
     // operation waits, bounded, for attachment - the operation path, never
@@ -418,8 +586,6 @@ class Station {
     if (_requireProxy && (await _routed(rung, live)).containsKey('raise')) {
       return _noProxyRequire(name, fctx);
     }
-
-    final policy = _blockFor(name)?['policy'];
 
     // Policy mode (design station.md 16): `block` is the kill switch, and
     // record, replay and mock need a proxy that serves them.
@@ -536,18 +702,23 @@ class Station {
       return _noProxyR2(name, fctx);
     }
     final placeholder = placeholderFor(name);
-    dynamic sendurl = fullurl;
+    final filled = _filled(name, entry, fullurl.toString(), senddef);
+    dynamic sendurl = filled.$1;
+    senddef = filled.$2;
     var injected = false;
 
     // Injection: at the last boundary, below every recording feature, and
     // never into mock transports (station.md 3.3) - in test/mock modes the
     // placeholder rides through untouched, so real credentials never enter
     // in-memory mock stores. Copy-on-inject: the object graph reachable
-    // from ctx/spec/ctrl keeps the placeholder, ever (station.md 5.3).
-    if (live && null != entry && 'R1' == entry.rung) {
+    // from ctx/spec/ctrl keeps what the SDK put there (station.md 5.3).
+    if (live &&
+        null != entry &&
+        'R1' == entry.rung &&
+        _carries(placeholder, sendurl.toString(), senddef)) {
       String value;
       try {
-        value = await _broker.value(name, entry.secretname!);
+        value = await _credentialOf(name, entry);
       } catch (e) {
         _emitErr(name, fctx, e);
         return e;
@@ -555,15 +726,14 @@ class Station {
 
       senddef = _copyFetchdef(senddef);
       final sent = substitute(
-          fullurl.toString(), senddef['headers'], placeholder, value);
-      sendurl = sent.url;
+          sendurl.toString(), senddef['headers'], placeholder, value);
       senddef['headers'] = sent.headers;
-      injected = sendurl != fullurl;
       final defurl = senddef['url'];
       if (defurl is String) {
         senddef['url'] = substitute(defurl, null, placeholder, value).url;
-        injected = injected || senddef['url'] != defurl;
       }
+      injected = sent.url != sendurl || senddef['url'] != defurl;
+      sendurl = sent.url;
     }
 
     final corr = _corrOf(fctx);
@@ -623,6 +793,9 @@ class Station {
       dynamic inner, dynamic fctx, String fullurl, dynamic senddef) async {
     final rung = entry?.rung ?? 'none';
     final r2 = 'R2' == rung;
+    final filled = _filled(name, entry, fullurl, senddef);
+    fullurl = filled.$1;
+    senddef = filled.$2;
 
     Future<dynamic> sideways(String why) async {
       if (aside(_proxyMode, rung).containsKey('raise')) {
@@ -644,9 +817,9 @@ class Station {
     var session = registered;
 
     var value = '';
-    if ('R1' == rung) {
+    if ('R1' == rung && _carries(placeholderFor(name), fullurl, senddef)) {
       try {
-        value = await _broker.value(name, entry!.secretname!);
+        value = await _credentialOf(name, entry!);
       } catch (e) {
         _emitErr(name, fctx, e);
         return e;
@@ -1072,17 +1245,11 @@ class Station {
       _aliasOf[as] = name;
     }
 
-    final withAdapter = <String, dynamic>{
-      ...opts,
-      'extend': <dynamic>[
-        if (opts['extend'] is List) ...(opts['extend'] as List),
-        adapterFeature(this, _keyless(opts)),
-      ],
-    };
-
     // The instance name reaches the adapter as on the imperative path
     // (design 7.5).
-    return entry.construct(options(as ?? name, withAdapter));
+    final names = <String, dynamic>{'instance': as ?? name};
+    final ref = namedRef(<String, dynamic>{..._stationEntryOf(feature), ...names});
+    return entry.construct(_assemble(ref, names, opts, true));
   }
 
   FactoryEntry _resolveFactory(String api) {

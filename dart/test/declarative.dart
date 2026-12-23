@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lib/voxgig_station.dart';
+import '../lib/src/station.dart' show Construction;
 
 import 'station.dart'
     show
@@ -95,7 +96,7 @@ Factory fakeFactory([Map<String, dynamic>? config]) {
     client.ctx =
         FakeCtx(client: client, utility: utility, options: options, config: cfg);
     final entry = featureEntry(options['feature'], 'station');
-    if (null == entry || entry['station'] is! Station) {
+    if (null == entry || entry['station'] is! Construction) {
       throw StationError('station_no_plugin', 'the options carry no station');
     }
     featureBinding(client.ctx, entry);

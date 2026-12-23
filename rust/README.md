@@ -245,21 +245,27 @@ verifies and fails loudly with `station_wrap_order`.
 
 Because every generated SDK carries its own value types, the adapter
 translates at one seam (`src/binding.rs`): `bind(BindSpec)` once at
-init, `prepare()`/`done_ok()`/`done_err()` per request,
-`op_start()`/`op_done()` from the hook bridge. `bind` returns the
-instance's placeholder and the profile's `base` for the adapter to plant,
-and — since Stage 5's later tranche — `Bound.allow`, the policy
-allowlist in the SDK's own `options.allow` form (design §16). That last
-one is ADDITIVE and the generated Rust adapter template
-(`sdkgen-station/.sdk/tm/rust/feature/station.rs`, which lives outside
-this port) does not apply it yet: until it does, `policy.hosts` is
-enforced here at the seam as before, and `policy.allow` is computed and
-handed back but not yet planted. Every binding rule —
-wrap position, placeholder placement, secret-name precedence, hosts
-policy, injection, events — lives in the library; the generated
-adapter only converts types, deep-clones its fetchdef before
-applying an injected header set and placed URL (copy-on-inject, §5.3),
-and scrubs a transport error that quotes the placed URL.
+init, `send()` and `done_ok()`/`done_err()` per request, and
+`op_start()`/`refused()`/`op_done()` from the hook bridge. `bind`
+writes nothing into the SDK's options. Construction
+(`Station::options`, `src/construct.rs`) has already taken the
+credential options out of what the constructor receives, and left the
+instance's placeholder where the SDK places its own credential (design
+§3.6); the registration `bind` makes hoists what construction took, or
+warns of it. Per request, the transport checks the allowlist first
+(`src/allow.rs`, design §16), in every mode, then `proxy: require`, the
+policy mode and the hosts policy. A live request then has the
+placeholder filled where the SDK placed nothing, and, where the request
+carries it, swapped for the broker's value. `refused()` answers the
+allowlist for an entity operation at PrePoint, and the generated adapter
+ends the operation there through the SDK's own short-circuit, its
+`point` out. Every binding rule (wrap position, fill and substitution,
+secret-name precedence, the allowlist and the hosts policy, events)
+lives in the library. The generated adapter
+(`sdkgen-station/.sdk/tm/rust/feature/station.rs`) only converts types,
+deep-clones its fetchdef before applying the plan's header set and
+placed URLs (copy-on-inject, §5.3), and scrubs a transport error that
+quotes a placed URL.
 
 ## Concurrency
 
@@ -295,6 +301,8 @@ does.
 | `src/instance.rs` | the §6.1 instance ref grammar, which is plugin's (`instance_ref`, `check_ref`) |
 | `src/loader.rs` | `check_package` and `camelify` — the pure half of `loader.ts`, and why there is no loader here |
 | `src/binding.rs` | `bind` + per-request seam — the generated adapter's entry points (ports `adapter.ts` + the transport middleware) |
+| `src/construct.rs` | what construction hands the SDK: the credential options taken out, the placeholder, the rung and the place (ports `construct.ts`) |
+| `src/allow.rs` | the allowlist check and its refusals (ports `allow.ts`) |
 | `src/descriptor.rs` | envtoken, secretname default, descriptor normalizer, canonical serializer (ports `descriptor.ts`) |
 | `src/secrets.rs` | the broker over sekreto: miss-vs-error, floorless exact-value scrub (ports `secrets.ts`) |
 | `src/profile.rs` | station.json lookup + profile resolution, on plugin's option ladder (ports `profile.ts`) |

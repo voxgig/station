@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 use voxgig_sekreto::{AuthSpec, Options, ProviderSpec, Sekreto};
 
+use crate::construct::Place;
 use crate::error::StationError;
 use crate::jsonx::{jget, jstr};
 
@@ -90,6 +91,143 @@ pub fn substitute(
     (sent, out)
 }
 
+/// Whether a request already carries the placeholder: in a header value,
+/// or in the URL's query as an SDK encodes it.
+pub fn holds(url: &str, headers: Option<&BTreeMap<String, String>>, placeholder: &str) -> bool {
+    if placeholder.is_empty() {
+        return false;
+    }
+    if headers.is_some_and(|headers| headers.values().any(|v| v.contains(placeholder))) {
+        return true;
+    }
+    let hash = url.find('#');
+    let query = match url.find('?') {
+        Some(at) if hash.is_none_or(|hash| at < hash) => at + 1,
+        _ => return false,
+    };
+    let end = hash.unwrap_or(url.len());
+    (query..end).any(|at| match_at(url.as_bytes(), at, end, placeholder.as_bytes()).is_some_and(|len| 0 < len))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filled {
+    pub url: String,
+    pub defurl: Option<String>,
+    pub headers: BTreeMap<String, String>,
+    /// Whether the query of each URL takes the placeholder.
+    pub query: Option<(String, String)>,
+}
+
+/// The placeholder where the SDK placed no credential, by the proxy's
+/// rules: a request that holds one keeps what it holds. The headers are a
+/// copy.
+pub fn fill(
+    place: Option<&Place>,
+    placeholder: &str,
+    url: &str,
+    defurl: Option<&str>,
+    headers: &BTreeMap<String, String>,
+) -> Filled {
+    let mut filled = Filled {
+        url: url.to_string(),
+        defurl: defurl.map(str::to_string),
+        headers: headers.clone(),
+        query: None,
+    };
+    let Some(place) = place else {
+        return filled;
+    };
+    if holds(url, Some(headers), placeholder) || defurl.is_some_and(|d| holds(d, None, placeholder)) {
+        return filled;
+    }
+
+    if "query" == place.at {
+        filled.url = fill_query(url, &place.name, placeholder);
+        filled.defurl = defurl.map(|d| fill_query(d, &place.name, placeholder));
+        filled.query = Some((place.name.clone(), placeholder.to_string()));
+        return filled;
+    }
+
+    let out = &mut filled.headers;
+    if "cookie" == place.at {
+        let pair = format!("{}={}", place.name, placeholder);
+        let Some(at) = out.keys().find(|h| "cookie" == h.to_lowercase()).cloned() else {
+            out.insert("cookie".to_string(), pair);
+            return filled;
+        };
+        let jar = out[&at].clone();
+        if jar.split(';').any(|c| c.trim().split('=').next() == Some(place.name.as_str())) {
+            return filled;
+        }
+        out.insert(at, if jar.is_empty() { pair } else { format!("{}; {}", jar, pair) });
+        return filled;
+    }
+
+    let name = place.name.to_lowercase();
+    let same: Vec<String> = out.keys().filter(|h| name == h.to_lowercase()).cloned().collect();
+    if same.iter().any(|h| !out[h].is_empty()) {
+        return filled;
+    }
+    for h in &same {
+        out.remove(h);
+    }
+    let value = if place.prefix.is_empty() {
+        placeholder.to_string()
+    } else {
+        format!("{} {}", place.prefix, placeholder)
+    };
+    out.insert(name, value);
+    filled
+}
+
+/// A URL holding a parameter of that name, as a form decoder reads it,
+/// keeps it.
+pub fn fill_query(url: &str, name: &str, placeholder: &str) -> String {
+    let end = url.find('#').unwrap_or(url.len());
+    let query = url[..end].find('?');
+    if let Some(at) = query {
+        for pair in url[at + 1..end].split('&') {
+            let key = pair.split_once('=').map_or(pair, |(key, _)| key);
+            if form_decode(key).as_deref() == Some(name) {
+                return url.to_string();
+            }
+        }
+    }
+    let sep = match query {
+        None => "?",
+        Some(at) if at + 1 == end => "",
+        Some(_) => "&",
+    };
+    format!(
+        "{}{}{}={}{}",
+        &url[..end],
+        sep,
+        encode_query_value(name),
+        encode_query_value(placeholder),
+        &url[end..]
+    )
+}
+
+// A key with a malformed escape names no parameter.
+fn form_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex = text.get(i + 1..i + 3).filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 2;
+            }
+            other => out.push(other),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Every form of every value is matched against the original text and the
 /// union of the matches redacted, so no replacement can hide another form.
 fn redact_values(text: &str, values: &[String]) -> String {
@@ -132,9 +270,9 @@ fn redact_values(text: &str, values: &[String]) -> String {
 
 pub struct SecretBroker {
     sekreto: RefCell<Sekreto>,
-    /// Values hoisted from a resident options.apikey (design §3.1),
-    /// keyed by INSTANCE.
-    overrides: RefCell<BTreeMap<String, String>>,
+    /// Resident credentials construction took out, by instance and
+    /// position (design §3.6).
+    overrides: RefCell<BTreeMap<String, Vec<Option<String>>>>,
     /// Resolved values, keyed by SECRET NAME (§5.3).
     cache: RefCell<BTreeMap<String, String>>,
     /// Every value this broker ever held, for the exact-value scrub.
@@ -163,19 +301,44 @@ impl SecretBroker {
     }
 
     pub fn hoist(&self, instance: &str, value: &str) {
-        self.overrides
-            .borrow_mut()
-            .insert(instance.to_string(), value.to_string());
-        self.held.borrow_mut().push(value.to_string());
+        self.hoist_at(instance, value, 0);
+    }
+
+    pub fn hoist_at(&self, instance: &str, value: &str, index: usize) {
+        {
+            let mut overrides = self.overrides.borrow_mut();
+            let held = overrides.entry(instance.to_string()).or_default();
+            if held.len() <= index {
+                held.resize(index + 1, None);
+            }
+            held[index] = Some(value.to_string());
+        }
+        self.hold(value);
     }
 
     pub fn hoisted(&self, instance: &str) -> bool {
-        self.overrides.borrow().contains_key(instance)
+        self.hoisted_at(instance, 0)
+    }
+
+    pub fn hoisted_at(&self, instance: &str, index: usize) -> bool {
+        self.override_at(instance, index).is_some()
+    }
+
+    /// A value the scrub keeps out of events and errors, never placed.
+    pub fn hold(&self, value: &str) {
+        let mut held = self.held.borrow_mut();
+        if !value.is_empty() && !held.iter().any(|have| have == value) {
+            held.push(value.to_string());
+        }
     }
 
     pub fn value(&self, instance: &str, name: &str) -> Result<String, StationError> {
-        if let Some(over) = self.overrides.borrow().get(instance) {
-            return Ok(over.clone());
+        self.value_at(instance, name, 0)
+    }
+
+    pub fn value_at(&self, instance: &str, name: &str, index: usize) -> Result<String, StationError> {
+        if let Some(over) = self.override_at(instance, index) {
+            return Ok(over);
         }
         if let Some(cached) = self.cache.borrow().get(name) {
             return Ok(cached.clone());
@@ -196,10 +359,17 @@ impl SecretBroker {
                 self.cache
                     .borrow_mut()
                     .insert(name.to_string(), value.clone());
-                self.held.borrow_mut().push(value.clone());
+                self.hold(&value);
                 Ok(value)
             }
         }
+    }
+
+    fn override_at(&self, instance: &str, index: usize) -> Option<String> {
+        self.overrides
+            .borrow()
+            .get(instance)
+            .and_then(|held| held.get(index).cloned().flatten())
     }
 
     /// sekreto's redact runs second; run first, it could split an encoded form.

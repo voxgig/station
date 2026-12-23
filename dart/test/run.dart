@@ -16,6 +16,7 @@ import '../lib/src/attach.dart' show environmentOverride;
 
 import 'attach.dart';
 import 'conform.dart';
+import 'construct.dart';
 import 'declarative.dart';
 import 'exposure.dart';
 import 'placement.dart';
@@ -47,6 +48,7 @@ Future<void> main(List<String> args) async {
   pluginCases(addcase);
   stationCases(addcase);
   placementCases(addcase);
+  constructCases(addcase);
   exposureCases(addcase);
   attachCases(addcase);
 

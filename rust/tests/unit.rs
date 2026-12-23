@@ -11,9 +11,9 @@ use voxgig_station::{
     bind, block_shape, camelify, canonical_serialize, check_features, check_package, config_scope,
     config_shape, config_shape_json, encode_query_value, find_config_file, jget, jobj, jstr,
     jtext, normalize_config, normalize_descriptor, placeholder_for, provide, provided,
-    reset_factories, resolve_order, resolve_profile, validate_config, BindSpec, ConfigSource,
-    EventBuffer, Factory, Json, SecretBroker, Station, StationEvent, StationOptions,
-    MERGE_SENSITIVE,
+    reset_factories, resolve_order, resolve_profile, validate_config, BindSpec, Body, Call,
+    ConfigSource, EventBuffer, Factory, Failure, Json, OpRef, SecretBroker, Station, StationEvent,
+    StationOptions, Way, MERGE_SENSITIVE,
 };
 
 fn parse(text: &str) -> Json {
@@ -96,9 +96,7 @@ fn spec(client: Rc<dyn Any>, names: &[&str]) -> BindSpec {
             jobj(vec![("active", Json::Bool(true))]),
         )]),
         feature_opts: jobj(vec![("active", Json::Bool(true))]),
-        options_base: "http://api.test".to_string(),
-        config_base: "http://api.test".to_string(),
-        resident_apikey: String::new(),
+        options: jobj(vec![]),
     }
 }
 
@@ -260,8 +258,7 @@ fn bind_registers_plants_placeholder_and_dedupes() {
     let client: Rc<dyn Any> = Rc::new(());
 
     let bound = bind(spec(client.clone(), &["test", "station"])).expect("bound");
-    assert_eq!("taskpad", bound.binding.name);
-    assert_eq!(Some(placeholder_for("taskpad")), bound.placeholder);
+    assert_eq!("taskpad", bound.name);
 
     let construct = events_of(&station, "construct");
     assert_eq!(1, construct.len(), "one construct event");
@@ -290,8 +287,13 @@ fn bind_hoists_a_resident_credential() {
     let station = open_station(station_config(""));
     let client: Rc<dyn Any> = Rc::new(());
 
+    // Construction takes the key out; the registration that names the
+    // instance hoists it.
+    let built = station.options_for("taskpad", &parse(r#"{ "apikey": "resident-key" }"#));
+    assert!(jget(&built, "apikey").is_none(), "the SDK is not handed the key");
     let mut with_resident = spec(client, &["test", "station"]);
-    with_resident.resident_apikey = "resident-key".to_string();
+    with_resident.feature_opts = feature_entry(jget(&built, "feature"), "station").expect("entry");
+    with_resident.options = built;
     let bound = bind(with_resident).expect("bound");
 
     let warns: Vec<StationEvent> = events_of(&station, "station")
@@ -310,7 +312,6 @@ fn bind_hoists_a_resident_credential() {
         placeholder_for("taskpad"),
     )]);
     let plan = bound
-        .binding
         .prepare(None, true, "http://api.test/api/todo", &headers)
         .expect("plan");
     assert_eq!(
@@ -318,6 +319,28 @@ fn bind_hoists_a_resident_credential() {
         plan.headers.and_then(|h| h.get("authorization").cloned()),
         "hoisted value injected"
     );
+    station.close();
+    Station::reset();
+}
+
+#[test]
+fn a_construction_record_is_claimed_by_its_own_token_alone() {
+    let station = open_station(station_config(""));
+
+    let built = station.options_for("taskpad", &parse(r#"{ "apikey": "resident-key" }"#));
+    let entry = feature_entry(jget(&built, "feature"), "station").expect("entry");
+    let token = jstr(&entry, "station");
+    let (counted, _) = token.rsplit_once('-').expect("a keyed token");
+
+    // A second construction that names the record by its count alone.
+    let mut forged = spec(Rc::new(()), &["test", "station"]);
+    forged.feature_opts = jobj(vec![
+        ("active", Json::Bool(true)),
+        ("station", jtext(counted)),
+        ("instance", jtext("taskpad")),
+    ]);
+    bind(forged).expect("bound");
+    assert_eq!("resident-key", station.redact("resident-key"), "nothing was hoisted");
     station.close();
     Station::reset();
 }
@@ -338,7 +361,6 @@ fn prepare_injects_only_when_live() {
     // Live: the placeholder is swapped for the broker's value, other
     // headers ride through, the input map is untouched.
     let plan = bound
-        .binding
         .prepare(Some("c1".to_string()), true, "http://api.test/api/todo", &headers)
         .expect("plan");
     let injected = plan.headers.expect("injected header set");
@@ -350,7 +372,6 @@ fn prepare_injects_only_when_live() {
     // Mock (test) transport: never inject - real credentials must not
     // enter in-memory mock stores (design §3.3).
     let plan = bound
-        .binding
         .prepare(None, false, "http://api.test/api/todo", &headers)
         .expect("plan");
     assert!(plan.headers.is_none(), "no injection into mocks");
@@ -371,7 +392,6 @@ fn prepare_places_a_query_credential_and_the_scrub_finds_it() {
     // The URL an SDK generated from an `in: query` security scheme sends.
     let placed = "http://api.test/api/todo?fields=id%2Ctitle&token=%5Bstation%3Ataskpad%5D";
     let plan = bound
-        .binding
         .prepare(None, true, placed, &BTreeMap::new())
         .expect("plan");
     let sent = plan.place(placed);
@@ -381,12 +401,11 @@ fn prepare_places_a_query_credential_and_the_scrub_finds_it() {
     );
     assert_eq!(
         "failed: GET http://api.test/api/todo?fields=id%2Ctitle&token=[redacted]",
-        bound.binding.redact(&format!("failed: GET {}", sent)),
+        bound.redact(&format!("failed: GET {}", sent)),
         "a transport error quoting the sent URL"
     );
 
     let mock = bound
-        .binding
         .prepare(None, false, placed, &BTreeMap::new())
         .expect("plan");
     assert_eq!(placed, mock.place(placed), "nothing placed into mocks");
@@ -409,7 +428,6 @@ fn prepare_reports_a_placement_in_either_url() {
 
     let fullurl = "http://api.test/api/todo";
     let plan = bound
-        .binding
         .prepare(None, true, fullurl, &BTreeMap::new())
         .expect("plan");
     assert_eq!(fullurl, plan.place(fullurl));
@@ -435,7 +453,6 @@ fn prepare_missing_secret_fails_the_op_path() {
 
     let headers = BTreeMap::new();
     let err = bound
-        .binding
         .prepare(Some("c9".to_string()), true, "http://api.test/api/todo", &headers)
         .unwrap_err();
     assert_eq!("station_secret_no_value", err.code);
@@ -462,32 +479,27 @@ fn prepare_enforces_hosts_policy_and_pins_redirects() {
 
     // On-list: allowed, and redirects come back manual (§8.2 at the seam).
     let plan = bound
-        .binding
         .prepare(None, true, "http://api.test:8080/api/todo", &headers)
         .expect("plan");
     assert!(plan.manual_redirect, "hosts policy pins redirects manual");
 
     // Off-list: denied before any send.
     let err = bound
-        .binding
         .prepare(None, true, "http://evil.example/api/todo", &headers)
         .unwrap_err();
     assert_eq!("station_host_allow", err.code);
 
     // The listed host as the userinfo's user name is not the host.
     let err = bound
-        .binding
         .prepare(None, true, "http://api.test:x@evil.example/api/todo", &headers)
         .unwrap_err();
     assert_eq!("station_host_allow", err.code);
     assert!(bound
-        .binding
         .prepare(None, true, "http://u:p@ss@api.test/api/todo", &headers)
         .is_ok());
 
     // Mock traffic is not policed (live only, like the canonical port).
     assert!(bound
-        .binding
         .prepare(None, false, "http://evil.example/x", &headers)
         .is_ok());
     station.close();
@@ -502,7 +514,6 @@ fn mode_prepare(policy: &str, live: bool) -> (Option<String>, Vec<String>) {
     let client: Rc<dyn Any> = Rc::new(());
     let bound = bind(spec(client, &["test", "station"])).expect("bound");
     let got = bound
-        .binding
         .prepare(None, live, "http://api.test/api/todo", &BTreeMap::new())
         .err()
         .map(|err| {
@@ -571,7 +582,6 @@ fn hosts_policy_compares_the_hostname_url_hostname_reads() {
         let client: Rc<dyn Any> = Rc::new(());
         let bound = bind(spec(client, &["test", "station"])).expect("bound");
         let got = bound
-            .binding
             .prepare(None, true, url, &BTreeMap::new())
             .err()
             .map(|err| err.code);
@@ -594,7 +604,6 @@ fn prepare_fails_closed_under_require() {
     let bound = bind(spec(client, &["test", "station"])).expect("bound");
 
     let err = bound
-        .binding
         .prepare(None, true, "http://api.test/api/todo", &BTreeMap::new())
         .unwrap_err();
     assert_eq!("station_no_proxy", err.code);
@@ -628,7 +637,6 @@ fn feature_secret_option_beats_profile_beats_default() {
         placeholder_for("taskpad"),
     )]);
     let plan = bound
-        .binding
         .prepare(None, true, "http://api.test/x", &headers)
         .expect("plan");
     assert_eq!(
@@ -693,7 +701,7 @@ fn op_events_correlate_with_http_events() {
     let station = open_station(station_config(""));
     let client: Rc<dyn Any> = Rc::new(());
     let bound = bind(spec(client, &["test", "station"])).expect("bound");
-    let binding = &bound.binding;
+    let binding = &bound;
 
     binding.op_start("CTX1");
     let corr = binding.corr_of("CTX1").expect("corr opened");
@@ -726,7 +734,6 @@ fn http_event_userinfo_runs_to_the_last_at() {
     let bound = bind(spec(client, &["test", "station"])).expect("bound");
     for (url, _, _) in cases {
         bound
-            .binding
             .done_ok(None, "GET", url, voxgig_station::now_ms(), 200, 0);
     }
 
@@ -753,7 +760,6 @@ fn http_event_keeps_no_userinfo_of_a_url_reported_whole() {
     let bound = bind(spec(client, &["test", "station"])).expect("bound");
     for url in ["https://u:s3cret@h x/y", "https://u:p@h:99999/x"] {
         bound
-            .binding
             .done_ok(None, "GET", url, voxgig_station::now_ms(), 200, 0);
     }
     for ev in events_of(&station, "http") {
@@ -981,6 +987,7 @@ fn fake_factory() -> Factory {
             let fopts = feature_entry(jget(options, "feature"), "station").unwrap_or(Json::Null);
             let mut bspec = spec(client.clone(), &["test", "station"]);
             bspec.feature_opts = fopts;
+            bspec.options = options.clone();
             bind(bspec);
             client
         }),
@@ -1655,9 +1662,10 @@ fn warm_answers_a_hoisted_credential_for_its_own_instance_alone() {
                  "sdk": {{ "taskpad$a": {{}}, "taskpad$b": {{}} }} }} }} }}"#,
             values
         )));
+        let built = station.options(&parse(r#"{ "as": "a", "apikey": "sk-resident-a" }"#));
         let mut resident = spec(Rc::new(()), &["test", "station"]);
-        resident.feature_opts = jobj(vec![("active", Json::Bool(true)), ("as", jtext("a"))]);
-        resident.resident_apikey = "sk-resident-a".to_string();
+        resident.feature_opts = feature_entry(jget(&built, "feature"), "station").expect("entry");
+        resident.options = built;
         bind(resident).expect("bound");
         let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
         let out = station.warm(Some(&names));
@@ -1844,7 +1852,7 @@ fn features_view_narrows_rows_to_the_named_feature() {
 
 
 #[test]
-fn binding_hands_back_the_policy_allowlist() {
+fn binding_refuses_what_the_allowlist_denies() {
     Station::reset();
     let station = open_station(station_config(
         r#", "sdk": { "taskpad": { "policy": { "allow": {
@@ -1852,12 +1860,60 @@ fn binding_hands_back_the_policy_allowlist() {
     ));
     let client: Rc<dyn Any> = Rc::new(());
     let bound = bind(spec(client, &["test", "station"])).expect("bound");
+    let op = |entity: Option<&str>, name: &str| OpRef {
+        entity: entity.map(str::to_string),
+        name: name.to_string(),
+        action: None,
+    };
 
-    // The SDK's own option form is a comma-separated string, and this is
-    // ENFORCEMENT: the adapter applies it OVER options.allow.
-    let allow = bound.allow.expect("allow");
-    assert_eq!("list,load", jstr(&allow, "op"));
-    assert_eq!("GET", jstr(&allow, "method"));
+    // At PrePoint, an entity operation alone: raw access waits for its request.
+    bound.op_start("CTX1");
+    let err = bound.refused("CTX1", Some(&op(Some("todo"), "create"))).expect("refused");
+    assert_eq!("station_op_allow", err.code);
+    assert_eq!(
+        "station_op_allow: operation \"todo.create\" denied by the allow.op policy of plugin \"taskpad\"",
+        err.message()
+    );
+    assert!(bound.refused("CTX1", Some(&op(Some("todo"), "list"))).is_none());
+    assert!(bound.refused("CTX1", Some(&op(None, "direct"))).is_none());
+    let errs = events_of(&station, "error");
+    assert_eq!(1, errs.len(), "one error event");
+    assert_eq!(bound.corr_of("CTX1"), errs[0].corr, "correlated");
+
+    // At the transport, every request, in every mode.
+    let headers = BTreeMap::new();
+    let raw = op(None, "direct");
+    for (live, method, want) in [
+        (true, "POST", "station_op_allow"),
+        (false, "POST", "station_op_allow"),
+    ] {
+        let call = Call {
+            live,
+            fullurl: "http://api.test/api/todo",
+            defurl: None,
+            method,
+            headers: &headers,
+            body: Body::None,
+            op: Some(&raw),
+        };
+        match bound.send(None, &call) {
+            Way::Failed(Failure::Station(err)) => assert_eq!(want, err.code),
+            _ => panic!("refused"),
+        }
+    }
+    let call = Call {
+        live: false,
+        fullurl: "http://api.test/api/todo",
+        defurl: None,
+        method: "DELETE",
+        headers: &headers,
+        body: Body::None,
+        op: None,
+    };
+    match bound.send(None, &call) {
+        Way::Failed(Failure::Station(err)) => assert_eq!("station_method_allow", err.code),
+        _ => panic!("refused"),
+    }
 
     station.close();
     Station::reset();

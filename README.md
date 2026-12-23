@@ -46,10 +46,10 @@ orientation; that directory is the authority.
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
 | C# | `csharp/` | sekreto csharp | unit, corpus (22 sections) | full declarative front door |
 | Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (22 sections) | full declarative front door |
-| Dart | `dart/` | sekreto dart, vendored with the plugin library it imports, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
+| Dart | `dart/` | sekreto dart, vendored with the plugin library it imports, or the proxy's when attached | unit, corpus (22 sections) | full declarative front door |
 | Elixir | `elixir/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
 | Lua | `lua/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached (vendored into SDKs) | unit, corpus (22 sections) | full declarative front door |
-| Rust | `rust/` | sekreto rust | unit, corpus (19 sections) | full declarative front door |
+| Rust | `rust/` | sekreto rust | unit, corpus (22 sections) | full declarative front door |
 | C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (16), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
 | C++ (tier C) | `cpp/` | the sekreto a generated SDK compiles with its `secrets` feature; env-only without it (vendored) | unit, corpus (16) | full declarative front door |
 

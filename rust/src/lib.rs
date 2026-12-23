@@ -1,6 +1,8 @@
 
+pub mod allow;
 pub mod attach;
 pub mod binding;
+pub mod construct;
 pub mod descriptor;
 pub mod error;
 pub mod events;
@@ -18,10 +20,15 @@ pub mod station;
 pub use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 pub use crate::attach::Body;
-pub use crate::binding::{
-    bind, hostname, BindSpec, Binding, Bound, Call, Failure, Relayed, TransportPlan, Way,
+pub use crate::allow::{allow_check, allow_refusal, op_keys, OpRef};
+pub use crate::binding::{bind, hostname, BindSpec, Binding, Call, Failure, Relayed, TransportPlan, Way};
+pub use crate::construct::{
+    classify, construct, credential_options, place_of, rung_of, strip, switched_off, Classified, Place,
+    Stripped, CREDENTIAL_OPTIONS,
 };
-pub use crate::descriptor::{canonical_serialize, envtoken, normalize_descriptor, secretname_default};
+pub use crate::descriptor::{
+    canonical_serialize, envtoken, normalize_descriptor, secretname_at, secretname_default,
+};
 pub use crate::error::{is_known_code, StationError};
 pub use crate::events::{ErrEvent, EventBuffer, HttpEvent, OpEvent, StationEvent, TapFn};
 pub use crate::factory::{
@@ -40,7 +47,9 @@ pub use crate::profile::{
     load_config, parse_config, refapi, resolve_profile, select_profile, ResolvedProfile,
     MERGE_SENSITIVE,
 };
-pub use crate::secrets::{encode_query_value, placeholder_for, substitute, SecretBroker};
+pub use crate::secrets::{
+    encode_query_value, fill, fill_query, holds, placeholder_for, substitute, Filled, SecretBroker,
+};
 pub use crate::shape::{
     config_shape, config_shape_json, normalize_config, profile_defaults, validate_config,
 };

@@ -1,14 +1,18 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
-use crate::attach::{app_name, route, ATTACH_WAIT};
-use crate::descriptor::{canonical_serialize, normalize_descriptor, secretname_default};
+use crate::allow::{allow_check, allow_refusal, OpRef};
+use crate::attach::{app_name, base64, route, ATTACH_WAIT};
+use crate::construct::{classify, credential_options, option_value, place_of, rung_of, strip, switched_off, Place};
+use crate::descriptor::{canonical_serialize, normalize_descriptor, secretname_at, secretname_default};
 use crate::error::{is_known_code, StationError};
 use crate::events::{ErrEvent, EventBuffer, StationEvent, TapFn};
 use crate::factory::{factory_for, provide, Factory, FactoryEntry};
@@ -23,7 +27,7 @@ use crate::profile::{
     block_of, config_scope, instance_options, load_config, refapi, resolve_profile,
     select_profile, ResolvedProfile,
 };
-use crate::secrets::SecretBroker;
+use crate::secrets::{placeholder_for, SecretBroker};
 use crate::shape::{normalize_config, validate_config};
 
 /// Where the station's config comes from (the canonical port's
@@ -120,10 +124,21 @@ pub struct PluginEntry {
     /// there is how a tagged instance with no explicit `secret` reads
     /// `stripe.apikey` where registration recorded `stripe_test.apikey`.
     pub secretname: String,
+    /// One name per credential position, the first `secretname`; none at
+    /// rung `none`.
+    pub secretnames: Vec<String>,
+    /// Where the transport puts the placeholder a request lacks.
+    pub place: Option<Place>,
     /// The bound client, held so identity stays unique for the entry's
     /// lifetime (the adapter passes the SDK client as Rc<dyn Any>).
     pub client: Rc<dyn Any>,
     pub warnings: Vec<String>,
+}
+
+// What one construction took out of the options, until its registration.
+struct Pending {
+    taken: BTreeMap<String, Json>,
+    named: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -231,6 +246,11 @@ pub struct Station {
     link_status: RefCell<Option<Json>>,
     warned: RefCell<BTreeSet<(String, String)>>,
     closed: Cell<bool>,
+    pending: RefCell<BTreeMap<String, Pending>>,
+}
+
+thread_local! {
+    static CONSTRUCTIONS: Cell<u64> = const { Cell::new(0) };
 }
 
 impl Station {
@@ -329,6 +349,7 @@ impl Station {
             link_status: RefCell::new(None),
             warned: RefCell::new(BTreeSet::new()),
             closed: Cell::new(false),
+            pending: RefCell::new(BTreeMap::new()),
         });
 
         // The probe runs in the background (§2.1); absence degrades to solo
@@ -361,15 +382,16 @@ impl Station {
     }
 
 
-    /// The plain options map a generated constructor already accepts: the
+    /// The options map a generated constructor accepts, with the
+    /// credential options taken out (§3.6).
     pub fn options(&self, extra: &Json) -> Json {
         self.options_for("", extra)
     }
 
-    /// `options` with the INSTANCE NAME the construction registers under
+    /// `options` with the instance name the construction registers under
     /// (§6.1). Rust cannot overload on a leading optional argument the
     /// way the canonical `options(instanceName?, extra?)` does, so the
-    /// name gets its own method and every existing `options(&extra)` call
+    /// name gets its own method.
     pub fn options_for(&self, instance: &str, extra: &Json) -> Json {
         let mut names: BTreeMap<String, Json> = BTreeMap::new();
         for key in ["as", "instance"] {
@@ -385,18 +407,49 @@ impl Station {
         }
         let mut named = station_entry_of(jget(extra, "feature"));
         named.extend(names.clone());
-        let mut out: BTreeMap<String, Json> = match named_ref(&Json::Map(named)) {
-            Some(reference) => instance_options(&self.block_for(&reference), Some(extra)),
+        let reference = named_ref(&Json::Map(named));
+        let mut merged: BTreeMap<String, Json> = match &reference {
+            Some(reference) => instance_options(&self.block_for(reference), Some(extra)),
             None => match extra {
                 Json::Map(entries) => entries.clone(),
                 _ => BTreeMap::new(),
             },
         };
-        out.remove("as");
-        out.remove("instance");
+        merged.remove("as");
+        merged.remove("instance");
 
+        // §3.6: the values construction takes out wait for the
+        // registration that names them.
+        let auth = reference
+            .as_ref()
+            .and_then(|reference| factory_for(&refapi(reference)))
+            .and_then(|factory| jget(&factory.descriptor, "auth").cloned());
+        let placeholder = reference.as_deref().map(placeholder_for).unwrap_or_default();
+        let stripped = strip(auth.as_ref(), auth.is_some(), &Json::Map(merged), &placeholder);
+        // Keyed so that no other construction can name the record and
+        // claim what this one took.
+        let token = CONSTRUCTIONS.with(|seq| {
+            seq.set(seq.get() + 1);
+            let mut key = RandomState::new().build_hasher();
+            key.write_u64(seq.get());
+            format!("construction-{}-{:016x}", seq.get(), key.finish())
+        });
+        self.pending.borrow_mut().insert(
+            token.clone(),
+            Pending {
+                taken: stripped.taken,
+                named: reference.is_some(),
+            },
+        );
+
+        let mut out = match stripped.options {
+            Json::Map(entries) => entries,
+            _ => BTreeMap::new(),
+        };
         let mut sopts = station_entry_of(out.get("feature"));
         sopts.insert("active".to_string(), Json::Bool(true));
+        sopts.insert("station".to_string(), jtext(token));
+        sopts.insert("calleropts".to_string(), stripped.calleropts);
         sopts.extend(names);
         let placed = with_station(out.get("feature"), sopts);
         out.insert("feature".to_string(), placed);
@@ -439,12 +492,14 @@ impl Station {
     }
 
     /// Register one construction. `fopts` is the station feature's own
+    /// options entry, and `options` what the SDK was constructed with.
     pub(crate) fn register(
         &self,
         client: Rc<dyn Any>,
         descriptor: Json,
         warnings: Vec<String>,
         fopts: &Json,
+        options: &Json,
     ) -> Rc<PluginEntry> {
         let api = jstr(&descriptor, "slug");
 
@@ -452,17 +507,6 @@ impl Station {
             Ok(name) => name,
             Err(err) => panic!("{}", err),
         };
-
-        let block = self.block_for(&name);
-
-        // by every instance of an api and cannot hold two
-        let mut secretname = jstr(fopts, "secret");
-        if secretname.is_empty() {
-            secretname = jstr(&block, "secret");
-        }
-        if secretname.is_empty() {
-            secretname = secretname_default(&self.declared_ref(&name));
-        }
 
         if self.registry.borrow().contains_key(&name) {
             panic!(
@@ -472,19 +516,22 @@ impl Station {
             );
         }
 
-        let auth_active = matches!(
-            jget(&descriptor, "auth").and_then(|a| jget(a, "active")),
-            Some(Json::Bool(true))
-        );
-        let via_proxy = "proxy" == jstr(&block, "resolve");
-        let rung = match (auth_active, via_proxy) {
-            (false, _) => "none",
-            (true, false) => "R1",
-            (true, true) => "R2",
+        let block = self.block_for(&name);
+        let auth = jget(&descriptor, "auth").cloned();
+        let rung = rung_of(auth.as_ref(), switched_off(options), &jstr(&block, "resolve"));
+        let declared = self.declared_ref(&name);
+        let secretnames: Vec<String> = if "none" == rung {
+            Vec::new()
+        } else {
+            (0..credential_options(auth.as_ref()).len())
+                .map(|i| {
+                    let own = [jstr(fopts, "secret"), jstr(&block, "secret")]
+                        .into_iter()
+                        .find(|given| 0 == i && !given.is_empty());
+                    own.unwrap_or_else(|| secretname_at(&declared, i))
+                })
+                .collect()
         };
-        if !auth_active {
-            secretname = String::new();
-        }
 
         let sdkname = jstr(&descriptor, "name");
         let version = jstr(&descriptor, "version");
@@ -493,9 +540,11 @@ impl Station {
             name: name.clone(),
             api: api.clone(),
             slug: api.clone(),
+            place: place_of(auth.as_ref(), options, rung),
             descriptor,
             rung: rung.to_string(),
-            secretname,
+            secretname: secretnames.first().cloned().unwrap_or_default(),
+            secretnames,
             client,
             warnings: warnings.clone(),
         });
@@ -503,19 +552,13 @@ impl Station {
             .borrow_mut()
             .insert(name.clone(), entry.clone());
         if let Some(link) = self.link.borrow().as_ref() {
-            link.bind(&name, &entry.descriptor, &self.declared_ref(&name));
+            link.bind(&name, &entry.descriptor, &declared);
         }
 
         for warn in &warnings {
-            self.emit(StationEvent {
-                t: now_ms(),
-                kind: "station".to_string(),
-                plugin: Some(name.clone()),
-                api: Some(api.clone()),
-                meta: Some(jobj(vec![("warn", jtext(warn.clone()))])),
-                ..Default::default()
-            });
+            self.warn(&name, warn);
         }
+        self.settle_credentials(&name, auth.as_ref(), options, rung, fopts);
         self.emit(StationEvent {
             t: now_ms(),
             kind: "construct".to_string(),
@@ -530,6 +573,118 @@ impl Station {
         });
 
         entry
+    }
+
+    fn warn(&self, name: &str, text: &str) {
+        self.emit(StationEvent {
+            t: now_ms(),
+            kind: "station".to_string(),
+            plugin: Some(name.to_string()),
+            api: Some(refapi(name)),
+            meta: Some(jobj(vec![("warn", jtext(text))])),
+            ..Default::default()
+        });
+    }
+
+    // What construction took out, now that the instance is known, and what
+    // the SDK's options still hold: one warning for each (§3.6).
+    fn settle_credentials(&self, name: &str, auth: Option<&Json>, options: &Json, rung: &str, fopts: &Json) {
+        let pending = match jget(fopts, "station") {
+            Some(Json::Str(token)) => self.pending.borrow_mut().remove(token),
+            _ => None,
+        };
+        let placeholder = placeholder_for(name);
+        let empty = BTreeMap::new();
+        let taken = pending.as_ref().map_or(&empty, |pending| &pending.taken);
+        let found = classify(auth, taken, options, &placeholder, rung);
+        let ids = credential_options(auth);
+
+        let took: Vec<String> = found.hoisted.keys().cloned().collect();
+        for (option, value) in &found.hoisted {
+            let index = ids.iter().position(|id| id == option).unwrap_or(0);
+            self.broker.hoist_at(name, value, index);
+        }
+        if !took.is_empty() {
+            self.warn(
+                name,
+                &format!(
+                    "a resident credential [{}] was hoisted out of the SDK's options into the \
+                     broker, for instance \"{}\", which places it on each request; prefer \
+                     configuring the secret name and letting sekreto resolve it",
+                    took.join(", "),
+                    name
+                ),
+            );
+        }
+
+        for option in &found.kept {
+            if let Some(value) = option_value(options, option) {
+                self.broker.hold(&jtextof(value));
+            }
+        }
+        let mut said: Vec<String> = Vec::new();
+        if !found.kept.is_empty() {
+            let hmac = auth.is_some_and(|auth| "hmac" == jstr(auth, "kind"));
+            said.push(format!(
+                "the SDK's options [{}] hold a credential station did not put there, which the \
+                 SDK places itself and station holds only to scrub{}",
+                found.kept.join(", "),
+                if hmac { ", since station does not hold an hmac key" } else { "" }
+            ));
+        }
+        if !found.dropped.is_empty() {
+            said.push(format!(
+                "construction took [{}] out of the SDK's options, and instance \"{}\" does not use them",
+                found.dropped.join(", "),
+                name
+            ));
+        }
+        if said.is_empty() {
+            return;
+        }
+        let fix = match &pending {
+            None => "; construct the SDK through station to have it hold the credential".to_string(),
+            Some(pending) if pending.named => String::new(),
+            Some(_) => format!("; pass {{ instance: \"{}\" }} to name the instance before construction", name),
+        };
+        self.warn(name, &format!("{}{}", said.join("; "), fix));
+    }
+
+    /// §16: an entity operation the allowlist does not admit, refused
+    /// before its request.
+    pub(crate) fn refused(&self, name: &str, op: Option<&OpRef>, corr: Option<String>) -> Option<StationError> {
+        let op = op.filter(|op| op.entity.is_some())?;
+        let block = self.block_for(name);
+        let policy = policy_allow(&block)?;
+        let code = allow_check(Some(policy), Some(op), None);
+        if "ok" == code {
+            return None;
+        }
+        let err = allow_refusal(code, name, Some(op), None);
+        self.emit_err(name, corr, &err);
+        Some(err)
+    }
+
+    /// A Basic credential is placed as one value, its second empty where no
+    /// store has it (§5.3).
+    pub(crate) fn credential_of(&self, entry: &PluginEntry) -> Result<String, StationError> {
+        let name = entry.name.as_str();
+        let first = self.broker.value_at(name, &entry.secretname, 0)?;
+        let basic = jget(&entry.descriptor, "auth").is_some_and(|auth| "basic" == jstr(auth, "kind"));
+        if !basic {
+            return Ok(first);
+        }
+        let second = match entry.secretnames.get(1) {
+            Some(secretname) => match self.broker.value_at(name, secretname, 1) {
+                Ok(value) => value,
+                Err(err) if "station_secret_no_value" == err.code => String::new(),
+                Err(err) => return Err(err),
+            },
+            None => String::new(),
+        };
+        let composite = base64(format!("{}:{}", first, second).as_bytes());
+        self.broker.hold(&composite);
+        Ok(composite)
     }
 
     pub(crate) fn describe(&self, config: &Json) -> (Json, Vec<String>) {
@@ -553,29 +708,6 @@ impl Station {
 
     pub(crate) fn require_proxy(&self) -> bool {
         self.require_proxy
-    }
-
-    pub(crate) fn broker(&self) -> &SecretBroker {
-        &self.broker
-    }
-
-    pub(crate) fn hoist(&self, name: &str, value: &str) {
-        self.broker.hoist(name, value);
-        self.emit(StationEvent {
-            t: now_ms(),
-            kind: "station".to_string(),
-            plugin: Some(name.to_string()),
-            api: Some(refapi(name)),
-            meta: Some(jobj(vec![(
-                "warn",
-                jtext(
-                    "a resident credential was hoisted into the broker and \
-                     replaced by the placeholder; prefer configuring the secret \
-                     name and letting sekreto resolve it",
-                ),
-            )])),
-            ..Default::default()
-        });
     }
 
     pub(crate) fn emit_err(&self, name: &str, corr: Option<String>, err: &StationError) {
@@ -1251,6 +1383,7 @@ impl Station {
             });
         }
         self.closed.set(true);
+        self.pending.borrow_mut().clear();
         AMBIENT.with(|ambient| {
             let drop_it = matches!(
                 &*ambient.borrow(),
@@ -1481,22 +1614,8 @@ fn code_of(text: &str) -> String {
     }
 }
 
-pub(crate) fn policy_allow(block: &Json) -> Option<Json> {
-    let allow = match jget(block, "policy").and_then(|policy| jget(policy, "allow")) {
-        Some(Json::Map(entries)) => entries,
-        _ => return None,
-    };
-    let mut out: BTreeMap<String, Json> = BTreeMap::new();
-    for key in ["op", "method"] {
-        if let Some(Json::List(items)) = allow.get(key) {
-            let joined: Vec<String> = items.iter().map(jtextof).collect();
-            out.insert(key.to_string(), jtext(joined.join(",")));
-        }
-    }
-    if out.is_empty() {
-        return None;
-    }
-    Some(Json::Map(out))
+pub(crate) fn policy_allow(block: &Json) -> Option<&Json> {
+    jget(block, "policy").and_then(|policy| jget(policy, "allow"))
 }
 
 pub(crate) fn policy_mode(block: &Json) -> String {

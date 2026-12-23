@@ -25,7 +25,7 @@ use voxgig_station::attach::{
 };
 use voxgig_station::proxylink::{describe, exchange, resolve, Exchanged, ProxyLink, Reason};
 use voxgig_station::{
-    bind, canonical_serialize, encode_query_value, jget, jobj, jstr, reset_factories, BindSpec,
+    bind, canonical_serialize, encode_query_value, jget, jobj, jstr, jtext, reset_factories, BindSpec,
     Binding, Body, Call, ConfigSource, Factory, Failure, Json, Relayed, Station, StationOptions,
     Way,
 };
@@ -693,20 +693,30 @@ fn bound_as(slug: &str, key: &str) -> Client {
 /// constructor binds with the one station hands it.
 fn bound_with(slug: &str, key: &str, feature_opts: Json) -> Client {
     let client: Rc<dyn Any> = Rc::new(slug.to_string());
-    let bound = bind(BindSpec {
+    // A resident key reaches the binding as construction took it out.
+    let mut fopts = feature_opts;
+    if let (false, Json::Map(entries)) = (key.is_empty(), &mut fopts) {
+        let station = Station::current().expect("an open station");
+        let built = station.options(&jobj(vec![("apikey", jtext(key))]));
+        let token = jget(&built, "feature")
+            .and_then(|feature| jget(feature, "station"))
+            .and_then(|entry| jget(entry, "station"))
+            .cloned()
+            .expect("a construction token");
+        entries.insert("station".to_string(), token);
+    }
+    let binding = bind(BindSpec {
         client: client.clone(),
         config: acme_config(slug),
         feature_names: vec!["station".to_string()],
         active_features: jobj(vec![("station", jobj(vec![("active", Json::Bool(true))]))]),
-        feature_opts,
-        options_base: String::new(),
-        config_base: String::new(),
-        resident_apikey: key.to_string(),
+        feature_opts: fopts,
+        options: jobj(vec![]),
     })
     .expect("bound");
     Client {
-        binding: bound.binding,
-        placeholder: bound.placeholder.unwrap_or_default(),
+        placeholder: voxgig_station::placeholder_for(&binding.name),
+        binding,
         directs: std::cell::RefCell::new(Vec::new()),
         _client: client,
     }
@@ -755,9 +765,11 @@ impl Client {
             &Call {
                 live: true,
                 fullurl: given.url,
+                defurl: None,
                 method: given.method,
                 headers: &headers,
                 body: given.body,
+                op: None,
             },
         );
         match &way {
