@@ -299,10 +299,11 @@ every language, and can ship in 0.3.x:
   (D-2026-12-23-1).
 - Found by comparing the ports' JSON with node's for that record, with
   no issue: swift refused a `station.json` with Windows line endings,
-  which its reader takes now, c and cpp read numbers and line breaks
-  `JSON.parse` refuses, and refuse them now, six more ports still read
-  such texts, and go and php escape two characters `JSON.stringify`
-  does not (W2.28).
+  which its reader takes now; eight ports read numbers, line breaks,
+  comments or escapes `JSON.parse` refuses, and three opened without a
+  config on a file that holds a list or a number, and each refuses them
+  now; and go and php escape two characters `JSON.stringify` does not
+  (W2.28).
 - Found while W2.28's c and cpp part was prepared, with no issue: with
   the machine's language set to Turkish, java, lua and cpp built the
   wrong credential names, and with it set to German, c and cpp read

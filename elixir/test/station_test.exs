@@ -27,6 +27,69 @@ defmodule Voxgig.StationTest do
 
   # Beside the corpus's text cases: the parser's decoded values, and the
   # file's path in the message, which no corpus text carries.
+  # JSON.parse's answers, each text it takes beside JSON.stringify's text of
+  # what it read.
+  test "config: a text is JSON if JSON.parse takes it" do
+    for {text, out} <- [
+          {"0", "0"},
+          {"-0", "0"},
+          {"-1.50", "-1.5"},
+          {"1E5", "100000"},
+          {"1e+05", "100000"},
+          {"0.5e-0", "0.5"},
+          {"0e0", "0"},
+          {"1e400", "null"},
+          {"-1.5e-400", "0"},
+          {"9007199254740993.0", "9007199254740992"},
+          {"0.1", "0.1"},
+          {"1234.5678e-2", "12.345678"},
+          {"1.5e99999999999999999999", "null"},
+          {"1.25e-99999999999999999999", "0"},
+          {"0.0e99999999999999999999", "0"},
+          {"\t\r\n null \n", "null"},
+          {"[ ]", "[]"},
+          {"{\r\n}", "{}"},
+          {~S("/* 1 // 2"), ~S("/* 1 // 2")},
+          {~S("\"\\\/\b\f\n\r\t\u00E9"), ~S("\"\\/\b\f\n\r\té")},
+          {"\"\x7f\u2028\uffff\"", "\"\x7f\u2028\uffff\""},
+          {~S("a\u0000b"), ~S("a\u0000b")},
+          {~S({"a":1,"b":2,"a":3}), ~S({"a":3,"b":2})}
+        ] do
+      assert out == Descriptor.canonical_serialize(Profile.parse_config(text)), text
+    end
+
+    words = ~W(
+        +1 01 -01 00 1. .5 -.5 1.e5 1e 1e+ 1e+-5 1e5.5 - --1 1-2 1.2.3 0x10 1_000 1,5 NaN
+        Infinity -Infinity nul nulls True "\v" "\x41" "\'" "\0" "\u12" "\u12G4" "\u+123" "a
+        "\" 'a' [1,] [,1] [1 [1} {"a":1,} {,} {"a":} {"a"} {a:1} {1:2}
+      )
+
+    for text <-
+          words ++
+            [
+              "\"a\tb\"",
+              "\"a\nb\"",
+              "\"a\r\nb\"",
+              "\"\0\"",
+              "\"\x1f\"",
+              ~S("\u 123"),
+              "[1 2]",
+              ~S({"a" 1}),
+              "1 // c",
+              "/* c */1",
+              "1 1",
+              "\u00a01",
+              "\x0b1",
+              "\ufeff1",
+              "1\0",
+              "",
+              " "
+            ] do
+      err = assert_raise Error, fn -> Profile.parse_config(text) end
+      assert err.msg =~ "is not valid JSON", inspect(text)
+    end
+  end
+
   test "config: an unpaired surrogate escape is refused" do
     for literal <- [
           ~S("joplin$a\ud800"),
@@ -156,7 +219,7 @@ defmodule Voxgig.StationTest do
              {Attach.js_string(config["over"]), Attach.js_string(config["under"])}
 
     err = assert_raise Error, fn -> Profile.parse_config(~S({"n": -.5})) end
-    assert err.msg =~ "[-.5]"
+    assert err.msg =~ "[-.5"
 
     {descriptor, _} =
       Descriptor.normalize(%{

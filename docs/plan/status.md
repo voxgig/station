@@ -1,20 +1,26 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.29's second
-part: c and cpp answer the same whatever locale an application sets,
-and read a `station.json` as `JSON.parse` does. In German both read
-`1.5` as 1, in Turkish both refused an ordinary `station.json` and cpp
-looked a credential up under the wrong name, and in any language c's
-memory store gave the credential `0.10000000000000001` for 0.1. Before
-it came W2.29's first part (voxgig/station#231): java and lua answer
-the same whatever the machine's language. In
-Turkish both looked a credential up under the wrong name, java let a
-key named `APIKEY` through its check, and lua refused most
-`station.json` files. Before it came W2.28's first part
+Snapshot, **2026-12-17**. `main`'s last code change is W2.28's third
+part: elixir, lua, perl, rust, ruby and python read a `station.json`
+only where `JSON.parse` does, so every port's reader now refuses a file
+that is not JSON. perl took the most, an empty file as 0 among it; four
+of the six took `01` and a raw newline in a string, ruby a comment, and
+python `NaN`. java, csharp and php opened without a config on a file
+that holds a list or a number, and refuse it now. Before it came
+W2.29's second part (voxgig/station#232): c and cpp answer the same
+whatever locale an application sets, and read a `station.json` as
+`JSON.parse` does. In German both read `1.5` as 1, in Turkish both
+refused an ordinary `station.json` and cpp looked a credential up under
+the wrong name, and in any language c's memory store gave the
+credential `0.10000000000000001` for 0.1. Before it came W2.29's first
+part (voxgig/station#231): java and lua answer the same whatever the
+machine's language. In Turkish both looked a credential up under the
+wrong name, java let a key named `APIKEY` through its check, and lua
+refused most `station.json` files. Before it came W2.28's first part
 (voxgig/station#230): swift reads a `station.json` as `JSON.parse`
-does. It refused
-one with Windows line endings, or with a string that begins with a
-combining accent, and read numbers such as `01` that are not JSON.
+does. It refused one with Windows line endings, or with a string that
+begins with a combining accent, and read numbers such as `01` that are
+not JSON.
 Before it came W2.27's corpus and D-2026-12-23-1
 (voxgig/station#229), and before them W2.27's sixth
 part: go's and elixir's serializers, and perl's link, write a number
@@ -623,6 +629,26 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.28's third part, run here on its branch**, on Elixir 1.18.6,
+  Lua 5.4.6, perl 5.38.2, rustc 1.97.0, ruby 3.3.6 with json 2.7.2,
+  Python 3.13.18, openjdk 21.0.13.1, .NET 8.0.134 and PHP 8.3.6,
+  with the daemon built and no generated SDK. `make -C <port> test`
+  passes in each: elixir's 218 tests with 5 excluded and 2 skipped, and
+  again with `STATION_SEKRETO=off`; lua's 56, 46, 12, 21, 77 and 5,
+  without sekreto 54, 39 and 12, and all of them again in Turkish;
+  perl's 204 tests in 11 files; rust's 71 unit and 87 attach tests, and
+  its conformance suite; ruby's nine files, two of which skip for want
+  of an SDK; python's 239 with 16 skipped, for the same reason; java's
+  92 and 76, both again in Turkish, 9 and 5; csharp's 185 with one
+  skipped; and php's 116, whose two SDK files skip. The conformance
+  suite of each of the sixteen ports passes the corpus's fifteen new
+  texts, and on `main`'s source that of each of the nine fails. Over
+  200,177 texts no port's reader takes one that node refuses, and each
+  of the six reads every one as node does, but for eleven nested more
+  than 100 deep, which ruby refuses. Of sixty-four deliberate breaks,
+  fifty-seven fail a suite and seven change nothing. `make comments
+  comments-test version-check omni-isolation vendor-check` pass, and
+  every pending patch still applies.
 - **W2.29's second part, run here on its branch**, on gcc 13.3.0 and
   Lua 5.4.6, with the daemon built. `make -C c test`, `make -C cpp test`
   and `make -C lua test` pass, each suite of c's and cpp's a second time
@@ -1750,11 +1776,13 @@ options hold one. The corpus pins it, integers past 2^53 among them,
 as the owner ruled (D-2026-12-23-1).
 
 **W2.28 is under way**: the same record has every port read and write
-JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. swift's,
-c's and cpp's readers do, but that swift takes two names for one where
-they differ only in how an accented letter is composed, and c refuses
-`\u0000`. Six ports still read texts `JSON.parse` refuses, and go and
-php escape U+2028 and U+2029. Its row lists each.
+JSON as JavaScript's `JSON.parse` and `JSON.stringify` do. Every
+port's reader now refuses what `JSON.parse` refuses. Three still part
+from it: swift takes two names for one where they differ only in how an
+accented letter is composed, c refuses `\u0000`, and php reads `{}` as
+an empty list. Five refuse a file nested deeper than their limit. go
+and php escape U+2028 and U+2029, and four ports write a surrogate with
+no partner raw. Its row lists each.
 
 **W2.29 is done**: java, lua, c and cpp answer the same whatever the
 machine's language and the locale an application sets, and their suites
@@ -2283,10 +2311,10 @@ W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
 is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
-yet, among them `struct-16`, `struct-17`, `sdkgen-32` to `sdkgen-38`,
-`sekreto-13` to `sekreto-15`, and `plugin-14` to `plugin-20`. Filing one
-is outward-facing, so ask the owner first. voxgig/station#67 is still
-open, and tracks work W4.2 finished.
+yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
+`sekreto-13` to `sekreto-16`, `plugin-14` to `plugin-22`, and `omni-4`.
+Filing one is outward-facing, so ask the owner first. voxgig/station#67
+is still open, and tracks work W4.2 finished.
 
 **The eleven branches to delete.** Each is merged, so nothing is lost:
 every commit is on `main`, or is the head of a merged pull request.
@@ -2307,14 +2335,25 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.28's third part: elixir, lua, perl, rust, ruby and python read a
+  `station.json` only where `JSON.parse` does** (2026-12-23). perl took
+  the most that is not JSON, an empty file and a value left out as 0
+  among it; four took `01` and a raw newline in a string, elixir a
+  trailing comma, ruby a comment, and python `NaN`. lua's and elixir's
+  readers take JSON's own grammar now, and the other four, whose readers
+  belong to a library, check the text beside it. java, csharp and php
+  opened without a config on a file that holds a list, a number, a
+  string or `true`, and refuse it now. The corpus holds each kind of
+  file.
 - **W2.29's second part: c and cpp answer the same whatever locale an
   application sets, and read a `station.json` as `JSON.parse` does**
-  (2026-12-23). Both read a number by the locale's decimal point, and
-  struct finds a type by its letter case, so in German `1.5` was 1 and
-  in Turkish an ordinary file was refused. Both also took `01`, `1.`
-  and a raw newline in a string. c's memory store now gives a number or
-  a boolean as the canonical's text, and skips a null. Their suites run
-  a second time in Turkish, and the corpus holds four more entries.
+  (2026-12-23, voxgig/station#232). Both read a number by the locale's
+  decimal point, and struct finds a type by its letter case, so in
+  German `1.5` was 1 and in Turkish an ordinary file was refused. Both
+  also took `01`, `1.` and a raw newline in a string. c's memory store
+  now gives a number or a boolean as the canonical's text, and skips a
+  null. Their suites run a second time in Turkish, and the corpus holds
+  four more entries.
 - **W2.29's first part: java and lua answer the same whatever the
   machine's language** (2026-12-23, voxgig/station#231). In Turkish the capital of `i` is
   not `I`, so both built the wrong names for a slug with an `i`, and

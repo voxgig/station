@@ -59,7 +59,10 @@ what `sdk(name)`, `create`, and a named `connect`, `adopt` or
 the port reads it with the same function that reads the file, which is
 where an unpaired surrogate escape is refused before decoding, and a
 text that is not JSON is refused at all, however much of it a lenient
-decoder could read. Two of those entries are ordinary JSON: one has
+decoder could read. Thirteen entries hold one fault each that some
+language's own reader lets through, `01`, a comment and a raw newline
+in a string among them, and two are JSON that is no config, a list and
+a number. Two entries are ordinary JSON: one has
 Windows line endings, and one a string that begins with a combining
 accent, spelled as an escape because omni's swift runner, at the
 commit CI pins, cannot read one raw after a quote. Another spells its

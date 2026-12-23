@@ -291,7 +291,8 @@ bind.
   resolved at run time: the core and the pure modules compile with no
   SDK present, and the suites load struct's elixir port from a
   checkout.
-- Zero dependencies; the JSON parser is the omni port's, with integers.
+- Zero dependencies; the JSON parser began as the omni port's, and
+  takes what `JSON.parse` takes.
   OTP's `:crypto`, which the proxy's proof needs, is declared among
   `extra_applications`, so a release carries it.
 - **The link is a process of its own.** The probe, the registrations,

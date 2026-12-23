@@ -27,16 +27,26 @@ defmodule Voxgig.Station.Json do
   defp skipws(<<ch, rest::binary>>) when ch in [?\s, ?\t, ?\n, ?\r], do: skipws(rest)
   defp skipws(text), do: text
 
-  defp parse_value("{" <> rest), do: parse_map(skipws(rest), %{})
-  defp parse_value("[" <> rest), do: parse_list(skipws(rest), [])
+  defp parse_value("{" <> rest) do
+    case skipws(rest) do
+      "}" <> more -> {%{}, more}
+      member -> parse_map(member, %{})
+    end
+  end
+
+  defp parse_value("[" <> rest) do
+    case skipws(rest) do
+      "]" <> more -> {[], more}
+      item -> parse_list(item, [])
+    end
+  end
+
   defp parse_value("\"" <> rest), do: parse_string(rest, [])
   defp parse_value("true" <> rest), do: {true, rest}
   defp parse_value("false" <> rest), do: {false, rest}
   defp parse_value("null" <> rest), do: {nil, rest}
   defp parse_value(""), do: raise("station: unexpected end of JSON")
   defp parse_value(text), do: parse_number(text)
-
-  defp parse_map("}" <> rest, out), do: {out, rest}
 
   defp parse_map(text, out) do
     {key, rest} =
@@ -61,8 +71,6 @@ defmodule Voxgig.Station.Json do
     end
   end
 
-  defp parse_list("]" <> rest, out), do: {Enum.reverse(out), rest}
-
   defp parse_list(text, out) do
     {value, rest} = parse_value(skipws(text))
     out = [value | out]
@@ -80,14 +88,19 @@ defmodule Voxgig.Station.Json do
   # An escaped pair is one character. A lone surrogate has no UTF-8 form
   # and raises here; the config reader refuses one before it gets here.
   defp parse_string("\\u" <> rest, out) do
-    <<hex::binary-size(4), more::binary>> = rest
-    {code, ""} = Integer.parse(hex, 16)
+    {code, more} =
+      with <<hex::binary-size(4), more::binary>> <- rest,
+           {:ok, <<code::16>>} <- Base.decode16(hex, case: :mixed) do
+        {code, more}
+      else
+        _ -> raise "station: bad JSON escape [\\u#{String.slice(rest, 0, 4)}]"
+      end
 
     case {code, more} do
       {high, "\\u" <> <<lowhex::binary-size(4), tail::binary>>}
       when high in 0xD800..0xDBFF ->
-        case Integer.parse(lowhex, 16) do
-          {low, ""} when low in 0xDC00..0xDFFF ->
+        case Base.decode16(lowhex, case: :mixed) do
+          {:ok, <<low::16>>} when low in 0xDC00..0xDFFF ->
             pair = 0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00)
             parse_string(tail, [<<pair::utf8>> | out])
 
@@ -117,42 +130,36 @@ defmodule Voxgig.Station.Json do
     parse_string(rest, [char | out])
   end
 
+  defp parse_string(<<ch, _::binary>>, _out) when ch < 0x20,
+    do: raise("station: control character in JSON string")
+
   defp parse_string(<<ch::utf8, rest::binary>>, out),
     do: parse_string(rest, [<<ch::utf8>> | out])
 
   defp parse_string("", _out), do: raise("station: unterminated JSON string")
 
+  # What this leaves of `01` or `1.` cannot follow a value.
   defp parse_number(text) do
-    {span, rest} = take_number(text, [])
-    span = span |> Enum.reverse() |> IO.iodata_to_binary()
+    case Regex.run(~r/^-?(?:0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/, text) do
+      nil ->
+        raise "station: bad JSON value [#{String.slice(text, 0, 20)}]"
 
-    if String.contains?(span, ".") or String.contains?(span, "e") or
-         String.contains?(span, "E") do
-      case Float.parse(span) do
-        {value, ""} -> {value, rest}
-        :error -> {past_range(span), rest}
-        _ -> raise "station: bad JSON number [#{span}]"
-      end
-    else
-      case Integer.parse(span) do
-        {value, ""} -> {value, rest}
-        _ -> raise "station: bad JSON number [#{span}]"
-      end
+      [span] ->
+        {String.to_integer(span), rest(text, span)}
+
+      [span | _] ->
+        case Float.parse(span) do
+          {value, ""} -> {value, rest(text, span)}
+          :error -> {past_range(span), rest(text, span)}
+        end
     end
   end
 
-  defp take_number(<<ch, rest::binary>>, out)
-       when ch in ?0..?9 or ch in [?-, ?+, ?., ?e, ?E],
-       do: take_number(rest, [<<ch>> | out])
-
-  defp take_number(text, out), do: {out, text}
+  defp rest(text, span),
+    do: binary_part(text, byte_size(span), byte_size(text) - byte_size(span))
 
   # Float.parse refuses a number past a double's range, which JSON.parse
   # reads as infinity and no BEAM float holds.
-  defp past_range(span) do
-    unless Regex.match?(~r/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/, span),
-      do: raise("station: bad JSON number [#{span}]")
-
-    if String.starts_with?(span, "-"), do: -@past, else: @past
-  end
+  defp past_range("-" <> _), do: -@past
+  defp past_range(_), do: @past
 end

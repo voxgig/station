@@ -9,7 +9,7 @@ import os
 from voxgig_plugin import PluginError, resolve_options
 from voxgig_sekreto import validname
 
-from .descriptor import secretname_default
+from .descriptor import parse_json, secretname_default
 from .error import StationError
 from .shape import BLOCK_DEFAULTS, checkkeys
 
@@ -59,7 +59,7 @@ def parse_config(text, file=None):
             'station_config_invalid',
             where + ' has an unpaired surrogate escape in ' + literal)
     try:
-        return json.loads(text)
+        return parse_json(text)
     except ValueError as e:
         raise StationError(
             'station_config_invalid',

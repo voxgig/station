@@ -1957,8 +1957,83 @@
      },
      {
       "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-leading-zero-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 01}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-plus-sign-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": +1}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-point-with-no-digit-after-it-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1.}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-point-with-no-digit-before-it-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": .5}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-an-exponent-with-no-digit-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1e}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-nan-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": NaN}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-raw-newline-in-a-string-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": \"a\nb\"}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-an-escape-json-does-not-define-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": \"\\v\"}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-comma-that-ends-an-object-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1,}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-comma-that-ends-a-list-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": [1,]}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-comment-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": 1 /* one */}}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-a-value-left-out-is-not-json",
+      "in": "{\"station\": 1, \"profiles\": {\"default\": {\"sdk\": {\"joplin\": {\"options\": {\"n\": }}}}}}"
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
+      "id": "config#text-an-empty-text-is-not-json",
+      "in": ""
+     },
+     {
+      "err": "station_config_invalid: station.json is not valid JSON",
       "id": "config#text-a-bare-word-is-not-json",
       "in": "{ not json"
+     },
+     {
+      "err": "station_config_invalid: Expected field station to be exactly equal to 1, but found no value.; Expected map, but found list: [].",
+      "id": "config#text-a-list-is-no-config",
+      "in": "[]"
+     },
+     {
+      "err": "station_config_invalid: Expected field station to be exactly equal to 1, but found no value.; Expected map, but found integer: 1.",
+      "id": "config#text-a-number-is-no-config",
+      "in": "1"
      },
      {
       "doc": true,

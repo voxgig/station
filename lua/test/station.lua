@@ -207,6 +207,37 @@ testcase('identity', function()
   check(not st.known_code('station_made_up'))
 end)
 
+-- JSON.parse's answers, each text it takes beside JSON.stringify's text of
+-- what it read.
+testcase('a text is JSON if JSON.parse takes it', function()
+  for _, case in ipairs({
+    { '0', '0' }, { '-0', '0' }, { '-1.50', '-1.5' }, { '1E5', '100000' }, { '1e+05', '100000' },
+    { '0.5e-0', '0.5' }, { '0e0', '0' }, { '1e400', 'null' }, { '-1.5e-400', '0' },
+    { '9007199254740993.0', '9007199254740992' }, { '0.1', '0.1' }, { '1234.5678e-2', '12.345678' },
+    { '1.5e99999999999999999999', 'null' }, { '1.25e-99999999999999999999', '0' },
+    { '0.0e99999999999999999999', '0' }, { '\t\r\n null \n', 'null' }, { '[ ]', '[]' },
+    { '{\r\n}', '{}' }, { '"/* 1 // 2"', '"/* 1 // 2"' },
+    { '"\\"\\\\\\/\\b\\f\\n\\r\\t\\u00E9"', '"\\"\\\\/\\b\\f\\n\\r\\té"' },
+    { '"\x7f\u{2028}\u{ffff}"', '"\x7f\u{2028}\u{ffff}"' }, { '"a\\u0000b"', '"a\\u0000b"' },
+    { '{"a":1,"b":2,"a":3}', '{"a":3,"b":2}' },
+  }) do
+    checkeq(st.canonical_serialize(st.parse_config(case[1])), case[2], case[1])
+  end
+  checkeq(tostring(st.parse_config('-120')), '-120', 'an integer text is an integer')
+
+  for _, text in ipairs({
+    '+1', '01', '-01', '00', '1.', '.5', '-.5', '1.e5', '1e', '1e+', '1e+-5', '1e5.5', '-', '--1',
+    '1-2', '1.2.3', '0x10', '1_000', '1,5', 'NaN', 'Infinity', '-Infinity', 'nul', 'nulls', 'True',
+    '"a\tb"', '"a\nb"', '"a\r\nb"', '"\0"', '"\x1f"', '"\\v"', '"\\x41"', '"\\\'"', '"\\0"',
+    '"\\u12"', '"\\u12G4"', '"\\u+123"', '"\\u 123"', '"a', '"\\"', "'a'", '[1,]', '[,1]', '[1 2]',
+    '[1', '[1}', '{"a":1,}', '{,}', '{"a":}', '{"a"}', '{"a" 1}', '{a:1}', '{1:2}', '1 // c',
+    '/* c */1', '1 1', '\u{a0}1', '\x0b1', '\u{feff}1', '1\0', '', ' ',
+  }) do
+    local took, err = pcall(st.parse_config, text)
+    check(not took and 'station_config_invalid' == err.code, 'not refused: ' .. text)
+  end
+end)
+
 testcase('canonical', function()
   checkeq(st.canonical_serialize(st.map({ b = 1, a = 2 })), '{"a":2,"b":1}')
   checkeq(st.canonical_serialize(st.list({})), '[]')

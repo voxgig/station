@@ -2125,6 +2125,32 @@ testcase('config_scope_reads_the_repo_review_boundary', function () {
     }
 });
 
+testcase('a_station_json_holds_an_object_or_null_for_no_config', function () {
+    $dir = sys_get_temp_dir() . '/station-config-' . getmypid();
+    @mkdir($dir, 0777, true);
+    $invalid = 'station_config_invalid: Expected field station to be exactly '
+        . 'equal to 1, but found no value.; Expected map, but found ';
+    $texts = [
+        ['null', null], [" \r\n{ }\t", null], ['[]', 'list: [].'], [' [1]', 'list: [1].'],
+        ['1', 'integer: 1.'], ['"{"', 'string: {.'], ['true', 'boolean: true.'],
+    ];
+    try {
+        foreach ($texts as [$text, $found]) {
+            file_put_contents($dir . '/station.json', $text);
+            $said = null;
+            try {
+                new Station(['folder' => $dir, 'proxy' => 'off']);
+            } catch (StationError $e) {
+                $said = $e->getMessage();
+            }
+            eq(null === $found ? null : $invalid . $found, $said, $text);
+        }
+    } finally {
+        @unlink($dir . '/station.json');
+        @rmdir($dir);
+    }
+});
+
 testcase('options_takes_an_optional_leading_instance_name', function () {
     $st = new Station(['config' => null]);
     // Every existing options([...]) call is unchanged...
