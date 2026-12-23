@@ -4,8 +4,8 @@
  * RUN: php test/quickstart.php
  *
  * The (station.md 11) walkthroughs, run for real: the two-line quickstart
- * against a live test API, injection at the transport seam,
- * placeholder-safe options_map/prepare, and the event stream. The SDK is
+ * against a live test API, injection at the transport seam, options and
+ * prepare that never hold the key, and the event stream. The SDK is
  * a REAL generated SDK (taskpad, built by sdkgen from an OpenAPI spec
  * with the station feature installed) served by the taskpad test server -
  * nothing here is mocked. Mirrors typescript/test/quickstart.test.ts and
@@ -55,8 +55,15 @@ if (null === $sdk_dir || '' === $server_js) {
 
 // Load the SDK (and, through its vendor autoload when present, this
 // library); fall back to direct require - the path-shim resolution story.
+// The library goes first, as Composer orders it before an SDK that depends
+// on it: an SDK older than the pending list registers only if provide()
+// exists when it loads, and a named instance is constructed knowing its
+// auth only once the SDK has registered.
 if (file_exists($sdk_dir . '/vendor/autoload.php')) {
     require_once $sdk_dir . '/vendor/autoload.php';
+}
+if (!class_exists('\\Voxgig\\Station\\Station')) {
+    require_once __DIR__ . '/../src/Station.php';
 }
 require_once $sdk_dir . '/taskpad_sdk.php';
 if (!class_exists('\\TodoEntity')) {
@@ -66,9 +73,6 @@ if (!class_exists('\\TodoEntity')) {
     foreach (glob($sdk_dir . '/types/*.php') ?: [] as $f) {
         require_once $f;
     }
-}
-if (!class_exists('\\Voxgig\\Station\\Station')) {
-    require_once __DIR__ . '/../src/Station.php';
 }
 
 // --- the taskpad server: reuse a live one, else spawn our own ---
@@ -151,6 +155,12 @@ function ok(mixed $cond, string $msg = ''): void
     }
 }
 
+/** sdkgen 5 reads its options into a readonly property; earlier ones answer options_map(). */
+function sdk_options(object $sdk): array
+{
+    return method_exists($sdk, 'options_map') ? $sdk->options_map() : $sdk->options;
+}
+
 // --- the walkthroughs ---
 
 testcase('two_lines_secret_from_the_documented_env_var', function () use ($base) {
@@ -179,18 +189,16 @@ testcase('two_lines_secret_from_the_documented_env_var', function () use ($base)
     $station->close();
 });
 
-testcase('options_and_prepare_are_placeholder_safe_r1', function () use ($base) {
+testcase('options_and_prepare_never_hold_the_key_r1', function () use ($base) {
     putenv('TASKPAD_APIKEY=' . APIKEY);
 
     $station = Station::open(['config' => null]);
     $pad = $station->connect(\TaskpadSDK::class, ['base' => $base]);
 
-    // The key is out of app code's way: options_map never exposes the
-    // value, prepare output is safe to hand to an agent (5.3, 11).
-    eq(PLACEHOLDER, $pad->options_map()['apikey']);
-
+    // An unnamed connect hands the SDK no credential, and the transport
+    // places it (3.6): neither the options nor prepare output hold it.
+    ok(!str_contains(json_encode(sdk_options($pad)) ?: '', APIKEY));
     $fetchdef = $pad->prepare(['path' => '/api/todo', 'method' => 'GET']);
-    ok(str_contains(json_encode($fetchdef['headers']) ?: '', PLACEHOLDER));
     ok(!str_contains(json_encode($fetchdef) ?: '', APIKEY));
 
     // And the wire still gets the real value.
@@ -203,11 +211,29 @@ testcase('options_and_prepare_are_placeholder_safe_r1', function () use ($base) 
     $station->close();
 });
 
+testcase('a_named_instance_is_constructed_with_the_placeholder_r1', function () use ($base) {
+    putenv('TASKPAD_APIKEY=' . APIKEY);
+
+    $station = Station::open(['config' => null]);
+    $pad = $station->connect(\TaskpadSDK::class, ['instance' => 'taskpad', 'base' => $base]);
+
+    eq(PLACEHOLDER, sdk_options($pad)['apikey']);
+    $fetchdef = $pad->prepare(['path' => '/api/todo', 'method' => 'GET']);
+    ok(str_contains(json_encode($fetchdef['headers']) ?: '', PLACEHOLDER));
+    ok(!str_contains(json_encode($fetchdef) ?: '', APIKEY));
+
+    $result = $pad->Todo()->list();
+    ok(is_array($result));
+    ok(!str_contains(json_encode($station->events()) ?: '', APIKEY));
+
+    $station->close();
+});
+
 testcase('adopt_hoists_a_resident_credential', function () use ($base) {
     $station = Station::open(['config' => null]);
     $pad = $station->adopt(\TaskpadSDK::class, ['apikey' => APIKEY, 'base' => $base]);
 
-    eq(PLACEHOLDER, $pad->options_map()['apikey']);
+    ok(!str_contains(json_encode(sdk_options($pad)) ?: '', APIKEY), 'the options never hold the key');
 
     $result = $pad->Todo()->list();
     ok(is_array($result));
@@ -303,6 +329,37 @@ testcase('a_failed_operation_emits_one_op_event', function () {
     $station->close();
 });
 
+// The SDK's own PrePoint short-circuit ends a refused operation before its
+// point is chosen; the method is met in the transport.
+testcase('the_allowlist_refuses_before_the_request', function () {
+    $st = Station::open(['config' => ['station' => 1, 'profiles' => ['default' => ['sdk' => [
+        'taskpad' => ['policy' => ['allow' => ['op' => ['load', 'create'], 'method' => ['GET']]]],
+    ]]]]]);
+    $pad = $st->connect(\TaskpadSDK::class, ['instance' => 'taskpad',
+        'feature' => ['test' => ['active' => true,
+            'entity' => ['todo' => ['t1' => ['id' => 't1', 'title' => 'mock']]]]]]);
+
+    $refused = function (callable $call): string {
+        try {
+            $call();
+        } catch (\Throwable $e) {
+            return $e->getMessage();
+        }
+        return '';
+    };
+    ok(str_contains($refused(fn() => $pad->Todo()->list()),
+        'station_op_allow: operation "todo.list" denied by the allow.op policy of plugin "taskpad"'));
+    ok(str_contains($refused(fn() => $pad->Todo()->create(['title' => 'new'])),
+        'station_method_allow: method "POST" denied by the allow.method policy of plugin "taskpad"'));
+    eq('mock', $pad->Todo()->load(['id' => 't1'])->data_get()['title']);
+
+    eq(['station_op_allow', 'station_method_allow'], array_values(array_map(
+        fn($e) => $e['err']['code'], array_filter($st->events(), fn($e) => 'error' === $e['kind']))));
+    eq(1, count(array_filter($st->events(), fn($e) => 'http' === $e['kind'])), 'only the load is sent');
+
+    $st->close();
+});
+
 testcase('inverted_binding_new_sdk_of_station_options', function () use ($base) {
     putenv('TASKPAD_APIKEY=' . APIKEY);
 
@@ -311,9 +368,9 @@ testcase('inverted_binding_new_sdk_of_station_options', function () use ($base) 
     // The generated constructor, station-built options - the primary
     // binding form for static languages (3.1), exercised here so the
     // GENERATED feature (not the carried adapter) makes the binding.
-    $pad = new \TaskpadSDK($st->options(['base' => $base]));
+    $pad = new \TaskpadSDK($st->options('taskpad', ['base' => $base]));
 
-    eq(PLACEHOLDER, $pad->options_map()['apikey']);
+    eq(PLACEHOLDER, sdk_options($pad)['apikey']);
 
     $result = $pad->Todo()->list();
     ok(is_array($result));
@@ -324,6 +381,24 @@ testcase('inverted_binding_new_sdk_of_station_options', function () use ($base) 
     eq(1, count($op));
     eq($http[0]['corr'], $op[0]['corr']);
     eq('ok', $op[0]['op']['outcome']);
+
+    $st->close();
+});
+
+// The generated feature alone binds here, so this reads the activation
+// entry's closure back through the SDK's own option handling.
+testcase('inverted_binding_hoists_a_resident_credential', function () use ($base) {
+    $st = Station::open(['config' => null]);
+    $pad = new \TaskpadSDK($st->options('taskpad', ['apikey' => APIKEY, 'base' => $base]));
+
+    eq(PLACEHOLDER, sdk_options($pad)['apikey']);
+    $warns = array_values(array_filter($st->events(), fn($e) =>
+        'station' === $e['kind'] &&
+        str_contains((string) ($e['meta']['warn'] ?? ''), 'hoisted')));
+    eq(1, count($warns));
+
+    ok(is_array($pad->Todo()->list()));
+    ok(!str_contains(json_encode($st->events()) ?: '', APIKEY));
 
     $st->close();
 });
@@ -389,7 +464,7 @@ testcase('the_client_and_the_station_hold_no_secret_after_a_live_request', funct
     ok(!str_contains(print_r($pad, true), APIKEY), 'print_r of the client');
     ok(!str_contains(print_r($station, true), APIKEY), 'print_r of the station');
     ob_start();
-    var_dump($pad->options_map());
+    var_dump(sdk_options($pad));
     ok(!str_contains(ob_get_clean(), APIKEY), 'var_dump of the options');
 
     $station->close();

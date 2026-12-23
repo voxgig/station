@@ -78,12 +78,19 @@ class FeatureBinding
     ) {
     }
 
+    /** The SDK short-circuits on an error of its own class in `out['point']`. */
     public function PrePoint(mixed $ctx): void
     {
         $ctx->meta['station'] = [
             'corr' => 'c' . next_corr(),
             'start' => now_ms(),
         ];
+        $refused = $this->station->_refused($this->slug, $ctx);
+        if (null !== $refused && is_array($ctx->out ?? null)) {
+            $ctx->out['point'] = method_exists($ctx, 'make_error')
+                ? $ctx->make_error($refused->code(), $refused->getMessage())
+                : $refused;
+        }
     }
 
     public function PreDone(mixed $ctx): void
@@ -145,78 +152,15 @@ function feature_binding(mixed $ctx, mixed $fopts): ?FeatureBinding
             'feature order is [' . implode(', ', array_map('strval', $names)) . ']');
     }
 
-    // Design 7.5: registration is driven by station now. `fopts.instance`
-    // is where station puts the instance name it knew before
-    // construction began; _register reads it and falls back to the
-    // descriptor slug, which is today's behaviour for a bare
-    // connect(SDK).
+    // Design 7.5: `fopts.instance` is where station puts the instance name
+    // it knew before construction began. Registration reads the SDK's
+    // options and writes nothing into them: an SDK reads its options once,
+    // before any feature inits (3.6).
     $reg = $station->_register($client, $ctx->config, $ctx->options, $calleropts, $fopts);
     $binding = $reg['binding'];
-    $profile_plugin = $reg['profile_plugin'];
-    // The INSTANCE name, not the api slug. Everything below keys on it -
-    // the placeholder, the transport seam, the op events - because two
-    // live instances of one api must be distinguishable at each.
+    // The INSTANCE name, not the api slug: two live instances of one api
+    // must be distinguishable at the placeholder, the seam and the events.
     $name = $binding['plugin'];
-
-    // Base URL precedence (design station.md 3.5): caller opts (7) beat
-    // the profile (4), which beats the SDK's config default (1) already
-    // in options['base']. PHP arrays are value types, so the rootctx's
-    // options and the client's options are separate copies - both are
-    // updated (the client copy is what options_map/prepare/entity ops
-    // read; the ctx copy is what derived op contexts inherit).
-    if (is_array($calleropts) && null === ($calleropts['base'] ?? null) &&
-        is_array($profile_plugin) && null !== ($profile_plugin['base'] ?? null)) {
-        $ctx->options['base'] = $profile_plugin['base'];
-        if (is_array($client->options ?? null)) {
-            $client->options['base'] = $profile_plugin['base'];
-        }
-    }
-
-    // Policy allowlists (design station.md 16): `allow.op` /
-    // `allow.method` are "the same vocabulary the SDKs already enforce
-    // (options.allow, and the raw-access gate every target implements);
-    // station sets these SDK options from policy so enforcement is in
-    // the SDK's own pipeline". The SDK's own option form is a
-    // comma-separated string, so the policy's list joins into it.
-    // Applied at binding time, which is inside the constructor, and on
-    // BOTH entry paths - connect/adopt and the declarative build both
-    // delegate here. Unlike `base` above, which is a DEFAULT the caller
-    // may override, an allowlist is ENFORCEMENT: policy wins over
-    // whatever the options carry, on exactly the keys it sets.
-    $pallow = is_array($profile_plugin) && is_array($profile_plugin['policy'] ?? null)
-        ? ($profile_plugin['policy']['allow'] ?? null) : null;
-    if (is_array($pallow)) {
-        $allow = is_array($ctx->options['allow'] ?? null) ? $ctx->options['allow'] : [];
-        if (is_array($pallow['op'] ?? null)) {
-            $allow['op'] = implode(',', $pallow['op']);
-        }
-        if (is_array($pallow['method'] ?? null)) {
-            $allow['method'] = implode(',', $pallow['method']);
-        }
-        $ctx->options['allow'] = $allow;
-        if (is_array($client->options ?? null)) {
-            $client->options['allow'] = $allow;
-        }
-    }
-
-    if ('none' !== $binding['rung']) {
-        $placeholder = $binding['placeholder'];
-
-        // A real credential already resident in the options is hoisted
-        // into the broker and replaced by the placeholder before
-        // construction completes (design station.md 3.1 adopt) -
-        // options_map() and prepare() output become placeholder-safe
-        // from here on.
-        $resident = is_array($ctx->options ?? null)
-            ? ($ctx->options['apikey'] ?? null) : null;
-        if (is_string($resident) && '' !== $resident && $placeholder !== $resident) {
-            $station->_hoist($name, $resident);
-        }
-        $ctx->options['apikey'] = $placeholder;
-        if (is_array($client->options ?? null)) {
-            $client->options['apikey'] = $placeholder;
-        }
-    }
 
     // Wrap the transport. Copy-on-inject (design station.md 5.3) happens
     // inside Station::_transport; auth-inactive plugins skip credential
@@ -250,8 +194,9 @@ class AdapterFeature
 
     public ?FeatureBinding $_binding = null;
 
+    /** @param \Closure|Station $handle the activation entry's closure, so registration finds what construction took */
     public function __construct(
-        private Station $station,
+        private \Closure|Station $handle,
         private mixed $calleropts,
     ) {
         $this->_options = adapter_anchor(
@@ -276,7 +221,7 @@ class AdapterFeature
     public function init(mixed $ctx, mixed $fopts): void
     {
         $fopts = is_array($fopts) ? $fopts : [];
-        $fopts['station'] = $this->station;
+        $fopts['station'] = $this->handle;
         $fopts['calleropts'] = $this->calleropts;
         $this->_binding = feature_binding($ctx, $fopts);
     }
@@ -333,18 +278,9 @@ function without_userinfo(string $text): string
     return substr($text, 0, strpos($text, '://') + 3) . substr($text, $at + 1);
 }
 
-/** The caller's options as the activation entry carries them: no key. */
-function keyless(mixed $calleropts): mixed
+function adapter_feature(\Closure|Station $handle, mixed $calleropts): AdapterFeature
 {
-    if (is_array($calleropts)) {
-        unset($calleropts['apikey']);
-    }
-    return $calleropts;
-}
-
-function adapter_feature(Station $station, mixed $calleropts): AdapterFeature
-{
-    return new AdapterFeature($station, $calleropts);
+    return new AdapterFeature($handle, $calleropts);
 }
 
 /**
