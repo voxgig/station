@@ -156,10 +156,11 @@ if [%{"slug" => "pad", "rung" => "R1"}] != Enum.map(Station.plugins(st), &Map.ta
   fail.("pad is not registered at rung R1: " <> inspect(Station.plugins(st)))
 end
 
-placeholder = S.getprop(options, "apikey")
+# Binding writes nothing into the SDK's options (design station.md 3.6):
+# the transport puts the placeholder where the SDK put no credential.
+if nil != S.getprop(options, "apikey"), do: fail.("the binding wrote the SDK's options")
 wrapped = S.getprop(utility, "fetcher")
-headers = S.jm(["authorization", "Bearer " <> placeholder])
-fetchdef = S.jm(["method", "GET", "headers", headers])
+fetchdef = S.jm(["method", "GET", "headers", S.jm([])])
 
 case wrapped.(S.jm(["client", client]), "https://pad.example/items", fetchdef) do
   {_res, nil} -> :ok
