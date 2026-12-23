@@ -237,12 +237,13 @@ fixtures-test:
 	$(MAKE) -C go fixtures-test
 
 # The later generations of sdkgen, for the typescript suites, each in a
-# directory of its own under $(SDKS): 4.80.1, and 5.0.0, from npm once it
-# is published and until then from the sdkgen checkout SDKGEN_HOME names
-# (its package root, `ts/`), linked into the projects and never committed.
-# `make fixtures` stays the generation create-sdkgen 0.35.0 takes, 4.60.
+# directory of its own under $(SDKS): 4.80.1, and 5.0.0 through
+# create-sdkgen 0.40.0, the first scaffold made for it. SDKGEN_HOME names
+# an sdkgen checkout's package root (`ts/`), linked into the projects in
+# place of 5.0.0 and never committed. `make fixtures` stays the
+# generation create-sdkgen 0.35.0 takes, 4.60.
 SDKGEN_4.80 = CREATE_SDKGEN=0.38.5 SDKGEN=4.80.1
-SDKGEN_5.0 = CREATE_SDKGEN=0.38.5 $(if $(SDKGEN_HOME),SDKGEN_HOME=$(SDKGEN_HOME),SDKGEN=5.0.0)
+SDKGEN_5.0 = CREATE_SDKGEN=0.40.0 $(if $(SDKGEN_HOME),SDKGEN_HOME=$(SDKGEN_HOME),SDKGEN=5.0.0)
 
 .PHONY: fixtures-4.80 fixtures-5.0 fixtures-test-4.80 fixtures-test-5.0
 fixtures-4.80 fixtures-5.0: fixtures-%:
