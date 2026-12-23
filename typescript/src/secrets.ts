@@ -2,6 +2,7 @@ import { Sekreto, SekretoError, envkey } from '@voxgig/sekreto'
 import { allplugins } from '@voxgig/sekreto/plugins'
 
 import { StationError } from './error'
+import { Place } from './types'
 
 // The secret broker (design §5): sekreto resolves, station places. The
 // broker holds resolved values privately - they never enter options,
@@ -76,6 +77,86 @@ export function substitute(url: string, headers: Record<string, any> | null | un
   return { url: url.substring(0, q + 1) + query + url.substring(end), headers: out }
 }
 
+/** Whether the placeholder is where `substitute` would find it. */
+export function holds(url: string, headers: Record<string, any> | null | undefined,
+  placeholder: string): boolean {
+  if ('' === placeholder) { return false }
+  for (const v of Object.values(headers || {})) {
+    if ('string' === typeof v && v.includes(placeholder)) { return true }
+  }
+  const q = url.indexOf('?')
+  const hash = url.indexOf('#')
+  if (-1 === q || (-1 !== hash && hash < q)) { return false }
+  const end = -1 === hash ? url.length : hash
+  for (let i = q + 1; i < end; i++) {
+    if (0 < matchAt(url, i, end, placeholder)) { return true }
+  }
+  return false
+}
+
+/** The placeholder where the SDK placed no credential, by the proxy's
+ * rules (`fillCredential`): a request that holds one keeps what it holds.
+ * The headers are a copy. */
+export function fill(place: Place | false | null | undefined, placeholder: string, url: string,
+  defurl: string | undefined, headers: Record<string, any> | null | undefined):
+  { url: string, defurl?: string, headers: Record<string, any> } {
+  const out: Record<string, any> = { ...(headers || {}) }
+  const filled = { url, headers: out, ...(undefined === defurl ? {} : { defurl }) }
+  if (null == place || false === place || holds(url, out, placeholder) ||
+    ('string' === typeof defurl && holds(defurl, null, placeholder))) {
+    return filled
+  }
+
+  if ('query' === place.in) {
+    filled.url = fillQuery(url, place.name, placeholder)
+    if ('string' === typeof defurl) { filled.defurl = fillQuery(defurl, place.name, placeholder) }
+    return filled
+  }
+
+  if ('cookie' === place.in) {
+    const pair = place.name + '=' + placeholder
+    const at = Object.keys(out).find((h) => 'cookie' === h.toLowerCase())
+    if (null == at) { out.cookie = pair; return filled }
+    const jar = 'string' === typeof out[at] ? out[at] : ''
+    if (jar.split(';').some((c: string) => c.trim().split('=')[0] === place.name)) { return filled }
+    out[at] = '' === jar ? pair : jar + '; ' + pair
+    return filled
+  }
+
+  const name = place.name.toLowerCase()
+  const same = Object.keys(out).filter((h) => name === h.toLowerCase())
+  if (same.some((h) => 'string' === typeof out[h] && '' !== out[h])) { return filled }
+  for (const h of same) { delete out[h] }
+  out[name] = '' === place.prefix ? placeholder : place.prefix + ' ' + placeholder
+  return filled
+}
+
+// A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+function fillQuery(url: string, name: string, placeholder: string): string {
+  const hash = url.indexOf('#')
+  const end = -1 === hash ? url.length : hash
+  const q = url.substring(0, end).indexOf('?')
+  if (-1 !== q) {
+    for (const pair of url.substring(q + 1, end).split('&')) {
+      const cut = pair.indexOf('=')
+      if (name === formDecode(-1 === cut ? pair : pair.substring(0, cut))) { return url }
+    }
+  }
+  const sep = -1 === q ? '?' : q === end - 1 ? '' : '&'
+  return url.substring(0, end) + sep + encodeQueryValue(name) + '=' +
+    encodeQueryValue(placeholder) + url.substring(end)
+}
+
+// A key with a malformed escape names no parameter, as Go's ParseQuery skips it.
+function formDecode(text: string): string | null {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, ' '))
+  }
+  catch (_e) {
+    return null
+  }
+}
+
 // Every form of every value is matched against the original text and the
 // union of the matches redacted, so no replacement can hide another form.
 function redactValues(text: string, values: string[]): string {
@@ -113,8 +194,8 @@ function redactValues(text: string, values: string[]): string {
 // ES private fields: no serialiser or inspector reaches a held value.
 export class SecretBroker {
   #sekreto: Sekreto
-  // Values hoisted by adopt() from resident options.apikey (design §3.1).
-  #overrides = new Map<string, string>()
+  // Resident credentials construction took out, by instance and position (design §3.6).
+  #overrides = new Map<string, string[]>()
   #cache = new Map<string, string>()
   #refreshes = 0
   // Every value this broker ever held, for the exact-value scrub.
@@ -127,17 +208,26 @@ export class SecretBroker {
     this.#envprefixes = (providers || []).filter((p) => 'env' === p?.kind).map((p) => p.prefix ?? '')
   }
 
-  hoist(slug: string, value: string): void {
-    this.#overrides.set(slug, value)
-    this.#held.push(value)
+  hoist(slug: string, value: string, index = 0): void {
+    const held = this.#overrides.get(slug) ?? []
+    held[index] = value
+    this.#overrides.set(slug, held)
+    this.hold(value)
   }
 
-  hoisted(slug: string): boolean {
-    return this.#overrides.has(slug)
+  hoisted(slug: string, index = 0): boolean {
+    return null != this.#overrides.get(slug)?.[index]
   }
 
-  async value(slug: string, name: string): Promise<string> {
-    const override = this.#overrides.get(slug)
+  /** A value the scrub keeps out of events and errors, never placed. */
+  hold(value: string): void {
+    if ('string' === typeof value && '' !== value && !this.#held.includes(value)) {
+      this.#held.push(value)
+    }
+  }
+
+  async value(slug: string, name: string, index = 0): Promise<string> {
+    const override = this.#overrides.get(slug)?.[index]
     if (null != override) { return override }
 
     const cached = this.#cache.get(name)
@@ -157,7 +247,7 @@ export class SecretBroker {
     }
 
     if (refreshes === this.#refreshes) { this.#cache.set(name, value) }
-    this.#held.push(value)
+    this.hold(value)
     return value
   }
 

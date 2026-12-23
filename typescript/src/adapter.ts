@@ -32,39 +32,10 @@ export function featureBinding(ctx: any, fopts: any): FeatureBinding | null {
       'feature order is [' + names.join(', ') + ']')
   }
 
-  const reg = station._register(client, ctx.config, options, calleropts, fopts)
-  const { binding, profilePlugin } = reg
+  // Registration reads the SDK's options and writes nothing into them:
+  // an SDK reads its options once, before any feature inits (§3.6).
+  const { binding } = station._register(client, ctx.config, options, calleropts, fopts)
   const name = binding.plugin
-
-  // Base URL precedence (design §3.5): caller opts (7) beat the
-  // profile (4), which beats the SDK's config default (1) already in
-  // options.base. Applied only on the connect/adopt path, where the
-  // caller opts are knowable; station.options() applies the profile
-  // base at options-build time instead.
-  if (null != calleropts && null == calleropts.base && null != profilePlugin?.base) {
-    options.base = profilePlugin.base
-  }
-
-  const pallow = profilePlugin?.policy?.allow
-  if (null != pallow && 'object' === typeof pallow) {
-    const allow = {
-      ...(null != options.allow && 'object' === typeof options.allow
-        ? options.allow : {}),
-    }
-    if (Array.isArray(pallow.op)) { allow.op = pallow.op.join(',') }
-    if (Array.isArray(pallow.method)) { allow.method = pallow.method.join(',') }
-    options.allow = allow
-  }
-
-  if ('none' !== binding.rung) {
-    const placeholder = binding.placeholder!
-
-    const resident = options.apikey
-    if ('string' === typeof resident && '' !== resident && placeholder !== resident) {
-      station._hoist(name, resident)
-    }
-    options.apikey = placeholder
-  }
 
   const inner = utility.fetcher
   if (true === (inner as any).__station__) {
@@ -82,6 +53,10 @@ export function featureBinding(ctx: any, fopts: any): FeatureBinding | null {
 
     PrePoint(opctx: any): void {
       opctx.station$ = { corr: corrof(opctx), start: Date.now() }
+      const refused = station._refused(name, opctx)
+      if (null != refused && null != opctx.out && 'object' === typeof opctx.out) {
+        opctx.out.point = refused
+      }
     },
     PreDone(opctx: any): void {
       station._opEvent(name, opctx, resultOutcome(opctx))
@@ -107,7 +82,7 @@ function stationOf(handle: any): Station | null {
 // station feature (design §3.1 adopt). Its init and hooks delegate to
 // featureBinding, so it must stay behaviorally identical to the
 // generated feature template in sdkgen-station.
-export function adapterFeature(station: Station, calleropts: any): any {
+export function adapterFeature(station: any, calleropts?: any): any {
   const feature: any = {
     name: 'station',
     version: '0.0.1',

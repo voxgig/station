@@ -1,0 +1,117 @@
+From 9e3141e07603d4603ce08cfd48ab2d79f7d59c91 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:48:52 +0000
+Subject: [PATCH 1/2] ci: run the typescript suites against SDKs of sdkgen
+ 4.80.1
+
+The fixtures job generates with create-sdkgen 0.35.0, which takes
+sdkgen 4.60, and an SDK from 4.67.0 on reads its options once, when it
+is constructed. Station's feature init wrote into the options after
+that read, and nothing in CI generated an SDK that could show it. This
+adds a workflow of its own, generations.yml, so that it conflicts with
+no other pending patch, with one job per generation of sdkgen:
+
+- it checks out omni, sekreto and plugin at the revisions the ports job
+  uses, and installs and builds the typescript port as its lane does;
+- `make fixtures-4.80` generates the ts SDKs with create-sdkgen 0.38.5
+  and sdkgen 4.80.1, with this checkout's sdkgen-station;
+- `make fixtures-test-4.80` runs the typescript integration suites
+  against them, with STATION_REQUIRE_SDKS set;
+- `make e2e-test` runs the end-to-end suite against them and the daemon
+  built from proxy/, with STATION_REQUIRE_E2E set.
+
+The matrix gains 5.0 once sdkgen 5.0.0 is on npm.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgQpr46b7DryQFu8ia1
+---
+ .github/workflows/generations.yml | 77 +++++++++++++++++++++++++++++++
+ 1 file changed, 77 insertions(+)
+ create mode 100644 .github/workflows/generations.yml
+
+diff --git a/.github/workflows/generations.yml b/.github/workflows/generations.yml
+new file mode 100644
+index 0000000..b5dd4f6
+--- /dev/null
++++ b/.github/workflows/generations.yml
+@@ -0,0 +1,77 @@
++# The typescript integration suites against SDKs of later generations of
++# sdkgen than the `fixtures` job's, whose create-sdkgen 0.35.0 takes
++# sdkgen 4.60. An SDK from 4.67.0 on reads its options once, when it is
++# constructed, so what station hands its constructor is all it ever
++# reads (station.md §3.6); 4.60's SDKs cannot show that. Each generation
++# is generated with this checkout's sdkgen-station, its suites run with
++# STATION_REQUIRE_SDKS, and the end-to-end suite with
++# STATION_REQUIRE_E2E, so a missing SDK or daemon fails instead of
++# skipping. The typescript setup is the typescript lane's own, and the
++# daemon takes the sekreto revision the ports job pins.
++name: generations
++
++on:
++  push:
++    branches: [main]
++  pull_request:
++    branches: [main]
++
++concurrency:
++  group: ${{ github.workflow }}-${{ github.ref }}
++  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
++
++permissions:
++  contents: read
++
++jobs:
++  generation:
++    name: typescript against sdkgen ${{ matrix.generation }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    strategy:
++      fail-fast: false
++      matrix:
++        generation: ['4.80']
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          path: station
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          repository: voxgig/omni
++          ref: dcbab7aa3f79ed99663ba8f70a79b5721fd5092d # omni#36
++          path: omni
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          repository: voxgig/sekreto
++          ref: 32b83acba90a8e4199be96f56d0cdd5f636c5dfb # sekreto#34
++          path: sekreto
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          repository: voxgig/plugin
++          path: plugin
++      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
++        with:
++          node-version: 24
++      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
++        with:
++          go-version: '1.24'
++      - name: install and build the typescript port
++        run: |
++          cd station/typescript
++          npm install --no-save --no-audit --no-fund typescript @types/node
++          (cd ../../omni/typescript && npm install --no-audit --no-fund && npm run build)
++          (cd ../../sekreto/typescript && npm install --no-audit --no-fund && npm run build)
++          mkdir -p node_modules/@voxgig
++          ln -sfn ../../../../sekreto/typescript node_modules/@voxgig/sekreto
++          ln -sfn ../../../../omni/typescript node_modules/@voxgig/omni
++          npx tsc
++      - name: generate the SDKs
++        run: make -C station fixtures-${{ matrix.generation }}
++      - name: run the integration suites against them
++        run: make -C station fixtures-test-${{ matrix.generation }}
++      - name: run the end-to-end suite against them and the daemon
++        env:
++          SEKRETO_HOME: ${{ github.workspace }}/sekreto
++          PLUGIN_HOME: ${{ github.workspace }}/plugin
++        run: make -C station e2e-test SDKS="$GITHUB_WORKSPACE/station/test/sdk/sdkgen-${{ matrix.generation }}"
+-- 
+2.43.0
+

@@ -63,7 +63,7 @@ describe('gnarly-pets', { skip: !HAVE_SDKS }, () => {
     process.env.GNARLY_PETS_APIKEY = APIKEY
     try {
       const station = Station.open({ config: null })
-      const pets = station.connect(loadPets())
+      const pets = station.connect(loadPets(), { instance: 'gnarly-pets' })
 
       // The SDK's auth.prefix is Bearer (from the http/bearer scheme);
       // prepareAuth space-joins prefix + placeholder, and injection

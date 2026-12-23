@@ -65,7 +65,7 @@ describe('generated-feature', { skip: !HAVE_SDKS }, () => {
       // The generated constructor, station-built options - the primary
       // binding form for static languages (§3.1), exercised in ts so the
       // generated feature (not the carried adapter) makes the binding.
-      const pad = new TaskpadSDK(st.options({ base: BASE }))
+      const pad = new TaskpadSDK(st.options('taskpad', { base: BASE }))
 
       equal('[station:taskpad]', pad.options().apikey)
 

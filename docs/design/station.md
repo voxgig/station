@@ -601,9 +601,9 @@ late to change what the SDK was constructed with (§3.6); when that
 instance declares `options` or a `base` the caller did not pass,
 `connect` and `adopt` emit one `station` warning naming the keys and
 the fix, `{ instance: "<ref>" }`. An unnamed `options(extra)`
-constructs nothing itself, so it has no moment to warn. An `instance` corpus entry with a
-`ref` pins the merge: it asks for the options that instance is
-constructed with.
+constructs nothing itself, so it has no moment to warn. An `instance`
+corpus entry with a `ref` pins the merge: it asks for the options that
+instance is constructed with.
 
 `station.json` is looked up from cwd upward to the repo root, then
 `~/.voxgig/station.json`. The profile is `Station.open({profile})`,

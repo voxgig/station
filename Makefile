@@ -223,16 +223,33 @@ SDKS ?= $(CURDIR)/test/sdk
 fixtures:
 	tools/fixtures.sh $(SDKS)
 
+TS_FIXTURE_SUITES = dist/test/quickstart.test.js dist/test/generated.test.js dist/test/pets.test.js dist/test/retrofit.test.js
+
 fixtures-test: export STATION_TEST_SDKS = $(SDKS)
 fixtures-test: export STATION_REQUIRE_SDKS = 1
 fixtures-test:
-	cd typescript && npx tsc && node --test --test-concurrency=1 dist/test/quickstart.test.js dist/test/generated.test.js dist/test/pets.test.js dist/test/retrofit.test.js
+	cd typescript && npx tsc && node --test --test-concurrency=1 $(TS_FIXTURE_SUITES)
 	cd javascript && node --test --test-concurrency=1 test/quickstart.test.js test/pets.test.js test/retrofit.test.js
 	cd ruby && ruby test/quickstart_test.rb && ruby test/retrofit_test.rb
 	cd php && php test/quickstart.php && php test/retrofit.php
 	cd perl && prove -Ilib -It t/quickstart.t t/retrofit.t
 	cd python && PYTHONPATH=.:tests python3 -m unittest -v test_quickstart test_retrofit
 	$(MAKE) -C go fixtures-test
+
+# The later generations of sdkgen, for the typescript suites, each in a
+# directory of its own under $(SDKS): 4.80.1, and 5.0.0, from npm once it
+# is published and until then from the sdkgen checkout SDKGEN_HOME names
+# (its package root, `ts/`), linked into the projects and never committed.
+# `make fixtures` stays the generation create-sdkgen 0.35.0 takes, 4.60.
+SDKGEN_4.80 = CREATE_SDKGEN=0.38.5 SDKGEN=4.80.1
+SDKGEN_5.0 = CREATE_SDKGEN=0.38.5 $(if $(SDKGEN_HOME),SDKGEN_HOME=$(SDKGEN_HOME),SDKGEN=5.0.0)
+
+.PHONY: fixtures-4.80 fixtures-5.0 fixtures-test-4.80 fixtures-test-5.0
+fixtures-4.80 fixtures-5.0: fixtures-%:
+	$(SDKGEN_$*) FIXTURE_PORTS=typescript tools/fixtures.sh $(SDKS)/sdkgen-$*
+
+fixtures-test-4.80 fixtures-test-5.0: fixtures-test-%:
+	cd typescript && npx tsc && STATION_TEST_SDKS=$(SDKS)/sdkgen-$* STATION_REQUIRE_SDKS=1 node --test --test-concurrency=1 $(TS_FIXTURE_SUITES)
 
 # Phase 1's exit for typescript (station.md §17): the §11 quickstarts and the
 # §12 agent transcript, run against the generated SDKs and the daemon built

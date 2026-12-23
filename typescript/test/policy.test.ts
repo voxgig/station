@@ -152,31 +152,70 @@ describe('policy-mode', () => {
 
 describe('policy-allow', () => {
 
-  test('allow.op and allow.method reach the SDK s own options.allow', () => {
+  // An operation's context, as a generated SDK makes one for an entity op.
+  function opctx(entity: string, name: string, extra?: any): any {
+    return { op: { entity, name, input: 'match' }, reqmatch: {}, out: {}, ...extra }
+  }
+
+  test('the SDK\'s own options.allow are left as they were', () => {
     const st = policyStation('solar',
       { allow: { op: ['load', 'list'], method: ['GET'] } })
-
-    const { ctx } = fakeClient('solar')
-    featureBinding(ctx, { station: st })
-
-    equal('load,list', ctx.options.allow.op)
-    equal('GET', ctx.options.allow.method)
-    st.close()
-  })
-
-  test('policy sets only the keys it carries, and wins over caller opts', () => {
-    const st = policyStation('solar', { allow: { op: ['load'] } })
 
     const { ctx } = fakeClient('solar')
     ctx.options.allow = { op: 'create,load,list', method: 'GET,POST' }
     featureBinding(ctx, { station: st })
 
-    equal('load', ctx.options.allow.op)
-    equal('GET,POST', ctx.options.allow.method)
+    deepStrictEqual(ctx.options.allow, { op: 'create,load,list', method: 'GET,POST' })
     st.close()
   })
 
-  test('an api-level allow reaches a tagged instance', () => {
+  test('an entity op the policy does not admit is refused at PrePoint', () => {
+    const st = policyStation('solar', { allow: { op: ['load', 'planet.list'] } })
+    const { ctx } = fakeClient('solar')
+    const binding: any = featureBinding(ctx, { station: st })
+
+    const refused = opctx('planet', 'create')
+    binding.PrePoint(refused)
+    equal(refused.out.point?.code, 'station_op_allow')
+    equal(refused.out.point.message, 'station_op_allow: operation "planet.create" denied by ' +
+      'the allow.op policy of plugin "solar"')
+
+    for (const [entity, name] of [['planet', 'load'], ['planet', 'list']]) {
+      const admitted = opctx(entity, name)
+      binding.PrePoint(admitted)
+      equal(admitted.out.point, undefined, entity + '.' + name)
+    }
+
+    const acted = opctx('planet', 'create', { reqmatch: { $action: 'launch' } })
+    binding.PrePoint(acted)
+    equal(acted.out.point.message, 'station_op_allow: operation "planet.create:launch" denied ' +
+      'by the allow.op policy of plugin "solar"')
+
+    deepStrictEqual(st.events().filter((e: any) => 'error' === e.kind).map((e: any) => e.err.code),
+      ['station_op_allow', 'station_op_allow'])
+    st.close()
+  })
+
+  test('each request meets the policy in the transport, in test mode too', async () => {
+    const st = policyStation('solar', { allow: { op: ['planet.load', 'direct'], method: ['get'] } })
+    const { ctx } = fakeClient('solar')
+    let sent = 0
+    ctx.utility.fetcher = async () => { sent++; return { status: 200 } }
+    featureBinding(ctx, { station: st })
+
+    const send = (op: any, method: string) => ctx.utility.fetcher(
+      { client: ctx.client, ...(null == op ? {} : { op }) }, 'https://api.x.com/v1', { method })
+
+    equal((await send({ entity: 'planet', name: 'load' }, 'GET')).status, 200)
+    equal((await send({ entity: '', name: 'direct' }, 'GET')).status, 200)
+    equal((await send({ entity: 'planet', name: 'remove' }, 'GET')).code, 'station_op_allow')
+    equal((await send({ entity: '', name: 'direct' }, 'POST')).code, 'station_method_allow')
+    equal((await send(null, 'DELETE')).code, 'station_method_allow')
+    equal(sent, 2)
+    st.close()
+  })
+
+  test('an api-level allow reaches a tagged instance', async () => {
     const st = new Station({
       config: {
         station: 1,
@@ -187,7 +226,10 @@ describe('policy-allow', () => {
     })
     const { ctx } = fakeClient('solar')
     featureBinding(ctx, { station: st, as: 'eu' })
-    equal('GET', ctx.options.allow.method)
+    const err = await ctx.utility.fetcher({ client: ctx.client }, 'https://api.x.com/v1',
+      { method: 'POST' })
+    equal(err.message, 'station_method_allow: method "POST" denied by the allow.method ' +
+      'policy of plugin "solar$eu"')
     st.close()
   })
 })

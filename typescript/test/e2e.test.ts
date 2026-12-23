@@ -20,7 +20,7 @@ const SDKS = {
   taskpad: Path.join(SDK_ROOT, 'taskpad-sdk', 'ts'),
 }
 const KEY = 'taskpad-key-e2e-7'
-const TASKPAD = ['imperative', '@voxgig-sdk/taskpad-sdk', 'TaskpadSDK', 'Todo']
+const TASKPAD = ['imperative', '@voxgig-sdk/taskpad-sdk', 'TaskpadSDK', 'Todo', 'taskpad']
 const SOLARDEMO = ['declarative', 'solardemo', 'Planet']
 
 const lacking = [
@@ -237,7 +237,7 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
     equal(listed.ok, true, JSON.stringify(listed))
     ok(0 < listed.n)
     const padState = await pad.step('state')
-    equal(padState.options.apikey, '[station:taskpad]', 'options() holds the placeholder')
+    ok(!JSON.stringify(padState.options).includes(KEY), 'options() holds no key')
     deepStrictEqual(padState.status.plugins.map((p: any) => [p.name, p.rung]), [['taskpad', 'R1']])
     equal(await pad.done, 0, pad.text())
     ok(!pad.text().includes(KEY), 'nothing the app printed holds the key')
@@ -500,7 +500,7 @@ describe('e2e', { skip: '' === lacking ? false : lacking, timeout: 120000 }, () 
     equal(first.ok, true, JSON.stringify(first))
     equal(first.mode, 'attached')
     const state = await a.step('state')
-    equal(state.options.apikey, '[station:taskpad]')
+    ok(!JSON.stringify(state.options).includes(KEY), 'options() holds no key')
     deepStrictEqual(state.status.plugins.map((p: any) => [p.name, p.rung]), [['taskpad', 'R2']])
     await a.step('ready')
 
