@@ -206,8 +206,19 @@ func approveCmd(args []string) error {
 	}
 	approval, _ := body["approval"].(map[string]any)
 	hosts, _ := approval["hosts"].([]any)
-	fmt.Printf("approved %s\n  hosts:  %s\n  secret: %s (name only - values never leave the stores)\n",
+	fmt.Fprintf(stdout, "approved %s\n  hosts:  %s\n  secret: %s (name only - values never leave the stores)\n",
 		ref, joinAny(hosts), approval["secret"])
+	kind, _ := approval["kind"].(string)
+	switch kind {
+	case "":
+		kind = "none recorded, so the proxy places the first credential alone"
+	case "hmac":
+		kind = "hmac (the SDK signs each request; the proxy places nothing)"
+	}
+	fmt.Fprintf(stdout, "  kind:   %s\n", kind)
+	if names, _ := approval["secrets"].([]any); approval["kind"] == "basic" && len(names) > 1 {
+		fmt.Fprintf(stdout, "  second: %s (Basic's second credential, empty where no store has it)\n", names[1])
+	}
 	return nil
 }
 

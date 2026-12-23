@@ -58,6 +58,12 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 		return nil, &toolError{Code: CodeReplayLossy,
 			Message: fmt.Sprintf("capture %d cannot be reconstructed byte-for-byte: %s", id, capture.Reason)}
 	}
+	ref := capture.Plugin
+	eff := s.policy.EffectiveFor(ref)
+	// The capture names no operation, so only its method meets §16's allowlist.
+	if code := allowCheck(eff.Allow, nil, capture.ReqMethod); code != allowOK {
+		return nil, &toolError{Code: code, Message: allowRefusal(code, ref, nil, capture.ReqMethod)}
+	}
 	// Replay of a mutating capture sits behind the same write gate as a
 	// mutating station_call.
 	if mutatingMethod(capture.ReqMethod) {
@@ -69,14 +75,12 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 			return nil, &toolError{Code: CodeAgentAllow,
 				Message: "this daemon was started without --agent-write"}
 		}
-		if !s.policy.EffectiveFor(capture.Plugin).AgentWrite {
+		if !eff.AgentWrite {
 			return nil, &toolError{Code: CodeAgentAllow,
 				Message: fmt.Sprintf("instance %q has no agent.write policy opt-in (§16)", capture.Plugin)}
 		}
 	}
 
-	ref := capture.Plugin
-	eff := s.policy.EffectiveFor(ref)
 	if eff.Mode == ModeBlock {
 		return nil, &toolError{Code: CodeBlocked, Message: blockedMessage(ref)}
 	}
@@ -120,7 +124,7 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 			return nil, &toolError{Code: CodeReplayLossy,
 				Message: fmt.Sprintf("capture %d carried a credential, and %s", id, why)}
 		}
-		value, rerr := s.broker.value(ref, eff.Secret)
+		value, rerr := s.broker.credential(ref, eff.Secrets, eff.Kind)
 		if rerr != nil {
 			return nil, &toolError{Code: rerr.code, Message: rerr.message}
 		}
@@ -296,6 +300,8 @@ func cannotPlace(ref string, eff Effective, rawDesc json.RawMessage, auth *mcpAu
 		return fmt.Sprintf("no live registration of %q holds a descriptor to say where the credential goes; is the application running?", ref)
 	case auth != nil && !auth.Active:
 		return "its descriptor now switches auth off"
+	case placesNone(eff.Kind, auth):
+		return "its credential is hmac, which the SDK signs itself, so the proxy places none"
 	case eff.Resolve != "proxy":
 		return "the application resolves it (R1), so the proxy holds none to place"
 	case eff.State != StateApproved:

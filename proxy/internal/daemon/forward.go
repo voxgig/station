@@ -335,11 +335,15 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	eff := s.policy.EffectiveFor(ref)
-	// §16's kill switch, enforced at the proxy data-plane seam. It is
-	// checked BEFORE the allowlist and before any credential is
-	// resolved, and it does not care whether the instance is approved:
-	// `block` in the proxy-side profile means this instance sends
-	// nothing, whatever the client believes or whether it checks at all.
+	// §16's allowlist, then its kill switch, in the library's order and
+	// before any credential is resolved, approved or not: the proxy-side
+	// profile decides, whatever the client believes or whether it checks
+	// at all. The envelope names no operation, so only the method is
+	// checked here.
+	if code := allowCheck(eff.Allow, nil, method); code != allowOK {
+		writeError(w, http.StatusForbidden, code, allowRefusal(code, ref, nil, method))
+		return
+	}
 	if eff.Mode == ModeBlock {
 		writeError(w, http.StatusForbidden, CodeBlocked, blockedMessage(ref))
 		return
@@ -381,8 +385,8 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 
 	// R2 injection (§5.3): a valid per-instance grant lets the proxy
 	// resolve the credential through ITS OWN sekreto by ITS OWN mapping
-	// - eff.Secret comes from proxy-side config/derivation (§8.3),
-	// never from anything the client sent.
+	// - the names and the kind come from proxy-side config and the
+	// approval (§8.3), never from anything the client sent.
 	injected := false
 	sendURL := env.URL
 	if grantToken != "" {
@@ -391,17 +395,19 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, CodeGrantExpired, reason)
 			return
 		}
-		value, rerr := s.broker.value(ref, grant.Secret)
-		if rerr != nil {
-			writeError(w, http.StatusBadGateway, rerr.code, rerr.message)
-			return
+		if auth := descriptorAuth(sess.Descriptor); !placesNone(grant.Kind, auth) {
+			value, rerr := s.broker.credential(ref, grant.Secrets, grant.Kind)
+			if rerr != nil {
+				writeError(w, http.StatusBadGateway, rerr.code, rerr.message)
+				return
+			}
+			var placed bool
+			sendURL, placed = inject(upHeaders, env.URL, value)
+			if !placed {
+				sendURL = fillCredential(auth, upHeaders, sendURL, value)
+			}
+			injected = true
 		}
-		var placed bool
-		sendURL, placed = inject(upHeaders, env.URL, value)
-		if !placed {
-			sendURL = fillCredential(descriptorAuth(sess.Descriptor), upHeaders, sendURL, value)
-		}
-		injected = true
 	} else if hasCredential {
 		// The library placed its headers itself (Station-Redact); what is
 		// left for the proxy is the query, which the capture records with

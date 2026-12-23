@@ -9,8 +9,9 @@ type Grant struct {
 	Token     string
 	Ref       string
 	Session   string
-	Secret    string // sekreto NAME, never a value
-	Version   int    // the instance's Effective.Version when granted
+	Secrets   []string // sekreto NAMES by position, never values
+	Kind      string   // the approval's kind, "" where it records none
+	Version   int      // the instance's Effective.Version when granted
 	ExpiresAt time.Time
 }
 
@@ -26,7 +27,7 @@ func NewGrants(ttl time.Duration, now func() time.Time, live func(session string
 	return &Grants{byToken: map[string]*Grant{}, ttl: ttl, now: now, live: live}
 }
 
-func (g *Grants) Issue(ref string, session string, secret string, version int) *Grant {
+func (g *Grants) Issue(ref string, session string, secrets []string, kind string, version int) *Grant {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.purgeLocked()
@@ -34,7 +35,8 @@ func (g *Grants) Issue(ref string, session string, secret string, version int) *
 		Token:     newID(),
 		Ref:       ref,
 		Session:   session,
-		Secret:    secret,
+		Secrets:   secrets,
+		Kind:      kind,
 		Version:   version,
 		ExpiresAt: g.now().Add(g.ttl),
 	}

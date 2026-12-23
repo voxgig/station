@@ -165,6 +165,7 @@ type mcpAuth struct {
 	Prefix string `json:"prefix"`
 	Name   string `json:"name"`
 	In     string `json:"in"`
+	Kind   string `json:"kind"`
 }
 
 type mcpEntity struct {
@@ -249,8 +250,12 @@ func withCredential(auth *mcpAuth, headers http.Header, target *url.URL, value s
 
 // fillCredential places the value as withCredential does, unless the
 // request already carries something in that place, and returns the URL
-// to send. Its query bytes are kept as the client wrote them.
+// to send. Its query bytes are kept as the client wrote them. A
+// descriptor that switches auth off places nothing (the `fill` section).
 func fillCredential(auth *mcpAuth, h http.Header, rawURL string, value string) string {
+	if auth != nil && !auth.Active {
+		return rawURL
+	}
 	switch where, name := credentialPlace(auth); where {
 	case "query":
 		u, err := url.Parse(rawURL)
@@ -273,16 +278,32 @@ func fillCredential(auth *mcpAuth, h http.Header, rawURL string, value string) s
 		}
 		return rawURL[:end] + sep + encodeQueryValue(name) + "=" + encodeQueryValue(value) + rawURL[end:]
 	case "cookie":
-		if _, err := (&http.Request{Header: h}).Cookie(name); err == nil {
+		if hasCookie(h, name) {
 			return rawURL
 		}
 		addCookie(h, name, value)
 	default:
-		if h.Get(name) == "" {
-			h.Set(name, credential(auth, value))
+		for _, v := range h.Values(name) {
+			if v != "" {
+				return rawURL
+			}
 		}
+		h.Set(name, credential(auth, value))
 	}
 	return rawURL
+}
+
+// hasCookie compares names alone, as the library does: a cookie whose
+// value net/http would not parse still holds its name.
+func hasCookie(h http.Header, name string) bool {
+	for _, line := range h.Values("Cookie") {
+		for _, pair := range strings.Split(line, ";") {
+			if key, _, _ := strings.Cut(strings.TrimSpace(pair), "="); key == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func addCookie(h http.Header, name string, value string) {
@@ -398,8 +419,8 @@ func (s *Server) secretResolution() map[string]string {
 	resolution := map[string]string{}
 	for _, ref := range s.agentRefs() {
 		eff := s.policy.EffectiveFor(ref)
-		if s.authOff(ref) {
-			resolution[ref] = noCredential
+		if none := s.noCredentialFor(eff); none != "" {
+			resolution[ref] = none
 			continue
 		}
 		if eff.Resolve != "proxy" {
@@ -421,19 +442,35 @@ func (s *Server) secretResolution() map[string]string {
 
 const noCredential = "none: the SDK sends no credential, so there is no secret to place"
 
-// authOff reports whether the instance's latest registered descriptor
-// switches auth off: the library's rung none, a request with no
-// credential at all. An instance with no live session is not known to.
-func (s *Server) authOff(ref string) bool {
-	auth := descriptorAuth(s.sessions.LatestDescriptor(ref))
-	return auth != nil && !auth.Active
+const hmacCredential = "none: hmac is the SDK's, which signs each request itself, so the proxy places no credential"
+
+// noCredentialFor says why the proxy places no credential for an instance,
+// or nothing: its latest registered descriptor switches auth off, or the
+// instance is hmac, by its approval or by that descriptor, which can only
+// narrow (§8.3). An instance with no live session is not known to be either.
+func (s *Server) noCredentialFor(eff Effective) string {
+	auth := descriptorAuth(s.sessions.LatestDescriptor(eff.Ref))
+	if auth != nil && !auth.Active {
+		return noCredential
+	}
+	if placesNone(eff.Kind, auth) {
+		return hmacCredential
+	}
+	return ""
+}
+
+// placesNone: the proxy swaps and places nothing for an instance whose
+// approval records hmac, or whose own descriptor switches auth off or
+// names hmac (§5.3).
+func placesNone(kind string, auth *mcpAuth) bool {
+	return kind == "hmac" || (auth != nil && (!auth.Active || auth.Kind == "hmac"))
 }
 
 // rung is the library's isolation rung for an instance (§5.3), as the
 // proxy sees it.
 func (s *Server) rung(eff Effective) string {
 	switch {
-	case s.authOff(eff.Ref):
+	case s.noCredentialFor(eff) != "":
 		return "none"
 	case eff.State == StateApproved && eff.Resolve == "proxy":
 		return "R2"
@@ -552,6 +589,13 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	}
 
 	eff := s.policy.EffectiveFor(ref)
+	op := &opRef{Entity: entityName, Name: opName}
+	if action, is := point.Select["$action"].(string); is {
+		op.Action = action
+	}
+	if code := allowCheck(eff.Allow, op, method); code != allowOK {
+		return nil, &toolError{Code: code, Message: allowRefusal(code, ref, op, method)}
+	}
 	// §16's kill switch reaches the agent surface too: station_call is
 	// egress through the same data plane, so `block` refuses it for the
 	// same reason and with the same code as a library forward.
@@ -641,8 +685,8 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	injected := false
 	sendHeaders, sendURL := headers, target.String()
 	capHeaders, capURL := headers, sendURL
-	if eff.State == StateApproved && eff.Resolve == "proxy" && (desc.Auth == nil || desc.Auth.Active) {
-		value, rerr := s.broker.value(ref, eff.Secret)
+	if eff.State == StateApproved && eff.Resolve == "proxy" && !placesNone(eff.Kind, desc.Auth) {
+		value, rerr := s.broker.credential(ref, eff.Secrets, eff.Kind)
 		if rerr != nil {
 			return nil, &toolError{Code: rerr.code, Message: rerr.message}
 		}
@@ -727,6 +771,8 @@ func callCredential(ref string, eff Effective, auth *mcpAuth, injected bool) str
 		return "sent: resolved proxy-side and placed where the descriptor says"
 	case auth != nil && !auth.Active:
 		return noCredential
+	case placesNone(eff.Kind, auth):
+		return hmacCredential
 	case eff.Resolve != "proxy":
 		return "not sent (R1): the application resolves this secret, so the proxy holds none and an upstream 401 or 403 says nothing about the key; " +
 			"to call with it, set \"resolve\": \"proxy\" in its station.json block, restart the proxy and approve it (R2)"
@@ -856,8 +902,8 @@ func (s *Server) toolSecrets(raw json.RawMessage) (any, *toolError) {
 			"resolve": eff.Resolve,
 			"secret":  eff.Secret, // the NAME; values never appear here
 		}
-		if s.authOff(ref) {
-			item["placement"] = noCredential
+		if none := s.noCredentialFor(eff); none != "" {
+			item["placement"] = none
 			out = append(out, item)
 			continue
 		}

@@ -402,7 +402,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		binding["hosts"] = narrowHosts(eff.Hosts, descriptorBase(req.Descriptor))
 		binding["secret"] = eff.Secret // the NAME (§4 Binding.secretname), never a value
 		if eff.Resolve == "proxy" {
-			grant := s.grants.Issue(ref, sess.ID, eff.Secret, eff.Version)
+			grant := s.grants.Issue(ref, sess.ID, eff.Secrets, eff.Kind, eff.Version)
 			binding["grant"] = grant.Token
 			binding["grantTtlSeconds"] = int(s.grants.TTL().Seconds())
 		}
@@ -560,7 +560,11 @@ func (s *Server) handleTap(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request, ref string) {
-	approval, err := s.policy.Approve(ref, s.sessions.LatestDescriptorBase(ref))
+	kind := ""
+	if auth := descriptorAuth(s.sessions.LatestDescriptor(ref)); auth != nil && auth.Active {
+		kind = auth.Kind
+	}
+	approval, err := s.policy.Approve(ref, s.sessions.LatestDescriptorBase(ref), kind)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, CodeConfigInvalid, err.Error())
 		return

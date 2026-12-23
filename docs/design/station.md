@@ -2258,7 +2258,11 @@ authoritative copy is proxy-side (§8.3).
   check: the operation its context names (`direct` and `graphql`
   admitted only by their own names, as the SDK admits them, and the
   ts and js SDKs send `graphql()` as `direct`), then the method,
-  `station_method_allow`. The proxy does not enforce it yet (W11.5).
+  `station_method_allow`. The proxy enforces it too, from its own
+  profile and ahead of `block`, approved or not: `station_call` meets
+  both lists, by the entity, the op and the canonical point's
+  `$action`, and a forward or a replay meets `allow.method` alone,
+  since neither the envelope nor a capture names the operation.
 - `hosts:` egress allowlist — defaulted from the *proxy-side* view
   of the descriptor's base + server-variable expansion, per §8.3;
   anything else is a policy edit, not a surprise. An entry names a
