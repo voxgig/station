@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 const (
@@ -236,15 +238,15 @@ func transcriptBody(text *string, b64 *string, side string) ([]byte, error) {
 }
 
 func decodeStrict(r io.Reader, v any) error {
+	var value json.RawMessage
 	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	if err := dec.Decode(&value); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("trailing data after the JSON value")
 	}
-	return nil
+	return jsjson.UnmarshalStrict(value, v)
 }
 
 // RoundTrip answers from the first unused exchange that matches, so

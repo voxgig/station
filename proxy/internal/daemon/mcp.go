@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // mcpProtocolVersion is the MCP revision this minimal server tracks;
@@ -55,7 +57,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req rpcRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := jsjson.Unmarshal(body, &req); err != nil {
 		writeJSON(w, http.StatusOK, rpcResponse{
 			JSONRPC: "2.0", ID: json.RawMessage("null"),
 			Error: &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
@@ -94,7 +96,7 @@ func (s *Server) mcpInitialize(params json.RawMessage) map[string]any {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
-	_ = json.Unmarshal(params, &p)
+	_ = jsjson.Unmarshal(params, &p)
 	version := p.ProtocolVersion
 	if version == "" {
 		version = mcpProtocolVersion
@@ -121,7 +123,7 @@ func (s *Server) mcpToolsCall(params json.RawMessage) (any, *rpcError) {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil {
+	if err := jsjson.Unmarshal(params, &p); err != nil {
 		return nil, &rpcError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
 	tool, known := toolHandlers[p.Name]
@@ -141,12 +143,12 @@ func (s *Server) mcpToolsCall(params json.RawMessage) (any, *rpcError) {
 // scrub as captures (§7's output rule - exact resolved values, no
 // length floor, wherever they appear).
 func (s *Server) toolContent(payload any, isError bool) map[string]any {
-	text, err := json.Marshal(payload)
+	text, err := jsjson.Marshal(payload)
 	if err != nil {
 		text = []byte(`{"error":{"code":"station_forward_invalid","message":"tool result not serializable"}}`)
 		isError = true
 	}
-	scrubbed := s.broker.scrub(string(text))
+	scrubbed := string(jsjson.Rewrite(text, s.broker.scrubber()))
 	return map[string]any{
 		"content": []map[string]any{{"type": "text", "text": scrubbed}},
 		"isError": isError,

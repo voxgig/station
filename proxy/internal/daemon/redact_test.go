@@ -29,6 +29,38 @@ func TestScrubTextEncodedForm(t *testing.T) {
 	}
 }
 
+// An upstream's JSON may escape any character of the value it echoes: PHP
+// writes / as \/, .NET + as \u002B, Gson = as \u003d and Go & as \u0026.
+func TestScrubTextEscapedForm(t *testing.T) {
+	for _, c := range []struct{ value, text string }{
+		{"a/b+c==", `a\/b+c==`},
+		{"a/b+c==", `a/b\u002Bc\u003d\u003D`},
+		{"/ab", `\/ab`},
+		{"k\"1\\2&\n", `k\"1\\2\u0026\n`},
+		{"\t\b\f\r", `\t\b\f\r`},
+		{"\U0001f600\u00e9", `\ud83d\uDE00\u00E9`},
+		{"tok!en 1", `tok\u002521en%201`},
+		{`\u0026`, `\u0026`},
+		{`\u0026`, `\\u0026`},
+		{`a/\q\u00zz`, `a\/\q\u00zz`},
+	} {
+		got, changed := scrubText(`{"x":"`+c.text+`"}`, []string{c.value})
+		if got != `{"x":"[redacted]"}` || !changed {
+			t.Errorf("%q written %s: got %s (changed %v)", c.value, c.text, got, changed)
+		}
+	}
+	for _, text := range []string{`a\/c`, `a\/`, `a\`, `a\u002`, `a\u002g`, `a\\/b`, `a\u002Fc`} {
+		if got, changed := scrubText(text, []string{"a/b"}); got != text || changed {
+			t.Errorf("%s: got %s (changed %v), which is not a/b", text, got, changed)
+		}
+	}
+	for text, values := range map[string][]string{`a\/b`: {"a/", "/b"}, `\u0026x`: {`\u0026x`, `\u`}} {
+		if got, _ := scrubText(text, values); got != "[redacted]" {
+			t.Errorf("%s holds %q: got %s", text, values, got)
+		}
+	}
+}
+
 // A held value that is part of another value's encoded form must not
 // split it, in either order.
 func TestScrubTextPercentInsideAnEncodedForm(t *testing.T) {

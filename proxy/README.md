@@ -85,7 +85,9 @@ traffic. The authoritative design is
   `Station-Credential` value (held transiently, discarded unwritten),
   and every broker-resolved value —
   exact match, no length floor — are scrubbed before an entry is
-  stored. Secret bytes never enter the capture store; a `full`-depth
+  stored. A value is found as it is and percent-encoded, and either way
+  with JSON's escapes too, since an upstream's body may echo `a/b` as
+  `a\/b`. Secret bytes never enter the capture store; a `full`-depth
   exchange carrying a credential the proxy cannot scrub, in a header or
   within the capture body bound of its body, text or bytes, degrades
   to `headers` and says so in status.
@@ -248,8 +250,11 @@ unknown plugin/entity/op errors carry the valid candidates in the
 payload. `station_call` synthesizes the HTTP request from the
 registered descriptor (canonical point) and sends it through the same
 policy, injection, and capture path as library traffic — no language
-runtime involved. The canonical point is the op's first point that is
-not an action route (`select.$action`), else its first. Under
+runtime involved. A path parameter or query value is a string, a number
+or a boolean, written as the SDK writes it, so `1234567` stays
+`1234567`; a null is left out. `data` goes out as it was given. The
+canonical point is the op's first point that is not an action route
+(`select.$action`), else its first. Under
 `resolve: proxy` the credential goes where the descriptor's `auth`
 says, as the SDK places it: raw in the query parameter or cookie that
 `auth.in` and `auth.name` name, or in the header `auth.name` names
@@ -260,7 +265,8 @@ key is the application's, so the proxy holds none for it and an
 upstream 401 says nothing about the key, and an instance not yet
 approved gets none. `station_traffic` returns the newest captures
 first, and pages back with `before`; given `cursor`, it reads forward
-instead, oldest first, to follow new traffic.
+instead, oldest first, to follow new traffic. Its `grep` finds text as it
+was sent, `?a=1&b=2` or `{"name":"Mars"}`.
 
 Safety posture (§7, §12): `station_call` allows `load`/`list` by
 default; a mutating op (and replay of a mutating capture) needs **both**

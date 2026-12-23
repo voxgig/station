@@ -30,7 +30,7 @@ func TestTestkitVerb(t *testing.T) {
 	  {"name":"a","request":{"method":"GET","url":"https://api.acme.test/a"},"response":{}}]}`)
 	config := write("station.json", `{"station":1,"profiles":{"default":{
 	  "sdk":{"acme":{"policy":{"hosts":["api.acme.test"]}}}}}}`)
-	tokenPath := filepath.Join(dir, "kit", "token")
+	tokenPath := filepath.Join(dir, "kit & co", "token")
 
 	stdout := os.Stdout
 	r, w, err := os.Pipe()
@@ -55,6 +55,9 @@ func TestTestkitVerb(t *testing.T) {
 	case line := <-lines:
 		if err := json.Unmarshal([]byte(line), &announced); err != nil {
 			t.Fatalf("stdout %q is not the announcement: %v", line, err)
+		}
+		if !strings.Contains(line, "kit & co") {
+			t.Errorf("announced %s, want the path as it is", line)
 		}
 	case err := <-done:
 		t.Fatalf("testkit stopped before listening: %v", err)
@@ -96,7 +99,7 @@ func TestTestkitVerb(t *testing.T) {
 		t.Errorf("exchanges = %v, want --transcript's one", state["exchanges"])
 	}
 	send(http.MethodPost, "/v1/approve/acme")
-	for sub, want := range map[string]string{"": "kit,station.json,transcript.json", "kit": "token"} {
+	for sub, want := range map[string]string{"": "kit & co,station.json,transcript.json", "kit & co": "token"} {
 		entries, _ := os.ReadDir(filepath.Join(dir, sub))
 		var names []string
 		for _, e := range entries {

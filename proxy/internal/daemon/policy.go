@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/voxgig/sekreto/go/sekreto"
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // Registration/approval states (§8.3).
@@ -225,7 +226,7 @@ func loadStationConfig(path string, profileName string) (*stationConfig, error) 
 			path, literal)
 	}
 	var raw map[string]any
-	if err := json.Unmarshal(text, &raw); err != nil {
+	if err := jsjson.Unmarshal(text, &raw); err != nil {
 		return nil, fmt.Errorf("station: config %s is not valid JSON: %w", path, err)
 	}
 
@@ -263,9 +264,10 @@ func loadStationConfig(path string, profileName string) (*stationConfig, error) 
 	for ref, entry := range sdk {
 		if name, has := entry["secret"]; has && name != nil {
 			if !sekreto.ValidName(name) {
+				shown, _ := jsjson.Marshal(name)
 				return nil, fmt.Errorf(
-					"station: %s profile %q sdk %q: secret name rejected by sekreto: %v (station_secret_name)",
-					path, profileName, ref, name)
+					"station: %s profile %q sdk %q: secret name rejected by sekreto: %s (station_secret_name)",
+					path, profileName, ref, shown)
 			}
 		}
 	}
@@ -357,7 +359,7 @@ func (p *PolicyStore) saveLocked() error {
 		return nil
 	}
 	state := approvalState{Station: 1, Approvals: p.approvals}
-	text, err := json.MarshalIndent(state, "", "  ")
+	text, err := jsjson.MarshalIndent(state)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/voxgig/sekreto/go/sekreto"
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 type toolFunc func(*Server, json.RawMessage) (any, *toolError)
@@ -65,7 +67,7 @@ func toolDefinitions() []map[string]any {
 				"plugin": str("instance ref"),
 				"entity": str("entity name (case-insensitive)"),
 				"op":     str("operation name (case-insensitive; e.g. list, load, create)"),
-				"query":  map[string]any{"type": "object", "description": "path parameters and query string values"},
+				"query":  map[string]any{"type": "object", "description": "path parameters and query string values, each a string, number or boolean"},
 				"data":   map[string]any{"description": "request body for mutating ops"},
 			}, "plugin", "entity", "op"),
 		},
@@ -122,7 +124,7 @@ func ToolNames() []string {
 
 func toolArgs(raw json.RawMessage) map[string]any {
 	var m map[string]any
-	_ = json.Unmarshal(raw, &m)
+	_ = jsjson.Unmarshal(raw, &m)
 	if m == nil {
 		m = map[string]any{}
 	}
@@ -168,8 +170,8 @@ type mcpAuth struct {
 }
 
 type mcpEntity struct {
-	Fields map[string]any   `json:"fields"`
-	Ops    map[string]mcpOp `json:"ops"`
+	Fields map[string]json.RawMessage `json:"fields"`
+	Ops    map[string]mcpOp           `json:"ops"`
 }
 
 type mcpOp struct {
@@ -177,10 +179,10 @@ type mcpOp struct {
 }
 
 type mcpPoint struct {
-	Method string         `json:"method"`
-	Path   string         `json:"path"`
-	Params any            `json:"params,omitempty"`
-	Select map[string]any `json:"select,omitempty"`
+	Method string                     `json:"method"`
+	Path   string                     `json:"path"`
+	Params json.RawMessage            `json:"params,omitempty"`
+	Select map[string]json.RawMessage `json:"select,omitempty"`
 }
 
 // canonicalPoint is sdkgen's opShape rule: the first point that is not
@@ -338,7 +340,7 @@ func (s *Server) descriptorFor(ref string) (*mcpDescriptor, *toolError) {
 		}
 	}
 	var desc mcpDescriptor
-	if err := json.Unmarshal(raw, &desc); err != nil || desc.Entities == nil {
+	if err := jsjson.Unmarshal(raw, &desc); err != nil || desc.Entities == nil {
 		return nil, &toolError{
 			Code:    CodeNoPlugin,
 			Message: fmt.Sprintf("the registered descriptor for %q carries no entity map", ref),
@@ -583,14 +585,17 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 			Message: fmt.Sprintf("no base URL known for %q: neither approved policy nor the descriptor names one", ref)}
 	}
 
-	query, _ := args["query"].(map[string]any)
+	query, terr := callQuery(args)
+	if terr != nil {
+		return nil, terr
+	}
 	path := point.Path
 	var missing string
 	path = pathParamRe.ReplaceAllStringFunc(path, func(token string) string {
 		name := token[1 : len(token)-1]
 		if value, has := query[name]; has {
 			delete(query, name)
-			return url.PathEscape(fmt.Sprint(value))
+			return url.PathEscape(value)
 		}
 		if missing == "" {
 			missing = name
@@ -610,7 +615,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	if len(query) > 0 {
 		values := target.Query()
 		for k, v := range query {
-			values.Set(k, fmt.Sprint(v))
+			values.Set(k, v)
 		}
 		target.RawQuery = values.Encode()
 	}
@@ -626,12 +631,8 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 
 	var body string
 	headers := http.Header{"Accept": []string{"application/json"}}
-	if data, has := args["data"]; has && data != nil {
-		text, err := json.Marshal(data)
-		if err != nil {
-			return nil, &toolError{Code: CodeForwardInvalid, Message: "data is not serializable: " + err.Error()}
-		}
-		body = string(text)
+	if data := callData(raw); data != "" {
+		body = data
 		headers.Set("Content-Type", "application/json")
 	}
 
@@ -719,6 +720,41 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	}, nil
 }
 
+// callQuery writes a call's query values as the SDK writes them in a URL,
+// where a null is no value.
+func callQuery(args map[string]any) (map[string]string, *toolError) {
+	given, _ := args["query"].(map[string]any)
+	query := map[string]string{}
+	for _, name := range sortedKeysOf(given) {
+		switch value := given[name].(type) {
+		case nil:
+		case string:
+			query[name] = value
+		case bool:
+			query[name] = strconv.FormatBool(value)
+		case float64:
+			query[name] = jsjson.Number(value)
+		default:
+			return nil, &toolError{Code: CodeForwardInvalid,
+				Message: fmt.Sprintf("query %q must be a string, number or boolean", name)}
+		}
+	}
+	return query, nil
+}
+
+// callData is a call's data as it was given, less the space between tokens.
+func callData(raw json.RawMessage) string {
+	var args struct {
+		Data json.RawMessage `json:"data"`
+	}
+	_ = jsjson.Unmarshal(raw, &args)
+	var body bytes.Buffer
+	if string(args.Data) != "null" {
+		_ = json.Compact(&body, args.Data)
+	}
+	return body.String()
+}
+
 // callCredential says whether station_call sent a credential, and why
 // not: without it an upstream refusal reads as a wrong key.
 func callCredential(ref string, eff Effective, auth *mcpAuth, injected bool) string {
@@ -757,6 +793,7 @@ func (s *Server) toolTraffic(raw json.RawMessage) (any, *toolError) {
 		cutoff = s.cfg.Now().Add(-d)
 	}
 	grep := argString(args, "grep")
+	written := jsjson.Escape(grep)
 
 	plugin := argString(args, "plugin")
 	_, forward := args["cursor"]
@@ -794,8 +831,9 @@ scan:
 				}
 			}
 			if grep != "" {
-				text, _ := json.Marshal(e)
-				if !strings.Contains(string(text), grep) {
+				entry, _ := jsjson.Marshal(e)
+				text := string(entry)
+				if !strings.Contains(text, grep) && !strings.Contains(text, written) {
 					examined = e.ID
 					continue
 				}
