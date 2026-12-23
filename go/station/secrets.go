@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -97,6 +98,147 @@ func Substitute(fullurl string, headers map[string]any, placeholder string,
 	return fullurl[:q+1] + query.String() + fullurl[end:], out
 }
 
+// Holds says whether a request carries the placeholder, in a header value
+// or in the URL query in any form Substitute places a value at.
+func Holds(fullurl string, headers map[string]any, placeholder string) bool {
+	if "" == placeholder {
+		return false
+	}
+	for _, raw := range headers {
+		if text, is := raw.(string); is && strings.Contains(text, placeholder) {
+			return true
+		}
+	}
+	q := strings.IndexByte(fullurl, '?')
+	hash := strings.IndexByte(fullurl, '#')
+	if -1 == q || (-1 != hash && hash < q) {
+		return false
+	}
+	end := len(fullurl)
+	if -1 != hash {
+		end = hash
+	}
+	for i := q + 1; i < end; i++ {
+		if 0 < matchAt(fullurl, i, end, placeholder) {
+			return true
+		}
+	}
+	return false
+}
+
+// Place is where the transport wrap puts the placeholder an SDK did not
+// (design §5.3): a header, the query or a cookie, by name.
+type Place struct {
+	In     string
+	Name   string
+	Prefix string
+}
+
+// Filled is a request after Fill: its URL, the fetchdef's own url where it
+// has one, and a copy of its headers.
+type Filled struct {
+	URL     string
+	Defurl  *string
+	Headers map[string]any
+}
+
+// Fill puts the placeholder where the SDK placed no credential (the `fill`
+// corpus section). A request that carries it anywhere is left as it is, and
+// a value is never replaced.
+func Fill(place *Place, placeholder string, fullurl string, defurl *string,
+	headers map[string]any) Filled {
+
+	out := make(map[string]any, len(headers))
+	for name, raw := range headers {
+		out[name] = raw
+	}
+	filled := Filled{URL: fullurl, Defurl: defurl, Headers: out}
+	if nil == place || Holds(fullurl, out, placeholder) ||
+		(nil != defurl && Holds(*defurl, nil, placeholder)) {
+		return filled
+	}
+
+	switch place.In {
+	case "query":
+		filled.URL = fillQuery(fullurl, place.Name, placeholder)
+		if nil != defurl {
+			sent := fillQuery(*defurl, place.Name, placeholder)
+			filled.Defurl = &sent
+		}
+		return filled
+
+	case "cookie":
+		pair := place.Name + "=" + placeholder
+		at := ""
+		for _, name := range sortedKeys(out) {
+			if "cookie" == strings.ToLower(name) {
+				at = name
+				break
+			}
+		}
+		if "" == at {
+			out["cookie"] = pair
+			return filled
+		}
+		jar, _ := out[at].(string)
+		for _, cookie := range strings.Split(jar, ";") {
+			if key, _, _ := strings.Cut(strings.TrimSpace(cookie), "="); key == place.Name {
+				return filled
+			}
+		}
+		if "" == jar {
+			out[at] = pair
+		} else {
+			out[at] = jar + "; " + pair
+		}
+		return filled
+	}
+
+	name := strings.ToLower(place.Name)
+	same := []string{}
+	for header, raw := range out {
+		if name == strings.ToLower(header) {
+			if text, is := raw.(string); is && "" != text {
+				return filled
+			}
+			same = append(same, header)
+		}
+	}
+	for _, header := range same {
+		delete(out, header)
+	}
+	if "" == place.Prefix {
+		out[name] = placeholder
+	} else {
+		out[name] = place.Prefix + " " + placeholder
+	}
+	return filled
+}
+
+func fillQuery(fullurl string, name string, placeholder string) string {
+	end := len(fullurl)
+	if hash := strings.IndexByte(fullurl, '#'); -1 != hash {
+		end = hash
+	}
+	q := strings.IndexByte(fullurl[:end], '?')
+	if -1 != q {
+		for _, pair := range strings.Split(fullurl[q+1:end], "&") {
+			key, _, _ := strings.Cut(pair, "=")
+			if decoded, err := url.QueryUnescape(key); nil == err && name == decoded {
+				return fullurl
+			}
+		}
+	}
+	sep := "&"
+	if -1 == q {
+		sep = "?"
+	} else if q == end-1 {
+		sep = ""
+	}
+	return fullurl[:end] + sep + EncodeQueryValue(name) + "=" +
+		EncodeQueryValue(placeholder) + fullurl[end:]
+}
+
 // redactValues matches every form of every value against the original
 // text and redacts the union of the matches, so no replacement can hide
 // another form.
@@ -137,11 +279,13 @@ func redactValues(text string, values []string) string {
 }
 
 type secretBroker struct {
-	mu        sync.Mutex
-	sek       *sekreto.Sekreto
-	overrides map[string]string
+	mu  sync.Mutex
+	sek *sekreto.Sekreto
+	// Resident credentials construction took out, by instance and position (design §3.6).
+	overrides map[string]map[int]string
 	cache     map[string]string
-	held      []string
+	// Every value this broker ever held, for the exact-value scrub.
+	held []string
 }
 
 // newSecretBroker builds the broker over sekreto's declarative
@@ -165,30 +309,52 @@ func newSecretBroker(providers []any) (*secretBroker, error) {
 	}
 	return &secretBroker{
 		sek:       sek,
-		overrides: map[string]string{},
+		overrides: map[string]map[int]string{},
 		cache:     map[string]string{},
 	}, nil
 }
 
-func (broker *secretBroker) hoist(instance string, value string) {
+func (broker *secretBroker) hoist(instance string, value string, index int) {
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	broker.overrides[instance] = value
-	broker.held = append(broker.held, value)
+	if nil == broker.overrides[instance] {
+		broker.overrides[instance] = map[int]string{}
+	}
+	broker.overrides[instance][index] = value
+	broker.holdLocked(value)
 }
 
-func (broker *secretBroker) hoisted(instance string) bool {
+func (broker *secretBroker) hoisted(instance string, index int) bool {
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	_, has := broker.overrides[instance]
+	_, has := broker.overrides[instance][index]
 	return has
 }
 
-func (broker *secretBroker) value(instance string, name string) (string, error) {
+// hold keeps a value out of events and errors; it is never placed.
+func (broker *secretBroker) hold(value string) {
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	broker.holdLocked(value)
+}
+
+func (broker *secretBroker) holdLocked(value string) {
+	if "" == value {
+		return
+	}
+	for _, one := range broker.held {
+		if one == value {
+			return
+		}
+	}
+	broker.held = append(broker.held, value)
+}
+
+func (broker *secretBroker) value(instance string, name string, index int) (string, error) {
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
 
-	if override, has := broker.overrides[instance]; has {
+	if override, has := broker.overrides[instance][index]; has {
 		return override, nil
 	}
 	if cached, has := broker.cache[name]; has {
@@ -206,7 +372,7 @@ func (broker *secretBroker) value(instance string, name string) (string, error) 
 	}
 
 	broker.cache[name] = found
-	broker.held = append(broker.held, found)
+	broker.holdLocked(found)
 	return found, nil
 }
 

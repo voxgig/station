@@ -30,8 +30,12 @@ func Envtoken(name any) string {
 // SecretnameDefault is the default sekreto name for a plugin (design
 // §5.1): Envtoken(slug) lowercased, plus '.apikey'. sekreto's EnvKey()
 // then yields exactly the env var the SDK's README documents:
-// gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-func SecretnameDefault(slug string) string {
+// gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential, Basic's
+// password, takes '.secret'.
+func SecretnameDefault(slug string, index ...int) string {
+	if 0 < len(index) && 1 == index[0] {
+		return strings.ToLower(Envtoken(slug)) + ".secret"
+	}
 	return strings.ToLower(Envtoken(slug)) + ".apikey"
 }
 
@@ -133,28 +137,14 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 
 	server := []any{}
 	svr := asMap(options["server"])
+	if variable, is := svr["variable"].(map[string]any); is {
+		svr = variable
+	}
 	for _, k := range sortedKeys(svr) {
 		server = append(server, map[string]any{"name": k, "value": stringText(svr[k])})
 	}
 
-	authActive := nil != options["auth"]
-	authPrefix := ""
-	if authActive {
-		authPrefix = asString(asMap(options["auth"])["prefix"])
-	}
-	auth := map[string]any{
-		"active":     authActive,
-		"prefix":     authPrefix,
-		"secretname": SecretnameDefault(slug),
-	}
-	// sdkgen writes these only where they differ from a header named Authorization.
-	if authActive {
-		for _, key := range []string{"name", "in"} {
-			if v := asString(asMap(options["auth"])[key]); "" != v {
-				auth[key] = v
-			}
-		}
-	}
+	auth := authOf(config, slug)
 
 	entities := map[string]any{}
 	entdefs := asMap(config["entity"])
@@ -261,6 +251,115 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 	}
 
 	return descriptor, warnings
+}
+
+// sdkgen writes `auth.name` and `auth.in` only where they differ from a
+// header named Authorization, and its newer configs `in` on the scheme alone.
+func authOf(config map[string]any, slug string) map[string]any {
+	opts, ismap := asMap(config["options"])["auth"].(map[string]any)
+	active := ismap && false != opts["active"]
+	prefix := ""
+	if ismap && truthy(opts["prefix"]) {
+		prefix = stringText(opts["prefix"])
+	}
+	auth := map[string]any{
+		"active":     active,
+		"prefix":     prefix,
+		"secretname": SecretnameDefault(slug),
+		"credential": []any{},
+	}
+	if !active {
+		return auth
+	}
+
+	primary := primaryScheme(config)
+	if name := asString(opts["name"]); "" != name {
+		auth["name"] = name
+	}
+	where, given := opts["in"], "" != asString(opts["in"])
+	if !given {
+		where = asMap(primary["auth"])["in"]
+	}
+	if "" != asString(where) {
+		auth["in"] = where
+	}
+
+	kind := credentialKind(primary["kind"], opts, where)
+	auth["kind"] = kind
+
+	ids := []string{"apikey"}
+	if needs, is := listItems(config["needs"]); is && 0 < len(needs) {
+		ids = []string{}
+		for i := 0; i < len(needs) && i < 2; i++ {
+			ids = append(ids, stringText(needs[i]))
+		}
+	} else if "basic" == kind {
+		ids = []string{"apikey", "secret"}
+	}
+	credential := []any{}
+	for i, id := range ids {
+		credential = append(credential,
+			map[string]any{"option": id, "secretname": SecretnameDefault(slug, i)})
+	}
+	auth["credential"] = credential
+	return auth
+}
+
+// The scheme whose `needs` are the config's, else the first.
+func primaryScheme(config map[string]any) map[string]any {
+	list, _ := listItems(config["schemes"])
+	schemes := []map[string]any{}
+	for _, one := range list {
+		if scheme, is := one.(map[string]any); is {
+			schemes = append(schemes, scheme)
+		}
+	}
+	needs, _ := json.Marshal(config["needs"])
+	for _, scheme := range schemes {
+		if own, is := listItems(scheme["needs"]); is {
+			if text, _ := json.Marshal(own); string(text) == string(needs) {
+				return scheme
+			}
+		}
+	}
+	if 0 < len(schemes) {
+		return schemes[0]
+	}
+	return nil
+}
+
+func credentialKind(declared any, opts map[string]any, where any) string {
+	switch kind := asString(declared); kind {
+	case "apikey", "bearer", "basic", "hmac":
+		return kind
+	}
+	if true == opts["basic"] {
+		return "basic"
+	}
+	prefix := ""
+	if truthy(opts["prefix"]) {
+		prefix = stringText(opts["prefix"])
+	}
+	if "bearer" == strings.ToLower(prefix) && (nil == where || "header" == where) {
+		return "bearer"
+	}
+	return "apikey"
+}
+
+// JavaScript's truthiness, for the values a config holds.
+func truthy(val any) bool {
+	switch v := val.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return "" != v
+	}
+	if num, is := tonum(val); is {
+		return 0 != num && !math.IsNaN(num)
+	}
+	return true
 }
 
 // CanonicalSerialize is the canonical serialization of design §4: UTF-8,

@@ -31,7 +31,9 @@ that way round; the other way, `adapter` would see a half-built module.
 | `src/factory.js` | the process-global factory table (`provide`, §6.2) |
 | `src/loader.js` | `loadSync`/`loadAsync`: CommonJS require + guarded dynamic import (§6.3) |
 | `src/descriptor.js` | descriptor v1 normalizer + canonical serializer |
-| `src/secrets.js` | the sekreto-backed broker + the placeholder |
+| `src/construct.js` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (§3.6) |
+| `src/allow.js` | the allowlist station enforces itself, at `PrePoint` and in its transport (§16) |
+| `src/secrets.js` | the sekreto-backed broker, the placeholder, and where the transport puts it when the SDK put none |
 | `src/attach.js` | the wire to the proxy: discovery, the proof-of-token handshake, a session per instance, event batches, the `/v1/forward` envelope (`docs/design/station-attach.md`) |
 | `src/profile.js` | `station.json` lookup, config scope, and profile resolution |
 | `src/config-shape.js` | the shipped copy of `spec/config-shape.json`, written by `make sync-shape` |
@@ -40,6 +42,7 @@ that way round; the other way, `adapter` would see a half-built module.
 | `test/conform.test.js` | the conformance suite |
 | `test/attach.test.js` | attaching, against a fake proxy that speaks the wire |
 | `test/attach-daemon.test.js` | attaching, against the real daemon from `proxy/`; it skips, naming why, when the daemon is not built |
+| `test/construct.test.js` | construction, against an SDK that reads its options once |
 | `test/quickstart.test.js` | the §11 walkthroughs, against a live test API |
 | `test/pets.test.js` | the awkward cases, against the gnarly-pets test API |
 | `test/shape.test.js` | fails when `src/config-shape.js` drifts from the spec file |
@@ -52,7 +55,7 @@ the same file every port runs — through the JavaScript
 your omni checkout is not a sibling of this repository. The suite
 carries a completeness guard: the sections it runs plus its explicit
 PENDING list must exactly cover the sections in the spec, so a corpus
-section silently not running is a failure, not a gap. All nineteen
+section silently not running is a failure, not a gap. All twenty-two
 sections run, the wire's three, `degrade`, `envelope` and `redact`,
 among them, since this port attaches to the proxy, so PENDING is
 empty.

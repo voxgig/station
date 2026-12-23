@@ -62,15 +62,22 @@ func (f *StationFeature) Init(ctx *core.Context, options map[string]any) {
 			response, _ := fctx.Point["response"].(map[string]any)
 			return "raw" == response["kind"]
 		},
+		OpOf: func(opctx any) *station.OpRef {
+			fctx, _ := opctx.(*core.Context)
+			return stationOpRef(fctx)
+		},
 	})
 }
 
 // Hook bridge (station design §3 item 3): operation semantics correlated
 // with the HTTP events via the op's own context value.
 
+// An operation the allowlist refuses ends before its point is chosen (§16).
 func (f *StationFeature) PrePoint(ctx *core.Context) {
 	if f.binding != nil {
-		f.binding.PrePoint(ctx)
+		if err := f.binding.PrePoint(ctx); nil != err {
+			ctx.Out["point"] = err
+		}
 	}
 }
 
@@ -84,6 +91,24 @@ func (f *StationFeature) PreUnexpected(ctx *core.Context) {
 	if f.binding != nil {
 		f.binding.PreUnexpected(ctx, stationOpInfo(ctx))
 	}
+}
+
+// stationOpRef names the operation as the allowlist reads it. An SDK names
+// no entity as "_" or "", and an action rides the op's input as `$action`.
+func stationOpRef(ctx *core.Context) *station.OpRef {
+	if nil == ctx || nil == ctx.Op || "" == ctx.Op.Name || "_" == ctx.Op.Name {
+		return nil
+	}
+	ref := &station.OpRef{Name: ctx.Op.Name}
+	if "_" != ctx.Op.Entity {
+		ref.Entity = ctx.Op.Entity
+	}
+	req := ctx.Reqmatch
+	if "data" == ctx.Op.Input {
+		req = ctx.Reqdata
+	}
+	ref.Action, _ = req["$action"].(string)
+	return ref
 }
 
 // stationOpInfo reads the op identity and outcome from the SDK context -

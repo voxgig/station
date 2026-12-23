@@ -92,12 +92,13 @@ describe('exposure', () => {
     station.close()
   })
 
-  test('inverted binding: the activation entry holds neither', () => {
+  test('inverted binding: the options hold neither', () => {
     const station = Station.open({ config: null })
     const options = station.options({ apikey: SECRET })
 
-    equal(SECRET, options.apikey, 'the SDK still gets the key it is given')
-    ok(!shows(options.feature.station).includes(SECRET))
+    equal(undefined, options.apikey, 'construction takes the key out')
+    ok(!shows(options).includes(SECRET))
+    ok(!shows(station).includes(SECRET))
     ok(!reachesStation(options), 'the options reach no Station')
     station.close()
   })

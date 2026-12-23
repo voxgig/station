@@ -20,6 +20,7 @@ const Path = require('node:path')
 const Fs = require('node:fs')
 
 const { Station } = require('../src/Station')
+const { normalizeDescriptor } = require('../src/descriptor')
 
 const SDK_ROOT = process.env.STATION_TEST_SDKS || '/home/user/voxgig-sdk'
 const API_ROOT = Path.join(__dirname, '..', '..', 'test', 'api')
@@ -34,6 +35,13 @@ function loadPets() {
 // The integration suites run against REAL generated SDKs; without a
 // generated checkout (STATION_TEST_SDKS) they skip rather than fail.
 const HAVE_SDKS = Fs.existsSync(Path.join(SDK_ROOT, 'gnarly-pets-sdk', 'js', 'src'))
+
+// The option the SDK takes its credential in, by station's own rule:
+// sdkgen 5.0.0 names a bearer credential `token`, and earlier SDKs `apikey`.
+function credentialOption() {
+  const { config } = require(Path.join(SDK_ROOT, 'gnarly-pets-sdk', 'js', 'src', 'Config'))
+  return normalizeDescriptor(config).descriptor.auth.credential[0].option
+}
 
 let server
 
@@ -67,7 +75,7 @@ describe('gnarly-pets', { skip: !HAVE_SDKS }, () => {
     process.env.GNARLY_PETS_APIKEY = APIKEY
     try {
       const station = Station.open({ config: null })
-      const pets = station.connect(loadPets())
+      const pets = station.connect(loadPets(), { instance: 'gnarly-pets' })
 
       // The SDK's auth.prefix is Bearer (from the http/bearer scheme);
       // prepareAuth space-joins prefix + placeholder, and injection
@@ -223,10 +231,10 @@ describe('gnarly-pets', { skip: !HAVE_SDKS }, () => {
 
       // The §3.1 inverted form: the app constructs, station only builds
       // the options map - the generated StationFeature does the binding.
-      const pets = new SDK(station.options())
+      const pets = new SDK(station.options('gnarly-pets'))
 
       // Placeholder-safe options(), Bearer injection at the wire.
-      equal('[station:gnarly-pets]', pets.options().apikey)
+      equal(pets.options()[credentialOption()], '[station:gnarly-pets]')
       const fetchdef = await pets.prepare({ path: '/api/pet', method: 'GET' })
       equal('Bearer [station:gnarly-pets]', fetchdef.headers['authorization'])
 

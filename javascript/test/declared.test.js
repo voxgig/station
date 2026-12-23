@@ -168,7 +168,7 @@ describe('declared-options-and-feature-schema', () => {
       .filter((e) => 'notes' === e.plugin && null != e.meta?.warn)
       .map((e) => e.meta.warn)
     equal(warns.length, 1)
-    ok(warns[0].includes('[headers]'), warns[0])
+    ok(warns[0].includes('[base, headers]'), warns[0])
     ok(warns[0].includes('{ instance: "notes" }'), warns[0])
     st.close()
   })

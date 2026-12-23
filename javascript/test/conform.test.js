@@ -23,6 +23,8 @@ const {
   normalizeDescriptor,
   secretnameDefault,
 } = require('../src/descriptor')
+const { allowCheck } = require('../src/allow')
+const { construct } = require('../src/construct')
 const { isKnownCode } = require('../src/error')
 const {
   checkfeatures,
@@ -31,7 +33,7 @@ const {
   mergefeatures,
   resolveorder,
 } = require('../src/feature')
-const { placeholderFor, substitute } = require('../src/secrets')
+const { fill, placeholderFor, substitute } = require('../src/secrets')
 const {
   blockOf, instanceOptions, parseConfig, resolveProfile,
 } = require('../src/profile')
@@ -62,7 +64,7 @@ const denull = (v) => {
 // closes the other direction.
 const DRIVERS = {
   secretname: (vin) => {
-    const secretname = secretnameDefault(vin.slug)
+    const secretname = secretnameDefault(vin.slug, vin.index)
     return {
       envtoken: envtoken(vin.slug),
       secretname,
@@ -74,6 +76,15 @@ const DRIVERS = {
 
   substitute: (vin) =>
     substitute(vin.url, vin.headers, vin.placeholder, vin.value),
+
+  construct: (vin) => {
+    const spec = denull(vin)
+    return construct(spec, placeholderFor(spec.plugin))
+  },
+
+  fill: (vin) => fill(vin.place, vin.placeholder, vin.url, vin.defurl, vin.headers),
+
+  allow: (vin) => allowCheck(denull(vin.allow), vin.op, vin.method),
 
   descriptor: (vin) =>
     normalizeDescriptor(vin.config, vin.feature).descriptor,
@@ -219,8 +230,8 @@ async function eventsOf(vin) {
   return events
 }
 
-// One request through a fake SDK's transport, its credential resident in
-// options.apikey: what the inner transport is handed, and what the SDK's own
+// One request through a fake SDK's transport, its credentials hoisted by
+// position: what the inner transport is handed, and what the SDK's own
 // fetchdef and options hold after the request.
 async function injectOf(vin) {
   const st = new Station({ config: null })
@@ -234,18 +245,19 @@ async function injectOf(vin) {
         return { status: 200 }
       },
     },
-    options: { apikey: vin.apikey, feature: {} },
+    options: JSON.parse(JSON.stringify(vin.options)),
     config: {
+      ...vin.config,
       main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
-      options: vin.auth ? { server: {}, auth: { prefix: 'Bearer' } } : { server: {} },
       entity: {},
     },
   }
+  vin.held.forEach((value, i) => st._hoist(vin.plugin, value, i))
   featureBinding(ctx, { station: st })
-  const fetchdef = vin.fetchdef
+  const fetchdef = { ...vin.fetchdef, headers: { ...vin.fetchdef.headers } }
   await ctx.utility.fetcher({ client }, vin.url, fetchdef)
   st.close()
-  return { sent, kept: { apikey: ctx.options.apikey, url: fetchdef.url, headers: fetchdef.headers } }
+  return { sent, kept: { headers: fetchdef.headers, options: ctx.options, url: fetchdef.url } }
 }
 
 // A fake SDK whose features init in the order given, each wrapping the
@@ -311,7 +323,7 @@ async function orderOf(vin) {
 }
 
 // A text through the scrub, the held values hoisted; or one request through a
-// fake SDK's transport, its credential resident in options.apikey, that fails
+// fake SDK's transport, its credential hoisted before it binds, that fails
 // quoting the URLs it was handed or answers: the error the SDK sees, the http
 // and error events, and whether every event reads clean.
 async function scrubOf(vin) {
@@ -331,13 +343,14 @@ async function scrubOf(vin) {
         return { status: vin.answer.status, body: vin.answer.body }
       },
     },
-    options: { apikey: vin.apikey, feature: {} },
+    options: { feature: {} },
     config: {
       main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
       options: { server: {}, auth: { prefix: 'Bearer' } },
       entity: {},
     },
   }
+  st._hoist(vin.plugin, vin.apikey)
   featureBinding(ctx, { station: st })
   let err = null
   try {
@@ -357,8 +370,9 @@ async function scrubOf(vin) {
 }
 
 // One request through a fake SDK's transport with no proxy anywhere, the
-// instance's block in the station's profile: how many requests reached the
-// wire, the error the SDK gets back, and the http and error events.
+// instance's block in the station's profile, as the operation `op` where it
+// is given: how many requests reached the wire, the error the SDK gets back,
+// and the http and error events.
 async function soloOf(vin) {
   const st = new Station({
     proxy: vin.proxy,
@@ -377,9 +391,10 @@ async function soloOf(vin) {
     },
   }
   featureBinding(ctx, { station: st })
+  const fctx = null == vin.op ? { client } : { client, op: { ...vin.op } }
   let err = null
   try {
-    const res = await ctx.utility.fetcher({ client }, vin.url, { method: 'GET', headers: {} })
+    const res = await ctx.utility.fetcher(fctx, vin.url, { method: 'GET', headers: {} })
     if (res instanceof Error) { err = res.message }
   } catch (e) {
     err = e.message

@@ -6,19 +6,20 @@ const { inspect } = require('node:util')
 
 const { Station } = require('../src/Station')
 const { featureBinding } = require('../src/adapter')
-const { SecretBroker } = require('../src/secrets')
+const { SecretBroker, placeholderFor } = require('../src/secrets')
 
 const VALUE = 'tok!en 1'
 const SENT = 'tok%21en%201'
 
 // A live client whose credential goes in the query, the way an SDK
-// generated from an `in: query` security scheme places it.
+// generated from an `in: query` security scheme places it, constructed
+// with the placeholder station's construction plants.
 function liveClient(slug, inner) {
   const client = { _features: [{ name: 'station' }], _mode: 'live' }
   const ctx = {
     client,
     utility: { fetcher: inner },
-    options: { feature: {} },
+    options: { apikey: placeholderFor(slug), feature: {} },
     config: {
       main: { slug, name: slug, version: '1.0.0' },
       options: { auth: { prefix: '' }, server: {} },
