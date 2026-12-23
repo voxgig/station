@@ -130,6 +130,29 @@ registers under `taskpad$eu`. A top-level `instance`, or an `as` that
 is a full ref, names it the same way, and the library's native
 `st.options("taskpad$eu", extra)` builds the same shape.
 
+An SDK reads its options once, when it is constructed (design 3.6), so
+what station gives it goes into those options and nowhere later.
+`stationOptions()` takes the credential options you pass out of what
+the SDK is constructed with: `apikey`, `token`, `username`, `password`
+and `secret`, and the options the api's auth names where a factory
+(`Station.provide`) gives its descriptor. The station entry carries
+them, in a `Construction`, to the binding, which hoists what the
+instance uses and warns once of what it dropped and of a credential
+the SDK still holds. A named instance with a factory gets the
+placeholder at each credential option of an API key or bearer scheme;
+any other is constructed with no credential, and the transport puts
+the placeholder where the SDK put none, in a header, the query or a
+cookie, before it swaps the value in. An hmac instance keeps its key
+options, which station does not manage. The generated feature writes
+nothing into the SDK's options.
+
+Station enforces a profile's allowlist itself (design 16): an entity
+operation `allow.op` denies is refused at `PrePoint`, which the
+generated feature hands the SDK as an error the SDK made, in
+`ctx.out["point"]`, so no request goes out; the transport checks every
+request, `direct()` and `graphql()` as the operation `direct`, and
+`allow.method` there.
+
 Map-form activation (`feature: [station: [active: true]]` in the SDK
 options) binds to the ambient instance instead; only `Station.open()`
 creates it (binding is never implicit, design 3.1).
@@ -166,7 +189,8 @@ station library cannot name a generated package's type. The generated
 adapter carries neither conversion the factory needs yet, so
 `taskpadConfig` (the SDK's embedded config, as station's `Json`) and
 `sdkOptions` (station's options, as the SDK's `VMap`) stand for code the
-application writes.
+application writes. The station entry's `station` is a native handle,
+which `sdkOptions` carries as one (`.nat`).
 
 | | |
 |---|---|
@@ -253,11 +277,13 @@ sekreto (design 18).
 | `Sources/VoxgigStation/Shape.swift` | `normalizeConfig` + `validateConfig`, and the one seam between station's `Json` and struct's `Value` (ports `shape.ts`) |
 | `Sources/VoxgigStation/ConfigShape.swift` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `Sources/VoxgigStation/Binding.swift` | per-plugin hook bridge + transport middleware decisions, and an operation sent through the proxy |
+| `Sources/VoxgigStation/Construct.swift` | what an SDK is constructed with: the credential options taken out, the placeholder put in where the instance is known, and where the transport places it (design 3.6) |
+| `Sources/VoxgigStation/Allow.swift` | the allowlist station enforces at `PrePoint` and in its transport (design 16) |
 | `Sources/VoxgigStation/Attach.swift` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `Sources/VoxgigStation/ProxyLink.swift` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over an HTTP/1.1 client of its own |
 | `Sources/VoxgigStation/Descriptor.swift` | descriptor v1 normalizer, envToken, canonical serializer |
 | `Sources/VoxgigStation/Profile.swift` | station.json lookup, the design-3.3 api/sdk instance merge, on plugin's option ladder (wholesale providers replacement) |
-| `Sources/VoxgigStation/Secrets.swift` | env-only broker: placeholder, hoist, miss-vs-error, floor-less scrub |
+| `Sources/VoxgigStation/Secrets.swift` | env-only broker: placeholder, hoist, miss-vs-error, floor-less scrub, and the placeholder's fill |
 | `Sources/VoxgigStation/Events.swift` | bounded ring + serialized tap |
 | `Sources/VoxgigStation/Error.swift` | the design-14 error-code catalog |
 | `Sources/VoxgigStation/Json.swift` | in-tree JSON value model + parser (no NSNumber bool/number conflation) |
@@ -280,7 +306,7 @@ that the two tables together cover **exactly** the sections the corpus
 carries. A section added to the corpus and not picked up here fails
 loudly; a stale driver or a stale pending pin fails too.
 
-All nineteen sections run. `pending` is empty: the wire's three
+All twenty-two sections run. `pending` is empty: the wire's three
 sections, `degrade`, `envelope` and `redact`, run with the rest, since
 this port attaches to the proxy.
 

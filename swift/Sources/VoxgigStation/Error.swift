@@ -50,6 +50,9 @@ public final class StationError: Error, CustomStringConvertible {
     "station_feature_unknown",
     "station_feature_option",
     "station_feature_order",
+
+    "station_op_allow",
+    "station_method_allow",
   ]
 
   public let code: String

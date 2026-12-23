@@ -79,20 +79,26 @@ func sdkConfig(_ name: String, _ slug: String?) -> SJson {
 func bind(
   _ st: Station, _ client: AnyObject,
   _ featureOpts: SJson = .map([:]),
-  _ residentApikey: String = "",
-  _ featureNames: [String] = ["station"]
-) throws -> Bound? {
+  _ featureNames: [String] = ["station"],
+  handle: Any? = nil
+) throws -> Binding? {
   return try st.featureBinding(
-    client, featureNames, sdkConfig("TestPlug", "test-plug"),
-    .map([:]), featureOpts, residentApikey)
+    client, featureNames, sdkConfig("TestPlug", "test-plug"), .map([:]), featureOpts, handle)
 }
 
 // The station entry of options() output as the Json the generated
 // adapter hands featureBinding: the handle dropped, as its
 // stationValueJson drops native values.
 func entryJson(_ options: [String: Any?]) -> SJson {
+  return constructed(options).entry
+}
+
+// That entry, and the handle it carries, which holds what construction
+// took out of the options.
+func constructed(_ options: [String: Any?]) -> (entry: SJson, handle: Any?) {
   let fmap = options["feature"] as? [String: Any?]
-  return nativeJson(fmap?["station"] ?? nil)
+  let entry = fmap?["station"] as? [String: Any?]
+  return (nativeJson(entry), entry?["station"] ?? nil)
 }
 
 func nativeJson(_ val: Any?) -> SJson {
@@ -110,7 +116,7 @@ func nativeJson(_ val: Any?) -> SJson {
     return .list(items.map(nativeJson))
   case let entries as [String: Any?]:
     var out: [String: SJson] = [:]
-    for (key, entry) in entries where !(entry is Station) {
+    for (key, entry) in entries where !(entry is Station || entry is Construction) {
       out[key] = nativeJson(entry)
     }
     return .map(out)
@@ -278,19 +284,23 @@ final class StationTest: XCTestCase {
     let fmap = options["feature"] as? [String: Any?]
     let entry = fmap?["station"] as? [String: Any?]
     XCTAssertEqual(true, entry?["active"] as? Bool, "active")
-    XCTAssertTrue(st === (entry?["station"] as? Station), "handle rides the options")
+    let handle = entry?["station"] ?? nil
+    XCTAssertTrue(st === (handle as? Construction)?.station, "handle rides the options")
+    XCTAssertTrue(st === Station.from(handle), "the handle resolves to its station")
     XCTAssertEqual("http://x:1", options["base"] as? String, "caller opts kept")
     XCTAssertNotNil(entry?["calleropts"] as? [String: Any?], "calleropts marker")
   }
 
-  func testOptionsActivationEntryKeepsNoCallerKey() throws {
+  func testOptionsTakeTheCredentialOutAndTheEntryKeepsNoCallerKey() throws {
     let st = try memStation()
-    let options = st.options(["apikey": "exposure-key-101"])
-    XCTAssertEqual("exposure-key-101", options["apikey"] as? String, "the SDK still gets its key")
+    let options = st.options(["apikey": "exposure-key-101", "key": "k-101", "prefix": "/p"])
+    XCTAssertFalse(options.keys.contains("apikey"), "the SDK is constructed without its key")
+    XCTAssertEqual("k-101", options["key"] as? String, "key is no credential option")
     let fmap = options["feature"] as? [String: Any?]
     let entry = fmap?["station"] as? [String: Any?]
+    XCTAssertTrue((entry?["station"] ?? nil) is Construction, "the handle holds what was taken")
     let calleropts = entry?["calleropts"] as? [String: Any?]
-    XCTAssertFalse(calleropts?.keys.contains("apikey") ?? true, "the entry keeps no key")
+    XCTAssertEqual(["prefix"], calleropts.map { Array($0.keys) }, "the entry keeps no key")
   }
 
   func testDumpShowsNoHeldValue() {
@@ -318,13 +328,12 @@ final class StationTest: XCTestCase {
     XCTAssertEqual(".xml", options["suffix"] as? String, "the caller's options win, key by key")
     XCTAssertEqual("http://eu.example:1", options["base"] as? String, "the block's base")
 
-    let bound = try bind(st, NSObject(), entryJson(options))
-    XCTAssertEqual("test-plug$eu", bound?.binding.slug, "registered under the named ref")
-    XCTAssertEqual("[station:test-plug$eu]", bound?.placeholder, "the instance's placeholder")
-    XCTAssertNil(bound?.base, "the base already rides the options")
+    let made = constructed(options)
+    let binding = try bind(st, NSObject(), made.entry, handle: made.handle)
+    XCTAssertEqual("test-plug$eu", binding?.slug, "registered under the named ref")
 
     var sent: String? = nil
-    let res: [String: Any] = try bound!.binding.transport(
+    let res: [String: Any] = try binding!.transport(
       nil, true, "http://eu.example:1/api/todo", "GET",
       ["authorization": "[station:test-plug$eu]"],
       { _, injected, _ in
@@ -336,7 +345,7 @@ final class StationTest: XCTestCase {
     XCTAssertEqual("eu-key", sent, "the instance's credential on the wire")
 
     XCTAssertEqual(
-      "test-plug", try bind(st, NSObject(), entryJson(st.options()))?.binding.slug,
+      "test-plug", try bind(st, NSObject(), entryJson(st.options()))?.slug,
       "the default instance keeps its slug")
   }
 
@@ -390,7 +399,7 @@ final class StationTest: XCTestCase {
     let tagged = st.options(["as": "eu"])
     XCTAssertNil(tagged["prefix"] ?? nil, "a bare tag waits for the SDK's api")
     XCTAssertEqual(
-      "test-plug$eu", try bind(st, NSObject(), entryJson(tagged))?.binding.slug,
+      "test-plug$eu", try bind(st, NSObject(), entryJson(tagged))?.slug,
       "and resolves against it at binding")
 
     do {
@@ -458,16 +467,27 @@ final class StationTest: XCTestCase {
     ok.close()
   }
 
-  func testBindingRegistersPlantsPlaceholderHoistsResident() throws {
+  func testBindingRegistersAndHoistsWhatConstructionTook() throws {
     setenv("TEST_PLUG_APIKEY", "real-key-1", 1)
     let st = try memStation()
     let client = NSObject()
 
-    let bound = try bind(st, client, .map(["calleropts": .map([:])]), "resident-key")
-    XCTAssertEqual("test-plug", bound?.binding.slug, "slug")
-    XCTAssertEqual("[station:test-plug]", bound?.placeholder, "placeholder planned")
+    let options = st.options(["apikey": "resident-key"])
+    XCTAssertNil(options["apikey"] ?? nil, "construction takes the credential out")
+    let made = constructed(options)
+    let binding = try bind(st, client, made.entry, handle: made.handle)
+    XCTAssertEqual("test-plug", binding?.slug, "slug")
     XCTAssertTrue(hasWarn(st, "hoisted"), "hoist warning emitted")
     XCTAssertEqual("x [redacted] y", st.redact("x resident-key y"), "hoisted value scrubbed")
+
+    var sent: String? = nil
+    let _: Bool = try binding!.transport(
+      nil, true, "http://localhost:8000/api/todo", "GET", [:],
+      { _, injected, _ in
+        sent = injected?["authorization"]
+        return true
+      }, { _ in (200, 0) })
+    XCTAssertEqual("resident-key", sent, "the hoisted credential is placed where the SDK put none")
 
     var sawConstruct = false
     for ev in st.events() where "construct" == ev.get("kind").asStr {
@@ -489,32 +509,45 @@ final class StationTest: XCTestCase {
     }
   }
 
+  // An SDK holding a credential station did not put there places it
+  // itself; station holds it only to scrub.
+  func testBindingHoldsACredentialTheSdkKeeps() throws {
+    let st = try memStation()
+    _ = try st.featureBinding(
+      NSObject(), ["station"], sdkConfig("TestPlug", "test-plug"),
+      .map(["apikey": .str("kept-key")]), .map([:]))
+    XCTAssertTrue(hasWarn(st, "the SDK's options [apikey] hold a credential"), "said")
+    XCTAssertTrue(
+      hasWarn(st, "construct the SDK through station to have it hold the credential"), "and the fix")
+    XCTAssertEqual("x [redacted] y", st.redact("x kept-key y"), "held to scrub")
+  }
+
   func testBindingInertBaseEntriesAreSkippedByGuard() throws {
     // The generated makeFeature's default case absorbs an unknown
     // activation name as an inert BaseFeature (name "base") - it
     // occupies a features slot but never wraps the transport, so the
     // position guard must tolerate it wherever it sits.
     let st = try memStation()
-    let bound = try bind(st, NSObject(), .map([:]), "", ["test", "base", "station"])
-    XCTAssertNotNil(bound, "stray base between test and station tolerated")
+    let binding = try bind(st, NSObject(), .map([:]), ["test", "base", "station"])
+    XCTAssertNotNil(binding, "stray base between test and station tolerated")
   }
 
-  func testBindingProfileBaseOnlyWithoutCallerBase() throws {
+  // An SDK reads its options once, so a block's base reaches it only
+  // through the options of an instance named before construction.
+  func testProfileBaseReachesOnlyANamedInstance() throws {
     let st = try memStation(.map(["test-plug": .map(["base": .str("http://profile:9")])]))
-    let bound = try bind(st, NSObject(), .map(["calleropts": .map([:])]))
-    XCTAssertEqual("http://profile:9", bound?.base, "profile base handed back")
-
-    let st2 = try memStation(.map(["test-plug": .map(["base": .str("http://profile:9")])]))
-    let bound2 = try bind(
-      st2, NSObject(), .map(["calleropts": .map(["base": .str("http://caller:1")])]))
-    XCTAssertNil(bound2?.base, "caller base wins")
+    XCTAssertNil(st.options()["base"] ?? nil, "unnamed: the api is not known yet")
+    XCTAssertEqual(
+      "http://profile:9", st.options("test-plug")["base"] as? String, "named: the block's base")
+    XCTAssertEqual(
+      "http://caller:1", st.options("test-plug", ["base": "http://caller:1"])["base"] as? String,
+      "the caller's base wins")
   }
 
   func testTransportInjectsOnlyTheSentSet() throws {
     setenv("TEST_PLUG_APIKEY", "real-key-2", 1)
     let st = try memStation()
-    let bound = try bind(st, NSObject())
-    let binding = bound!.binding
+    let binding = try bind(st, NSObject())!
 
     binding.opStart("ctx1")
 
@@ -637,7 +670,7 @@ final class StationTest: XCTestCase {
   func testTransportPlacesAQueryCredentialEncodedAndNothingElse() throws {
     setenv("TEST_PLUG_APIKEY", "tok!en 1", 1)
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     let url = "http://localhost:8000/api/todo?fields=id%2Ctitle&token=%5Bstation%3Atest-plug%5D"
     var wire: String? = nil
@@ -661,7 +694,7 @@ final class StationTest: XCTestCase {
   func testTransportErrorQuotingThePlacedUrlIsScrubbed() throws {
     setenv("TEST_PLUG_APIKEY", "tok!en 1", 1)
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     let url = "http://localhost:8000/api/todo?token=%5Bstation%3Atest-plug%5D"
     do {
@@ -682,7 +715,7 @@ final class StationTest: XCTestCase {
   func testTransportErrorHoldingThePlacedUrlIsScrubbed() throws {
     setenv("TEST_PLUG_APIKEY", "tok!en 1", 1)
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     let url = "http://localhost:8000/api/todo?token=%5Bstation%3Atest-plug%5D"
     do {
@@ -705,13 +738,13 @@ final class StationTest: XCTestCase {
   func testTransportErrorQuotingOnlyTheFetchdefUrlIsScrubbed() throws {
     setenv("TEST_PLUG_APIKEY", "tok!en 1", 1)
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     let url = "http://localhost:8000/api/todo"
     let defurl = url + "?token=%5Bstation%3Atest-plug%5D"
     do {
       let _: Bool = try binding.transport(
-        nil, true, url, "GET", [:],
+        nil, true, url, "GET", [:], defurl: defurl,
         { place, _, _ in
           _ = place(url)
           throw WireError(description: "failed: GET " + place(defurl))
@@ -728,7 +761,7 @@ final class StationTest: XCTestCase {
   func testTransportNoInjectionIntoMocks() throws {
     setenv("TEST_PLUG_APIKEY", "real-key-3", 1)
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     var sawInjected = false
     _ = try binding.transport(
@@ -744,7 +777,7 @@ final class StationTest: XCTestCase {
 
   func testTransportHttpEventUserinfoRunsToTheLastAt() throws {
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     let cases = [
       ("https://u:p@ss@h/x", "h", "/x"),
@@ -764,7 +797,7 @@ final class StationTest: XCTestCase {
 
   func testTransportHttpEventKeepsNoUserinfoOfAURLReportedWhole() throws {
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     for url in ["https://u:s3cret@h x/y", "https://u:p@h:99999/x"] {
       _ = try binding.transport(
@@ -780,7 +813,7 @@ final class StationTest: XCTestCase {
 
   func testTransportMissingSecretFailsTheOpWithCode() throws {
     let st = try memStation()
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     do {
       _ = try binding.transport(
@@ -807,7 +840,7 @@ final class StationTest: XCTestCase {
           "policy": .map(["hosts": .list([.str("api.good.example")])])
         ])
       ]))
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     do {
       _ = try binding.transport(
@@ -837,7 +870,7 @@ final class StationTest: XCTestCase {
   func modeRequest(_ policy: SJson, _ live: Bool) throws -> (Station, StationError?, Bool) {
     setenv("TEST_PLUG_APIKEY", "k", 1)
     let st = try memStation(.map(["test-plug": .map(["policy": policy])]))
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
     var called = false
     var refused: StationError? = nil
     do {
@@ -909,7 +942,7 @@ final class StationTest: XCTestCase {
     for (host, url, allowed) in cases {
       let st = try memStation(
         .map(["test-plug": .map(["policy": .map(["hosts": .list([.str(host)])])])]))
-      let binding = (try bind(st, NSObject()))!.binding
+      let binding = (try bind(st, NSObject()))!
       var code: String? = nil
       do {
         _ = try binding.transport(
@@ -929,7 +962,7 @@ final class StationTest: XCTestCase {
           "policy": .map(["hosts": .list([.str("api.good.example")])])
         ])
       ]))
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     var manual = false
     _ = try binding.transport(
@@ -944,7 +977,7 @@ final class StationTest: XCTestCase {
 
   func testTransportRequireProxyFailsClosedOnOperationPath() throws {
     let st = try memStation(nil, proxy: "require")
-    let binding = (try bind(st, NSObject()))!.binding
+    let binding = (try bind(st, NSObject()))!
 
     do {
       _ = try binding.transport(
@@ -1008,7 +1041,7 @@ final class StationTest: XCTestCase {
       ]))
     _ = try bind(st, NSObject())
     _ = try st.featureBinding(
-      NSObject(), ["station"], sdkConfig("Billing", "billing"), .map([:]), .map([:]), "")
+      NSObject(), ["station"], sdkConfig("Billing", "billing"), .map([:]), .map([:]))
     let before = st.events().count
     st.close()
     XCTAssertEqual(
