@@ -1,9 +1,9 @@
 // swift-tools-version:5.9
 
-// voxgig/station (Swift). The library takes voxgig/struct and
-// voxgig/plugin, and loads no sekreto. The tests add voxgig/omni. `make
-// vendor` links the three checkouts under vendor/, so this manifest names
-// fixed paths.
+// voxgig/station (Swift). The library takes voxgig/struct, voxgig/plugin
+// and voxgig/sekreto. The tests add voxgig/omni. `make vendor` links
+// struct, plugin and omni under vendor/, so this manifest names fixed
+// paths; sekreto is a copy in Sources/vendor/ (VENDORED.md there).
 import Foundation
 import PackageDescription
 
@@ -38,10 +38,24 @@ let package = Package(
     // built under station's.
     .target(name: "VoxgigStationPlugin", path: "vendor/plugin/src"),
     .target(
+      name: "VoxgigStationSekreto",
+      dependencies: ["VoxgigStationPlugin"],
+      path: "Sources/vendor/sekreto/src"),
+    .target(
+      name: "VoxgigStationSekretoPlugins",
+      dependencies: ["VoxgigStationPlugin", "VoxgigStationSekreto"],
+      path: "Sources/vendor/sekreto/plugins"),
+    .target(
       name: "VoxgigStation",
       dependencies: [
         .product(name: "VoxgigStruct", package: "VoxgigStruct"),
         "VoxgigStationPlugin",
+        "VoxgigStationSekreto",
+        // Two of the kinds run a child process, which iOS forbids.
+        // Secrets.swift names the same platforms.
+        .target(
+          name: "VoxgigStationSekretoPlugins",
+          condition: .when(platforms: [.macOS, .linux])),
       ],
       path: "Sources/VoxgigStation"),
     .testTarget(

@@ -283,8 +283,8 @@ def _balanced(text, open_at):
 
 # The library dependencies a swift manifest may declare outside the omni
 # gate, each with the vendor link its path must name. struct validates
-# station.json at open() (design 4), and design 10 allows a port sekreto,
-# struct and plugin, of which swift takes struct alone.
+# station.json at open() (design 4). Of the other two that design 10
+# allows a port, plugin and sekreto, swift builds targets of its own.
 SWIFT_LIBRARY = {'VoxgigStruct': 'vendor/struct'}
 
 

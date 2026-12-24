@@ -45,6 +45,13 @@ transform reaches the copy of plugin from the copy of sekreto. The plugin
 copy is compared with the plugin checkout as it stands, as the perl
 payload's is, because CI takes plugin unpinned.
 
+The swift library carries sekreto's swift port, under
+`swift/Sources/vendor`, read out of git at SEKRETO_SWIFT_COMMIT and
+stamped the same way: the port is sources with no manifest, so SwiftPM
+cannot take it. One transform renames the modules it imports, as an SDK
+generated with secrets builds targets named `VoxgigPlugin` and `Sekreto`
+of its own, and SwiftPM takes one target of a name in a build.
+
 The c payload carries plugin too, in `plugin/`: the five files of its C
 host that station's ref grammar, feature order and option ladder call,
 compared with the checkout the same way. A generated SDK compiles plugin
@@ -308,6 +315,35 @@ def plugin_dart_stamp(text, path):
         + text, path)
 
 
+# --- sekreto's swift port, pinned ------------------------------------
+
+SEKRETO_SWIFT_COMMIT = '32b83acba90a8e4199be96f56d0cdd5f636c5dfb'
+SVENDOR = os.path.join(HERE, 'swift', 'Sources', 'vendor')
+
+# sekreto's module names, and the targets swift/Package.swift builds in
+# their place. The class `Sekreto` keeps its name, so that module is
+# renamed only where an import names it.
+SWIFT_PLUGIN_RE = re.compile(r'\bVoxgigPlugin\b')
+SWIFT_SEKRETO_RE = re.compile(r'^([ \t]*import[ \t]+)Sekreto\b', re.M)
+SWIFT_IMPORT_RE = re.compile(
+    r'^[ \t]*(?:@\w+[ \t]+)*import[ \t]+'
+    r'(?:(?:struct|class|enum|protocol|typealias|func|let|var)[ \t]+)?(\w+)',
+    re.M)
+SWIFT_MODULES = frozenset([
+    'Dispatch', 'Foundation', 'FoundationNetworking',
+    'VoxgigStationPlugin', 'VoxgigStationSekreto'])
+
+
+def swift_modules(text, path):
+    text = SWIFT_PLUGIN_RE.sub('VoxgigStationPlugin', text)
+    text = SWIFT_SEKRETO_RE.sub(r'\1VoxgigStationSekreto', text)
+    for module in SWIFT_IMPORT_RE.findall(text):
+        if module not in SWIFT_MODULES:
+            raise SystemExit('vendor: %s imports %s, which the station '
+                             'package does not build' % (path, module))
+    return text
+
+
 # --- plugin's C host, the part station calls ------------------------
 
 # value and types are what ref, order and config are built on; the other
@@ -514,6 +550,24 @@ def sekreto_dart(home):
     return out
 
 
+def sekreto_swift(home):
+    has_commit(home, SEKRETO_SWIFT_COMMIT, 'swift/Sources/vendor/sekreto')
+    out = []
+    for tree in ('src', 'plugins'):
+        names = [name for name in git(home, 'ls-tree', '--name-only',
+                                      SEKRETO_SWIFT_COMMIT,
+                                      'swift/%s/' % tree).split()
+                 if name.endswith('.swift')]
+        if not names:
+            raise SystemExit('vendor: sekreto %s has no swift/%s'
+                             % (SEKRETO_SWIFT_COMMIT, tree))
+        for path in sorted(names):
+            dst = os.path.join(SVENDOR, 'sekreto', *path.split('/')[1:])
+            out.append((Pinned(home, path, SEKRETO_SWIFT_COMMIT), dst,
+                        swift_modules))
+    return out
+
+
 def plugin_dart(home):
     src = os.path.join(home, 'dart', 'lib')
     if not os.path.isfile(os.path.join(src, 'plugin.dart')):
@@ -670,6 +724,8 @@ def pairs():
     home = sekreto_home()
     if home:
         out.extend(sekreto_dart(home))
+        # swift: the library carries sekreto's swift port, renamed.
+        out.extend(sekreto_swift(home))
     home = plugin_home()
     if home:
         out.extend(plugin_dart(home))
@@ -712,7 +768,7 @@ def owned():
     """
     out = []
     roots = [os.path.join(TM, lang, 'feature', 'station')
-             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR, EPLUGIN]
+             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR, SVENDOR, EPLUGIN]
     for root in roots:
         if not os.path.isdir(root):
             continue
@@ -756,8 +812,8 @@ def main():
         print('vendor: voxgig/sekreto not found - set SEKRETO_HOME.',
               file=sys.stderr)
         print('vendor: the perl payload, c/vendor/sekreto and the dart '
-              'library carry sekreto, so a check without it would pass by '
-              'looking at less.', file=sys.stderr)
+              'and swift libraries carry sekreto, so a check without it '
+              'would pass by looking at less.', file=sys.stderr)
         return 1
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',

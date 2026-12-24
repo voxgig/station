@@ -1,6 +1,17 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.32
+Snapshot, **2026-12-17**. `main`'s last code change is W7.4's fifth and
+last part: the swift port resolves secrets through sekreto, as every
+other port already could. sekreto's Swift port is sources with no
+manifest, which SwiftPM cannot take (`sekreto-4`), so the swift package
+carries a copy under `swift/Sources/vendor/`, read out of git at the
+commit CI checks out, as dart's does. Its modules are renamed, since a
+generated SDK with `secrets` builds targets of sekreto's own names and
+SwiftPM takes one target of a name in a build. A chain may name any
+kind sekreto has but the mini vault, which its Swift port lacks, and on
+a platform other than macOS and Linux only the four built-in kinds.
+Before, a lookup that reached any store but the environment failed.
+Before it came W2.32
 (voxgig/station#240): where a memory store in `station.json` holds a
 value that is not text, every port and the daemon hand on what
 JavaScript's `String(value)` gives, and a null is no value. The
@@ -231,7 +242,7 @@ has no pubspec (`plugin-14`). So the dart package carries both under
 git at the commit CI checks out, plugin's from the checkout, and `make
 vendor-check` compares each with its source. The broker is the
 canonical's, over that copy, and the mini vault, which sekreto's Dart
-port lacks, is refused at `open()` (`sekreto-4`). swift follows. The
+port lacks, is refused at `open()` (`sekreto-4`). The
 review of W7.4's third part
 found that a refresh during a lookup can leave a stale value cached,
 in the canonical and in each port whose lookup can overlap a refresh
@@ -664,6 +675,18 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W7.4's swift part, run here on its branch**, with swift 6.4.1 on
+  Linux and the daemon built. The whole suite passes, 166 cases where
+  `main` passes 151, and so do `make -C swift build-clean` and
+  `beside-sdk`. Of eighteen deliberate breaks seventeen fail the suite,
+  and leaving out sekreto's own `redact` goes unseen, as in the
+  canonical. Two taskpad SDKs sdkgen 4.60.0 generated in swift, with
+  `secrets` and without, build beside the port, and the first passes its
+  own 159 cases, 3 of them skipped. An application over each sends the
+  credential a vault, a dotenv file and the environment hold, and sends
+  nothing where the vault is sealed. No Apple platform was built. `make
+  comments comments-test version-check omni-isolation vendor-check`
+  pass, and every pending patch still applies.
 - **W4.4's patch, run here on `main` at `9b937c9`**, in a copy of CI's
   directory layout with struct at `358af9d`. The sixteen ports' whole
   suites, the go, rust and swift builds with no omni, `make
@@ -1730,7 +1753,7 @@ wrong status file is worse than none.**
 | c | sekreto | 11, 3 pending | yes | yes | unit, 12, the secret store and the payload check pass | vendored into SDKs: the SDK's sekreto with `secrets`, env only without |
 | cpp | the SDK's sekreto with `secrets`, env only without | 11, 3 pending | yes | yes | 40 and 12 pass | vendored into SDKs |
 | csharp | sekreto | 14 | yes | yes | 159 tests: 156 pass, 3 skipped | — |
-| swift | env only | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
+| swift | sekreto, vendored | 14 | yes | yes | 118 tests: 115 pass, 3 skipped | — |
 | dart | sekreto, vendored | 14 | yes | yes | 161 tests: 158 pass, 3 skipped | — |
 | elixir | the SDK's sekreto with `secrets`, env only without | 14 | yes | yes | 174 tests: 171 pass, 3 skipped | — |
 | lua | the SDK's sekreto with `secrets`, env only without | 14 | yes | yes | 52, 36 and 16 pass, and the attach suites skip | vendored into SDKs |
@@ -1832,6 +1855,11 @@ Two of cpp's env-only tests now run only without sekreto. CI's cpp
 lane builds the unit and corpus suites twice, env-only and with
 sekreto, and passes 48 and 54, and 17 and 17, where `main` had 45 and
 17 before it (run), and runs the payload check.
+W7.4 gives swift 17 tests, four of them against a stand-in vault, and
+takes away the two that held it to the environment. CI's swift lane
+passes 161 and skips the daemon's five, where `main` had 146 before it
+(run), and runs `beside-sdk`, whose stand-in SDK now has a sekreto of
+its own.
 
 The eleven sections are `secretname`, `placeholder`, `substitute`,
 `descriptor`, `descriptorwarnings`, `canonical`, `config`, `feature`,
@@ -1930,11 +1958,10 @@ and elixir, a lookup a refresh overtakes answers its caller but caches
 nothing. Every other port's broker cannot overlap a lookup with a
 refresh.
 
-**W7.4 is under way**: elixir, lua and cpp resolve through the
-sekreto a generated SDK carries, and dart through the copy of
-sekreto's Dart port its package carries. swift is what is left, and
-waits on nothing: sekreto has a Swift port, which station can carry as
-dart carries its own.
+**W7.4 is done**: every port resolves secrets through sekreto. elixir,
+lua and cpp do so through the copy a generated SDK carries, and are
+env-only in an SDK that carries none, and dart and swift through the
+copy of sekreto's port their own packages carry.
 
 **W7.2 is under way**: every port with a wire client follows the
 policy long-poll. Its write scopes wait on the owner (below).
@@ -1980,8 +2007,9 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. **W7.4**'s swift
-part is next, and the rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. **W2.33**, a
+small repair in dart and elixir, is next, and the rest waits on the
+owner.
 
 1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
@@ -2288,7 +2316,7 @@ settled, and hold for any later change to how a port takes plugin.
   `make csharp-install-check` refuses a reference left public. cpp
   has no manifest either: its Makefile compiles the checkout, five
   sources into the env-only suites and all of plugin under sekreto.
-  swift takes no sekreto, and plugin's Swift port has no manifest
+  swift took no sekreto then, and plugin's Swift port has no manifest
   (`plugin-18`): `swift/Package.swift` builds its sources as a target
   of station's own package, from a link `make vendor-plugin` makes to
   a checkout, as `vendor/struct` is. An application that takes the
@@ -2445,7 +2473,8 @@ is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sekreto-13` to `sekreto-17`, `plugin-14` to `plugin-22`, and `omni-4`.
+`sekreto-13` to `sekreto-17`, `sekreto-19`, `sekreto-20`, `plugin-14`
+to `plugin-22`, and `omni-4`.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
@@ -2468,8 +2497,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W7.4's fifth and last part: swift resolves through sekreto**
+  (2026-12-24). The package carries sekreto's Swift port, which SwiftPM
+  cannot take, with its modules renamed so that a generated SDK's own
+  copy can share a build with it, and the broker is the canonical's over
+  that copy. A lookup that reached a vault, a dotenv file or any other
+  store but the environment failed, and is answered now. A store that
+  cannot answer still fails the lookup, which never falls through, and a
+  kind the port lacks is refused at `open()`.
 - **W4.4: CI's struct pin is written, for the maintainer to apply**
-  (2026-12-24). `build.yml` asked for it once every port had taken Stage
+  (2026-12-24, voxgig/station#241). `build.yml` asked for it once every port had taken Stage
   5's tranche, which was so from 2026-12-15, while the register went on
   saying the row was blocked. The other blocked rows were read again at
   the source: W7.3's stands, on sdkgen, and W7.4's swift part turns out

@@ -3,7 +3,8 @@
 # voxgig/struct (validates station.json, design 4), voxgig/plugin (the ref
 # grammar, the feature order and the option ladder) and voxgig/omni (tests
 # only) are checkouts that may sit anywhere, linked under vendor/ so that
-# Package.swift names fixed paths. The port loads no sekreto.
+# Package.swift names fixed paths. voxgig/sekreto is a copy the port
+# carries (Sources/vendor/VENDORED.md); only the tests want a checkout.
 STRUCT := $(shell \
   for d in "$$STRUCT_HOME" ../../struct ../../../struct /workspace/struct /home/user/struct; do \
     if [ -n "$$d" ] && [ -f "$$d/swift/Package.swift" ]; then \
@@ -14,6 +15,13 @@ STRUCT := $(shell \
 PLUGIN := $(shell \
   for d in "$$PLUGIN_HOME" ../../plugin ../../../plugin /workspace/plugin /home/user/plugin; do \
     if [ -n "$$d" ] && [ -f "$$d/swift/src/Config.swift" ]; then \
+      (cd "$$d" && pwd); break; \
+    fi; \
+  done)
+
+SEKRETO := $(shell \
+  for d in "$$SEKRETO_HOME" ../../sekreto ../../../sekreto /workspace/sekreto /home/user/sekreto; do \
+    if [ -n "$$d" ] && [ -f "$$d/swift/src/Sekreto.swift" ]; then \
       (cd "$$d" && pwd); break; \
     fi; \
   done)
@@ -69,10 +77,12 @@ test: vendor
 	swift test
 	$(MAKE) beside-sdk
 
-# A generated SDK with `secrets` builds a `VoxgigPlugin` target of its
-# own, which the port's copy of plugin must not be named as.
+# A generated SDK with `secrets` builds `VoxgigPlugin`, `Sekreto` and
+# `SekretoPlugins` targets of its own, which the port's copies must not be
+# named as.
 beside-sdk: vendor-struct vendor-plugin
-	@./Tests/beside-sdk.sh $(CURDIR)/.build $(CURDIR) $(PLUGIN)
+	@test -n "$(SEKRETO)" || { echo "station: voxgig/sekreto not found - set SEKRETO_HOME" >&2; exit 1; }
+	@./Tests/beside-sdk.sh $(CURDIR)/.build $(CURDIR) $(PLUGIN) $(SEKRETO)
 
 # The config shape is compiled in as a raw string literal, which carries
 # every character but a backslash or a triple quote verbatim.
@@ -94,4 +104,5 @@ inspect:
 	@swift --version | head -1
 	@echo "struct: $(STRUCT)"
 	@echo "plugin: $(PLUGIN)"
+	@echo "sekreto: $(SEKRETO)"
 	@echo "omni: $(OMNI)"

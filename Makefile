@@ -102,8 +102,9 @@ sync-shape:
 # orphan, and c's SDK Makefile would otherwise keep compiling it.
 #
 # Both need a voxgig/sekreto checkout (the perl payload carries
-# sekreto's modules as well, and c/vendor/sekreto and the dart port's
-# copy, dart/lib/src/vendor/sekreto, are read out of it at the commits
+# sekreto's modules as well, and c/vendor/sekreto and the dart and swift
+# ports' copies, dart/lib/src/vendor/sekreto and
+# swift/Sources/vendor/sekreto, are read out of it at the commits
 # tools/vendor.py pins) and a voxgig/plugin checkout (the perl payload
 # carries plugin's modules, which sekreto loads first, and the dart
 # port carries plugin's Dart library beside its sekreto); the tool

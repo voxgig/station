@@ -45,7 +45,7 @@ orientation; that directory is the authority.
 | Java | `java/` | sekreto java | unit, corpus (19 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
 | C# | `csharp/` | sekreto csharp | unit, corpus (19 sections) | full declarative front door |
-| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
+| Swift | `swift/` | sekreto swift, vendored, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
 | Dart | `dart/` | sekreto dart, vendored with the plugin library it imports, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
 | Elixir | `elixir/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
 | Lua | `lua/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached (vendored into SDKs) | unit, corpus (19 sections) | full declarative front door |

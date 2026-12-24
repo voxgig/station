@@ -459,7 +459,6 @@ final class DeclarativeTest: XCTestCase {
     XCTAssertTrue(st.plugins().isEmpty, "nothing was constructed")
   }
 
-  // Env-only here, so the shared credential rides the process environment.
   func testWarmResolvesDeclaredNamesAndMissesTheRest() throws {
     let blocks =
       #", "api": { "taskpad": { "secret": "shared.apikey" } },"#

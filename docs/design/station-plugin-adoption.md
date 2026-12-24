@@ -265,10 +265,12 @@ What a port adds is the dependency, and for eleven ports it is already
 there. sekreto's core is built on plugin in every language, so each
 port that takes sekreto already builds with plugin: typescript,
 javascript, python, go, rust, csharp, ruby, java, php, perl and c.
-Taking it directly adds nothing to those builds. swift takes no
-sekreto, and elixir, lua and cpp only the copy a generated SDK
+Taking it directly adds nothing to those builds. swift took no
+sekreto then, and elixir, lua and cpp take only the copy a generated SDK
 carries with its `secrets` feature, so for them plugin is a new dependency,
-found the way their language finds a sibling checkout. dart's package
+found the way their language finds a sibling checkout. The copy of
+sekreto swift's package has carried since (W7.4) is built on the target
+that holds plugin. dart's package
 carries a copy of sekreto's Dart port, which pub cannot fetch, and of
 plugin's Dart library beside it, which that port imports, so its build
 already holds plugin. Station's dart imports that copy too, and adds

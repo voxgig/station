@@ -24,10 +24,6 @@
 //     job there; which headers and query values change is decided here);
 //   - Binding.opStart()/opDone() from the hook bridge, keyed by the
 //     SDK's own per-op context id (design 3 item 3).
-//
-// SECRETS. There is no Swift sekreto port, so this library is env-only
-// for secrets and says so (design 2.2) - see Secrets.swift for the exact
-// refusal semantics.
 
 import Foundation
 import VoxgigStationPlugin
@@ -156,7 +152,7 @@ public final class Station {
     raw = config
     profile = try Profile.resolveProfile(
       config, Profile.selectProfile(o.text("profile")))
-    broker = SecretBroker(profile.get("providers"))
+    broker = try SecretBroker(profile.get("providers"))
     buffer = EventBuffer()
 
     let proxy = o.text("proxy") ?? "auto"
@@ -178,20 +174,6 @@ public final class Station {
       _ = buffer.tap { [weak self] ev in
         self?.link?.queueEvent(ev, ev.get("plugin").asStr)
       }
-    }
-
-    // Env-only honesty (design 2.2): a chain naming stores this port has
-    // no sekreto for is SAID, at construction, not discovered at first
-    // request.
-    let kinds = broker.unsupportedKinds()
-    if !kinds.isEmpty {
-      warn(
-        nil,
-        "no swift sekreto port: provider kind(s) "
-          + kinds.map { "\"" + $0 + "\"" }.joined(separator: ", ")
-          + " are unavailable in solo mode - secrets are env-only (§2.2), "
-          + "and resolution reaching such a provider fails "
-          + "rather than falling through")
     }
 
     warnPackages()
