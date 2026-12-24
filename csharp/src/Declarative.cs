@@ -547,8 +547,8 @@ namespace Voxgig.Station
                     continue;
                 }
                 string secretname = entry?.Secretname
-                    ?? FirstNonEmpty(Text(BlockFor(name).GetValueOrDefault("secret")))
-                    ?? Descriptor.SecretnameDefault(DeclaredRef(name));
+                    ?? Descriptor.SecretnameOf(DeclaredRef(name), 0,
+                        BlockFor(name).GetValueOrDefault("secret"));
                 if (!bysecret.TryGetValue(secretname, out List<string> group))
                 {
                     group = new List<string>();

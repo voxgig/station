@@ -7,6 +7,8 @@
 
 package com.voxgig.station;
 
+import com.voxgig.sekreto.Sekreto;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -57,6 +59,64 @@ public final class Descriptor {
 
   public static String secretnameDefault(String slug, int index) {
     return envtoken(slug).toLowerCase(Locale.ROOT) + (1 == index ? ".secret" : ".apikey");
+  }
+
+  /** A block's `secret` names credentials by position; a string is a list of one. */
+  public static String writtenSecret(Object secret, int index) {
+    Object name = 0 == index ? secret : null;
+    if (secret instanceof List) {
+      List<Object> names = (List<Object>) secret;
+      name = index < names.size() ? names.get(index) : null;
+    }
+    return name instanceof String && !((String) name).isEmpty() ? (String) name : null;
+  }
+
+  public static final List<String> SECRET_ORDINALS = List.of("first", "second");
+
+  /**
+   * A profile's `secret` and the station feature's option are checked alike:
+   * one name, or a list of at most two, each a name sekreto accepts.
+   */
+  public static void checkSecret(Object secret, String where) {
+    if (!(secret instanceof List)) {
+      if (!Sekreto.validname(secret)) {
+        throw new StationError("station_secret_name",
+            where + "secret name rejected by sekreto: " + Attach.json(secret));
+      }
+      return;
+    }
+    List<Object> names = (List<Object>) secret;
+    if (SECRET_ORDINALS.size() < names.size()) {
+      throw new StationError("station_config_invalid",
+          where + "secret lists " + names.size() + " secret names, but an "
+              + "instance has at most two credentials (§5.1)");
+    }
+    for (int i = 0; i < names.size(); i++) {
+      if (!Sekreto.validname(names.get(i))) {
+        throw new StationError("station_secret_name",
+            where + SECRET_ORDINALS.get(i) + " secret name rejected by sekreto: "
+                + Attach.json(names.get(i)));
+      }
+    }
+  }
+
+  /**
+   * The station feature's own `secret` option: unset when null or '', its
+   * default, and otherwise checked, since the SDK passes any value through.
+   */
+  public static Object secretOption(String ref, Object option) {
+    if (null == option || "".equals(option)) {
+      return null;
+    }
+    checkSecret(option, "instance \"" + ref + "\" feature \"station\" option \"secret\": ");
+    return option;
+  }
+
+  /** The option replaces the block's whole wherever it is set. */
+  public static String secretnameOf(String ref, int index, Object secret, Object option) {
+    Object governing = secretOption(ref, option);
+    String written = writtenSecret(null == governing ? secret : governing, index);
+    return null == written ? secretnameDefault(ref, index) : written;
   }
 
   // Best-effort slug from a camel name, for SDKs whose embedded config

@@ -562,25 +562,23 @@ namespace Voxgig.Station
 
                 Dictionary<string, object> profilePlugin = BlockFor(slug);
                 Dictionary<string, object> auth = Descriptor.AsMap(descriptor["auth"]);
+                string declared = DeclaredRef(slug);
+                object option = Descriptor.SecretOption(declared, Descriptor.GetProp(fopts, "secret"));
                 string rung = Construct.RungOf(auth, Construct.SwitchedOff(options),
                     profilePlugin.GetValueOrDefault("resolve"));
-                string declared = DeclaredRef(slug);
 
                 // Secret name precedence: the feature option (in-code, design
-                // 9 config.options.secret) beats the profile, which beats the
-                // instance-derived default (an untagged instance's is the
-                // descriptor's own). A second credential takes its default.
+                // 9 config.options.secret) replaces the profile's names whole,
+                // and a position neither names takes the instance-derived
+                // default (an untagged instance's is the descriptor's own).
                 var secretnames = new List<string>();
                 if ("none" != rung)
                 {
                     List<string> ids = Construct.CredentialOptions(auth);
                     for (int i = 0; i < ids.Count; i++)
                     {
-                        string secretname = 0 == i
-                            ? FirstNonEmpty(Text(Descriptor.GetProp(fopts, "secret")),
-                                Text(profilePlugin.GetValueOrDefault("secret")))
-                            : null;
-                        secretnames.Add(secretname ?? Descriptor.SecretnameDefault(declared, i));
+                        secretnames.Add(Descriptor.SecretnameOf(declared, i,
+                            profilePlugin.GetValueOrDefault("secret"), option));
                     }
                 }
 

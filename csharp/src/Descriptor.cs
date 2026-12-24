@@ -13,6 +13,8 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
+using Voxgig.Sekreto;
+
 namespace Voxgig.Station
 {
     public static class Descriptor
@@ -57,6 +59,73 @@ namespace Voxgig.Station
         public static string SecretnameDefault(string slug, int index = 0)
         {
             return EnvToken(slug).ToLowerInvariant() + (1 == index ? ".secret" : ".apikey");
+        }
+
+        /// <summary>A block's `secret` names credentials by position; a string is a list of one.</summary>
+        public static string WrittenSecret(object secret, int index)
+        {
+            object name = 0 == index ? secret : null;
+            if (secret is IList names)
+            {
+                name = index < names.Count ? names[index] : null;
+            }
+            return name is string text && 0 < text.Length ? text : null;
+        }
+
+        public static readonly IReadOnlyList<string> SecretOrdinals = new[] { "first", "second" };
+
+        /// <summary>
+        /// A profile's `secret` and the station feature's option are checked
+        /// alike: one name, or a list of at most two, each a name sekreto accepts.
+        /// </summary>
+        public static void CheckSecret(object secret, string where)
+        {
+            if (!(secret is IList names))
+            {
+                if (!Names.ValidName(secret))
+                {
+                    throw new StationError("station_secret_name",
+                        where + "secret name rejected by sekreto: " + Attach.JsonText(secret));
+                }
+                return;
+            }
+            if (SecretOrdinals.Count < names.Count)
+            {
+                throw new StationError("station_config_invalid",
+                    where + "secret lists " + names.Count.ToString(CultureInfo.InvariantCulture)
+                    + " secret names, but an instance has at most two credentials (§5.1)");
+            }
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (!Names.ValidName(names[i]))
+                {
+                    throw new StationError("station_secret_name",
+                        where + SecretOrdinals[i] + " secret name rejected by sekreto: "
+                        + Attach.JsonText(names[i]));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The station feature's own `secret` option: unset when null or '',
+        /// its default, and otherwise checked, since the SDK passes any value
+        /// through.
+        /// </summary>
+        public static object SecretOption(string ref_, object option)
+        {
+            if (null == option || "".Equals(option))
+            {
+                return null;
+            }
+            CheckSecret(option, "instance \"" + ref_ + "\" feature \"station\" option \"secret\": ");
+            return option;
+        }
+
+        /// <summary>The option replaces the block's whole wherever it is set.</summary>
+        public static string SecretnameOf(string ref_, int index, object secret, object option = null)
+        {
+            return WrittenSecret(SecretOption(ref_, option) ?? secret, index)
+                ?? SecretnameDefault(ref_, index);
         }
 
         // Best-effort slug from a camel name, for SDKs whose embedded config

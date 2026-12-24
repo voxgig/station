@@ -546,38 +546,52 @@ namespace Voxgig.Station
 
             foreach (string ref_ in refs)
             {
-                object name = Descriptor.GetProp(sdk[ref_], "secret");
-                if (null != name && !Names.ValidName(name))
+                object secret = Descriptor.GetProp(sdk[ref_], "secret");
+                if (null != secret)
                 {
-                    throw new StationError("station_secret_name",
-                        "profile \"" + profileName + "\" sdk \"" + ref_
-                        + "\": secret name rejected by sekreto: " + Attach.JsonText(name));
+                    Descriptor.CheckSecret(secret,
+                        "profile \"" + profileName + "\" sdk \"" + ref_ + "\": ");
                 }
             }
 
-            var seen = new Dictionary<string, (string Ref, bool Derived)>();
-            foreach (string ref_ in refs)
+            // Every first name before any second, so a collision of first
+            // names reads the same whatever the second names hold.
+            var seen = new Dictionary<string, (string Ref, int Index, bool Derived)>();
+            for (int index = 0; index < Descriptor.SecretOrdinals.Count; index++)
             {
-                object written = Descriptor.GetProp(sdk[ref_], "secret");
-                bool derived = null == written || "".Equals(written);
-                string name = derived
-                    ? Descriptor.SecretnameDefault(ref_)
-                    : Convert.ToString(written, CultureInfo.InvariantCulture);
+                foreach (string ref_ in refs)
+                {
+                    string written =
+                        Descriptor.WrittenSecret(Descriptor.GetProp(sdk[ref_], "secret"), index);
+                    bool derived = null == written;
+                    string name = written ?? Descriptor.SecretnameDefault(ref_, index);
 
-                bool haveprior = seen.TryGetValue(name, out (string Ref, bool Derived) prior);
-                if (haveprior && (derived || prior.Derived))
-                {
-                    throw new StationError("station_secret_collision",
-                        "profile \"" + profileName + "\": instances \"" + prior.Ref
-                        + "\" and \"" + ref_ + "\" both resolve to secret name \"" + name
-                        + "\", so they would share one credential; name it explicitly "
-                        + "on each, or at the api level to share it deliberately (§5.1)");
-                }
-                if (!haveprior)
-                {
-                    seen[name] = (ref_, derived);
+                    bool haveprior = seen.TryGetValue(name,
+                        out (string Ref, int Index, bool Derived) prior);
+                    if (haveprior && (derived || prior.Derived))
+                    {
+                        throw new StationError("station_secret_collision", prior.Ref == ref_
+                            ? "profile \"" + profileName + "\": instance \"" + ref_ + "\" resolves "
+                                + "both its credentials to secret name \"" + name + "\", so they "
+                                + "would be one value; name the second explicitly too, as a list (§5.1)"
+                            : "profile \"" + profileName + "\": instances "
+                                + CredentialOf(prior.Ref, prior.Index) + " and "
+                                + CredentialOf(ref_, index) + " both resolve to secret name \""
+                                + name + "\", so they would share one credential; name it "
+                                + "explicitly on each, or at the api level to share it "
+                                + "deliberately (§5.1)");
+                    }
+                    if (!haveprior)
+                    {
+                        seen[name] = (ref_, index, derived);
+                    }
                 }
             }
+        }
+
+        private static string CredentialOf(string ref_, int index)
+        {
+            return "\"" + ref_ + "\"" + (0 == index ? "" : " (second credential)");
         }
 
         /// <summary>The block that governs an instance: its own, else its api's.</summary>

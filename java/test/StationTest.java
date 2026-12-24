@@ -43,6 +43,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,11 +85,12 @@ public final class StationTest {
   // --- corpus subjects ---
 
   static final Subject SECRETNAME = args -> {
-    Map<?, ?> vin = (Map<?, ?>) args[0];
+    Map<String, Object> vin = denullmap(args[0]);
     String slug = String.valueOf(vin.get("slug"));
     Object index = vin.get("index");
-    String secretname = Descriptor.secretnameDefault(slug,
-        index instanceof Number ? ((Number) index).intValue() : 0);
+    String secretname = Descriptor.secretnameOf(slug,
+        index instanceof Number ? ((Number) index).intValue() : 0,
+        vin.get("secret"), vin.get("option"));
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("envtoken", Descriptor.envtoken(slug));
     out.put("secretname", secretname);
@@ -876,6 +878,41 @@ public final class StationTest {
                 "method", "GET",
                 "orig", "/api/todo",
                 "parts", List.of("api", "todo"))))))));
+  }
+
+  // A Basic SDK's embedded config, as sdkgen 5.0.0 writes it.
+  static Map<String, Object> basicConfig() {
+    return map(
+        "main", map("name", "lob", "slug", "lob", "version", "0.0.1", "target", "java"),
+        "needs", List.of("username", "password"),
+        "options", map("auth", map("prefix", "Basic"), "server", map()),
+        "schemes", List.of(map("kind", "basic", "name", "BasicAuth",
+            "needs", List.of("username", "password"), "auth", map("prefix", "Basic"))),
+        "entity", map());
+  }
+
+  // A Basic instance bound under its profile's `secret` and the station
+  // option given: the first name plugins() reports, and the credential its
+  // live request carried, decoded.
+  static List<String> basicSent(Object secret, Object option) {
+    Station st = memoryStation(map("LOB_USER", "alice", "LOB_PASS", "open sesame",
+        "LOB_ADMIN", "root", "LOB_SECRET", "derived"), map("lob", map("secret", secret)));
+    Map<String, Object> fopts = map("instance", "lob");
+    if (null != option) {
+      fopts.put("secret", option);
+    }
+    st.featureBinding(new Object(), List.of("station"), null, basicConfig(), map(), fopts);
+    String url = "https://api.example.com/v1/notes";
+    Map<String, Object> sent = new LinkedHashMap<>();
+    st.transport("lob", url, map("method", "GET", "url", url, "headers", map()), true, null,
+        (sendurl, def) -> {
+          sent.putAll(Descriptor.asmap(def.get("headers")));
+          return map("status", 200);
+        });
+    String first = String.valueOf(st.plugins().get(0).get("secretname"));
+    st.close();
+    String basic = String.valueOf(sent.get("authorization")).substring("Basic ".length());
+    return List.of(first, new String(Base64.getDecoder().decode(basic), StandardCharsets.UTF_8));
   }
 
   static Map<String, Object> bind(Station st, Object client, Map<String, Object> options) {
@@ -1775,6 +1812,66 @@ public final class StationTest {
       } finally {
         Factory.resetFactories();
       }
+    });
+
+    testcase("binding: a Basic profile names both credentials by position, "
+        + "and the station option replaces them whole", () -> {
+      checkeq(basicSent(List.of("lob.user", "lob.pass"), null),
+          List.of("lob.user", "alice:open sesame"), "a list names both");
+      checkeq(basicSent(List.of("lob.user"), null),
+          List.of("lob.user", "alice:derived"), "a list of one derives the second");
+      checkeq(basicSent("lob.user", null),
+          List.of("lob.user", "alice:derived"), "a string is a list of one");
+      checkeq(basicSent(List.of("lob.user", "lob.pass"), "lob.admin"),
+          List.of("lob.admin", "root:derived"), "the option replaces the list whole");
+      checkeq(basicSent(List.of("lob.user", "lob.pass"), ""),
+          List.of("lob.user", "alice:open sesame"), "an empty option is unset");
+      checkeq(basicSent("lob.user", List.of("lob.admin", "lob.pass")),
+          List.of("lob.admin", "root:open sesame"), "an option list names both");
+    });
+
+    testcase("binding: a station secret option that is not a name or a list of names "
+        + "fails construction, whatever the rung", () -> {
+      String where = "instance \"lob\" feature \"station\" option \"secret\": ";
+      Object[][] refused = {
+        { 3, "station_secret_name: " + where + "secret name rejected by sekreto: 3" },
+        { List.of("lob.user", 7),
+          "station_secret_name: " + where + "second secret name rejected by sekreto: 7" },
+        { List.of("a.b", "c.d", "e.f"),
+          "station_config_invalid: " + where + "secret lists 3 secret names" },
+      };
+      for (boolean auth : List.of(true, false)) {
+        for (Object[] row : refused) {
+          Station st = memoryStation(map(), map("lob", map()));
+          Map<String, Object> config = basicConfig();
+          if (!auth) {
+            config.put("options", map("server", map()));
+          }
+          try {
+            st.featureBinding(new Object(), List.of("station"), null, config, map(),
+                map("instance", "lob", "secret", row[0]));
+            check(false, "the option must be refused: " + row[0]);
+          } catch (StationError err) {
+            check(err.getMessage().startsWith((String) row[1]),
+                "refused as a profile's secret is: " + err.getMessage());
+          }
+          checkeq(st.plugins().size(), 0, "and nothing is bound");
+          st.close();
+        }
+      }
+    });
+
+    testcase("front door: warm asks for the first name a list of secret names writes", () -> {
+      Map<String, Object> sdk = map("stripe$a", map(), "stripe$b", map("secret", List.of()));
+      Map<String, Object> api = map("stripe", map("secret", List.of("shared.key", "shared.pass")));
+      Station first = memoryStation(map("SHARED_KEY", "k", "STRIPE_B_APIKEY", "b"), sdk, api);
+      checkeq(first.warm().get("warmed"), List.of("stripe$a", "stripe$b"),
+          "the first names warm both");
+      first.close();
+      Station second = memoryStation(map("SHARED_PASS", "p", "STRIPE_B_SECRET", "s"), sdk, api);
+      checkeq(second.warm().get("missed"), List.of("stripe$a", "stripe$b"),
+          "the second names warm neither");
+      second.close();
     });
 
     testcase("open: a malformed config fails with every error at once", () -> {

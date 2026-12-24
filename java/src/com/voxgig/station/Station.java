@@ -583,12 +583,13 @@ public class Station {
 
     Map<String, Object> block = blockFor(name);
     Map<String, Object> auth = Descriptor.asmap(descriptor.get("auth"));
-    String rung = Construct.rungOf(auth, Construct.switchedOff(options), block.get("resolve"));
     String declared = declaredRef(name);
+    Object option = Descriptor.secretOption(declared, null == fopts ? null : fopts.get("secret"));
+    String rung = Construct.rungOf(auth, Construct.switchedOff(options), block.get("resolve"));
 
     // Secret name precedence: the feature option (in-code, design 9
-    // config.options.secret) beats the profile block, which beats the
-    // INSTANCE-derived default.
+    // config.options.secret) replaces the profile block's names whole,
+    // and a position neither names takes the INSTANCE-derived default.
     //
     // Design 5.1: secretnameDefault takes the DECLARED ref, not the
     // assigned tag, so every per-request client of one instance shares one
@@ -603,12 +604,7 @@ public class Station {
     if (!"none".equals(rung)) {
       List<String> ids = Construct.credentialOptions(auth);
       for (int i = 0; i < ids.size(); i++) {
-        String secretname = 0 == i
-            ? firstNonEmpty(text(null == fopts ? null : fopts.get("secret")),
-                text(block.get("secret")))
-            : null;
-        secretnames.add(null == secretname
-            ? Descriptor.secretnameDefault(declared, i) : secretname);
+        secretnames.add(Descriptor.secretnameOf(declared, i, block.get("secret"), option));
       }
     }
 
@@ -2100,10 +2096,8 @@ public class Station {
 
       String secretname = null == entry ? null : entry.secretname;
       if (null == secretname) {
-        secretname = text(blockFor(name).get("secret"));
-      }
-      if (null == secretname || secretname.isEmpty()) {
-        secretname = Descriptor.secretnameDefault(declaredRef(name));
+        secretname = Descriptor.secretnameOf(declaredRef(name), 0,
+            blockFor(name).get("secret"), null);
       }
       bysecret.computeIfAbsent(secretname, k -> new ArrayList<>()).add(name);
     }

@@ -51,10 +51,12 @@ internal static partial class Program
 
     private static readonly Subject SECRETNAME = args =>
     {
-        string slug = Convert.ToString(Descriptor.GetProp(args[0], "slug"));
-        object index = Descriptor.GetProp(args[0], "index");
-        string secretname = Descriptor.SecretnameDefault(slug,
-            index is long || index is int || index is double ? (int)Convert.ToDouble(index) : 0);
+        var vin = (IDictionary<string, object>)Denull(args[0]);
+        string slug = Convert.ToString(At(vin, "slug"));
+        object index = At(vin, "index");
+        string secretname = Descriptor.SecretnameOf(slug,
+            index is long || index is int || index is double ? (int)Convert.ToDouble(index) : 0,
+            At(vin, "secret"), At(vin, "option"));
         return new Dictionary<string, object>
         {
             ["envtoken"] = Descriptor.EnvToken(slug),
@@ -945,6 +947,45 @@ internal static partial class Program
                     "parts", Vals("api", "todo"))))))));
     }
 
+    // A Basic SDK's embedded config, as sdkgen 5.0.0 writes it.
+    private static Dictionary<string, object> BasicConfig()
+    {
+        return Map(
+            "main", Map("name", "lob", "slug", "lob", "version", "0.0.1", "target", "csharp"),
+            "needs", Vals("username", "password"),
+            "options", Map("auth", Map("prefix", "Basic"), "server", Map()),
+            "schemes", Vals(Map("kind", "basic", "name", "BasicAuth",
+                "needs", Vals("username", "password"), "auth", Map("prefix", "Basic"))),
+            "entity", Map());
+    }
+
+    // A Basic instance bound under its profile's `secret` and the station
+    // option given: the first name Plugins() reports, and the credential its
+    // live request carried, decoded.
+    private static string BasicSent(object secret, object option)
+    {
+        Station st = MemoryStation(Map("LOB_USER", "alice", "LOB_PASS", "open sesame",
+            "LOB_ADMIN", "root", "LOB_SECRET", "derived"), Map("lob", Map("secret", secret)));
+        var fopts = Map("instance", "lob");
+        if (null != option)
+        {
+            fopts["secret"] = option;
+        }
+        st.FeatureBinding(new object(), new List<string> { "station" }, null, BasicConfig(), Map(), fopts);
+        const string url = "https://api.example.com/v1/notes";
+        object authorization = null;
+        st.Transport("lob", url, Map("method", "GET", "url", url, "headers", Map()), true, null,
+            (sendurl, def) =>
+            {
+                authorization = Descriptor.GetProp(def["headers"], "authorization");
+                return Map("status", 200);
+            });
+        object first = st.Plugins()[0].GetValueOrDefault("secretname");
+        st.Close();
+        string basic = Convert.ToString(authorization).Substring("Basic ".Length);
+        return first + " " + System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(basic));
+    }
+
     private static Dictionary<string, object> Bind(Station st, object client,
         Dictionary<string, object> options)
     {
@@ -1651,6 +1692,60 @@ internal static partial class Program
             catch (StationError err)
             {
                 Check("station_bound_twice" == err.Code, "bound twice code");
+            }
+        });
+
+        TestCase("binding: a Basic profile names both credentials by position, "
+            + "and the station option replaces them whole", () =>
+        {
+            Check("lob.user alice:open sesame" == BasicSent(Vals("lob.user", "lob.pass"), null),
+                "a list names both");
+            Check("lob.user alice:derived" == BasicSent(Vals("lob.user"), null),
+                "a list of one derives the second");
+            Check("lob.user alice:derived" == BasicSent("lob.user", null), "a string is a list of one");
+            Check("lob.admin root:derived" == BasicSent(Vals("lob.user", "lob.pass"), "lob.admin"),
+                "the option replaces the list whole");
+            Check("lob.user alice:open sesame" == BasicSent(Vals("lob.user", "lob.pass"), ""),
+                "an empty option is unset");
+            Check("lob.admin root:open sesame" == BasicSent("lob.user", Vals("lob.admin", "lob.pass")),
+                "an option list names both");
+        });
+
+        TestCase("binding: a station secret option that is not a name or a list of names "
+            + "fails construction, whatever the rung", () =>
+        {
+            const string where = "instance \"lob\" feature \"station\" option \"secret\": ";
+            object[][] refused = {
+                new object[] { 3, "station_secret_name: " + where + "secret name rejected by sekreto: 3" },
+                new object[] { Vals("lob.user", 7),
+                    "station_secret_name: " + where + "second secret name rejected by sekreto: 7" },
+                new object[] { Vals("a.b", "c.d", "e.f"),
+                    "station_config_invalid: " + where + "secret lists 3 secret names" },
+            };
+            foreach (bool auth in new[] { true, false })
+            {
+                foreach (object[] row in refused)
+                {
+                    Station st = MemoryStation(Map(), Map("lob", Map()));
+                    Dictionary<string, object> config = BasicConfig();
+                    if (!auth)
+                    {
+                        config["options"] = Map("server", Map());
+                    }
+                    try
+                    {
+                        st.FeatureBinding(new object(), new List<string> { "station" }, null, config,
+                            Map(), Map("instance", "lob", "secret", row[0]));
+                        Check(false, "the option must be refused: " + Attach.JsonText(row[0]));
+                    }
+                    catch (StationError err)
+                    {
+                        Check(err.Message.StartsWith((string)row[1], StringComparison.Ordinal),
+                            "refused as a profile's secret is: " + err.Message);
+                    }
+                    Check(0 == st.Plugins().Count, "and nothing is bound");
+                    st.Close();
+                }
             }
         });
 

@@ -667,6 +667,18 @@ internal static partial class Program
             Check("taskpad$prodd" == Strings(undeclared["missed"]), "missed");
         });
 
+        Front("warm asks for the first name a list of secret names writes", () =>
+        {
+            const string blocks = ", \"api\": { \"stripe\": { \"secret\": [\"shared.key\", \"shared.pass\"] } },"
+                + " \"sdk\": { \"stripe$a\": {}, \"stripe$b\": { \"secret\": [] } }";
+            Station first = ProfileStation(blocks, "{ \"kind\": \"memory\", \"values\": "
+                + "{ \"SHARED_KEY\": \"k\", \"STRIPE_B_APIKEY\": \"b\" } }");
+            Check("stripe$a,stripe$b" == Strings(first.Warm()["warmed"]), "the first names warm both");
+            Station second = ProfileStation(blocks, "{ \"kind\": \"memory\", \"values\": "
+                + "{ \"SHARED_PASS\": \"p\", \"STRIPE_B_SECRET\": \"s\" } }");
+            Check("stripe$a,stripe$b" == Strings(second.Warm()["missed"]), "the second names warm neither");
+        });
+
         Front("warm reports its names in code-unit order", () =>
         {
             Station st = ProfileStation(", \"api\": { \"taskpad\": { \"secret\": \"stationtest_one.apikey\" } },"
