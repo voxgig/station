@@ -628,6 +628,11 @@ from compiling.
    0.35.0, 4.80.1 from npm, and 5.0.0, linked from an sdkgen checkout
    until it is published, never committed as a path. Their CI lane is
    a patch.
+8. Found by the review of the W11 pull request, with no issue: an SDK
+   that keeps a Basic pair in its own options sends it as one
+   composite, which the scrub held only as its two values, so a
+   transport failure quoting the header put it in station's error
+   events. Every port holds the composite as well now.
 
 Item 1 comes first, alone, so the ports can be written from it. Item 2
 to 4 then go port by port, typescript first; javascript and go follow,

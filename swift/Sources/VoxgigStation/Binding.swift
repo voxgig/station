@@ -278,7 +278,7 @@ public final class Binding {
         second = ""
       }
     }
-    let composite = Data((first + ":" + second).utf8).base64EncodedString()
+    let composite = SecretBroker.basicComposite(first, second)
     station.broker.hold(composite)
     return composite
   }

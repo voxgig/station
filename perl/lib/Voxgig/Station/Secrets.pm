@@ -13,12 +13,13 @@ use strict;
 use warnings;
 
 use File::Spec ();
+use MIME::Base64 ();
 use Scalar::Util qw(blessed);
 
 use Voxgig::Station::Error ();
 
 use Exporter 'import';
-our @EXPORT_OK = qw(encode_query_value fill holds placeholder_for substitute);
+our @EXPORT_OK = qw(basic_composite encode_query_value fill holds placeholder_for substitute);
 
 # Keyed by INSTANCE (design station.md 7.2). Two live instances of one
 # api must have distinct placeholders or the injection seam cannot tell
@@ -27,6 +28,15 @@ our @EXPORT_OK = qw(encode_query_value fill holds placeholder_for substitute);
 sub placeholder_for {
     my ($name) = @_;
     return '[station:' . ( defined $name ? $name : '' ) . ']';
+}
+
+# A Basic credential's one value: the Base64 of the first, a colon and the
+# second.
+sub basic_composite {
+    my ( $first, $second ) = @_;
+    my $pair = $first . ':' . $second;
+    utf8::encode($pair) if utf8::is_utf8($pair);
+    return MIME::Base64::encode_base64( $pair, '' );
 }
 
 # Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case

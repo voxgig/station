@@ -343,8 +343,9 @@ end
 local WireError = { __tostring = function(self) return self.msg end }
 
 -- Held values over a text, or one request through a fake SDK's transport
--- with its credential resident: the failure as the SDK sees it, and the
--- http and error events station recorded.
+-- with its credential resident or kept in its own options, which fails
+-- quoting a header where one is named: the failure as the SDK sees it, and
+-- the http and error events station recorded.
 local function scrub_driver(vin)
   local d = tostation(vin, false)
   local station = st.new({ config = st.NULL, proxy = 'off' })
@@ -358,21 +359,27 @@ local function scrub_driver(vin)
   end
 
   local answer = d.answer
-  local options = { feature = {} }
+  local options = d.options or { feature = {} }
   local utility = { fetcher = function(_, url, def)
     if answer.fail then
+      local quoted = answer.quote == nil and '' or
+        ' ' .. answer.quote .. ': ' .. tostring(def.headers[answer.quote])
       return nil, setmetatable({ code = 'fetch_transport',
-        msg = 'failed: GET ' .. url .. ' (' .. tostring(def.url) .. ')' }, WireError)
+        msg = 'failed: GET ' .. url .. ' (' .. tostring(def.url) .. ')' .. quoted }, WireError)
     end
     return { status = math.tointeger(answer.status) or answer.status, body = answer.body,
       headers = { ['content-length'] = tostring(#answer.body) } }, nil
   end }
   local client = { mode = 'live', features = {}, options = options }
-  local ctx = { client = client, utility = utility, options = options, config = {
-    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
-    feature = {}, options = { server = {}, auth = { prefix = 'Bearer' } }, entity = {},
-  } }
-  station:_hoist(d.plugin, d.apikey)
+  local config = copied(d.config)
+  config.options = config.options or { server = {}, auth = { prefix = 'Bearer' } }
+  config.main = { name = d.plugin, slug = d.plugin, version = '1.0.0' }
+  config.feature = {}
+  config.entity = {}
+  local ctx = { client = client, utility = utility, options = options, config = config }
+  if d.apikey ~= nil then
+    station:_hoist(d.plugin, d.apikey)
+  end
   local adapter = st.adapter_feature(station, {})
   client.features[1] = adapter
   adapter:init(ctx, { active = true })

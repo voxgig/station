@@ -245,8 +245,9 @@ defmodule Voxgig.Station.ConformTest do
   end
 
   # Held values over a text, or one request through a fake SDK's transport
-  # with its credential resident: the failure as the SDK sees it, and the
-  # http and error events station recorded.
+  # with its credential resident or kept in its own options, which fails
+  # quoting a header where one is named: the failure as the SDK sees it, and
+  # the http and error events station recorded.
   defp scrub_of(%{"text" => text} = vin) do
     st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
 
@@ -267,7 +268,13 @@ defmodule Voxgig.Station.ConformTest do
 
     inner = fn _fctx, url, fetchdef ->
       if answer["fail"] do
-        {nil, RuntimeError.exception("failed: GET #{url} (#{getprop.(fetchdef, "url")})")}
+        quoted =
+          case answer["quote"] do
+            nil -> ""
+            quote -> " #{quote}: #{getprop.(getprop.(fetchdef, "headers"), quote)}"
+          end
+
+        {nil, RuntimeError.exception("failed: GET #{url} (#{getprop.(fetchdef, "url")})" <> quoted)}
       else
         body = answer["body"]
         headers = jm.(["content-length", Integer.to_string(byte_size(body))])
@@ -278,17 +285,24 @@ defmodule Voxgig.Station.ConformTest do
     slug = vin["plugin"]
 
     config =
-      Adapter.to_node(%{
+      %{"options" => %{"server" => %{}, "auth" => %{"prefix" => "Bearer"}}}
+      |> Map.merge(vin["config"] || %{})
+      |> Map.merge(%{
         "main" => %{"slug" => slug, "name" => slug, "version" => "1.0.0"},
-        "options" => %{"server" => %{}, "auth" => %{"prefix" => "Bearer"}},
         "entity" => %{}
       })
+      |> Adapter.to_node()
 
     client = jm.(["mode", "live", "features", [jm.(["name", "station"])]])
     utility = jm.(["fetcher", inner])
-    options = jm.(["feature", jm.([])])
+
+    options =
+      if Map.has_key?(vin, "options"),
+        do: Adapter.to_node(vin["options"]),
+        else: jm.(["feature", jm.([])])
+
     ctx = jm.(["client", client, "utility", utility, "options", options, "config", config])
-    Voxgig.Station.hoist(st, slug, vin["apikey"])
+    if Map.has_key?(vin, "apikey"), do: Voxgig.Station.hoist(st, slug, vin["apikey"])
     Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
 
     fetchdef = Adapter.to_node(vin["fetchdef"])

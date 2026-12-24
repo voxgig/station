@@ -1,7 +1,6 @@
 package station
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -641,6 +640,14 @@ func (st *Station) settleCredentials(name string, api string, auth map[string]an
 	for _, option := range kept {
 		st.broker.hold(stringText(OptionValue(options, option)))
 	}
+	// The SDK sends a Basic pair it keeps as one value, which neither half matches.
+	if "basic" == asString(auth["kind"]) && 0 < len(ids) && containsString(kept, ids[0]) {
+		second := ""
+		if 1 < len(ids) && containsString(kept, ids[1]) {
+			second = stringText(OptionValue(options, ids[1]))
+		}
+		st.broker.hold(basicComposite(stringText(OptionValue(options, ids[0])), second))
+	}
 	found := []string{}
 	if 0 < len(kept) {
 		why := ""
@@ -705,7 +712,7 @@ func (st *Station) credentialOf(entry *PluginEntry) (string, error) {
 		}
 		second = got
 	}
-	composite := base64.StdEncoding.EncodeToString([]byte(first + ":" + second))
+	composite := basicComposite(first, second)
 	st.broker.hold(composite)
 	return composite, nil
 }

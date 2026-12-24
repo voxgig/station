@@ -5,12 +5,18 @@ use std::collections::BTreeMap;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 use voxgig_sekreto::{AuthSpec, Options, ProviderSpec, Sekreto};
 
+use crate::attach::base64;
 use crate::construct::Place;
 use crate::error::StationError;
 use crate::jsonx::{jget, jstr};
 
 pub fn placeholder_for(name: &str) -> String {
     format!("[station:{}]", name)
+}
+
+/// A Basic credential's one value: the Base64 of the first, a colon and the second.
+pub fn basic_composite(first: &str, second: &str) -> String {
+    base64(format!("{}:{}", first, second).as_bytes())
 }
 
 /// Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX.

@@ -6,6 +6,7 @@
 # throughout - the py SDK pipeline is synchronous, and so is sekreto's
 # python port.
 
+import base64
 import re
 import threading
 from urllib.parse import quote, unquote
@@ -24,6 +25,13 @@ def placeholder_for(name):
     tell which credential a header wants. For an untagged instance this
     is the api slug, so the single-instance case is unchanged."""
     return '[station:' + name + ']'
+
+
+def basic_composite(first, second):
+    """A Basic credential's one value: the Base64 of the first, a colon
+    and the second."""
+    return base64.b64encode(
+        (first + ':' + second).encode('utf-8')).decode('ascii')
 
 
 def encode_query_value(value):

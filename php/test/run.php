@@ -271,8 +271,9 @@ function inject_of(array $vin): array
 /**
  * A text through the scrub, the held values hoisted; or one request through
  * a fake SDK's transport, its credential hoisted before it binds, that
- * fails quoting the URLs it was handed or answers: the error the SDK sees,
- * the http and error events, and whether every event reads clean.
+ * fails quoting the URLs it was handed, and a header where one is named, or
+ * answers: the error the SDK sees, the http and error events, and whether
+ * every event reads clean.
  *
  * @param array<string, mixed> $vin
  * @return mixed
@@ -289,15 +290,24 @@ function scrub_of(array $vin): mixed
         return $out;
     }
     $answer = $vin['answer'];
-    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
-        'feature' => [], 'options' => ['server' => [], 'auth' => ['prefix' => 'Bearer']], 'entity' => []];
+    $config = array_merge(['feature' => [], 'options' => ['server' => [], 'auth' => ['prefix' => 'Bearer']]],
+        $vin['config'] ?? [],
+        ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+            'entity' => []]);
+    $bound = ['config' => $config, 'hoist' => $vin['apikey'] ?? null];
+    if (array_key_exists('options', $vin)) {
+        $bound['options'] = $vin['options'];
+    }
     $b = bind($station, function ($_c, $url, $def) use ($answer) {
         if (!empty($answer['fail'])) {
-            return [null, new \RuntimeException('failed: GET ' . $url . ' (' . ($def['url'] ?? '') . ')')];
+            $quote = $answer['quote'] ?? null;
+            $quoted = null === $quote ? '' : ' ' . $quote . ': ' . $def['headers'][$quote];
+            return [null, new \RuntimeException('failed: GET ' . $url . ' (' . ($def['url'] ?? '') . ')'
+                . $quoted)];
         }
         return [['status' => $answer['status'], 'body' => $answer['body'],
             'headers' => ['content-length' => (string) strlen($answer['body'])]], null];
-    }, ['config' => $config, 'hoist' => $vin['apikey']]);
+    }, $bound);
     $b['client']->mode = 'live';
 
     $err = null;

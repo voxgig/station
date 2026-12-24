@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -78,6 +79,12 @@ public class SecretBroker {
    */
   public static String placeholderFor(String name) {
     return "[station:" + name + "]";
+  }
+
+  /** A Basic credential's one value: the Base64 of the first, a colon and the second. */
+  public static String basicComposite(String first, String second) {
+    return Base64.getEncoder().encodeToString(
+        (first + ":" + second).getBytes(StandardCharsets.UTF_8));
   }
 
   /** Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX. */

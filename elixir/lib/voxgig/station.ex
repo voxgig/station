@@ -495,6 +495,16 @@ defmodule Voxgig.Station do
 
     Enum.each(kept, &hold(station, Attach.js_string(Construct.option_value(options, &1))))
 
+    # The SDK sends a Basic pair it keeps as one value, which neither half matches.
+    kept_at = fn index ->
+      id = Enum.at(ids, index)
+      if nil != id and id in kept, do: Attach.js_string(Construct.option_value(options, id))
+    end
+
+    if "basic" == auth["kind"] and nil != kept_at.(0) do
+      hold(station, Secrets.basic_composite(kept_at.(0), kept_at.(1) || ""))
+    end
+
     found =
       if([] == kept,
         do: [],
@@ -610,7 +620,7 @@ defmodule Voxgig.Station do
           end
 
         with {:ok, password} <- second do
-          composite = Base.encode64(first <> ":" <> password)
+          composite = Secrets.basic_composite(first, password)
           hold(station, composite)
           {:ok, composite}
         end

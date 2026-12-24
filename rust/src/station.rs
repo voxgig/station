@@ -10,7 +10,7 @@ use std::rc::Rc;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::allow::{allow_check, allow_refusal, OpRef};
-use crate::attach::{app_name, base64, route, ATTACH_WAIT};
+use crate::attach::{app_name, route, ATTACH_WAIT};
 use crate::construct::{classify, credential_options, option_value, place_of, rung_of, strip, switched_off, Place};
 use crate::descriptor::{canonical_serialize, normalize_descriptor, secret_option, secretname_of};
 use crate::error::{is_known_code, StationError};
@@ -27,7 +27,7 @@ use crate::profile::{
     block_of, config_scope, instance_options, load_config, refapi, resolve_profile,
     select_profile, ResolvedProfile,
 };
-use crate::secrets::{placeholder_for, SecretBroker};
+use crate::secrets::{basic_composite, placeholder_for, SecretBroker};
 use crate::shape::{normalize_config, validate_config};
 
 /// Where the station's config comes from (the canonical port's
@@ -621,6 +621,18 @@ impl Station {
                 self.broker.hold(&js_string(value));
             }
         }
+        // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+        let kept_at = |index: usize| {
+            ids.get(index)
+                .filter(|id| found.kept.contains(id))
+                .and_then(|id| option_value(options, id))
+                .map(js_string)
+        };
+        if auth.is_some_and(|auth| "basic" == jstr(auth, "kind")) {
+            if let Some(first) = kept_at(0) {
+                self.broker.hold(&basic_composite(&first, &kept_at(1).unwrap_or_default()));
+            }
+        }
         let mut said: Vec<String> = Vec::new();
         if !found.kept.is_empty() {
             let hmac = auth.is_some_and(|auth| "hmac" == jstr(auth, "kind"));
@@ -681,7 +693,7 @@ impl Station {
             },
             None => String::new(),
         };
-        let composite = base64(format!("{}:{}", first, second).as_bytes());
+        let composite = basic_composite(&first, &second);
         self.broker.hold(&composite);
         Ok(composite)
     }

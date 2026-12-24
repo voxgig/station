@@ -222,8 +222,9 @@ internal static partial class Program
     }
 
     // Held values over a text, or one request through a fake SDK's transport
-    // with its credential resident: the failure as the SDK sees it, and the
-    // http and error events station recorded.
+    // with its credential resident or kept in its own options, which fails
+    // quoting a header where one is named: the failure as the SDK sees it,
+    // and the http and error events station recorded.
     private static object ScrubOf(IDictionary<string, object> vin)
     {
         Station st = MemoryStation(Map(), null);
@@ -241,7 +242,14 @@ internal static partial class Program
 
         string plugin = TextAt(vin, "plugin");
         var answer = MapAt(vin, "answer");
-        BindResident(st, plugin, TextAt(vin, "apikey"));
+        if (vin.ContainsKey("apikey"))
+        {
+            BindResident(st, plugin, TextAt(vin, "apikey"));
+        }
+        else
+        {
+            BindOwn(st, plugin, MapAt(vin, "config"), MapAt(vin, "options"));
+        }
         string err = null;
         try
         {
@@ -250,7 +258,11 @@ internal static partial class Program
                 {
                     if (true.Equals(At(answer, "fail")))
                     {
-                        throw new Exception("failed: GET " + url + " (" + def.GetValueOrDefault("url") + ")");
+                        string quote = TextAt(answer, "quote");
+                        throw new Exception("failed: GET " + url + " (" + def.GetValueOrDefault("url") + ")"
+                            + ("" == quote ? ""
+                                : " " + quote + ": "
+                                    + Descriptor.AsMap(def.GetValueOrDefault("headers")).GetValueOrDefault(quote)));
                     }
                     string body = TextAt(answer, "body");
                     return Map("status", NumAt(answer, "status"), "body", body, "headers",
@@ -366,6 +378,23 @@ internal static partial class Program
         Descriptor.AsMap(config["options"])["auth"] = Map("prefix", "Bearer");
         st.FeatureBinding(new object(), new List<string> { "station" }, null, config, options,
             Descriptor.AsMap(Descriptor.GetProp(options.GetValueOrDefault("feature"), "station")));
+    }
+
+    // One instance of a fake SDK constructed without station: its config's
+    // options, needs and schemes as given, else auth with the prefix Bearer,
+    // and the credential its own options keep.
+    private static void BindOwn(Station st, string name, IDictionary<string, object> given,
+        IDictionary<string, object> options)
+    {
+        var config = Map("options", Map("server", Map(), "auth", Map("prefix", "Bearer")));
+        foreach (var entry in given ?? new Dictionary<string, object>())
+        {
+            config[entry.Key] = entry.Value;
+        }
+        config["main"] = Map("name", name, "slug", name, "version", "0.0.1", "target", "csharp");
+        config["entity"] = Map();
+        st.FeatureBinding(new object(), new List<string> { "station" }, null, config,
+            null == options ? Map() : (Dictionary<string, object>)options, Map());
     }
 
     // One instance of a fake SDK, solo: one request through its transport, or

@@ -499,8 +499,9 @@ class WireFailure implements Exception {
 }
 
 // Held values over a text, or one request through a fake SDK's transport
-// with its credential hoisted before it binds: the failure as the SDK sees
-// it, and the http and error events station recorded.
+// with its credential hoisted before it binds, which fails quoting a header
+// where one is named: the failure as the SDK sees it, and the http and
+// error events station recorded.
 Future<dynamic> scrubOf(Map vin) async {
   final st = Station({'config': null, 'proxy': 'off'});
   if (vin.containsKey('text')) {
@@ -516,7 +517,9 @@ Future<dynamic> scrubOf(Map vin) async {
   final answer = vin['answer'] as Map;
   final ctx = makeCtx(inner: (dynamic fctx, dynamic url, dynamic def) async {
     if (true == answer['fail']) {
-      throw WireFailure('failed: GET $url (${def['url']})');
+      final quote = answer['quote'];
+      throw WireFailure('failed: GET $url (${def['url']})' +
+          (null == quote ? '' : ' $quote: ${def['headers'][quote]}'));
     }
     final body = answer['body'] as String;
     return <String, dynamic>{
@@ -529,8 +532,13 @@ Future<dynamic> scrubOf(Map vin) async {
   });
   ctx.config['main']['name'] = vin['plugin'];
   ctx.config['main']['slug'] = vin['plugin'];
-  ctx.options = <String, dynamic>{'feature': <String, dynamic>{}};
-  st.hoist(vin['plugin'], vin['apikey']);
+  ctx.config.addAll(Map<String, dynamic>.from((vin['config'] as Map?) ?? {}));
+  ctx.options = vin.containsKey('options')
+      ? jsonDecode(jsonEncode(vin['options']))
+      : <String, dynamic>{'feature': <String, dynamic>{}};
+  if (vin.containsKey('apikey')) {
+    st.hoist(vin['plugin'], vin['apikey']);
+  }
   ctx.client.mode = 'live';
   bindCtx(st, ctx);
 

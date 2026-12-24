@@ -653,7 +653,9 @@ one `station` warning naming what it found: an option of the
 descriptor's `credential` list holding a value station did not put
 there, which the SDK places itself and station holds only to scrub
 (`kept`), and a value construction took out that the instance turned
-out not to need (`dropped`). An unnamed `connect()` cannot know an
+out not to need (`dropped`). A Basic SDK sends the pair it keeps as
+one composite, which neither value matches inside it, so the scrub
+holds that too (§5.3). An unnamed `connect()` cannot know an
 instance's own option names before registration, so a name sdkgen
 derives from a scheme's name (`partnerkey`) stays in the SDK and is
 `kept`. And an unnamed construction of an hmac SDK sdkgen generated
@@ -1165,6 +1167,14 @@ two credentials by position, and the value it hands the swap is the
 Base64 of the first, a colon and the second. A second missing from
 every store reads as empty, as the SDK reads an unset password (RFC
 7617); a store that cannot answer still fails the request (§5.2).
+A pair the SDK keeps in its own options (§3.6) it places itself, by
+the same rule: every sdkgen generation sends the Base64 of the first
+option of its `credential` list, a colon and the second, the second
+empty where unset, and no header without a first. Where the first is
+kept, the scrub holds that composite beside the kept values, its
+second empty where the second is not kept, so a transport failure that
+quotes the header reads clean in its error event (the `scrub` corpus
+section).
 
 **hmac is the SDK's.** A signature is computed from each attempt as
 every feature has shaped it, by the SDK's own `hmac` feature, after
@@ -2098,8 +2108,9 @@ placed correctly.
   `scrub` (the solo half of `redact`: the exact-value scrub of every
   form of every held value, no length floor, and a transport failure,
   in its error event and in the error the SDK gets back once a value
-  was placed in a query; a credential echoed in a response body
-  reaches no event),
+  was placed in a query; a Basic pair the SDK keeps is held as the
+  composite it sends; a credential echoed in a response body reaches
+  no event),
   `solo` (the solo half of `degrade`: what a station with no proxy
   refuses before a request goes out, and in which order — the
   allowlist's operation and method in any mode, then `proxy: require`

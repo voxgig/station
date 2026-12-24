@@ -68,6 +68,12 @@ namespace Voxgig.Station
             return "[station:" + slug + "]";
         }
 
+        /// <summary>A Basic credential's one value: the Base64 of the first, a colon and the second.</summary>
+        public static string BasicComposite(string first, string second)
+        {
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(first + ":" + second));
+        }
+
         /// <summary>
         /// Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX.
         /// </summary>

@@ -17,6 +17,11 @@ function placeholderFor(slug) {
   return '[station:' + slug + ']'
 }
 
+/** A Basic credential's one value: the Base64 of the first, a colon and the second. */
+function basicComposite(first, second) {
+  return Buffer.from(first + ':' + second, 'utf8').toString('base64')
+}
+
 const UNRESERVED = /^[A-Za-z0-9\-._~]$/
 const HEXPAIR = /^[0-9A-Fa-f]{2}$/
 
@@ -297,6 +302,7 @@ class SecretBroker {
 
 module.exports = {
   SecretBroker,
+  basicComposite,
   encodeQueryValue,
   fill,
   holds,

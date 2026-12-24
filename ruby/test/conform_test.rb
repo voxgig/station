@@ -234,8 +234,9 @@ end
 
 # A text through the scrub, the held values hoisted; or one request through a
 # fake SDK's transport, its credential hoisted before it binds, that fails
-# quoting the URLs it was handed or answers: the error the SDK sees, the http
-# and error events, and whether every event reads clean.
+# quoting the URLs it was handed, and a header where one is named, or answers:
+# the error the SDK sees, the http and error events, and whether every event
+# reads clean.
 def scrub_of(vin)
   station = VoxgigStation::Station.new('config' => nil)
   if vin.key?('text')
@@ -245,20 +246,25 @@ def scrub_of(vin)
     return out
   end
   answer = vin['answer']
-  options = { 'feature' => {} }
+  options = vin.key?('options') ? JSON.parse(JSON.generate(vin['options'])) : { 'feature' => {} }
   client = EventClient.new('live', [], options)
   utility = EventUtility.new(lambda { |_c, url, fetchdef|
-    next [nil, RuntimeError.new("failed: GET #{url} (#{fetchdef['url']})")] if answer['fail']
+    if answer['fail']
+      quote = answer['quote']
+      quoted = quote.nil? ? '' : " #{quote}: #{fetchdef['headers'][quote]}"
+      next [nil, RuntimeError.new("failed: GET #{url} (#{fetchdef['url']})#{quoted}")]
+    end
 
     [{ 'status' => answer['status'], 'body' => answer['body'],
        'headers' => { 'content-length' => answer['body'].bytesize.to_s } }, nil]
   })
-  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
-                         'version' => '1.0.0', 'target' => 'rb' },
-             'feature' => {}, 'options' => { 'server' => {}, 'auth' => { 'prefix' => 'Bearer' } },
-             'entity' => {} }
+  config = { 'feature' => {}, 'options' => { 'server' => {}, 'auth' => { 'prefix' => 'Bearer' } } }
+           .merge(vin['config'] || {})
+           .merge('main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                              'version' => '1.0.0', 'target' => 'rb' },
+                  'entity' => {})
   ctx = EventCtx.new(client, utility, options, config)
-  station._hoist(vin['plugin'], vin['apikey'])
+  station._hoist(vin['plugin'], vin['apikey']) if vin.key?('apikey')
   feature = VoxgigStation.adapter_feature(station, {})
   client.features << feature
   feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })

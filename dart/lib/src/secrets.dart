@@ -15,6 +15,12 @@ String placeholderFor(dynamic slug) {
   return '[station:' + (slug ?? '').toString() + ']';
 }
 
+/// A Basic credential's one value: the Base64 of the first, a colon and the
+/// second.
+String basicComposite(String first, String second) {
+  return base64.encode(utf8.encode(first + ':' + second));
+}
+
 // A substituted URL plus its header copy.
 class Substituted {
   final String url;

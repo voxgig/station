@@ -475,9 +475,10 @@ func orderOf(_ entry: OJson) throws -> OJson {
 }
 
 // Held values over a text, or one request through a fake SDK's transport
-// with its credential resident, the plan applied as the generated adapter
-// applies it: the failure as the SDK sees it, and the http and error events
-// station recorded.
+// with its credential resident or kept in its own options, the plan applied
+// as the generated adapter applies it, its failure quoting a header where
+// one is named: the failure as the SDK sees it, and the http and error
+// events station recorded.
 func scrubOf(_ entry: OJson) throws -> OJson {
   let st = try memStation()
   defer { st.close() }
@@ -488,10 +489,12 @@ func scrubOf(_ entry: OJson) throws -> OJson {
     return .str(st.redact(text))
   }
 
-  guard
-    let binding = try bindResident(
-      st, entry.get("plugin").asstr ?? "", entry.get("apikey").asstr ?? "")
-  else {
+  let plugin = entry.get("plugin").asstr ?? ""
+  let bound =
+    nil == entry.get("apikey").asstr
+    ? try bindOwn(st, plugin, entry.get("config"), entry.get("options"))
+    : try bindResident(st, plugin, entry.get("apikey").asstr ?? "")
+  guard let binding = bound else {
     return .null
   }
   let fetchdef = entry.get("fetchdef")
@@ -504,11 +507,12 @@ func scrubOf(_ entry: OJson) throws -> OJson {
     }
   }
   let answer = entry.get("answer")
-  let send: Binding.Send<(Int64, Int64)> = { place, _, _ in
+  let send: Binding.Send<(Int64, Int64)> = { place, injected, _ in
     let sendurl = place(fullurl)
     let senddef = place(defurl)
     if case .bool(true) = answer.get("fail") {
-      throw WireError(description: "failed: GET \(sendurl) (\(senddef))")
+      let quoted = answer.get("quote").asstr.map { " \($0): \((injected ?? headers)[$0] ?? "")" }
+      throw WireError(description: "failed: GET \(sendurl) (\(senddef))" + (quoted ?? ""))
     }
     let body = answer.get("body").asstr ?? ""
     return (Int64(answer.get("status").asnum ?? 0), Int64(body.utf8.count))
@@ -617,6 +621,22 @@ func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Bin
   return try st.featureBinding(
     NSObject(), ["station"], config, .map(["feature": .map(["station": made.entry])]), made.entry,
     made.handle)
+}
+
+// One instance of a fake SDK constructed without station: its config's
+// options, needs and schemes as given, else auth with the prefix Bearer,
+// and the credential its own options keep.
+func bindOwn(_ st: Station, _ name: String, _ given: OJson, _ options: OJson) throws -> Binding? {
+  var config: [String: SJson] = [
+    "options": .map(["server": .map([:]), "auth": .map(["prefix": .str("Bearer")])])
+  ]
+  config.merge(stationJson(given).asMap ?? [:]) { _, mine in mine }
+  config["main"] = .map([
+    "name": .str(name), "slug": .str(name), "version": .str("1.0.0"), "target": .str("swift"),
+  ])
+  config["entity"] = .map([:])
+  return try st.featureBinding(
+    NSObject(), ["station"], .map(config), stationJson(options), .map(["active": .bool(true)]))
 }
 
 // The operation a case names: an entity operation, or raw access.

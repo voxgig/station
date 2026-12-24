@@ -14517,6 +14517,108 @@
      },
      {
       "doc": true,
+      "id": "scrub#failure-quoting-a-basic-header-the-sdk-keeps",
+      "in": {
+       "answer": {
+        "fail": true,
+        "quote": "authorization"
+       },
+       "config": {
+        "options": {
+         "auth": {
+          "basic": true,
+          "prefix": "Basic"
+         },
+         "server": {}
+        }
+       },
+       "fetchdef": {
+        "headers": {
+         "authorization": "Basic YWxpY2U6b3BlbiBzZXNhbWU="
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "options": {
+        "apikey": "alice",
+        "secret": "open sesame"
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "clean": true,
+       "err": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes) authorization: Basic YWxpY2U6b3BlbiBzZXNhbWU=",
+       "events": [
+        {
+         "kind": "http",
+         "status": 0
+        },
+        {
+         "kind": "error",
+         "message": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes) authorization: Basic [redacted]"
+        }
+       ]
+      }
+     },
+     {
+      "id": "scrub#failure-quoting-a-basic-user-the-sdk-keeps-alone",
+      "in": {
+       "answer": {
+        "fail": true,
+        "quote": "authorization"
+       },
+       "config": {
+        "needs": [
+         "username",
+         "password"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Basic"
+         },
+         "server": {}
+        },
+        "schemes": [
+         {
+          "kind": "basic",
+          "needs": [
+           "username",
+           "password"
+          ]
+         }
+        ]
+       },
+       "fetchdef": {
+        "headers": {
+         "authorization": "Basic YWxpY2U6"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "options": {
+        "username": "alice"
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "clean": true,
+       "err": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes) authorization: Basic YWxpY2U6",
+       "events": [
+        {
+         "kind": "http",
+         "status": 0
+        },
+        {
+         "kind": "error",
+         "message": "failed: GET https://api.example.com/v1/notes (https://api.example.com/v1/notes) authorization: Basic [redacted]"
+        }
+       ]
+      }
+     },
+     {
+      "doc": true,
       "id": "scrub#echo-in-a-response-body",
       "in": {
        "answer": {

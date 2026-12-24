@@ -23,7 +23,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -660,6 +659,15 @@ namespace Voxgig.Station
             {
                 broker.Hold(Attach.StringText(Construct.OptionValue(options, option)));
             }
+            // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+            if ("basic".Equals(auth.GetValueOrDefault("kind")) && 0 < ids.Count
+                && classified.Kept.Contains(ids[0]))
+            {
+                string second = 1 < ids.Count && classified.Kept.Contains(ids[1])
+                    ? Attach.StringText(Construct.OptionValue(options, ids[1])) : "";
+                broker.Hold(SecretBroker.BasicComposite(
+                    Attach.StringText(Construct.OptionValue(options, ids[0])), second));
+            }
             var found = new List<string>();
             if (0 < classified.Kept.Count)
             {
@@ -734,7 +742,7 @@ namespace Voxgig.Station
                 {
                 }
             }
-            string composite = Convert.ToBase64String(Encoding.UTF8.GetBytes(first + ":" + second));
+            string composite = SecretBroker.BasicComposite(first, second);
             broker.Hold(composite);
             return composite;
         }

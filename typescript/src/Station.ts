@@ -25,7 +25,7 @@ import {
   resolveorder,
 } from './feature'
 import { normalizeConfig, validateConfig } from './shape'
-import { SecretBroker, fill, holds, placeholderFor, substitute } from './secrets'
+import { SecretBroker, basicComposite, fill, holds, placeholderFor, substitute } from './secrets'
 import { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } from './ref'
 import {
   Binding, Descriptor, PluginEntry, PolicyStatus, ResolvedInstance, SdkBlock, SecretStatus,
@@ -450,6 +450,11 @@ export class Station {
     }
 
     for (const option of kept) { this.broker.hold(String(optionValue(options, option))) }
+    // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+    if ('basic' === auth.kind && kept.includes(ids[0])) {
+      this.broker.hold(basicComposite(String(optionValue(options, ids[0])),
+        kept.includes(ids[1]) ? String(optionValue(options, ids[1])) : ''))
+    }
     const found: string[] = []
     if (0 < kept.length) {
       found.push('the SDK\'s options [' + kept.join(', ') + '] hold a credential station did not ' +
@@ -493,7 +498,7 @@ export class Station {
         if ('station_secret_no_value' !== e?.code) { throw e }
       }
     }
-    const composite = Buffer.from(first + ':' + second, 'utf8').toString('base64')
+    const composite = basicComposite(first, second)
     this.broker.hold(composite)
     return composite
   }
