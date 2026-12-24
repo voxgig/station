@@ -10,10 +10,12 @@ import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
 import com.voxgig.sekreto.plugins.Plugins;
 
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class SecretBroker {
@@ -33,11 +35,24 @@ public class SecretBroker {
     }
   }
 
+  /** What fill() hands the wire: the URL, the fetchdef's own url, and a copy of the headers. */
+  public static final class Filled {
+    public final String url;
+    public final String defurl;
+    public final Map<String, Object> headers;
+
+    Filled(String url, String defurl, Map<String, Object> headers) {
+      this.url = url;
+      this.defurl = defurl;
+      this.headers = headers;
+    }
+  }
+
   private final Sekreto sekreto;
 
-  // Values hoisted by adopt-style binding from a resident options apikey
-  // (design 3.1).
-  private final Map<String, String> overrides = new LinkedHashMap<>();
+  // Resident credentials construction took out, by instance and position
+  // (design 3.6).
+  private final Map<String, Map<Integer, String>> overrides = new LinkedHashMap<>();
   private final Map<String, String> cache = new LinkedHashMap<>();
 
   // Every value this broker ever held, for the exact-value scrub.
@@ -144,6 +159,118 @@ public class SecretBroker {
         url.substring(0, q + 1) + query + url.substring(end), out);
   }
 
+  /** Whether the placeholder is where substitute() would find it. */
+  public static boolean holds(String url, Map<String, Object> headers, String placeholder) {
+    if (placeholder.isEmpty()) {
+      return false;
+    }
+    if (null != headers) {
+      for (Object v : headers.values()) {
+        if (v instanceof String && ((String) v).contains(placeholder)) {
+          return true;
+        }
+      }
+    }
+    int q = url.indexOf('?');
+    int hash = url.indexOf('#');
+    if (-1 == q || (-1 != hash && hash < q)) {
+      return false;
+    }
+    int end = -1 == hash ? url.length() : hash;
+    for (int i = q + 1; i < end; i++) {
+      if (0 < matchAt(url, i, end, placeholder)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The placeholder where the SDK placed no credential, by the proxy's
+   * rules (`fillCredential`): a request that holds one keeps what it holds.
+   * The headers are a copy; `defurl` is null where the fetchdef has none.
+   */
+  public static Filled fill(Construct.Place place, String placeholder, String url,
+      String defurl, Map<String, Object> headers) {
+    Map<String, Object> out = null == headers
+        ? new LinkedHashMap<>() : new LinkedHashMap<>(headers);
+    if (null == place || holds(url, out, placeholder)
+        || (null != defurl && holds(defurl, null, placeholder))) {
+      return new Filled(url, defurl, out);
+    }
+
+    if ("query".equals(place.in)) {
+      return new Filled(fillQuery(url, place.name, placeholder),
+          null == defurl ? null : fillQuery(defurl, place.name, placeholder), out);
+    }
+
+    if ("cookie".equals(place.in)) {
+      String pair = place.name + "=" + placeholder;
+      String at = null;
+      for (String h : out.keySet()) {
+        if ("cookie".equals(h.toLowerCase(Locale.ROOT))) {
+          at = h;
+          break;
+        }
+      }
+      if (null == at) {
+        out.put("cookie", pair);
+        return new Filled(url, defurl, out);
+      }
+      String jar = out.get(at) instanceof String ? (String) out.get(at) : "";
+      for (String cookie : jar.split(";", -1)) {
+        if (cookie.trim().split("=", -1)[0].equals(place.name)) {
+          return new Filled(url, defurl, out);
+        }
+      }
+      out.put(at, jar.isEmpty() ? pair : jar + "; " + pair);
+      return new Filled(url, defurl, out);
+    }
+
+    String name = place.name.toLowerCase(Locale.ROOT);
+    List<String> same = new ArrayList<>();
+    for (Map.Entry<String, Object> h : out.entrySet()) {
+      if (name.equals(h.getKey().toLowerCase(Locale.ROOT))) {
+        if (h.getValue() instanceof String && !((String) h.getValue()).isEmpty()) {
+          return new Filled(url, defurl, out);
+        }
+        same.add(h.getKey());
+      }
+    }
+    for (String h : same) {
+      out.remove(h);
+    }
+    out.put(name, place.prefix.isEmpty() ? placeholder : place.prefix + " " + placeholder);
+    return new Filled(url, defurl, out);
+  }
+
+  // A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+  private static String fillQuery(String url, String name, String placeholder) {
+    int hash = url.indexOf('#');
+    int end = -1 == hash ? url.length() : hash;
+    int q = url.substring(0, end).indexOf('?');
+    if (-1 != q) {
+      for (String pair : url.substring(q + 1, end).split("&", -1)) {
+        int cut = pair.indexOf('=');
+        if (name.equals(formDecode(-1 == cut ? pair : pair.substring(0, cut)))) {
+          return url;
+        }
+      }
+    }
+    String sep = -1 == q ? "?" : q == end - 1 ? "" : "&";
+    return url.substring(0, end) + sep + encodeQueryValue(name) + "="
+        + encodeQueryValue(placeholder) + url.substring(end);
+  }
+
+  // A key with a malformed escape names no parameter, as Go's ParseQuery skips it.
+  private static String formDecode(String text) {
+    try {
+      return URLDecoder.decode(text, StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException malformed) {
+      return null;
+    }
+  }
+
   /**
    * Every form of every value is matched against the original text and the
    * union of the matches redacted, so no replacement can hide another form.
@@ -211,12 +338,28 @@ public class SecretBroker {
   }
 
   public synchronized void hoist(String instance, String value) {
-    overrides.put(instance, value);
-    held.add(value);
+    hoist(instance, value, 0);
+  }
+
+  public synchronized void hoist(String instance, String value, int index) {
+    overrides.computeIfAbsent(instance, k -> new LinkedHashMap<>()).put(index, value);
+    hold(value);
   }
 
   public synchronized boolean hoisted(String instance) {
-    return overrides.containsKey(instance);
+    return hoisted(instance, 0);
+  }
+
+  public synchronized boolean hoisted(String instance, int index) {
+    Map<Integer, String> own = overrides.get(instance);
+    return null != own && null != own.get(index);
+  }
+
+  /** A value the scrub keeps out of events and errors, never placed. */
+  public synchronized void hold(String value) {
+    if (null != value && !value.isEmpty() && !held.contains(value)) {
+      held.add(value);
+    }
   }
 
   /**
@@ -237,7 +380,12 @@ public class SecretBroker {
    * turns one store round-trip into 26.
    */
   public synchronized String value(String instance, String name) {
-    String override = overrides.get(instance);
+    return value(instance, name, 0);
+  }
+
+  public synchronized String value(String instance, String name, int index) {
+    Map<Integer, String> own = overrides.get(instance);
+    String override = null == own ? null : own.get(index);
     if (null != override) {
       return override;
     }
@@ -260,7 +408,7 @@ public class SecretBroker {
     }
 
     cache.put(name, value);
-    held.add(value);
+    hold(value);
     return value;
   }
 

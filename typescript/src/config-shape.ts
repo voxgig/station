@@ -42,7 +42,11 @@ export const CONFIG_SHAPE: any = {
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",
@@ -253,7 +257,11 @@ export const CONFIG_SHAPE: any = {
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",

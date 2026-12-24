@@ -395,11 +395,11 @@ final class SecretsTest: XCTestCase {
   func testAVaultValueIsPlacedOnTheWireAndRedacted() throws {
     let vault = try vault { $0.secrets = ["test_plug": ["apikey": "vault key/1"]] }
     let st = try Station(.map(["proxy": .str("off"), "config": chain([at(vault)])]))
-    let bound = try bind(st, NSObject())
+    let binding = try bind(st, NSObject())
 
     let url = "http://api.example:1/api/todo?key=%5Bstation%3Atest-plug%5D"
     var sent: (header: String?, url: String?) = (nil, nil)
-    let res: [String: Any] = try bound!.binding.transport(
+    let res: [String: Any] = try binding!.transport(
       nil, true, url, "GET", ["authorization": "Bearer [station:test-plug]"],
       { place, injected, _ in
         sent = (injected?["authorization"], place(url))

@@ -87,6 +87,7 @@ EventClient = Struct.new(:mode, :features, :options)
 EventUtility = Struct.new(:fetcher)
 EventCtx = Struct.new(:client, :utility, :options, :config, :op, :result, :entity)
 EventOp = Struct.new(:entity, :name)
+SoloOp = Struct.new(:entity, :name, :input, keyword_init: true)
 EventResult = Struct.new(:ok, :err)
 
 # One instance of a fake SDK, solo: one request through its transport, or one
@@ -130,12 +131,12 @@ def events_of(vin)
   shown
 end
 
-# One request through a fake SDK's transport, its credential resident in
-# options['apikey']: what the inner transport is handed, and what the SDK's
-# own fetchdef and options hold after the request.
+# One request through a fake SDK's transport, its credentials hoisted by
+# position: what the inner transport is handed, and what the SDK's own
+# fetchdef and options hold after the request.
 def inject_of(vin)
   station = VoxgigStation::Station.new('config' => nil)
-  options = { 'apikey' => vin['apikey'], 'feature' => { 'station' => { 'active' => true } } }
+  options = JSON.parse(JSON.generate(vin['options']))
   client = EventClient.new(vin['mode'], [], options)
   sent = nil
   utility = EventUtility.new(lambda { |_c, url, fetchdef|
@@ -143,22 +144,20 @@ def inject_of(vin)
                                     'headers' => fetchdef['headers']))
     [{ 'status' => 200, 'headers' => { 'content-length' => '0' } }, nil]
   })
-  sdkopts = { 'server' => {} }
-  sdkopts['auth'] = { 'prefix' => 'Bearer' } if vin['auth']
-  config = { 'main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
-                         'version' => '1.0.0', 'target' => 'rb' },
-             'feature' => {}, 'options' => sdkopts, 'entity' => {} }
+  config = vin['config'].merge('main' => { 'name' => vin['plugin'], 'slug' => vin['plugin'],
+                                           'version' => '1.0.0', 'target' => 'rb' },
+                               'feature' => {}, 'entity' => {})
   ctx = EventCtx.new(client, utility, options, config)
-  feature = VoxgigStation.adapter_feature(station, {})
+  vin['held'].each_with_index { |value, i| station._hoist(vin['plugin'], value, i) }
+  feature = VoxgigStation.adapter_feature(station)
   client.features << feature
-  feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
+  feature.init(ctx, { 'active' => true })
 
-  fetchdef = vin['fetchdef']
-  utility.fetcher.call(ctx, vin['url'], fetchdef)
+  fetchdef = vin['fetchdef'].merge('headers' => vin['fetchdef']['headers'].dup)
+  utility.fetcher.call(EventCtx.new(client), vin['url'], fetchdef)
   station.close
   { 'sent' => sent,
-    'kept' => { 'apikey' => options['apikey'], 'url' => fetchdef['url'],
-                'headers' => fetchdef['headers'] } }
+    'kept' => { 'headers' => fetchdef['headers'], 'options' => options, 'url' => fetchdef['url'] } }
 end
 
 OrderFeature = Struct.new(:name)
@@ -234,7 +233,7 @@ def order_of(vin)
 end
 
 # A text through the scrub, the held values hoisted; or one request through a
-# fake SDK's transport, its credential resident in options.apikey, that fails
+# fake SDK's transport, its credential hoisted before it binds, that fails
 # quoting the URLs it was handed or answers: the error the SDK sees, the http
 # and error events, and whether every event reads clean.
 def scrub_of(vin)
@@ -246,7 +245,7 @@ def scrub_of(vin)
     return out
   end
   answer = vin['answer']
-  options = { 'apikey' => vin['apikey'], 'feature' => { 'station' => { 'active' => true } } }
+  options = { 'feature' => {} }
   client = EventClient.new('live', [], options)
   utility = EventUtility.new(lambda { |_c, url, fetchdef|
     next [nil, RuntimeError.new("failed: GET #{url} (#{fetchdef['url']})")] if answer['fail']
@@ -259,13 +258,14 @@ def scrub_of(vin)
              'feature' => {}, 'options' => { 'server' => {}, 'auth' => { 'prefix' => 'Bearer' } },
              'entity' => {} }
   ctx = EventCtx.new(client, utility, options, config)
+  station._hoist(vin['plugin'], vin['apikey'])
   feature = VoxgigStation.adapter_feature(station, {})
   client.features << feature
   feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
 
   err = nil
   begin
-    _res, failure = utility.fetcher.call(ctx, vin['url'], vin['fetchdef'])
+    _res, failure = utility.fetcher.call(EventCtx.new(client), vin['url'], vin['fetchdef'])
     err = failure.message unless failure.nil?
   rescue StandardError => e
     err = e.message
@@ -285,8 +285,9 @@ def scrub_of(vin)
 end
 
 # One request through a fake SDK's transport with no proxy anywhere, the
-# instance's block in the station's profile: how many requests reached the
-# wire, the error the SDK gets back, and the http and error events.
+# instance's block in the station's profile, as the operation `op` where it is
+# given: how many requests reached the wire, the error the SDK gets back, and
+# the http and error events.
 def solo_of(vin)
   station = VoxgigStation::Station.new(
     'proxy' => vin['proxy'],
@@ -309,9 +310,11 @@ def solo_of(vin)
   client.features << feature
   feature.init(ctx, { 'active' => true, 'station' => station, 'calleropts' => {} })
 
+  op = vin['op'].nil? ? nil : SoloOp.new(**vin['op'].transform_keys(&:to_sym))
   err = nil
   begin
-    _res, failure = utility.fetcher.call(ctx, vin['url'], { 'method' => 'GET', 'headers' => {} })
+    _res, failure = utility.fetcher.call(EventCtx.new(client, nil, nil, nil, op), vin['url'],
+                                         { 'method' => 'GET', 'headers' => {} })
     err = failure.message unless failure.nil?
   rescue StandardError => e
     err = e.message
@@ -335,7 +338,8 @@ end
 # other direction.
 DRIVERS = {
   'secretname' => lambda { |vin|
-    secretname = VoxgigStation.secretname_default(vin['slug'])
+    secretname = VoxgigStation.secretname_of(vin['slug'], vin['index'] || 0,
+                                             denull(vin['secret']), denull(vin['option']))
     {
       'envtoken' => VoxgigStation.envtoken(vin['slug']),
       'secretname' => secretname,
@@ -348,6 +352,17 @@ DRIVERS = {
   'substitute' => lambda { |vin|
     VoxgigStation.substitute(vin['url'], vin['headers'], vin['placeholder'], vin['value'])
   },
+
+  'construct' => lambda { |vin|
+    spec = denull(vin)
+    VoxgigStation.construct(spec, VoxgigStation.placeholder_for(spec['plugin']))
+  },
+
+  'fill' => lambda { |vin|
+    VoxgigStation.fill(vin['place'], vin['placeholder'], vin['url'], vin['defurl'], vin['headers'])
+  },
+
+  'allow' => ->(vin) { VoxgigStation.allow_check(denull(vin['allow']), vin['op'], vin['method']) },
 
   'descriptor' => lambda { |vin|
     VoxgigStation.normalize_descriptor(denull(vin['config']), vin['feature'])[:descriptor]

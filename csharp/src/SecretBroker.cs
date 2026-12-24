@@ -4,9 +4,11 @@
 //
 // A port of typescript/src/secrets.ts, which is canonical.
 
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net;
 using System.Text;
 
 using Voxgig.Sekreto;
@@ -29,12 +31,30 @@ namespace Voxgig.Station
             }
         }
 
+        /// <summary>
+        /// What Fill() hands the wire: the URL, the fetchdef's own url, and
+        /// a copy of the headers.
+        /// </summary>
+        public sealed class Filled
+        {
+            public readonly string Url;
+            public readonly string Defurl;
+            public readonly Dictionary<string, object> Headers;
+
+            internal Filled(string url, string defurl, Dictionary<string, object> headers)
+            {
+                Url = url;
+                Defurl = defurl;
+                Headers = headers;
+            }
+        }
+
         private readonly Sekreto.Sekreto sekreto;
 
-        // Values hoisted by adopt-style binding from a resident options
-        // apikey (design 3.1).
-        private readonly Dictionary<string, string> overrides =
-            new Dictionary<string, string>();
+        // Resident credentials construction took out, by instance and
+        // position (design 3.6).
+        private readonly Dictionary<string, Dictionary<int, string>> overrides =
+            new Dictionary<string, Dictionary<int, string>>();
         private readonly Dictionary<string, string> cache =
             new Dictionary<string, string>();
 
@@ -118,6 +138,153 @@ namespace Voxgig.Station
             }
             return new Substituted(
                 url.Substring(0, q + 1) + query.ToString() + url.Substring(end), out_);
+        }
+
+        /// <summary>Whether the placeholder is where Substitute() would find it.</summary>
+        public static bool Holds(string url, IDictionary<string, object> headers,
+            string placeholder)
+        {
+            if (string.IsNullOrEmpty(placeholder))
+            {
+                return false;
+            }
+            if (null != headers)
+            {
+                foreach (object value in headers.Values)
+                {
+                    if (value is string text && text.Contains(placeholder))
+                    {
+                        return true;
+                    }
+                }
+            }
+            int q = url.IndexOf('?');
+            int hash = url.IndexOf('#');
+            if (0 > q || (0 <= hash && hash < q))
+            {
+                return false;
+            }
+            int end = 0 > hash ? url.Length : hash;
+            for (int i = q + 1; i < end; i++)
+            {
+                if (0 < MatchAt(url, i, end, placeholder))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The placeholder where the SDK placed no credential, by the proxy's
+        /// rules (`fillCredential`): a request that holds one keeps what it
+        /// holds. The headers are a copy; `defurl` is null where the fetchdef
+        /// has none.
+        /// </summary>
+        public static Filled Fill(Construct.Place place, string placeholder, string url,
+            string defurl, IDictionary<string, object> headers)
+        {
+            var out_ = null == headers
+                ? new Dictionary<string, object>()
+                : new Dictionary<string, object>(headers);
+            if (null == place || Holds(url, out_, placeholder)
+                || (null != defurl && Holds(defurl, null, placeholder)))
+            {
+                return new Filled(url, defurl, out_);
+            }
+
+            if ("query" == place.In)
+            {
+                return new Filled(FillQuery(url, place.Name, placeholder),
+                    null == defurl ? null : FillQuery(defurl, place.Name, placeholder), out_);
+            }
+
+            if ("cookie" == place.In)
+            {
+                string pair = place.Name + "=" + placeholder;
+                string at = null;
+                foreach (string name in out_.Keys)
+                {
+                    if ("cookie" == name.ToLowerInvariant())
+                    {
+                        at = name;
+                        break;
+                    }
+                }
+                if (null == at)
+                {
+                    out_["cookie"] = pair;
+                    return new Filled(url, defurl, out_);
+                }
+                string jar = out_[at] as string ?? "";
+                foreach (string cookie in jar.Split(';'))
+                {
+                    if (cookie.Trim().Split('=')[0] == place.Name)
+                    {
+                        return new Filled(url, defurl, out_);
+                    }
+                }
+                out_[at] = 0 == jar.Length ? pair : jar + "; " + pair;
+                return new Filled(url, defurl, out_);
+            }
+
+            string lower = place.Name.ToLowerInvariant();
+            var same = new List<string>();
+            foreach (KeyValuePair<string, object> header in out_)
+            {
+                if (lower == header.Key.ToLowerInvariant())
+                {
+                    if (header.Value is string text && 0 < text.Length)
+                    {
+                        return new Filled(url, defurl, out_);
+                    }
+                    same.Add(header.Key);
+                }
+            }
+            foreach (string name in same)
+            {
+                out_.Remove(name);
+            }
+            out_[lower] = 0 == place.Prefix.Length ? placeholder : place.Prefix + " " + placeholder;
+            return new Filled(url, defurl, out_);
+        }
+
+        // A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+        private static string FillQuery(string url, string name, string placeholder)
+        {
+            int hash = url.IndexOf('#');
+            int end = 0 > hash ? url.Length : hash;
+            int q = url.Substring(0, end).IndexOf('?');
+            if (0 <= q)
+            {
+                foreach (string pair in url.Substring(q + 1, end - q - 1).Split('&'))
+                {
+                    int cut = pair.IndexOf('=');
+                    if (name == FormDecode(0 > cut ? pair : pair.Substring(0, cut)))
+                    {
+                        return url;
+                    }
+                }
+            }
+            string sep = 0 > q ? "?" : q == end - 1 ? "" : "&";
+            return url.Substring(0, end) + sep + EncodeQueryValue(name) + "="
+                + EncodeQueryValue(placeholder) + url.Substring(end);
+        }
+
+        // A key with a malformed escape names no parameter, as Go's ParseQuery skips it.
+        private static string FormDecode(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                if ('%' == text[i] && (i + 2 >= text.Length
+                    || 0 > HexValue(text[i + 1]) || 0 > HexValue(text[i + 2])))
+                {
+                    return null;
+                }
+            }
+            byte[] bytes = WebUtility.UrlDecodeToBytes(Encoding.UTF8.GetBytes(text), 0,
+                Encoding.UTF8.GetByteCount(text));
+            return Encoding.UTF8.GetString(bytes);
         }
 
         // Every form of every value is matched against the original text and
@@ -264,21 +431,39 @@ namespace Voxgig.Station
             });
         }
 
-        public void Hoist(string slug, string value)
+        public void Hoist(string slug, string value, int index = 0)
         {
             lock (gate)
             {
-                overrides[slug] = value;
-                held.Add(value);
+                if (!overrides.TryGetValue(slug, out Dictionary<int, string> own))
+                {
+                    own = new Dictionary<int, string>();
+                    overrides[slug] = own;
+                }
+                own[index] = value;
+                Hold(value);
             }
         }
 
-        /// <summary>Does a hoisted credential answer for this instance?</summary>
-        public bool Hoisted(string slug)
+        /// <summary>Does a hoisted credential answer for this instance, at this position?</summary>
+        public bool Hoisted(string slug, int index = 0)
         {
             lock (gate)
             {
-                return overrides.ContainsKey(slug);
+                return overrides.TryGetValue(slug, out Dictionary<int, string> own)
+                    && own.ContainsKey(index);
+            }
+        }
+
+        /// <summary>A value the scrub keeps out of events and errors, never placed.</summary>
+        public void Hold(string value)
+        {
+            lock (gate)
+            {
+                if (!string.IsNullOrEmpty(value) && !held.Contains(value))
+                {
+                    held.Add(value);
+                }
             }
         }
 
@@ -289,11 +474,12 @@ namespace Voxgig.Station
         /// station_secret_error with sekreto's message intact - and never a
         /// retry against a weaker store (sekreto owns the chain).
         /// </summary>
-        public string Value(string slug, string name)
+        public string Value(string slug, string name, int index = 0)
         {
             lock (gate)
             {
-                if (overrides.TryGetValue(slug, out string over))
+                if (overrides.TryGetValue(slug, out Dictionary<int, string> own)
+                    && own.TryGetValue(index, out string over))
                 {
                     return over;
                 }
@@ -320,7 +506,7 @@ namespace Voxgig.Station
                 }
 
                 cache[name] = value;
-                held.Add(value);
+                Hold(value);
                 return value;
             }
         }

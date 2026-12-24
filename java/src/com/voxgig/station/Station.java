@@ -11,7 +11,8 @@
 // library has no connect(SDK)/adopt(SDK) sugar. The generated station
 // feature reads the handle from its feature options and delegates to
 // featureBinding() during construction, exactly as the ts/js adapters
-// delegate to their library's featureBinding. The typed transport wrap
+// delegate to their library's featureBinding. Nothing is written into an
+// SDK's options after construction (design 3.6). The typed transport wrap
 // itself is installed by the generated adapter (the library cannot see a
 // generated FetcherFn type); everything the wrap DOES lives here.
 //
@@ -24,7 +25,9 @@ package com.voxgig.station;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -82,16 +85,57 @@ public class Station {
     // The EFFECTIVE secret name, resolved once at registration and read
     // from here at the transport seam with NO FALLBACK (design 7.4).
     final String secretname;
+    // One per credential position (design 5.1): Basic's password is the second.
+    final List<String> secretnames;
+    final Construct.Place place;
 
     PluginEntry(String name, String api, Map<String, Object> descriptor,
-        String rung, Object client, List<String> warnings, String secretname) {
+        String rung, Object client, List<String> warnings, List<String> secretnames,
+        Construct.Place place) {
       this.name = name;
       this.api = api;
       this.descriptor = descriptor;
       this.rung = rung;
       this.client = client;
       this.warnings = warnings;
-      this.secretname = secretname;
+      this.secretname = secretnames.isEmpty() ? null : secretnames.get(0);
+      this.secretnames = secretnames;
+      this.place = place;
+    }
+  }
+
+  /**
+   * What a construction through station leaves in the station entry of the
+   * SDK's options. It carries nothing a printout could show: what
+   * construction took out waits in the station, keyed by this handle, for
+   * the registration that names the instance (design 3.6).
+   */
+  public static final class Handle {
+    private final Station station;
+
+    Handle(Station station) {
+      this.station = station;
+    }
+  }
+
+  private static final class Pending {
+    final Map<String, Object> taken;
+    final boolean named;
+
+    Pending(Map<String, Object> taken, boolean named) {
+      this.taken = taken;
+      this.named = named;
+    }
+  }
+
+  // A request after the placeholder is filled in: its URL and fetchdef.
+  private static final class Sent {
+    final String url;
+    final Map<String, Object> def;
+
+    Sent(String url, Map<String, Object> def) {
+      this.url = url;
+      this.def = def;
     }
   }
 
@@ -115,6 +159,8 @@ public class Station {
   // Design 7.4: the shared per-api descriptor cache - see describe().
   private final Map<String, Descriptor.Normalized> descriptorCache =
       new LinkedHashMap<>();
+  private final Map<Handle, Pending> pending =
+      Collections.synchronizedMap(new WeakHashMap<>());
 
   private final boolean requireProxy;
   private final String proxyMode;
@@ -187,6 +233,9 @@ public class Station {
    */
   public static Station from(Map<String, Object> fopts) {
     Object handle = null == fopts ? null : fopts.get("station");
+    if (handle instanceof Handle) {
+      return ((Handle) handle).station;
+    }
     if (handle instanceof Station) {
       return (Station) handle;
     }
@@ -372,11 +421,11 @@ public class Station {
   // --- inverted binding (design 3.1) ---
 
   /**
-   * Build the plain options map a generated constructor already accepts:
-   * the caller's options plus the station activation entry carrying this
-   * handle. The generated station feature performs registration and
-   * credential placement during construction; the profile's per-instance
-   * base is applied at binding time, when the instance is known.
+   * Build the plain options map a generated constructor already accepts
+   * (design 3.6): the caller's options less every credential, the block's
+   * options and base where the instance is named, the placeholder where
+   * its descriptor is known too, and the station activation entry carrying
+   * a handle to this construction.
    *
    * <p>Design 6.1: the instance name is OPTIONAL AND LEADING, so every
    * existing options({...}) call is unchanged - the inverted binding is the
@@ -406,20 +455,32 @@ public class Station {
     named.putAll(names);
     String ref = namedRef(named);
     Map<String, Object> given = null == extra ? new LinkedHashMap<>() : extra;
-    Map<String, Object> calleropts =
+    Map<String, Object> merged =
         null == ref ? given : Profile.instanceOptions(blockFor(ref), given);
-    Map<String, Object> out = new LinkedHashMap<>(calleropts);
-    out.remove("as");
-    out.remove("instance");
+    Map<String, Object> sdkopts = new LinkedHashMap<>(merged);
+    sdkopts.remove("as");
+    sdkopts.remove("instance");
 
-    Map<String, Object> entry = stationEntryOf(out.get("feature"));
+    Map<String, Object> auth = null;
+    String placeholder = "";
+    if (null != ref) {
+      placeholder = SecretBroker.placeholderFor(ref);
+      Factory.Entry factory = Factory.factoryFor(Profile.refapi(ref));
+      Object declared = null == factory ? null : factory.descriptor.get("auth");
+      auth = declared instanceof Map ? (Map<String, Object>) declared : null;
+    }
+    Construct.Stripped stripped = Construct.strip(auth, null != auth, sdkopts, placeholder);
+
+    Handle handle = new Handle(this);
+    pending.put(handle, new Pending(stripped.taken, null != ref));
+
+    Map<String, Object> entry = stationEntryOf(stripped.options.get("feature"));
     entry.put("active", true);
-    entry.put("station", this);
-    // The entry rides in options an app may print: it keeps no caller key.
-    Map<String, Object> keyless = new LinkedHashMap<>(calleropts);
-    keyless.remove("apikey");
-    entry.put("calleropts", keyless);
+    entry.put("station", handle);
+    // The entry rides in options an app may print: it keeps no credential.
+    entry.put("calleropts", stripped.calleropts);
     entry.putAll(names);
+    Map<String, Object> out = new LinkedHashMap<>(stripped.options);
     out.put("feature", withStation(out.get("feature"), entry));
 
     return out;
@@ -477,11 +538,11 @@ public class Station {
    * add order, the current transport slot value, the embedded config, the
    * resolved options, and its own feature options.
    *
-   * <p>Registration at init, wrap position verified, credential placeholder
-   * planted (a resident credential is hoisted), returns the binding - or
-   * null when this client is already bound (same construction, second
-   * arrival must no-op; a genuinely second binding of one INSTANCE still
-   * fails, design 10.2).
+   * <p>Registration at init, wrap position verified, what construction
+   * took out settled (design 3.6), returns the binding - or null when this
+   * client is already bound (same construction, second arrival must no-op;
+   * a genuinely second binding of one INSTANCE still fails, design 10.2).
+   * It writes nothing into the SDK's options.
    */
   public synchronized Map<String, Object> featureBinding(Object client,
       List<String> featureNames, Object currentTransport,
@@ -521,10 +582,14 @@ public class Station {
     }
 
     Map<String, Object> block = blockFor(name);
+    Map<String, Object> auth = Descriptor.asmap(descriptor.get("auth"));
+    String declared = declaredRef(name);
+    Object option = Descriptor.secretOption(declared, null == fopts ? null : fopts.get("secret"));
+    String rung = Construct.rungOf(auth, Construct.switchedOff(options), block.get("resolve"));
 
     // Secret name precedence: the feature option (in-code, design 9
-    // config.options.secret) beats the profile block, which beats the
-    // INSTANCE-derived default.
+    // config.options.secret) replaces the profile block's names whole,
+    // and a position neither names takes the INSTANCE-derived default.
     //
     // Design 5.1: secretnameDefault takes the DECLARED ref, not the
     // assigned tag, so every per-request client of one instance shares one
@@ -535,37 +600,38 @@ public class Station {
     // The descriptor's own `auth.secretname` stays the API-level default
     // and is NOT used here (design 7.4): one descriptor is shared by every
     // instance of an api and cannot hold two instance-derived names.
-    String foptSecret = text(null == fopts ? null : fopts.get("secret"));
-    String secretname = firstNonEmpty(foptSecret, text(block.get("secret")));
-    if (null == secretname) {
-      secretname = Descriptor.secretnameDefault(declaredRef(name));
+    List<String> secretnames = new ArrayList<>();
+    if (!"none".equals(rung)) {
+      List<String> ids = Construct.credentialOptions(auth);
+      for (int i = 0; i < ids.size(); i++) {
+        secretnames.add(Descriptor.secretnameOf(declared, i, block.get("secret"), option));
+      }
     }
-
-    Map<String, Object> auth = Descriptor.asmap(descriptor.get("auth"));
-    boolean authActive = Boolean.TRUE.equals(auth.get("active"));
-    String rung = !authActive ? "none" : "proxy".equals(block.get("resolve")) ? "R2" : "R1";
 
     Map<String, Object> binding = new LinkedHashMap<>();
     binding.put("plugin", name);
     binding.put("api", api);
-    if (authActive) {
+    if (!"none".equals(rung)) {
       // Design 7.2: two live instances of one api MUST have distinct
       // placeholders or the injection seam cannot tell which credential a
       // header wants.
       binding.put("placeholder", SecretBroker.placeholderFor(name));
-      binding.put("secretname", secretname);
+      binding.put("secretname", secretnames.get(0));
     }
     binding.put("rung", rung);
 
     registry.put(name, new PluginEntry(name, api, descriptor, rung, client,
-        normalized.warnings, authActive ? secretname : null));
+        normalized.warnings, secretnames, Construct.placeOf(auth, options, rung)));
     if (null != link) {
-      link.bind(name, descriptor, declaredRef(name));
+      link.bind(name, descriptor, declared);
     }
 
     for (String warning : normalized.warnings) {
       warn(name, api, warning);
     }
+    Object handle = null == fopts ? null : fopts.get("station");
+    settleCredentials(name, api, auth, options, rung,
+        handle instanceof Handle ? pending.get(handle) : null);
     Map<String, Object> meta = new LinkedHashMap<>();
     meta.put("name", descriptor.get("name"));
     meta.put("version", descriptor.get("version"));
@@ -573,60 +639,6 @@ public class Station {
     Map<String, Object> event = event("construct", name, api, null);
     event.put("meta", meta);
     emit(event);
-
-    // Base URL precedence (design 3.5): caller opts (7) beat the profile
-    // (4), which beats the SDK's config default (1) already in
-    // options.base. calleropts is what st.options() was handed, so an
-    // explicit caller base wins.
-    Object calleropts = null == fopts ? null : fopts.get("calleropts");
-    if (calleropts instanceof Map && null != options
-        && null == ((Map<String, Object>) calleropts).get("base")
-        && null != block.get("base")) {
-      options.put("base", block.get("base"));
-    }
-
-    // Policy allowlists (design 16): `allow.op` / `allow.method` are the
-    // same vocabulary the SDKs already enforce - `options.allow`, and the
-    // raw-access gate every target implements - so station sets those SDK
-    // options FROM policy and enforcement stays in the SDK's own pipeline.
-    // The SDK's own option form is a comma-separated string, so the
-    // policy's list joins into it.
-    //
-    // Unlike `base` above, which is a DEFAULT the caller may override, an
-    // allowlist is ENFORCEMENT: policy wins over whatever the options
-    // carry, on exactly the keys it sets.
-    Object policyAllow = Descriptor.getprop(block.get("policy"), "allow");
-    if (policyAllow instanceof Map && null != options) {
-      Map<String, Object> allow = new LinkedHashMap<>(
-          Descriptor.asmap(options.get("allow")));
-      Object ops = Descriptor.getprop(policyAllow, "op");
-      if (ops instanceof List) {
-        allow.put("op", joinlist((List<Object>) ops));
-      }
-      Object methods = Descriptor.getprop(policyAllow, "method");
-      if (methods instanceof List) {
-        allow.put("method", joinlist((List<Object>) methods));
-      }
-      options.put("allow", allow);
-    }
-
-    if (!"none".equals(rung) && null != options) {
-      String placeholder = SecretBroker.placeholderFor(name);
-
-      // A real credential already resident in the options is hoisted into
-      // the broker and replaced by the placeholder before construction
-      // completes (design 3.1 adopt) - options() and prepare() output
-      // become placeholder-safe from here on.
-      Object resident = options.get("apikey");
-      if (resident instanceof String && !((String) resident).isEmpty()
-          && !placeholder.equals(resident)) {
-        broker.hoist(name, (String) resident);
-        warn(name, api, "a resident credential was hoisted into the broker and "
-            + "replaced by the placeholder; prefer configuring the secret "
-            + "name and letting sekreto resolve it");
-      }
-      options.put("apikey", placeholder);
-    }
 
     // Double-wrap guard: a station wrap already on the transport slot means
     // another Station instance bound this client (the same instance no-ops
@@ -639,12 +651,123 @@ public class Station {
     return binding;
   }
 
-  private static String joinlist(List<Object> values) {
-    List<String> out = new ArrayList<>();
-    for (Object value : values) {
-      out.add(String.valueOf(value));
+  // What construction took out, now that the instance is known, and what
+  // the SDK's options still hold: one warning for each (design 3.6).
+  private void settleCredentials(String name, String api, Map<String, Object> auth,
+      Map<String, Object> options, String rung, Pending pending) {
+    String placeholder = SecretBroker.placeholderFor(name);
+    Construct.Classified classified = Construct.classify(auth,
+        null == pending ? null : pending.taken, options, placeholder, rung);
+    List<String> ids = Construct.credentialOptions(auth);
+
+    List<String> took = new ArrayList<>(classified.hoisted.keySet());
+    for (String option : took) {
+      broker.hoist(name, classified.hoisted.get(option), ids.indexOf(option));
     }
-    return String.join(",", out);
+    if (!took.isEmpty()) {
+      warn(name, api, "a resident credential [" + String.join(", ", took) + "] was hoisted "
+          + "out of the SDK's options into the broker, for instance \"" + name + "\", which "
+          + "places it on each request; prefer configuring the secret name and letting "
+          + "sekreto resolve it");
+    }
+
+    for (String option : classified.kept) {
+      broker.hold(Attach.stringText(Construct.optionValue(options, option)));
+    }
+    List<String> found = new ArrayList<>();
+    if (!classified.kept.isEmpty()) {
+      found.add("the SDK's options [" + String.join(", ", classified.kept) + "] hold a "
+          + "credential station did not put there, which the SDK places itself and station "
+          + "holds only to scrub"
+          + ("hmac".equals(auth.get("kind")) ? ", since station does not hold an hmac key" : ""));
+    }
+    if (!classified.dropped.isEmpty()) {
+      found.add("construction took [" + String.join(", ", classified.dropped) + "] out of the "
+          + "SDK's options, and instance \"" + name + "\" does not use them");
+    }
+    if (found.isEmpty()) {
+      return;
+    }
+    String fix = null == pending
+        ? "; construct the SDK through station to have it hold the credential"
+        : pending.named ? ""
+            : "; pass { instance: \"" + name + "\" } to name the instance before construction";
+    warn(name, api, String.join("; ", found) + fix);
+  }
+
+  /**
+   * Design 16: an entity operation the allowlist does not admit, refused
+   * before its request. The generated feature calls this from PrePoint and
+   * puts the error where the SDK's point selection short-circuits; null
+   * admits the operation.
+   */
+  public StationError refused(String name, Allow.OpRef op, String corr) {
+    Object policy = Descriptor.getprop(blockFor(name).get("policy"), "allow");
+    if (null == policy || null == op || null == op.entity) {
+      return null;
+    }
+    String code = Allow.allowCheck(policy, op, null);
+    if ("ok".equals(code)) {
+      return null;
+    }
+    StationError err = Allow.allowRefusal(code, name, op, null);
+    emitErr(name, corr, err);
+    return err;
+  }
+
+  /** Test seam: hold a credential for an instance at its position, as construction would. */
+  public void hoist(String name, String value, int index) {
+    broker.hoist(name, value, index);
+  }
+
+  // A Basic credential is placed as one value, its second empty where no
+  // store has it (design 5.3).
+  private String credentialOf(PluginEntry entry) {
+    String first = broker.value(entry.name, entry.secretname, 0);
+    if (!"basic".equals(Descriptor.getprop(entry.descriptor.get("auth"), "kind"))) {
+      return first;
+    }
+    String second = "";
+    if (1 < entry.secretnames.size()) {
+      try {
+        second = broker.value(entry.name, entry.secretnames.get(1), 1);
+      } catch (StationError err) {
+        if (!"station_secret_no_value".equals(err.code)) {
+          throw err;
+        }
+      }
+    }
+    String composite = Base64.getEncoder().encodeToString(
+        (first + ":" + second).getBytes(StandardCharsets.UTF_8));
+    broker.hold(composite);
+    return composite;
+  }
+
+  // A request whose SDK placed its own credential needs no value (design 3.6).
+  private static boolean carries(String placeholder, String fullurl, Map<String, Object> def) {
+    if (SecretBroker.holds(fullurl, Descriptor.asmap(def.get("headers")), placeholder)) {
+      return true;
+    }
+    Object defurl = def.get("url");
+    return defurl instanceof String && SecretBroker.holds((String) defurl, null, placeholder);
+  }
+
+  // Design 5.3: the placeholder where the SDK placed no credential, in the copy.
+  private static Sent filled(PluginEntry entry, String fullurl, Map<String, Object> def) {
+    if (null == entry || "none".equals(entry.rung) || null == entry.place) {
+      return new Sent(fullurl, def);
+    }
+    Object defurl = def.get("url");
+    SecretBroker.Filled out = SecretBroker.fill(entry.place,
+        SecretBroker.placeholderFor(entry.name), fullurl,
+        defurl instanceof String ? (String) defurl : null,
+        Descriptor.asmap(def.get("headers")));
+    Map<String, Object> sent = new LinkedHashMap<>(def);
+    sent.put("headers", out.headers);
+    if (null != out.defurl) {
+      sent.put("url", out.defurl);
+    }
+    return new Sent(out.url, sent);
   }
 
   /** Record a transport wrap so the double-wrap guard can spot it. */
@@ -734,11 +857,12 @@ public class Station {
   /**
    * The station middleware body, called by the generated wrap on every
    * request: policy, then solo or the proxy's envelope (design 8.2), with
-   * injection by copy-on-inject and the http event either way. `live` is
-   * whether the base transport is the real one (mock modes ride through
-   * untouched, so real credentials never enter in-memory mock stores,
-   * design 3.3); `corr` is the per-operation id the hook bridge planted,
-   * null on the direct()/graphql() path.
+   * the placeholder filled in where the SDK placed none, injection by
+   * copy-on-inject and the http event either way. `live` is whether the
+   * base transport is the real one (mock modes ride through untouched, so
+   * real credentials never enter in-memory mock stores, design 3.3);
+   * `corr` is the per-operation id the hook bridge planted, null on the
+   * direct()/graphql() path.
    *
    * <p>`name` is the INSTANCE name (design 7.1), which for an untagged
    * instance is the api slug.
@@ -746,7 +870,7 @@ public class Station {
   public Object transport(String name, String fullurl,
       Map<String, Object> fetchdef, boolean live, String corr,
       Transport inner) {
-    return transport(name, fullurl, fetchdef, live, corr, false, inner);
+    return transport(name, fullurl, fetchdef, live, corr, false, null, inner);
   }
 
   /**
@@ -756,6 +880,16 @@ public class Station {
   public Object transport(String name, String fullurl,
       Map<String, Object> fetchdef, boolean live, String corr,
       boolean streams, Transport inner) {
+    return transport(name, fullurl, fetchdef, live, corr, streams, null, inner);
+  }
+
+  /**
+   * As above, for the operation the request belongs to, which the
+   * allowlist checks (design 16). Null checks the method alone.
+   */
+  public Object transport(String name, String fullurl,
+      Map<String, Object> fetchdef, boolean live, String corr,
+      boolean streams, Allow.OpRef op, Transport inner) {
 
     settle(corr);
     PluginEntry entry;
@@ -763,6 +897,20 @@ public class Station {
       entry = registry.get(name);
     }
     String rung = null == entry ? "none" : entry.rung;
+    Map<String, Object> block = blockFor(name);
+
+    // Design 16: the allowlist, in every mode, before every other check.
+    Object policy = Descriptor.getprop(block.get("policy"), "allow");
+    if (null != policy) {
+      String method = text(fetchdef.get("method"));
+      method = null == method || method.isEmpty() ? "GET" : method;
+      String code = Allow.allowCheck(policy, op, method);
+      if (!"ok".equals(code)) {
+        StationError err = Allow.allowRefusal(code, name, op, method);
+        emitErr(name, corr, err);
+        throw err;
+      }
+    }
 
     // Fail-closed means traffic (design 2.1): under `require` every
     // operation waits, bounded, for attachment - the operation path, never
@@ -770,8 +918,6 @@ public class Station {
     if (requireProxy && null != routed(rung, live).raise) {
       throw noProxyRequire(name, corr);
     }
-
-    Map<String, Object> block = blockFor(name);
 
     // Policy mode (design 16): `block` is the kill switch, and record,
     // replay and mock need a proxy that serves them, so each fails closed
@@ -865,37 +1011,38 @@ public class Station {
       throw noProxyR2(name, corr);
     }
     String placeholder = SecretBroker.placeholderFor(name);
-    String sendurl = fullurl;
+    Sent filled = filled(entry, fullurl, senddef);
+    String sendurl = filled.url;
+    senddef = filled.def;
     boolean placed = false;
 
     // Injection: at the last boundary, below every recording feature, and
     // never into mock transports (design 3.3). Copy-on-inject: the object
     // graph reachable from ctx/spec/ctrl keeps the placeholder, ever
     // (design 5.3).
-    if (live && null != entry && "R1".equals(entry.rung)) {
+    if (live && null != entry && "R1".equals(entry.rung)
+        && carries(placeholder, sendurl, senddef)) {
       // Design 7.4: THE EFFECTIVE NAME, resolved once at registration and
-      // stored on the entry, read here with NO FALLBACK. Re-deriving it
-      // here got the precedence right and the FALLBACK wrong:
-      // descriptor.auth.secretname is the API-level default, and one
-      // descriptor is shared by every instance of an api - so a tagged
-      // instance with no explicit `secret` read `stripe.apikey` where
-      // registration had recorded `stripe_test.apikey`.
-      String secretname = entry.secretname;
-
+      // stored on the entry, read with NO FALLBACK. Re-deriving it got the
+      // precedence right and the FALLBACK wrong: descriptor.auth.secretname
+      // is the API-level default, and one descriptor is shared by every
+      // instance of an api - so a tagged instance with no explicit `secret`
+      // read `stripe.apikey` where registration had recorded
+      // `stripe_test.apikey`.
       String value;
       try {
-        value = broker.value(name, secretname);
+        value = credentialOf(entry);
       } catch (StationError err) {
         emitErr(name, corr, err);
         throw err;
       }
 
-      SecretBroker.Substituted sent = SecretBroker.substitute(fullurl,
+      SecretBroker.Substituted sent = SecretBroker.substitute(sendurl,
           Descriptor.asmap(senddef.get("headers")), placeholder, value);
+      placed = !sent.url.equals(sendurl);
       sendurl = sent.url;
       senddef = new LinkedHashMap<>(senddef);
       senddef.put("headers", sent.headers);
-      placed = !sendurl.equals(fullurl);
       Object defurl = senddef.get("url");
       if (defurl instanceof String) {
         String sentdef =
@@ -973,6 +1120,9 @@ public class Station {
       String corr, String fullurl, Map<String, Object> senddef) {
     String rung = null == entry ? "none" : entry.rung;
     boolean r2 = "R2".equals(rung);
+    Sent filled = filled(entry, fullurl, senddef);
+    fullurl = filled.url;
+    senddef = filled.def;
 
     ProxyLink.Session session = link.session(name, Attach.ATTACH_WAIT);
     if (null == session) {
@@ -981,9 +1131,9 @@ public class Station {
     }
 
     String value = "";
-    if ("R1".equals(rung)) {
+    if ("R1".equals(rung) && carries(SecretBroker.placeholderFor(name), fullurl, senddef)) {
       try {
-        value = broker.value(name, entry.secretname);
+        value = credentialOf(entry);
       } catch (StationError err) {
         emitErr(name, corr, err);
         throw err;
@@ -1943,10 +2093,8 @@ public class Station {
 
       String secretname = null == entry ? null : entry.secretname;
       if (null == secretname) {
-        secretname = text(blockFor(name).get("secret"));
-      }
-      if (null == secretname || secretname.isEmpty()) {
-        secretname = Descriptor.secretnameDefault(declaredRef(name));
+        secretname = Descriptor.secretnameOf(declaredRef(name), 0,
+            blockFor(name).get("secret"), null);
       }
       bysecret.computeIfAbsent(secretname, k -> new ArrayList<>()).add(name);
     }

@@ -6,12 +6,13 @@ use std::rc::Rc;
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
+use crate::allow::{allow_check, allow_refusal, OpRef};
 use crate::attach::{after_forward, aside, carried, envelope_of, placed, Body, ATTACH_WAIT};
 use crate::error::StationError;
 use crate::events::{HttpEvent, OpEvent, StationEvent};
 use crate::jsonx::{jget, jstr, jtext, now_ms};
 use crate::proxylink::{Forwarded, ProxyLink, Session};
-use crate::secrets::{placeholder_for, substitute};
+use crate::secrets::{fill, fill_query, holds, placeholder_for, substitute, Filled};
 use crate::station::{policy_allow, policy_hosts, policy_mode, PluginEntry, Station};
 
 thread_local! {
@@ -20,7 +21,7 @@ thread_local! {
 
 /// The generated adapter's view of one SDK client at feature init time.
 /// Everything the binding needs crosses here once, so the library never
-/// learns the generated crate's types.
+/// learns the generated crate's types. Binding writes nothing back.
 pub struct BindSpec {
     /// The SDK client, as an opaque identity for the bound-twice and
     /// second-arrival checks. Held for the registry entry's lifetime.
@@ -29,50 +30,43 @@ pub struct BindSpec {
     pub feature_names: Vec<String>,
     pub active_features: Json,
     /// The station feature's own options entry (options.feature.station):
-    /// the config.options values - the secret override, and the INSTANCE
-    /// NAME station knew before construction began (§6.1: `instance`, or
-    /// `as` as a tag). Absent on a bare construction, which falls back to
-    /// the descriptor slug - today's behaviour, unchanged to the byte.
+    /// the secret override, the instance name station knew before
+    /// construction began (§6.1: `instance`, or `as` as a tag), and the
+    /// token of what that construction took out of the options (§3.6).
+    /// Absent on a bare construction, which binds as the descriptor slug.
     pub feature_opts: Json,
-    pub options_base: String,
-    pub config_base: String,
-    pub resident_apikey: String,
-}
-
-/// What bind() hands back for the adapter to apply - the one mutation
-/// set the library cannot perform itself on the SDK's Value maps.
-pub struct Bound {
-    pub binding: Rc<Binding>,
-    /// Plant into options.apikey (None when the plugin's model opted out
-    /// of auth - such plugins skip credential planning, §5.3).
-    pub placeholder: Option<String>,
-    /// Apply to options.base (the profile's per-instance base, design §3.5
-    /// rung 4 - only handed back when the app left base at the SDK's
-    /// config default, so an app-passed base always wins).
-    pub base: Option<String>,
-    pub allow: Option<Json>,
+    /// The options the SDK was constructed with.
+    pub options: Json,
 }
 
 #[derive(Debug)]
 pub struct TransportPlan {
+    /// Every string header the request goes with, where station changed
+    /// any: in place of the SDK's own, in a copy.
     pub headers: Option<BTreeMap<String, String>>,
     pub manual_redirect: bool,
+    query: Option<(String, String)>,
     placement: Option<(String, String)>,
     placed: Cell<bool>,
 }
 
 impl TransportPlan {
-    /// The URL with the credential placed in its query, when injecting.
+    /// A URL as it is sent: the placeholder in its query where it is
+    /// filled there, then the value where it is placed.
     pub fn place(&self, url: &str) -> String {
+        let filled = match &self.query {
+            Some((name, placeholder)) => fill_query(url, name, placeholder),
+            None => url.to_string(),
+        };
         match &self.placement {
             Some((placeholder, value)) => {
-                let sent = substitute(url, &BTreeMap::new(), placeholder, value).0;
-                if sent != url {
+                let sent = substitute(&filled, &BTreeMap::new(), placeholder, value).0;
+                if sent != filled {
                     self.placed.set(true);
                 }
                 sent
             }
-            None => url.to_string(),
+            None => filled,
         }
     }
 
@@ -81,17 +75,27 @@ impl TransportPlan {
     pub fn placed(&self) -> bool {
         self.placed.get()
     }
+
+    /// Whether the request goes from a copy of the SDK's fetchdef.
+    pub fn copies(&self) -> bool {
+        self.headers.is_some() || self.manual_redirect || self.query.is_some() || self.placement.is_some()
+    }
 }
 
 /// A request as the adapter hands it to `send`.
+#[derive(Clone, Copy)]
 pub struct Call<'a> {
     /// Whether the base transport is the real one: mock modes ride through
     /// untouched, so real credentials never enter in-memory mock stores.
     pub live: bool,
     pub fullurl: &'a str,
+    /// The fetchdef's own URL, where it has one.
+    pub defurl: Option<&'a str>,
     pub method: &'a str,
     pub headers: &'a BTreeMap<String, String>,
     pub body: Body<'a>,
+    /// The operation the request is made for, which the allowlist reads.
+    pub op: Option<&'a OpRef>,
 }
 
 /// The way one request goes.
@@ -144,7 +148,7 @@ pub struct Binding {
     corr: RefCell<HashMap<String, (String, i64)>>,
 }
 
-pub fn bind(spec: BindSpec) -> Option<Bound> {
+pub fn bind(spec: BindSpec) -> Option<Rc<Binding>> {
     let station = Station::current()?;
 
     // Same construction, second arrival: the first bind won, this one is
@@ -180,47 +184,19 @@ pub fn bind(spec: BindSpec) -> Option<Bound> {
         descriptor,
         warnings,
         &spec.feature_opts,
+        &spec.options,
     );
     let name = entry.name.clone();
-
-    let block = station.block_for(&name);
-
-    let mut base: Option<String> = None;
-    if spec.options_base == spec.config_base {
-        let profile_base = jstr(&block, "base");
-        if !profile_base.is_empty() {
-            base = Some(profile_base);
-        }
-    }
-
-    // the SDK's own pipeline. Applied at binding time, which is inside the
-    let allow = policy_allow(&block);
-
     let placeholder = placeholder_for(&name);
-    let auth_active = "R1" == entry.rung || "R2" == entry.rung;
 
-    if auth_active {
-        let resident = &spec.resident_apikey;
-        if !resident.is_empty() && resident != &placeholder {
-            station.hoist(&name, resident);
-        }
-    }
-
-    let binding = Rc::new(Binding {
+    Some(Rc::new(Binding {
         name,
         api,
         station,
         entry,
-        placeholder: placeholder.clone(),
+        placeholder,
         corr: RefCell::new(HashMap::new()),
-    });
-
-    Some(Bound {
-        binding,
-        placeholder: if auth_active { Some(placeholder) } else { None },
-        base,
-        allow,
-    })
+    }))
 }
 
 impl Binding {
@@ -237,6 +213,12 @@ impl Binding {
 
     pub fn corr_of(&self, ctx_id: &str) -> Option<String> {
         self.corr.borrow().get(ctx_id).map(|(corr, _)| corr.clone())
+    }
+
+    /// §16: why the allowlist refuses an entity operation, for the adapter
+    /// to hand the SDK at PrePoint, after op_start, so no request is made.
+    pub fn refused(&self, ctx_id: &str, op: Option<&OpRef>) -> Option<StationError> {
+        self.station.refused(&self.name, op, self.corr_of(ctx_id))
     }
 
     pub fn op_done(&self, ctx_id: &str, entity: &str, op: &str, outcome: &str) {
@@ -274,9 +256,11 @@ impl Binding {
         let call = Call {
             live,
             fullurl,
+            defurl: None,
             method: "",
             headers,
             body: Body::Other,
+            op: None,
         };
         match self.transport(corr, &call, false) {
             Way::Direct(plan) => Ok(plan),
@@ -301,6 +285,18 @@ impl Binding {
         let station = &self.station;
         let rung = self.entry.rung.as_str();
         let live = call.live;
+        let block = station.block_for(&self.name);
+
+        // §16: the allowlist, in every mode, before every other check.
+        if let Some(policy) = policy_allow(&block) {
+            let method = if call.method.is_empty() { "GET" } else { call.method };
+            let code = allow_check(Some(policy), call.op, Some(method));
+            if "ok" != code {
+                let err = allow_refusal(code, &self.name, call.op, Some(method));
+                station.emit_err(&self.name, corr, &err);
+                return Way::Failed(Failure::Station(err));
+            }
+        }
 
         // Fail-closed means traffic (§2.1): under `require` every operation
         // waits, bounded, for attachment - the operation path, never the
@@ -308,8 +304,6 @@ impl Binding {
         if station.require_proxy() && jget(&station.routed(rung, live), "raise").is_some() {
             return Way::Failed(Failure::Station(station.no_proxy_require(&self.name, corr)));
         }
-
-        let block = station.block_for(&self.name);
 
         // `block` is §16's kill switch; record, replay and mock need a proxy
         // that serves them, so each fails closed here.
@@ -380,29 +374,44 @@ impl Binding {
             return Way::Failed(Failure::Station(self.station.no_proxy_r2(&self.name, corr)));
         }
 
-        let mut injected: Option<BTreeMap<String, String>> = None;
+        // Injection: at the last boundary, below every recording feature,
+        // and never into mock transports (§3.3).
+        let filled = self.filled(call);
+        let mut headers = filled.headers.clone();
         let mut placement: Option<(String, String)> = None;
-        if call.live && "R1" == self.entry.rung {
-            let value = match self.secret(corr.clone()) {
+        if call.live && "R1" == self.entry.rung && self.carries(&filled) {
+            let value = match self.credential(corr.clone()) {
                 Ok(value) => value,
                 Err(err) => return Way::Failed(Failure::Station(err)),
             };
-            injected = Some(substitute(call.fullurl, call.headers, &self.placeholder, &value).1);
+            headers = substitute("", &headers, &self.placeholder, &value).1;
             placement = Some((self.placeholder.clone(), value));
         }
 
         Way::Direct(TransportPlan {
-            headers: injected,
+            headers: (&headers != call.headers).then_some(headers),
             manual_redirect: policed,
+            query: filled.query,
             placement,
             placed: Cell::new(false),
         })
     }
 
-    fn secret(&self, corr: Option<String>) -> Result<String, StationError> {
+    // §5.3: the placeholder where the SDK placed no credential.
+    fn filled(&self, call: &Call) -> Filled {
+        let place = if "none" == self.entry.rung { None } else { self.entry.place.as_ref() };
+        fill(place, &self.placeholder, call.fullurl, call.defurl, call.headers)
+    }
+
+    // A request whose SDK placed its own credential needs no value (§3.6).
+    fn carries(&self, filled: &Filled) -> bool {
+        holds(&filled.url, Some(&filled.headers), &self.placeholder)
+            || filled.defurl.as_deref().is_some_and(|defurl| holds(defurl, None, &self.placeholder))
+    }
+
+    fn credential(&self, corr: Option<String>) -> Result<String, StationError> {
         self.station
-            .broker()
-            .value(&self.name, &self.entry.secretname)
+            .credential_of(&self.entry)
             .inspect_err(|err| self.station.emit_err(&self.name, corr, err))
     }
 
@@ -423,6 +432,13 @@ impl Binding {
         let name = self.name.as_str();
         let rung = self.entry.rung.as_str();
         let r2 = "R2" == rung;
+        let filled = self.filled(call);
+        let sent = Call {
+            fullurl: &filled.url,
+            defurl: filled.defurl.as_deref(),
+            headers: &filled.headers,
+            ..*call
+        };
 
         if !relays {
             let why = format!(
@@ -444,8 +460,8 @@ impl Binding {
             }
         };
 
-        let value = if "R1" == rung {
-            match self.secret(corr.clone()) {
+        let value = if "R1" == rung && self.carries(&filled) {
+            match self.credential(corr.clone()) {
                 Ok(value) => value,
                 Err(err) => return Way::Failed(Failure::Station(err)),
             }
@@ -473,7 +489,7 @@ impl Binding {
             // What a forward can carry is the binding's to say, and a renewal
             // may change it.
             let carries = session.binding.carries.clone();
-            let put = placed(rung, call.fullurl, call.headers, &self.placeholder, &value, carries.as_deref());
+            let put = placed(rung, sent.fullurl, sent.headers, &self.placeholder, &value, carries.as_deref());
             if put.gap.is_some() {
                 let why = format!(
                     "the credential of \"{}\" goes in the URL, where the proxy {} (station-attach.md §7)",
@@ -483,7 +499,7 @@ impl Binding {
                 return self.sideways(corr, call, policed, &why);
             }
             let headers = Json::Map(put.headers.iter().map(|(k, v)| (k.clone(), jtext(v.clone()))).collect());
-            let envelope = match envelope_of(call.fullurl, call.method, &headers, &call.body, carries.as_deref()) {
+            let envelope = match envelope_of(sent.fullurl, sent.method, &headers, &sent.body, carries.as_deref()) {
                 Some(envelope) => envelope,
                 None => {
                     let why = format!(

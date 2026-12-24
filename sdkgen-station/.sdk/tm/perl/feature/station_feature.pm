@@ -1,12 +1,14 @@
 # ProjectName SDK station feature
 #
 # Binds this SDK to a voxgig/station control surface: registration,
-# wire-truth http events, and placeholder credential injection. Thin by
-# design - all logic it calls lives in the station library (station
-# design §2); Voxgig::Station::Adapter::feature_binding resolves the
-# station from the feature options or the ambient instance, verifies
-# wrap position, registers, and wraps the transport. No station open ->
-# undef binding, and the feature is an inert no-op (station design §3.1).
+# wire-truth http events, the credential placed at the transport, and the
+# allowlist. Thin by design - all logic it calls lives in the station
+# library (station design §2); Voxgig::Station::Adapter::feature_binding
+# resolves the station from the feature options or the ambient instance,
+# verifies wrap position, registers, and wraps the transport, and writes
+# nothing into the options, which this SDK has read by now (station
+# design §3.6). No station open -> undef binding, and the feature is an
+# inert no-op (station design §3.1).
 #
 # The station library rides VENDORED beside this file, under
 # feature/station/lib/ - generated Perl SDKs load everything by absolute

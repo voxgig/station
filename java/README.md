@@ -123,13 +123,25 @@ var st = Station.open();
 var solar = new SolardemoSDK(st.options());
 ```
 
+An SDK reads its options once, when it is constructed (design §3.6),
+so what station gives it goes into those options and nowhere later.
+`st.options(extra)` merges your own SDK options in;
+`st.options(name, extra)` names the instance being built (design §6.1 —
+the name is optional and leading, so every existing `options({...})` call
+is unchanged). A named instance is constructed with the profile's
+options and base, and, once its api is provided, with the placeholder at
+each credential option of an API key or bearer instance. Either way the
+credential options the caller passed are taken out, and the binding
+holds what the instance uses.
+
 The generated `station` feature (installed by
 `@voxgig/sdkgen-station`) reads the handle from its feature options and
 performs registration, hook bridging, and the transport wrap during
-construction. `st.options(extra)` merges your own SDK options in;
-`st.options(name, extra)` names the instance being built (design §6.1 —
-the name is optional and leading, so every existing `options({...})` call
-is unchanged). `station.plugins()`, `station.instances()`,
+construction. It writes nothing into the SDK's options: the transport
+puts the placeholder where the SDK put none, and swaps in the value on
+the copy it sends. At `PrePoint` station refuses an entity operation its
+allowlist does not admit, which the feature hands the SDK as the point's
+error; the transport checks every request. `station.plugins()`, `station.instances()`,
 `station.events()`, `station.tap(fn)` and `station.status()` are the
 observe surface; `station.close()` ends it.
 
@@ -143,9 +155,11 @@ There is no `connect(SDK)`/`adopt(SDK)` sugar here: a library-carried
 adapter cannot implement a generated SDK's `Feature` interface without
 depending on generated code, so the generated feature is the one binding
 path and nothing rides `extend`. §3.1's retrofit path for a pre-station
-Java SDK is regeneration with the feature installed. Hoist behaviour is
-identical — a resident `options.apikey` handed to `st.options()` is
-hoisted into the broker and replaced by the placeholder at construction.
+Java SDK is regeneration with the feature installed. A key handed to
+`st.options()` is hoisted into the broker for the instance that uses
+it; a key the SDK's options hold that station did not put there stays
+the SDK's to place, and station holds it only to scrub, with a warning
+naming the fix.
 
 ## Install
 
@@ -231,12 +245,14 @@ needs the network, and so is not part of `make test`.
 | `src/com/voxgig/station/Feature.java` | the three-level merge, the constraint-and-band order, which is plugin's, the §8.5 checker |
 | `src/com/voxgig/station/Factory.java` | the process-global factory table + the `ServiceLoader` bootstrap (design §6.2) |
 | `src/com/voxgig/station/Loader.java` | `checkPackage`, and why §6.3's loader is not here |
+| `src/com/voxgig/station/Construct.java` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design §3.6) |
+| `src/com/voxgig/station/Allow.java` | the allowlist station enforces itself, at `PrePoint` and in its transport (design §16) |
 | `src/com/voxgig/station/Descriptor.java` | `envtoken`, `secretnameDefault`, the descriptor normalizer + legacy sentinels, the canonical serializer |
-| `src/com/voxgig/station/SecretBroker.java` | sekreto chain, hoisting, miss-vs-error, the floor-less exact-value scrub |
+| `src/com/voxgig/station/SecretBroker.java` | sekreto chain, hoisting by credential position, the placeholder filled in where the SDK put none, miss-vs-error, the floor-less exact-value scrub |
 | `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge, on plugin's option ladder (wholesale `secrets.providers` replacement) |
 | `src/com/voxgig/station/EventBuffer.java` | the bounded ring, tap, drop counts |
 | `src/com/voxgig/station/StationError.java` | the §14 error-code catalog |
-| `test/StationTest.java` | the shared conformance suite, all nineteen sections, + focused unit cases |
+| `test/StationTest.java` | the shared conformance suite, all twenty-two sections, + focused unit cases |
 | `test/com/voxgig/station/AttachTest.java` | attaching, against a fake proxy that speaks the wire (`AttachKit.java`) |
 | `test/com/voxgig/station/AttachDaemonTest.java` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
 | `test/com/voxgig/station/BytesTest.java` | the bytes an `http` event counts |
@@ -247,10 +263,10 @@ needs the network, and so is not part of `make test`.
 The conformance suite runs [`spec/station.json`](../spec/station.json)
 — the same file every port runs — through the Java
 [voxgig/omni](https://github.com/voxgig/omni) runner: `secretname`,
-`placeholder`, `substitute`, `descriptor`, `descriptorwarnings`,
-`canonical`, `config`, `instance`, `instanceref`, `feature`, `errors`,
-`event`, `inject`, `order`, and the wire's three, `degrade`, `envelope`
-and `redact`. What needs live SDK machinery (the correlation `event`
+`placeholder`, `substitute`, `construct`, `fill`, `allow`, `descriptor`,
+`descriptorwarnings`, `canonical`, `config`, `instance`, `instanceref`,
+`feature`, `errors`, `event`, `inject`, `order`, `scrub`, `solo`, and
+the wire's three, `degrade`, `envelope` and `redact`. What needs live SDK machinery (the correlation `event`
 leaves out) is covered by the focused unit cases here against the
 library's own seam, and end-to-end by the generated-SDK consumer suites.
 `make test` runs `StationTest` and `AttachTest` a second time in Turkish,
@@ -264,7 +280,7 @@ with a written reason. The `sections-covered` case reads
 would hide a section it never resolved — and asserts that DRIVERS +
 PENDING exactly equals the sections the corpus carries, so a section
 added upstream fails loudly here instead of silently not running, and a
-driver left behind by a rename fails the other way. All sixteen
+driver left behind by a rename fails the other way. All twenty-two
 sections run, since this port attaches to the proxy, so `PENDING` is
 empty.
 

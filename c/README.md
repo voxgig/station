@@ -23,7 +23,7 @@ see **Dependencies** below.
 ## Use
 
 The library is C99 + POSIX (`getenv`, `clock_gettime`), one public
-header plus five sources over the vendored sekreto, designed to be
+header plus seven sources over the vendored sekreto, designed to be
 **vendored into a generated C SDK** by the `@voxgig/sdkgen-station`
 package (C has no
 package registry; design §9.2). The generated `feature/station.c`
@@ -76,6 +76,32 @@ vxstn_val* warm = vxstn_warm(st, NULL);     /* batch-resolve the fleet's secrets
 config: the instance name is the LEADING and OPTIONAL argument (pass
 `NULL` for none), because C cannot overload and a second method name
 would be a second spelling of one rule.
+
+### What an SDK is constructed with (design §3.6)
+
+An SDK reads its options once, when it is constructed, so what station
+gives it goes into those options and nowhere later. `vxstn_options`
+takes the credential options out of what the SDK is built with: a named
+instance whose api is provided has its own credential options taken out
+and, for an API key or bearer scheme, the placeholder put in their
+place; otherwise the five fixed names (`apikey`, `token`, `username`,
+`password`, `secret`) are taken out. `vxstn_sdk` and `vxstn_create`
+construct through it. The activation entry carries a token naming the
+construction and the station, and registration hoists into the broker
+what construction took and the instance uses, with a warning naming the
+fix, and drops the rest.
+
+The generated feature writes nothing into the SDK's options. Its
+transport puts the placeholder where the SDK put none, in a header, the
+query or a cookie, and, for a live request that carries it, swaps in the
+value on the copy it sends: for Basic, the composite of the instance's
+two secrets, which a profile's `secret` names by position, by default
+`<envtoken>.apikey` and `<envtoken>.secret`. An hmac instance is
+`none`: station holds no hmac key, and the SDK signs with its own. At
+`PrePoint` station refuses an entity operation the profile's allowlist
+does not admit, which the feature hands the SDK as the point's error;
+the transport checks every request, `direct()` and `graphql()` as the
+operation `direct`.
 
 ## Secrets
 
@@ -203,12 +229,14 @@ No other dependency is added, here or anywhere else in this port.
 | File | Contents |
 |---|---|
 | `src/voxgig_station.h` | the public API and the scope statement |
-| `src/voxgig_station_int.h` | internal helpers shared by the five sources (string builder, map reads, sorted keys), the secret store's interface, the block shape plugin's ladder is told, and the count of asks a test reads off the feature order - not public API |
+| `src/voxgig_station_int.h` | internal helpers shared by the seven sources (string builder, map reads, sorted keys), the secret store's interface, the block shape plugin's ladder is told, and the count of asks a test reads off the feature order - not public API |
 | `src/voxgig_station.c` | the core: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, profile resolution on plugin's option ladder, event ring/taps, the secret broker, the instance registry, and the declarative front door |
 | `src/voxgig_station_secrets.c` | design §5: the store the broker asks - sekreto's chain, or the environment when built with `VXSTN_ENV_ONLY` |
 | `src/voxgig_station_shape.c` | design §4: `vxstn_normalize_config` (the defaults materializer) and `vxstn_validate_config` (the shape run through voxgig/struct, plus the §4.4 and §5.2 scans) |
 | `src/voxgig_station_feature.c` | design §8: the three-level feature merge, the constraint-and-band order on plugin's sort, which it asks each question once, the station pin, and the descriptor-derived option checker |
 | `src/voxgig_station_factory.c` | design §6.1/§6.2: the instance ref grammar, which is plugin's, and the process-global factory table |
+| `src/voxgig_station_construct.c` | design §3.6: what an SDK is constructed with - the credential options taken out, the placeholder where the instance is known - and what registration hoists, drops and finds |
+| `src/voxgig_station_allow.c` | design §16: the allowlist station enforces itself |
 | `src/config_shape.h` | GENERATED - a verbatim mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `tools/sync-shape.py` | regenerates that mirror |
 | `vendor/sekreto/` | VENDORED - sekreto's C core and the mini vault plugin, at the commit their stamps name (`VENDORED.md` there) |
@@ -234,7 +262,7 @@ one reads.
 
 ## Conformance, and the completeness guard
 
-`test/conform.c` runs sixteen of the corpus's nineteen sections. The
+`test/conform.c` runs nineteen of the corpus's twenty-two sections. The
 tests are registered by iterating a `DRIVERS` table rather than written
 out by hand, so a section named there cannot silently fail to run; a
 `sections-covered` test reads `spec/station.json` as raw JSON - not
@@ -285,10 +313,18 @@ attaches to the proxy, and tier C has no wire client in v1 (design
   since the broker's resolution cache is keyed by secret name and
   several instances sharing one api-level `secret` must cost one read.
 - **`vxstn_options` takes the instance name as a leading, optional
-  argument** rather than through an overload, and the station HANDLE
-  does not ride the options map: a C value tree holds JSON, not
-  pointers, so the generated feature binds to the ambient instance
-  (`vxstn_current`) exactly as design §3.1 describes for this tier.
+  argument** rather than through an overload, and the station handle
+  rides the options map as a string token: a C value tree holds JSON,
+  not pointers. The generated feature binds to the station the token
+  names while that station lives, else to the ambient instance
+  (`vxstn_current`). What construction took waits in a process-wide
+  table, as the factory table does, until the first registration that
+  reads the token, so one options map constructs one client; the table
+  forgets a station's records when the station is freed.
+- **ASCII case and space.** The allowlist uppercases and trims its
+  entries, and the cookie fill trims a cookie's name, in ASCII alone:
+  C has no Unicode case map, and an operation, method or cookie name
+  outside ASCII is matched byte for byte.
 - **The `$CHILD` map-mode message.** struct's C build names the spec key
   in a `$CHILD` type error ("profiles.\`$CHILD\` to be object") where the
   canonical port names the field. The corpus pins the canonical

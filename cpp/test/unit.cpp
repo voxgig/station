@@ -261,6 +261,15 @@ std::string specfile(const std::string& name) {
 
 // One entry of options.feature, read as a generated SDK reads it: from
 // sdkgen's ordered list by name, or from a map by key.
+bool warned_with(const vs::Station& st, const std::string& part) {
+  for (const auto& ev : st.events()) {
+    if (std::string::npos != ev.get("meta").get("warn").str_or("").find(part)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 vs::Jval entry_of(const vs::Jval& feature, const std::string& name) {
   if (!feature.islist()) {
     return feature.get(name);
@@ -616,17 +625,129 @@ int main(int argc, char** argv) {
     check(nullptr == vs::Station::current(), "close drops the ambient");
   });
 
-  testcase("options-entry-keeps-no-caller-key", [] {
+  // design 3.6: construction takes the credential out of the SDK's
+  // options, and registration hoists it from the record its token names.
+  testcase("construction-settles-at-registration", [] {
     vs::StationOptions opts;
     opts.has_config = true;
+    opts.proxy = "off";
     vs::Station st(opts);
-    vs::Jval extra = vs::Jval::map();
-    extra.set("apikey", vs::Jval::str("exposure-key-101"));
+    vs::Jval extra = vs::parse_json(R"({ "apikey": "exposure-key-101", "base": "http://h" })");
     vs::Jval built = st.options_for("", extra);
-    checkeq(built.get("apikey").sval, "exposure-key-101", "the SDK still gets its key");
-    vs::Jval callers = built.get("feature").get("station").get("calleropts");
-    check(callers.ismap(), "calleropts rides the entry");
-    check(callers.get("apikey").isabsent(), "the entry keeps no key");
+    vs::Jval entry = built.get("feature").get("station");
+    check(built.get("apikey").isabsent(), "the SDK does not get the key");
+    checkeq(built.get("base").sval, "http://h", "the rest of the options reach it");
+    check(entry.get("calleropts").ismap(), "calleropts rides the entry");
+    check(entry.get("calleropts").get("apikey").isabsent(), "the entry keeps no key");
+    std::string token = entry.get("station").str_or("");
+    check(&st == vs::Station::token_station(token).get(), "the token names its station");
+    check(nullptr == vs::Station::token_station("vstation:0:1"), "an unknown serial names none");
+    check(nullptr == vs::Station::token_station("elsewhere"), "nor does another string");
+
+    int client = 0;
+    st._register(&client, petconfig(), built, entry);
+    check(warned_with(st, "a resident credential [apikey] was hoisted out of the SDK's options "
+                          "into the broker, for instance \"gnarly-pets\""),
+          "the hoist is said");
+    check(!warned_with(st, "pass { instance:"), "with nothing else to fix");
+
+    auto plan = st._inject("gnarly-pets", true, "https://api.example.com/x", vs::Jval::map(),
+                           vs::Jval::absent());
+    check(plan && "Bearer exposure-key-101" == plan->headers.get("authorization").sval,
+          "the transport places the hoisted value where the SDK placed none");
+    check(plan && !plan->placed, "in a header, not a URL");
+    check(&st == vs::Station::token_station(token).get(), "a read token still names it");
+  });
+
+  testcase("a-token-names-a-live-station-alone", [] {
+    vs::StationOptions opts;
+    opts.has_config = true;
+    std::string token;
+    {
+      vs::Station st(opts);
+      token = st.options_for("", vs::Jval::map()).get("feature").get("station").get("station").sval;
+      auto named = vs::Station::token_station(token);
+      check(&st == named.get() && 0 == named.use_count(), "an unowned station is not owned");
+    }
+    check(nullptr == vs::Station::token_station(token), "a destroyed station is named by none");
+
+    auto shared = std::make_shared<vs::Station>(opts);
+    token = shared->options_for("", vs::Jval::map()).get("feature").get("station").get("station").sval;
+    auto owned = vs::Station::token_station(token);
+    check(shared == owned && 2 == shared.use_count(), "a shared station is shared");
+  });
+
+  // A named instance of a provided api is constructed with the
+  // placeholder, which registration does not hold as the SDK's own.
+  testcase("named-construction-places-the-placeholder", [] {
+    vs::reset_factories();
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    vs::Station st(opts);
+    vs::Factory factory;
+    factory.config = petconfig();
+    factory.construct = [](const vs::Jval&) -> std::shared_ptr<void> { return nullptr; };
+    vs::provide("gnarly-pets", factory);
+    vs::Jval built = st.options_for("gnarly-pets", vs::parse_json(R"({ "token": "sk-other" })"));
+    checkeq(built.get("apikey").str_or(""), "[station:gnarly-pets]", "the placeholder is planted");
+    check(built.get("token").isabsent(), "the other credential is taken out");
+
+    int client = 0;
+    st._register(&client, petconfig(), built, built.get("feature").get("station"));
+    check(warned_with(st, "construction took [token] out of the SDK's options, and instance "
+                          "\"gnarly-pets\" does not use them"),
+          "the dropped option is said");
+    check(!warned_with(st, "pass { instance:"), "a named construction needs no name");
+    check(!warned_with(st, "hold a credential station did not put there"),
+          "the placeholder is not the SDK's own");
+    vs::reset_factories();
+  });
+
+  testcase("a-credential-the-sdk-holds-is-held-to-scrub", [] {
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    vs::Station st(opts);
+    int client = 0;
+    st._register(&client, petconfig(), vs::parse_json(R"({ "apikey": "sk-own" })"),
+                 vs::Jval::map());
+    check(warned_with(st, "the SDK's options [apikey] hold a credential station did not put "
+                          "there, which the SDK places itself and station holds only to scrub; "
+                          "construct the SDK through station to have it hold the credential"),
+          "the kept option is said");
+    checkeq(st.redact("key sk-own"), "key [redacted]", "and scrubbed");
+  });
+
+  // design 16: an entity operation the policy denies is refused at
+  // PrePoint, with one error event; one naming no entity is the
+  // transport's to check.
+  testcase("refused-at-prepoint", [] {
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "sdk": { "gnarly-pets": { "policy": { "allow": { "op": ["pet.list"] } } } } } } })");
+    vs::Station st(opts);
+    int client = 0;
+    st._register(&client, petconfig(), vs::Jval::map(), vs::Jval::map());
+
+    auto refused = st._refused("gnarly-pets", "c1", vs::OpRef{"pet", "load", ""});
+    check(refused && "station_op_allow" == refused->code() &&
+              std::string::npos != refused->message().find("operation \"pet.load\" denied"),
+          "an entity operation is refused");
+    check(!st._refused("gnarly-pets", "c2", vs::OpRef{"pet", "list", ""}), "one admitted goes");
+    check(!st._refused("gnarly-pets", "c3", vs::OpRef{"", "direct", ""}),
+          "raw access is not judged here");
+    bool hosts = false;
+    auto raw = st._solo_refusal("gnarly-pets", false, "https://api.example.com/x",
+                                vs::OpRef{"", "direct", ""}, "GET", hosts);
+    check(raw && "station_op_allow" == raw->code(), "but at the transport, in any mode");
+    size_t errors = 0;
+    for (const auto& ev : st.events()) {
+      errors += "error" == ev.get("kind").str_or("") ? 1 : 0;
+    }
+    check(1 == errors, "one error event for the refusal at PrePoint");
   });
 
   testcase("options-keeps-the-list-form-with-station-in-its-pinned-place", [] {
@@ -892,7 +1013,7 @@ int main(int argc, char** argv) {
     vs::Station st(opts);
     int client = 0;
 
-    auto reg = st._register(&client, petconfig(), vs::Jval::absent());
+    auto reg = st._register(&client, petconfig(), vs::Jval::map(), vs::Jval::absent());
     checkeq(reg.name, "gnarly-pets", "instance name");
     checkeq(reg.api, "gnarly-pets", "api");
     checkeq(reg.slug, "gnarly-pets", "slug");
@@ -902,7 +1023,9 @@ int main(int argc, char** argv) {
     check(st._bound(&client), "client bound");
 
     int client2 = 0;
-    checkeq(thrown_code([&] { st._register(&client2, petconfig(), vs::Jval::absent()); }),
+    checkeq(thrown_code([&] {
+              st._register(&client2, petconfig(), vs::Jval::map(), vs::Jval::absent());
+            }),
             "station_bound_twice", "duplicate instance refused");
 
     std::string canonical = st.canonical_descriptor("gnarly-pets");
@@ -989,12 +1112,12 @@ int main(int argc, char** argv) {
     int c1 = 0;
     vs::Jval incode = vs::Jval::map();
     incode.set("secret", vs::Jval::str("code.name"));
-    auto reg1 = st._register(&c1, petconfig(), incode);
+    auto reg1 = st._register(&c1, petconfig(), vs::Jval::map(), incode);
     checkeq(reg1.secretname, "code.name", "feature option beats profile");
 
     vs::Station st2(o1);
     int c2 = 0;
-    auto reg2 = st2._register(&c2, petconfig(), vs::Jval::absent());
+    auto reg2 = st2._register(&c2, petconfig(), vs::Jval::map(), vs::Jval::absent());
     checkeq(reg2.secretname, "profile.name", "profile beats the instance default");
 
     // A TAGGED instance derives from the DECLARED ref, not the api, so
@@ -1009,7 +1132,7 @@ int main(int argc, char** argv) {
     int c3 = 0;
     vs::Jval tagged = vs::Jval::map();
     tagged.set("instance", vs::Jval::str("gnarly-pets$eu"));
-    auto reg3 = st3._register(&c3, petconfig(), tagged);
+    auto reg3 = st3._register(&c3, petconfig(), vs::Jval::map(), tagged);
     checkeq(reg3.name, "gnarly-pets$eu", "tagged instance name");
     checkeq(reg3.secretname, "gnarly_pets_eu.apikey", "secret derives from the ref");
     checkeq(reg3.placeholder, "[station:gnarly-pets$eu]", "placeholder keys on the ref");
@@ -1032,6 +1155,88 @@ int main(int argc, char** argv) {
     // raises its own code when reached directly.
     checkeq(thrown_code([&config] { vs::resolve_profile(config, "default"); }),
             "station_secret_name", "resolve_profile keeps its own check");
+  });
+
+  // A profile's `secret` names both credentials as a list, and the
+  // station feature's own option, checked as it is, replaces it whole.
+  testcase("register-secret-lists", [] {
+    vs::Jval lob = vs::parse_json(R"({
+      "main": { "name": "Lob", "slug": "lob", "version": "1.0.0", "target": "cpp" },
+      "needs": ["username", "password"],
+      "schemes": [ { "kind": "basic", "needs": ["username", "password"] } ],
+      "options": { "auth": { "prefix": "Basic" }, "server": {} }, "entity": {} })");
+    vs::Jval open = vs::parse_json(R"({
+      "main": { "name": "Open", "slug": "open", "version": "1.0.0", "target": "cpp" },
+      "options": {}, "entity": {} })");
+    auto sent = [](vs::Station& st) {
+      auto plan = st._inject("lob", true, "https://api.example.com/v1/notes", vs::Jval::map(),
+                             vs::Jval::absent());
+      return plan ? plan->headers.get("authorization").str_or("") : std::string();
+    };
+    setenv("LOB_USER", "alice", 1);
+    setenv("LOB_PASS", "open sesame", 1);
+    setenv("A_B", "bob", 1);
+    setenv("C_D", "hunter2", 1);
+    unsetenv("LOB_APIKEY");
+    unsetenv("LOB_SECRET");
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "sdk": { "lob": { "secret": ["lob.user", "lob.pass"] } } } } })");
+
+    {
+      vs::Station st(opts);
+      int client = 0;
+      auto reg = st._register(&client, lob, vs::Jval::map(), vs::Jval::map());
+      checkeq(reg.secretname, "lob.user", "the list names the first credential");
+      checkeq(sent(st), "Basic YWxpY2U6b3BlbiBzZXNhbWU=", "and the second");
+    }
+    {
+      vs::Station st(opts);
+      int client = 0;
+      auto reg = st._register(&client, lob, vs::Jval::map(),
+                              vs::parse_json(R"({ "secret": ["a.b", "c.d"] })"));
+      checkeq(reg.secretname, "a.b", "the option replaces the profile's names");
+      checkeq(sent(st), "Basic Ym9iOmh1bnRlcjI=", "both of them");
+    }
+    {
+      vs::Station st(opts);
+      int client = 0;
+      checkeq(thrown_message([&] {
+                st._register(&client, lob, vs::Jval::map(), vs::parse_json(R"({ "secret": 3 })"));
+              }),
+              "instance \"lob\" feature \"station\" option \"secret\": secret name rejected by "
+              "sekreto: 3",
+              "a number is refused");
+      checkeq(thrown_code([&] {
+                st._register(&client, open, vs::Jval::map(),
+                             vs::parse_json(R"({ "secret": ["a.b", "c.d", "e.f"] })"));
+              }),
+              "station_config_invalid", "three names are refused at any rung");
+      check(st.plugins().lval.empty(), "a refused option holds no instance");
+      auto reg = st._register(&client, open, vs::Jval::map(),
+                              vs::parse_json(R"({ "secret": "" })"));
+      checkeq(reg.rung, "none", "'' is unset");
+    }
+
+    // warm() reads the first name by the list rule.
+    {
+      vs::Station st(opts);
+      auto out = st.warm();
+      check(1 == out.warmed.size(), "the listed first name warms");
+    }
+    unsetenv("LOB_USER");
+    setenv("LOB_APIKEY", "derived", 1);
+    {
+      vs::Station st(opts);
+      auto out = st.warm();
+      check(1 == out.missed.size(), "not the derived one");
+    }
+    unsetenv("LOB_PASS");
+    unsetenv("LOB_APIKEY");
+    unsetenv("A_B");
+    unsetenv("C_D");
   });
 
   testcase("close-warns-of-a-declared-instance-never-built", [] {
@@ -1068,7 +1273,8 @@ int main(int argc, char** argv) {
     factory.config = petconfig();
     factory.construct = [&st](const vs::Jval& options) -> std::shared_ptr<void> {
       auto client = std::make_shared<vs::Jval>(options);
-      st._register(client.get(), petconfig(), entry_of(options.get("feature"), "station"));
+      st._register(client.get(), petconfig(), options,
+                   entry_of(options.get("feature"), "station"));
       return client;
     };
     vs::provide("gnarly-pets", factory);
@@ -1078,7 +1284,7 @@ int main(int argc, char** argv) {
     st._register(&billing, vs::parse_json(R"({
       "main": { "name": "Billing", "slug": "billing", "version": "0.0.1", "target": "cpp" },
       "options": { "base": "http://localhost:8904" }, "entity": {}, "feature": {} })"),
-                 vs::Jval::absent());
+                 vs::Jval::map(), vs::Jval::absent());
     size_t before = st.events().size();
     st.close();
     std::string warns;
@@ -1233,7 +1439,7 @@ int main(int argc, char** argv) {
     vs::Jval legacy = vs::parse_json(R"({
       "main": { "name": "VoxgigSolardemo" },
       "feature": {}, "options": { "base": "http://x", "auth": {} }, "entity": {} })");
-    auto reg = st._register(&client, legacy, vs::Jval::absent());
+    auto reg = st._register(&client, legacy, vs::Jval::map(), vs::Jval::absent());
     checkeq(reg.name, "voxgigsolardemo", "legacy slug");
     bool warned = false;
     for (const auto& ev : st.events()) {
@@ -1843,23 +2049,25 @@ int main(int argc, char** argv) {
                "gnarly-pets$spare": { "resolve": "proxy" } } } } })");
     vs::Station st(opts);
     int client = 0;
-    auto reg = st._register(&client, petconfig(), vs::Jval::absent());
+    auto reg = st._register(&client, petconfig(), vs::Jval::map(), vs::Jval::absent());
     checkeq(reg.rung, "R2", "rung");
 
     auto out = st.warm({"gnarly-pets", "gnarly-pets$spare"});
     check(out.warmed.empty() && 2 == out.missed.size(), "warm reads no secret at R2");
 
-    checkeq(st._plant("gnarly-pets", "sk-resident"), "[station:gnarly-pets]",
-            "the placeholder is planted at R2");
-    check(!st._inject("gnarly-pets", true, "https://api.example.com/x", vs::Jval::map(),
-                      vs::Jval::absent()),
-          "nothing is injected at R2");
+    auto plan = st._inject("gnarly-pets", true, "https://api.example.com/x", vs::Jval::map(),
+                           vs::Jval::absent());
+    check(plan && "Bearer [station:gnarly-pets]" == plan->headers.get("authorization").sval &&
+              !plan->placed,
+          "the placeholder is filled and nothing is injected at R2");
     bool hosts = false;
-    auto refusal = st._solo_refusal("gnarly-pets", true, "https://api.example.com/x", hosts);
+    auto refusal = st._solo_refusal("gnarly-pets", true, "https://api.example.com/x",
+                                    std::nullopt, "GET", hosts);
     check(refusal && "station_no_proxy" == refusal->code() &&
               std::string::npos != std::string(refusal->what()).find("(resolve: proxy)"),
           "a live request is refused");
-    check(!st._solo_refusal("gnarly-pets", false, "https://api.example.com/x", hosts),
+    check(!st._solo_refusal("gnarly-pets", false, "https://api.example.com/x", std::nullopt,
+                            "GET", hosts),
           "a test-mode request goes");
     unsetenv("GNARLY_PETS_APIKEY");
     unsetenv("GNARLY_PETS_SPARE_APIKEY");

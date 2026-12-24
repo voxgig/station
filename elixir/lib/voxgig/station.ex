@@ -33,7 +33,9 @@
 
 defmodule Voxgig.Station do
   alias Voxgig.Station.Adapter
+  alias Voxgig.Station.Allow
   alias Voxgig.Station.Attach
+  alias Voxgig.Station.Construct
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Events
@@ -238,13 +240,14 @@ defmodule Voxgig.Station do
   #
   # For Elixir the PRIMARY form is the inverted binding: the generated
   # SDKs are functional (client = ProjectName.new(options)), so
-  # options/2 builds the plain options node every generated constructor
-  # already accepts. connect/adopt are the same construction as sugar -
-  # module names are first-class, so `connect(st, Solardemo)` is natural
-  # - and additionally ride the library's carried adapter on
-  # options.extend so they work on SDKs generated WITHOUT the station
-  # feature (the retrofit path; a resident options apikey is hoisted by
-  # the adapter). All node building lives in Voxgig.Station.Adapter.
+  # options/3 builds the options node every generated constructor already
+  # accepts. connect/adopt are the same construction as sugar - module
+  # names are first-class, so `connect(st, Solardemo)` is natural - and
+  # additionally ride the library's carried adapter on options.extend so
+  # they work on SDKs generated WITHOUT the station feature (the retrofit
+  # path). Construction takes every credential out of the options it hands
+  # the SDK (design station.md 3.6). Node building lives in
+  # Voxgig.Station.Adapter.
 
   def connect(station, sdk_module, opts \\ nil), do: construct(station, sdk_module, opts)
 
@@ -255,23 +258,81 @@ defmodule Voxgig.Station do
       Error.fail("station_no_plugin", "station is closed")
     end
 
-    options = Voxgig.Station.Adapter.construct_options(station, opts)
-    named = Voxgig.Station.Adapter.named_ref(options)
-    client = sdk_module.new(options)
-    if nil == named, do: warn_unapplied(station, client, options)
+    given = Adapter.plain_options(opts)
+    names = names_of(given, nil)
+    ref = named_ref(given, names)
+    client = sdk_module.new(assemble(station, ref, names, given, true))
+    if nil == ref, do: warn_unapplied(station, client, given)
     client
   end
 
+  # Design 3.6: what a construction path hands the SDK's constructor. The
+  # values it takes out wait, in the activation entry's handle, for the
+  # registration that names them.
+  defp assemble(station, ref, names, given, carry) do
+    merged = if nil == ref, do: given, else: Profile.instance_options(block_for(station, ref), given)
+    auth = if nil != ref, do: factory_auth(Profile.refapi(ref))
+    placeholder = if nil == ref, do: "", else: Secrets.placeholder_for(ref)
+
+    {options, calleropts, taken} =
+      Construct.strip(auth, nil != auth, Map.drop(merged, ["as", "instance"]), placeholder)
+
+    handle = Adapter.handle(station, %{taken: taken, named: nil != ref})
+    own = Map.merge(%{"active" => true, "station" => handle, "calleropts" => calleropts}, names)
+    Adapter.assembled(Map.put(options, "feature", with_station(options["feature"], own)), carry)
+  end
+
+  defp factory_auth(api) do
+    case Factory.factory_for(api) do
+      nil -> nil
+      entry -> entry.descriptor["auth"]
+    end
+  end
+
+  # `as` and `instance` are station's own: they ride the feature entry,
+  # never the SDK's options, which a generated SDK checks as closed.
+  defp names_of(given, name) do
+    names = for key <- ["as", "instance"], nil != given[key], into: %{}, do: {key, given[key]}
+    if nil == name, do: names, else: Map.put(names, "instance", name)
+  end
+
+  # The ref a caller names before construction: an explicit instance, or
+  # an `as` that is a full ref. A bare tag needs the SDK's api, so not.
+  defp named_ref(given, names),
+    do: Voxgig.Station.Ref.named_ref(Map.merge(station_of(given["feature"]), names))
+
+  defp station_of(feature) when is_list(feature) do
+    case Enum.find(feature, &(is_map(&1) and "station" == &1["name"])) do
+      nil -> %{}
+      own -> Map.delete(own, "name")
+    end
+  end
+
+  defp station_of(feature), do: mapof(mapof(feature)["station"])
+
+  # A list is init order as given, so station takes its pinned place itself.
+  defp with_station(feature, own) when is_list(feature) do
+    rest = Enum.reject(feature, &(is_map(&1) and "station" == &1["name"]))
+    at = (Enum.find_index(rest, &(is_map(&1) and "test" == &1["name"])) || -1) + 1
+    List.insert_at(rest, at, Map.merge(%{"name" => "station"}, Map.merge(station_of(feature), own)))
+  end
+
+  defp with_station(feature, own),
+    do: Map.put(mapof(feature), "station", Map.merge(station_of(feature), own))
+
   # An unnamed connect learns its api from the SDK's config during
-  # construction: too late for the block's options to reach the SDK.
-  defp warn_unapplied(station, client, options) do
+  # construction: too late for the block's options or base to reach the SDK.
+  defp warn_unapplied(station, client, given) do
     entry = bound_entry(station, client)
-    declared = if nil == entry, do: nil, else: (block_for(station, entry.name) || %{})["options"]
+    block = if nil != entry, do: block_for(station, entry.name)
 
     missed =
-      if is_map(declared),
-        do: Voxgig.Station.Adapter.absent_keys(options, Enum.map(Map.keys(declared), &to_string/1)),
-        else: []
+      if is_map(block) do
+        declared = block["options"] |> mapof() |> Map.keys() |> Enum.map(&to_string/1)
+        Enum.filter(declared ++ if(nil == block["base"], do: [], else: ["base"]), &(nil == given[&1]))
+      else
+        []
+      end
 
     if [] != missed do
       emit(station, %{
@@ -292,17 +353,20 @@ defmodule Voxgig.Station do
     end
   end
 
-  # Inverted binding: the plain options map a generated constructor
-  # already accepts. `options(st, "name", extra)` names the instance, which
-  # takes its block's options and base under the caller's (3.5); an
-  # unnamed one gets its profile base at registration, where the api is
-  # known.
+  # Inverted binding: the options node a generated constructor already
+  # accepts. `options(st, "name", extra)` names the instance, which takes
+  # its block's options and base under the caller's (3.5).
   def options(station, name_or_extra \\ nil, extra \\ nil)
 
-  def options(station, name, extra) when is_binary(name),
-    do: Adapter.binding_options(station, extra, name)
+  def options(station, name, extra) when is_binary(name), do: inverted(station, name, extra)
 
-  def options(station, extra, nil), do: Adapter.binding_options(station, extra, nil)
+  def options(station, extra, nil), do: inverted(station, nil, extra)
+
+  defp inverted(station, name, extra) do
+    given = Adapter.plain_options(extra)
+    names = names_of(given, name)
+    assemble(station, named_ref(given, names), names, given, false)
+  end
 
   # --- registration (design station.md 3 item 1, called by the adapter) ---
 
@@ -324,11 +388,12 @@ defmodule Voxgig.Station do
     end)
   end
 
-  # `ident` carries the station entry's `as`, `instance` and `secret`: an
-  # instance named before construction registers under its ref (design
-  # 7.5), and a bare binding under the descriptor's slug.
+  # `ident` carries the station entry's `as`, `instance`, `secret` and
+  # handle: an instance named before construction registers under its ref
+  # (design 7.5), and a bare binding under the descriptor's slug. `options`
+  # are the SDK's own, which registration reads and never writes.
   @doc false
-  def register(station, client, config, ident) do
+  def register(station, client, config, ident, options \\ %{}) do
     {descriptor, warnings} = describe(station, config)
     state = state!(station)
     api = descriptor["slug"]
@@ -344,23 +409,26 @@ defmodule Voxgig.Station do
 
     declared = declared_ref(state, name)
     block = Profile.block_of(state.profile, declared)
+    option = Descriptor.secret_option(declared, mapof(ident)["secret"])
+    auth = descriptor["auth"]
+    options = mapof(options)
+    rung = Construct.rung_of(auth, Construct.switched_off(options), mapof(block)["resolve"])
 
-    # Secret name precedence: the feature option (in-code, design
-    # station.md 9 config.options.secret) beats the block, which beats the
-    # default derived from the declared instance.
-    secretname =
-      first_non_empty([mapof(ident)["secret"], mapof(block)["secret"]]) ||
-        Descriptor.secretname_default(declared)
-
-    auth_active = true == descriptor["auth"]["active"]
-    via_proxy = "proxy" == mapof(block)["resolve"]
-    rung = if auth_active, do: if(via_proxy, do: "R2", else: "R1"), else: "none"
+    secretnames =
+      if "none" == rung,
+        do: [],
+        else:
+          auth["credential"]
+          |> Enum.with_index()
+          |> Enum.map(fn {_, i} ->
+            Descriptor.secretname_of(declared, i, mapof(block)["secret"], option)
+          end)
 
     binding = %{
       plugin: name,
       api: api,
-      placeholder: if(auth_active, do: Secrets.placeholder_for(name), else: nil),
-      secretname: if(auth_active, do: secretname, else: nil),
+      placeholder: if("none" == rung, do: nil, else: Secrets.placeholder_for(name)),
+      secretname: List.first(secretnames),
       rung: rung
     }
 
@@ -371,21 +439,16 @@ defmodule Voxgig.Station do
       rung: rung,
       client: client,
       warnings: warnings,
-      secretname: if(auth_active, do: secretname, else: nil)
+      secretname: List.first(secretnames),
+      secretnames: secretnames,
+      place: Construct.place_of(auth, options, rung)
     }
 
     update!(station, &%{&1 | registry: Map.put(&1.registry, name, entry), order: &1.order ++ [name]})
     if nil != state.link, do: ProxyLink.bind(state.link, name, descriptor, declared)
 
-    Enum.each(warnings, fn warning ->
-      emit(station, %{
-        "t" => now_ms(),
-        "kind" => "station",
-        "plugin" => name,
-        "api" => api,
-        "meta" => %{"warn" => warning}
-      })
-    end)
+    Enum.each(warnings, &warn(station, name, api, &1))
+    settle_credentials(station, name, api, auth, options, rung, ident)
 
     emit(station, %{
       "t" => now_ms(),
@@ -400,6 +463,68 @@ defmodule Voxgig.Station do
     })
 
     {binding, block}
+  end
+
+  defp warn(station, name, api, text),
+    do: emit(station, %{"t" => now_ms(), "kind" => "station", "plugin" => name, "api" => api, "meta" => %{"warn" => text}})
+
+  # What construction took out, now that the instance is known, and what
+  # the SDK's options still hold: one warning for each (design 3.6).
+  defp settle_credentials(station, name, api, auth, options, rung, ident) do
+    pending = Adapter.pending_of(mapof(ident)["station"])
+    taken = if nil == pending, do: %{}, else: pending.taken
+    {hoisted, dropped, kept} = Construct.classify(auth, taken, options, Secrets.placeholder_for(name), rung)
+    ids = Construct.credential_options(auth)
+    took = hoisted |> Map.keys() |> Enum.sort()
+
+    Enum.each(took, &hoist(station, name, hoisted[&1], Enum.find_index(ids, fn id -> id == &1 end)))
+
+    if [] != took do
+      warn(
+        station,
+        name,
+        api,
+        "a resident credential [" <>
+          Enum.join(took, ", ") <>
+          "] was hoisted out of the SDK's options into the broker, for instance \"" <>
+          name <>
+          "\", which places it on each request; prefer configuring the secret name " <>
+          "and letting sekreto resolve it"
+      )
+    end
+
+    Enum.each(kept, &hold(station, Attach.js_string(Construct.option_value(options, &1))))
+
+    found =
+      if([] == kept,
+        do: [],
+        else: [
+          "the SDK's options [" <>
+            Enum.join(kept, ", ") <>
+            "] hold a credential station did not put there, which the SDK places itself " <>
+            "and station holds only to scrub" <>
+            if("hmac" == auth["kind"], do: ", since station does not hold an hmac key", else: "")
+        ]
+      ) ++
+        if([] == dropped,
+          do: [],
+          else: [
+            "construction took [" <>
+              Enum.join(dropped, ", ") <>
+              "] out of the SDK's options, and instance \"" <> name <> "\" does not use them"
+          ]
+        )
+
+    if [] != found do
+      fix =
+        cond do
+          nil == pending -> "; construct the SDK through station to have it hold the credential"
+          pending.named -> ""
+          true -> "; pass { instance: \"" <> name <> "\" } to name the instance before construction"
+        end
+
+      warn(station, name, api, Enum.join(found, "; ") <> fix)
+    end
   end
 
   # One descriptor per api, shared by every instance of it (design
@@ -420,22 +545,16 @@ defmodule Voxgig.Station do
   end
 
   @doc false
-  def hoist(station, name, value) do
-    update!(station, &%{&1 | broker: Secrets.hoist(&1.broker, name, value)})
+  def hoist(station, name, value, index \\ 0) do
+    update!(station, &%{&1 | broker: Secrets.hoist(&1.broker, name, value, index)})
+    nil
+  end
 
-    emit(station, %{
-      "t" => now_ms(),
-      "kind" => "station",
-      "plugin" => name,
-      "api" => Profile.refapi(name),
-      "meta" => %{
-        "warn" =>
-          "a resident credential was hoisted into the broker and replaced " <>
-            "by the placeholder; prefer configuring the secret name and " <>
-            "letting the broker resolve it"
-      }
-    })
-
+  # A value the scrub keeps out of events and errors, which station never
+  # places.
+  @doc false
+  def hold(station, value) do
+    update!(station, &%{&1 | broker: Secrets.hold(&1.broker, value)})
     nil
   end
 
@@ -455,13 +574,14 @@ defmodule Voxgig.Station do
   defp declared_ref(state, name), do: Map.get(state.alias_of, name, name)
 
   # Resolve an instance's secret through the broker: a hoisted value by
-  # instance, else one cached or resolved by its secret name.
+  # instance, else one cached or resolved by its secret name. `index` is
+  # the credential's position, the second a Basic password.
   @doc false
-  def secret_value(station, name) do
+  def secret_value(station, name, index \\ 0) do
     state = state!(station)
-    secretname = secretname_of(state, name)
+    secretname = secretname_of(state, name, index)
 
-    case Secrets.value(state.broker, name, secretname) do
+    case Secrets.value(state.broker, name, secretname, index) do
       {:ok, value, broker} ->
         update!(station, &%{&1 | broker: Secrets.join(&1.broker, state.broker, broker)})
         {:ok, value}
@@ -471,13 +591,66 @@ defmodule Voxgig.Station do
     end
   end
 
-  defp secretname_of(state, name) do
+  # A Basic credential is placed as one value, its second empty where no
+  # store has it (design 5.3).
+  @doc false
+  def credential_of(station, name) do
+    entry = state!(station).registry[name]
+
+    with {:ok, first} <- secret_value(station, name, 0) do
+      if nil == entry or "basic" != entry.descriptor["auth"]["kind"] do
+        {:ok, first}
+      else
+        second =
+          case nil != Enum.at(entry.secretnames, 1) and secret_value(station, name, 1) do
+            false -> {:ok, ""}
+            {:ok, value} -> {:ok, value}
+            {:error, %Error{code: "station_secret_no_value"}} -> {:ok, ""}
+            {:error, err} -> {:error, err}
+          end
+
+        with {:ok, password} <- second do
+          composite = Base.encode64(first <> ":" <> password)
+          hold(station, composite)
+          {:ok, composite}
+        end
+      end
+    end
+  end
+
+  # Design 16: an entity operation the allowlist does not admit, refused
+  # before its request.
+  @doc false
+  def refused(station, name, op, corr) do
+    policy = mapof(mapof(block_for(station, name))["policy"])["allow"]
+
+    if nil == policy or nil == mapof(op)["entity"] do
+      nil
+    else
+      case Allow.allow_check(policy, op, nil) do
+        "ok" ->
+          nil
+
+        code ->
+          err = Allow.allow_refusal(code, name, op, nil)
+          emit_err(station, name, corr, err)
+          err
+      end
+    end
+  end
+
+  defp secretname_of(state, name, index) do
     entry = state.registry[name]
     declared = declared_ref(state, name)
 
-    (entry && entry.secretname) ||
-      first_non_empty([mapof(Profile.block_of(state.profile, declared))["secret"]]) ||
-      Descriptor.secretname_default(declared)
+    case entry && Enum.at(entry.secretnames, index) do
+      nil ->
+        block = Profile.block_of(state.profile, declared)
+        Descriptor.secretname_of(declared, index, mapof(block)["secret"])
+
+      secretname ->
+        secretname
+    end
   end
 
   # --- the factory table and construction from the config (design
@@ -500,7 +673,7 @@ defmodule Voxgig.Station do
         client
 
       _ ->
-        client = build(station, name, nil, nil)
+        client = Adapter.keep(build(station, name, nil, nil))
         update!(station, &%{&1 | clients: Map.put(&1.clients, name, client)})
         client
     end
@@ -574,14 +747,11 @@ defmodule Voxgig.Station do
       update!(station, &%{&1 | alias_of: Map.put(&1.alias_of, as, name)})
     end
 
-    # The instance name reaches the adapter as on the imperative path (7.5).
-    opts =
-      block
-      |> Profile.instance_options(overrides)
-      |> Map.put("feature", feature)
-      |> Map.put("instance", as || name)
+    opts = block |> Profile.instance_options(overrides) |> Map.put("feature", feature)
 
-    Factory.construct(entry, Adapter.construct_options(station, opts))
+    # The instance name reaches the adapter as on the imperative path (7.5).
+    names = %{"instance" => as || name}
+    Factory.construct(entry, assemble(station, named_ref(opts, names), names, opts, true))
   end
 
   defp resolve_factory(api) do
@@ -786,7 +956,7 @@ defmodule Voxgig.Station do
             {[name | warmed], missed, plan}
 
           true ->
-            {warmed, missed, [{name, secretname_of(state, name)} | plan]}
+            {warmed, missed, [{name, secretname_of(state, name, 0)} | plan]}
         end
       end)
 
@@ -1232,10 +1402,6 @@ defmodule Voxgig.Station do
     do: if(Keyword.keyword?(v), do: strmap(Map.new(v)), else: %{})
 
   defp strmap(_), do: %{}
-
-  defp first_non_empty(vals) do
-    Enum.find(vals, fn v -> is_binary(v) and v != "" end)
-  end
 
   @doc false
   def now_ms, do: System.system_time(:millisecond)

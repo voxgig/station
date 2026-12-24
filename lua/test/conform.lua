@@ -304,37 +304,38 @@ local function copied(t)
   return out
 end
 
--- One request through a fake SDK's transport, its credential resident in
--- options.apikey: what the inner transport is handed, and what the SDK's
--- own fetchdef and options hold after the request.
+-- One request through a fake SDK's transport, the SDK built with `options`
+-- and the broker holding `held`: what the inner transport is handed, and what
+-- the SDK's own fetchdef and options hold after the request.
 local function inject_driver(vin)
   local d = tostation(vin, false)
   local station = st.new({ config = st.NULL, proxy = 'off' })
-  local options = { apikey = d.apikey, feature = { station = { active = true } } }
+  local options = d.options
   local sent
   local utility = { fetcher = function(_, url, def)
     sent = st.map({ url = url, defurl = def.url, headers = copied(def.headers) })
     return { status = 200, headers = { ['content-length'] = '0' } }, nil
   end }
-  local sdkopts = { server = {} }
-  if d.auth then
-    sdkopts.auth = { prefix = 'Bearer' }
-  end
+  local config = copied(d.config)
+  config.main = { name = d.plugin, slug = d.plugin, version = '1.0.0' }
+  config.feature = {}
+  config.entity = {}
   local client = { mode = d.mode, features = {}, options = options }
-  local ctx = { client = client, utility = utility, options = options, config = {
-    main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
-    feature = {}, options = sdkopts, entity = {},
-  } }
+  local ctx = { client = client, utility = utility, options = options, config = config }
+  for i, value in ipairs(d.held) do
+    station:_hoist(d.plugin, value, i - 1)
+  end
   local adapter = st.adapter_feature(station)
   client.features[1] = adapter
-  adapter:init(ctx, options.feature.station)
+  adapter:init(ctx, { active = true })
 
-  local fetchdef = d.fetchdef
+  local fetchdef = copied(d.fetchdef)
+  fetchdef.headers = copied(d.fetchdef.headers)
   utility.fetcher({ client = client }, d.url, fetchdef)
   station:close()
   return toomni(st.map({
     sent = sent,
-    kept = st.map({ apikey = options.apikey, url = fetchdef.url, headers = fetchdef.headers }),
+    kept = st.map({ headers = fetchdef.headers, options = options, url = fetchdef.url }),
   }))
 end
 
@@ -357,7 +358,7 @@ local function scrub_driver(vin)
   end
 
   local answer = d.answer
-  local options = { apikey = d.apikey, feature = { station = { active = true } } }
+  local options = { feature = {} }
   local utility = { fetcher = function(_, url, def)
     if answer.fail then
       return nil, setmetatable({ code = 'fetch_transport',
@@ -371,9 +372,10 @@ local function scrub_driver(vin)
     main = { name = d.plugin, slug = d.plugin, version = '1.0.0' },
     feature = {}, options = { server = {}, auth = { prefix = 'Bearer' } }, entity = {},
   } }
-  local adapter = st.adapter_feature(station)
+  station:_hoist(d.plugin, d.apikey)
+  local adapter = st.adapter_feature(station, {})
   client.features[1] = adapter
-  adapter:init(ctx, options.feature.station)
+  adapter:init(ctx, { active = true })
 
   local _, err = utility.fetcher({ client = client }, d.url, d.fetchdef)
   local every = st.canonical_serialize(station:events())
@@ -393,8 +395,9 @@ local function scrub_driver(vin)
   return toomni(out)
 end
 
--- One request through a fake SDK's transport with no proxy to reach:
--- refused, with its error event, or sent, with its http event.
+-- One request through a fake SDK's transport with no proxy to reach, as the
+-- operation `op` where it is given: refused, with its error event, or sent,
+-- with its http event.
 local function solo_driver(vin)
   local d = tostation(vin, false)
   local sdk = st.map({})
@@ -403,7 +406,7 @@ local function solo_driver(vin)
   end
   local station = st.new({ proxy = d.proxy,
     config = { station = 1, profiles = { default = { sdk = sdk } } } })
-  local options = { apikey = '', feature = { station = { active = true } } }
+  local options = { feature = { station = { active = true } } }
   local sent = 0
   local utility = { fetcher = function()
     sent = sent + 1
@@ -422,7 +425,8 @@ local function solo_driver(vin)
   client.features[1] = adapter
   adapter:init(ctx, options.feature.station)
 
-  local _, err = utility.fetcher({ client = client }, d.url, { method = 'GET', headers = {} })
+  local _, err = utility.fetcher({ client = client, op = d.op }, d.url,
+    { method = 'GET', headers = {} })
   local events = st.list({})
   for _, ev in ipairs(station:events()) do
     if ev.kind == 'http' then
@@ -532,7 +536,8 @@ end
 local DRIVERS = {
   { 'secretname', function(vin)
     local slug = u.get(vin, 'slug')
-    local secretname = st.secretname_default(slug)
+    local secretname = st.secretname_of(slug, tostation(u.get(vin, 'index')) or 0,
+      tostation(u.get(vin, 'secret')), tostation(u.get(vin, 'option')))
     return u.map({
       envtoken = st.envtoken(slug),
       secretname = secretname,
@@ -549,6 +554,21 @@ local DRIVERS = {
       tostation(u.get(vin, 'headers'), false),
       u.get(vin, 'placeholder'), u.get(vin, 'value'))
     return toomni({ url = url, headers = headers })
+  end },
+
+  { 'construct', function(vin)
+    local spec = tostation(vin, true)
+    return toomni(st.construct(spec, st.placeholder_for(spec.plugin)))
+  end },
+
+  { 'fill', function(vin)
+    local d = tostation(vin, false)
+    return toomni(st.fill(d.place, d.placeholder, d.url, d.defurl, d.headers))
+  end },
+
+  { 'allow', function(vin)
+    return st.allow_check(tostation(u.get(vin, 'allow'), true),
+      tostation(u.get(vin, 'op'), false), tostation(u.get(vin, 'method'), false))
   end },
 
   { 'descriptor', function(vin)

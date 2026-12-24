@@ -1,5 +1,6 @@
 
 import { adapterFeature } from './adapter'
+import { allowCheck, allowRefusal, opOf } from './allow'
 import {
   ATTACH_WAIT, ProxyLink, Route, after, appName, aside, carried, envelopeOf, placed, route,
 } from './attach'
@@ -7,7 +8,12 @@ import { StationError, StationErrorCode } from './error'
 import { EventBuffer } from './events'
 import { BOUND_POINT, FEATURE_POINT, makeextensions } from './extension'
 import type { BoundSdk, Definition, ExtensionRow, Extensions, SdkInfo } from './extension'
-import { canonicalSerialize, normalizeDescriptor, secretnameDefault } from './descriptor'
+import {
+  classify, credentialOptions, optionValue, placeOf, rungOf, strip, switchedOff,
+} from './construct'
+import {
+  canonicalSerialize, normalizeDescriptor, secretOption, secretnameOf,
+} from './descriptor'
 import {
   blockOf, configScope, instanceOptions, loadConfig, refapi, resolveProfile,
   selectProfile, ResolvedProfile,
@@ -19,11 +25,11 @@ import {
   resolveorder,
 } from './feature'
 import { normalizeConfig, validateConfig } from './shape'
-import { SecretBroker, placeholderFor, substitute } from './secrets'
+import { SecretBroker, fill, holds, placeholderFor, substitute } from './secrets'
 import { NAME_RULE, TAG_RULE, checkInstanceName, checkInstanceTag } from './ref'
 import {
-  Binding, PluginEntry, PolicyStatus, ResolvedInstance, SdkBlock, SecretStatus, StationEvent,
-  StationOptions,
+  Binding, Descriptor, PluginEntry, PolicyStatus, ResolvedInstance, SdkBlock, SecretStatus,
+  StationEvent, StationOptions,
 } from './types'
 
 // The station library core (design D1): fully functional in-process with
@@ -121,6 +127,9 @@ export class Station {
   private closed = false
   private waiting = new Set<() => void>()
   private ext: Extensions | null = null
+  // What each construction took out of the options it built, by the
+  // closure its activation entry carries, until registration (§3.6).
+  #pending = new WeakMap<object, { taken: Record<string, unknown>, named: boolean }>()
 
   // Ambient instance (design §10.2): open() is the idempotent
   // process-wide singleton; a second open() with conflicting options is
@@ -210,7 +219,7 @@ export class Station {
 
   // adopt(SDK, opts): the retrofit path - construction-time sugar, not
   // post-hoc attachment (§3.1). In ts it is the same construction as
-  // connect; a resident options.apikey is hoisted by the adapter.
+  // connect, which takes a resident credential out of the options.
   adopt(SDK: any, opts?: any): any {
     return this.construct(SDK, opts)
   }
@@ -221,42 +230,55 @@ export class Station {
     }
     opts = opts || {}
 
-    const ref = namedRef({
-      ...stationOf(opts.feature),
+    const names = {
       ...(null == opts.as ? {} : { as: opts.as }),
       ...(null == opts.instance ? {} : { instance: opts.instance }),
-    })
-    const calleropts = null == ref ? opts : instanceOptions(this.blockFor(ref), opts)
-
-    const { as, instance, ...sdkopts } = calleropts
-    const options = {
-      ...sdkopts,
-      feature: withStation(this.extended(sdkopts.feature, this.sdkinfo(ref)), {
-        ...activation(this, calleropts),
-        // §6.1: `as` is a tag, resolved against the SDK's api in _register.
-        ...(null == as ? {} : { as }),
-        ...(null == instance ? {} : { instance }),
-      }),
-      // The carried adapter rides extend for SDKs generated WITHOUT
-      // the station feature; when the generated class exists the
-      // constructor uses it and the extend copy is skipped by name
-      // (both delegate to featureBinding, so behavior is identical).
-      extend: [...(sdkopts.extend || []), adapterFeature(this, keyless(calleropts))],
     }
-    const client = new SDK(options)
-    if (null == ref) { this.warnUnapplied(client, sdkopts) }
+    const ref = namedRef({ ...stationOf(opts.feature), ...names })
+    const client = new SDK(this.assemble(ref, names, opts, true))
+    if (null == ref) { this.warnUnapplied(client, opts) }
     return client
   }
 
-  // An unnamed connect learns its api from the SDK's config during
-  // construction: too late for the block's options to reach the SDK.
-  private warnUnapplied(client: any, sdkopts: any): void {
-    const entry = this._boundEntry(client)
-    const declared = null == entry ? undefined : this.blockFor(entry.name)?.options
-    if (null == entry || null == declared || 'object' !== typeof declared) {
-      return
+  // §3.6: what a construction path hands the SDK's constructor. The
+  // values it takes out wait for the registration that names them.
+  private assemble(ref: string | undefined, names: any, given: any, carry: boolean): any {
+    const merged = null == ref ? given : instanceOptions(this.blockFor(ref), given)
+    const { as: _as, instance: _instance, ...sdkopts } = merged
+    const info = this.sdkinfo(ref)
+    const auth = info.descriptor?.auth
+    const { options, calleropts, taken } = strip(auth, null != auth, sdkopts,
+      null == ref ? '' : placeholderFor(ref))
+
+    // The handle is the activation entry's closure, so it rides options
+    // an app may serialise and names this construction alone.
+    const handle = () => this
+    this.#pending.set(handle, { taken, named: null != ref })
+
+    return {
+      ...options,
+      // §6.1: `as` is a tag, resolved against the SDK's api in _register.
+      feature: withStation(this.extended(options.feature, info),
+        { active: true, station: handle, calleropts, ...names }),
+      // The carried adapter rides extend for SDKs generated WITHOUT the
+      // station feature; when the generated class exists the constructor
+      // uses it and skips the extend copy by name.
+      ...(carry
+        ? { extend: [...(options.extend || []), adapterFeature(handle, calleropts)] }
+        : {}),
     }
-    const missed = Object.keys(declared).filter((k) => undefined === sdkopts[k])
+  }
+
+  // An unnamed connect learns its api from the SDK's config during
+  // construction: too late for the block's options or base to reach the SDK.
+  private warnUnapplied(client: any, given: any): void {
+    const entry = this._boundEntry(client)
+    const block = null == entry ? undefined : this.blockFor(entry.name)
+    if (null == entry || null == block) { return }
+    const declared = null != block.options && 'object' === typeof block.options
+      ? Object.keys(block.options) : []
+    const missed = [...declared, ...(null == block.base ? [] : ['base'])]
+      .filter((k) => undefined === given[k])
     if (0 === missed.length) { return }
     this.emit({
       t: Date.now(), kind: 'station', plugin: entry.name, api: entry.api,
@@ -278,14 +300,7 @@ export class Station {
       ...(named ? { instance: a } : {}),
     }
     const ref = namedRef({ ...stationOf(given.feature), ...names })
-    const calleropts = null == ref ? given : instanceOptions(this.blockFor(ref), given)
-
-    const { as: _as, instance: _instance, ...sdkopts } = calleropts
-    return {
-      ...sdkopts,
-      feature: withStation(this.extended(sdkopts.feature, this.sdkinfo(ref)),
-        { ...activation(this, calleropts), ...names }),
-    }
+    return this.assemble(ref, names, given, false)
   }
 
   // The caller's features, as the extensions amend them. They never see
@@ -358,24 +373,28 @@ export class Station {
     }
 
     const profilePlugin = this.blockFor(name)
-    const secretname = firstNonEmpty(fopts?.secret, profilePlugin?.secret) ||
-      secretnameDefault(this.declaredRef(name))
+    const auth = descriptor.auth
+    const rung = rungOf(auth, switchedOff(options), profilePlugin?.resolve)
+    const declared = this.declaredRef(name)
+    const option = secretOption(declared, fopts?.secret)
+    const secretnames = 'none' === rung ? [] : auth.credential.map((_c: unknown, i: number) =>
+      secretnameOf(declared, i, profilePlugin?.secret, option))
+    const placeholder = placeholderFor(name)
 
-    const viaProxy = 'proxy' === profilePlugin?.resolve
-    const rung = descriptor.auth.active ? (viaProxy ? 'R2' : 'R1') : 'none'
     const binding: Binding = {
       plugin: name,
       instance: api,
-      placeholder: descriptor.auth.active ? placeholderFor(name) : undefined,
-      secretname: descriptor.auth.active ? secretname : undefined,
+      placeholder: 'none' === rung ? undefined : placeholder,
+      secretname: secretnames[0],
       rung,
     }
 
     this.registry.set(name, {
       name, api, descriptor, rung, client, warnings,
-      secretname: descriptor.auth.active ? secretname : undefined,
+      secretname: secretnames[0], secretnames,
+      place: placeOf(auth, options, rung),
     })
-    this.link?.bind(name, descriptor, this.declaredRef(name))
+    this.link?.bind(name, descriptor, declared)
 
     for (const w of warnings) {
       this.emit({
@@ -383,6 +402,7 @@ export class Station {
         meta: { warn: w },
       })
     }
+    this.settleCredentials(name, api, auth, options, rung, fopts)
     this.emit({
       t: Date.now(), kind: 'construct', plugin: name, api,
       meta: { name: descriptor.name, version: descriptor.version, rung },
@@ -406,16 +426,94 @@ export class Station {
     return out
   }
 
-  _hoist(name: string, value: string): void {
-    this.broker.hoist(name, value)
-    this.emit({
-      t: Date.now(), kind: 'station', plugin: name, api: refapi(name),
-      meta: {
-        warn: 'a resident credential was hoisted into the broker and ' +
-          'replaced by the placeholder; prefer configuring the secret ' +
-          'name and letting sekreto resolve it',
-      },
-    })
+  _hoist(name: string, value: string, index = 0): void {
+    this.broker.hoist(name, value, index)
+  }
+
+  // What construction took out, now that the instance is known, and what
+  // the SDK's options still hold: one warning for each (§3.6).
+  private settleCredentials(name: string, api: string, auth: Descriptor['auth'], options: any,
+    rung: 'none' | 'R1' | 'R2', fopts: any): void {
+    const pending = 'function' === typeof fopts?.station ? this.#pending.get(fopts.station) : undefined
+    const placeholder = placeholderFor(name)
+    const { hoisted, dropped, kept } = classify(auth, pending?.taken ?? {}, options, placeholder, rung)
+    const ids = credentialOptions(auth)
+    const warn = (text: string) =>
+      this.emit({ t: Date.now(), kind: 'station', plugin: name, api, meta: { warn: text } })
+
+    const took = Object.keys(hoisted)
+    for (const option of took) { this.broker.hoist(name, hoisted[option], ids.indexOf(option)) }
+    if (0 < took.length) {
+      warn('a resident credential [' + took.join(', ') + '] was hoisted out of the SDK\'s ' +
+        'options into the broker, for instance "' + name + '", which places it on each ' +
+        'request; prefer configuring the secret name and letting sekreto resolve it')
+    }
+
+    for (const option of kept) { this.broker.hold(String(optionValue(options, option))) }
+    const found: string[] = []
+    if (0 < kept.length) {
+      found.push('the SDK\'s options [' + kept.join(', ') + '] hold a credential station did not ' +
+        'put there, which the SDK places itself and station holds only to scrub' +
+        ('hmac' === auth.kind ? ', since station does not hold an hmac key' : ''))
+    }
+    if (0 < dropped.length) {
+      found.push('construction took [' + dropped.join(', ') + '] out of the SDK\'s options, ' +
+        'and instance "' + name + '" does not use them')
+    }
+    if (0 === found.length) { return }
+    const fix = null == pending
+      ? '; construct the SDK through station to have it hold the credential'
+      : pending.named ? '' : '; pass { instance: "' + name + '" } to name the instance before construction'
+    warn(found.join('; ') + fix)
+  }
+
+  // §16: an entity operation the allowlist does not admit, refused before its request.
+  _refused(name: string, opctx: any): StationError | null {
+    const policy = this.blockFor(name)?.policy?.allow
+    const op = opOf(opctx)
+    if (null == policy || null == op?.entity) { return null }
+    const code = allowCheck(policy, op, null)
+    if ('ok' === code) { return null }
+    const err = allowRefusal(code, name, op, null)
+    this.emitErr(name, opctx, err)
+    return err
+  }
+
+  // A Basic credential is placed as one value, its second empty where no
+  // store has it (§5.3).
+  private async credentialOf(name: string, entry: PluginEntry): Promise<string> {
+    const first = await this.broker.value(name, entry.secretnames[0], 0)
+    if ('basic' !== entry.descriptor.auth.kind) { return first }
+    let second = ''
+    if (null != entry.secretnames[1]) {
+      try {
+        second = await this.broker.value(name, entry.secretnames[1], 1)
+      }
+      catch (e: any) {
+        if ('station_secret_no_value' !== e?.code) { throw e }
+      }
+    }
+    const composite = Buffer.from(first + ':' + second, 'utf8').toString('base64')
+    this.broker.hold(composite)
+    return composite
+  }
+
+  // A request whose SDK placed its own credential needs no value (§3.6).
+  private carries(placeholder: string, url: string, def: any): boolean {
+    return holds(url, def?.headers, placeholder) ||
+      ('string' === typeof def?.url && holds(def.url, null, placeholder))
+  }
+
+  // §5.3: the placeholder where the SDK placed no credential, in the copy.
+  private filled(name: string, entry: PluginEntry | undefined, url: string, def: any):
+    { url: string, def: any } {
+    if (null == entry || 'none' === entry.rung || false === entry.place) { return { url, def } }
+    const defurl = 'string' === typeof def?.url ? def.url : undefined
+    const out = fill(entry.place, placeholderFor(name), url, defurl, def?.headers)
+    return {
+      url: out.url,
+      def: { ...def, headers: out.headers, ...(undefined === defurl ? {} : { url: out.defurl }) },
+    }
   }
 
 
@@ -427,6 +525,20 @@ export class Station {
     const entry = this.registry.get(name)
     const rung = entry?.rung ?? 'none'
     const live = 'live' === fctx.client._mode
+    const profilePlugin = this.blockFor(name)
+
+    // §16: the allowlist, in every mode, before every other check.
+    const policy = profilePlugin?.policy?.allow
+    if (null != policy) {
+      const op = opOf(fctx)
+      const method = String(fetchdef?.method || 'GET')
+      const code = allowCheck(policy, op, method)
+      if ('ok' !== code) {
+        const err = allowRefusal(code, name, op, method)
+        this.emitErr(name, fctx, err)
+        return err
+      }
+    }
 
     // Fail-closed means traffic (§2.1): under `require` every operation
     // waits, bounded, for attachment - the operation path, never the
@@ -434,8 +546,6 @@ export class Station {
     if (this.requireProxy && 'raise' in await this.routed(rung, live)) {
       return this.noProxyRequire(name, fctx)
     }
-
-    const profilePlugin = this.blockFor(name)
 
     const mode = profilePlugin?.policy?.mode ?? 'live'
     if ('live' !== mode && live) {
@@ -516,34 +626,35 @@ export class Station {
     const live = 'live' === fctx.client._mode
     if (live && 'R2' === entry?.rung) { return this.noProxyR2(name, fctx) }
     const placeholder = placeholderFor(name)
-    let sendurl = fullurl
+    const filled = this.filled(name, entry, fullurl, senddef)
+    let sendurl = filled.url
+    senddef = filled.def
     let placed = false
 
     // Injection: at the last boundary, below every recording feature,
     // and never into mock transports (§3.3) - in test/mock modes the
     // placeholder rides through untouched, so real credentials never
     // enter in-memory mock stores. Copy-on-inject: the object graph
-    // reachable from ctx/spec/ctrl keeps the placeholder, ever (§5.3).
-    if (live && null != entry && 'R1' === entry.rung) {
-      const secretname = entry.secretname!
-
+    // reachable from ctx/spec/ctrl keeps what the SDK put there (§5.3).
+    if (live && null != entry && 'R1' === entry.rung &&
+      this.carries(placeholder, sendurl, senddef)) {
       let value: string
       try {
-        value = await this.broker.value(name, secretname)
+        value = await this.credentialOf(name, entry)
       }
       catch (e: any) {
         this.emitErr(name, fctx, e)
         return e instanceof Error ? e : new Error(String(e))
       }
 
-      const sent = substitute(fullurl, senddef.headers, placeholder, value)
-      sendurl = sent.url
-      senddef = { ...senddef, headers: sent.headers }
+      const sent = substitute(sendurl, senddef.headers, placeholder, value)
       const defurl = senddef.url
+      senddef = { ...senddef, headers: sent.headers }
       if ('string' === typeof defurl) {
         senddef.url = substitute(defurl, null, placeholder, value).url
       }
-      placed = sendurl !== fullurl || senddef.url !== defurl
+      placed = sent.url !== sendurl || senddef.url !== defurl
+      sendurl = sent.url
     }
 
     const corr = fctx.station$?.corr
@@ -603,6 +714,9 @@ export class Station {
     inner: any, fctx: any, fullurl: string, senddef: any): Promise<any> {
     const rung = entry?.rung ?? 'none'
     const r2 = 'R2' === rung
+    const filled = this.filled(name, entry, fullurl, senddef)
+    fullurl = filled.url
+    senddef = filled.def
 
     const sideways = (why: string): any => {
       if ('raise' in aside(this.proxyMode, rung)) {
@@ -620,9 +734,9 @@ export class Station {
     }
 
     let value = ''
-    if ('R1' === rung) {
+    if ('R1' === rung && this.carries(placeholderFor(name), fullurl, senddef)) {
       try {
-        value = await this.broker.value(name, entry!.secretname!)
+        value = await this.credentialOf(name, entry!)
       }
       catch (e: any) {
         this.emitErr(name, fctx, e)
@@ -923,13 +1037,10 @@ export class Station {
 
     if (null != as && as !== name) { this.aliasOf.set(as, name) }
 
-    const withAdapter = {
-      ...opts,
-      extend: [...((opts as any).extend || []), adapterFeature(this, opts)],
-    }
-
     // The instance name reaches the adapter as on the imperative path (§7.5).
-    return entry.construct(this.options(as ?? name, withAdapter))
+    const names = { instance: as ?? name }
+    const ref = namedRef({ ...stationOf(feature), ...names })
+    return entry.construct(this.assemble(ref, names, opts, true))
   }
 
   private resolveFactory(api: string, block: SdkBlock): FactoryEntry {
@@ -1138,8 +1249,7 @@ export class Station {
         continue
       }
       const secretname = entry?.secretname ??
-        (this.blockFor(name)?.secret ||
-          secretnameDefault(this.declaredRef(name)))
+        secretnameOf(this.declaredRef(name), 0, this.blockFor(name)?.secret)
       plan.push({ name, secretname })
     }
 
@@ -1282,9 +1392,14 @@ export class Station {
       }
       out.push(row)
       if (null == p.secretname) {
-        row.resolution = 'none: the API takes no credential'
+        const auth = p.descriptor?.auth
+        row.resolution = !auth?.active ? 'none: the API takes no credential'
+          : 'hmac' === auth.kind ? 'none: the SDK signs with its own key, which station does not hold'
+            : 'none: auth is switched off for this client'
         continue
       }
+      const names = this.registry.get(p.name)?.secretnames ?? []
+      if (1 < names.length) { row.secrets = names.slice() }
       if ('R2' === p.rung) {
         row.placement = 'proxy (R2): the proxy resolves the secret, and this process never holds it'
         row.chain = []
@@ -1439,17 +1554,6 @@ function withStation(feature: any, own: any): any {
   const rest = feature.filter((f: any) => 'station' !== f?.name)
   const at = rest.findIndex((f: any) => 'test' === f?.name) + 1
   rest.splice(at, 0, { name: 'station', ...stationOf(feature), ...own })
-  return rest
-}
-
-// The activation entry rides in options an app may serialise: a closure, no key.
-function activation(station: Station, calleropts: any): any {
-  return { active: true, station: () => station, calleropts: keyless(calleropts) }
-}
-
-function keyless(calleropts: any): any {
-  if (null == calleropts || 'object' !== typeof calleropts) { return calleropts }
-  const { apikey: _apikey, ...rest } = calleropts
   return rest
 }
 

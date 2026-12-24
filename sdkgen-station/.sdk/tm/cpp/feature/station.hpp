@@ -1,10 +1,11 @@
 // ProjectName SDK — station feature: binds this SDK to a voxgig/station
-// control surface (registration, wire-truth http events, placeholder
-// credential injection). Thin by design - all logic it calls lives in
-// the station library (station design 2); vstation::feature_binding
-// resolves the ambient station, verifies wrap position, registers, and
-// wraps the transport. No station open -> null binding, and the feature
-// is an inert no-op (station design 3.1).
+// control surface (registration, wire-truth http events, the allowlist,
+// the credential placed at the transport). Thin by design - all logic it
+// calls lives in the station library (station design 2);
+// vstation::feature_binding resolves the station, verifies wrap
+// position, registers, and wraps the transport. It writes nothing into
+// the SDK's options. No station open -> null binding, and the feature is
+// an inert no-op (station design 3.1).
 //
 // The station library rides VENDORED beside this file, at
 // feature/station/voxgig_station.hpp - the C++ SDK is registry-less, so
@@ -22,9 +23,9 @@
 //   ProjectNameSDK sdk(st->options());
 //
 // The C++ target wires no options.extend seam, so connect()/adopt() do
-// not exist here; regeneration with this feature is the only retrofit,
-// and the feature binds to the AMBIENT station (a C++ options Value
-// cannot carry an instance handle).
+// not exist here; regeneration with this feature is the only retrofit.
+// The feature binds to the live station named by the token its options
+// carry, else to the AMBIENT one.
 
 #ifndef SDK_FEATURE_STATION_HPP
 #define SDK_FEATURE_STATION_HPP
@@ -50,7 +51,8 @@ public:
 
   // Hook bridge (station design 3 item 3): operation semantics
   // correlated with the HTTP events via the per-op id on the SDK's own
-  // ctx.
+  // ctx. An operation the allowlist denies is refused at prePoint, by
+  // the SDK's own short-circuit (ctx->out.pointError).
   void prePoint(CtxPtr ctx) override {
     if (binding) binding->PrePoint(ctx);
   }

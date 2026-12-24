@@ -591,11 +591,121 @@ static void test_secret_precedence(void) {
   vxstn_station_free(st);
 
   st = vxstn_station_new(&opts, NULL);
-  binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, "opt.wins", NULL);
+  binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, "{\"secret\":\"opt.wins\"}",
+                           NULL);
   CHECK(NULL != binding);
   CHECK_STR(binding->secretname, "opt.wins");
   vxstn_binding_free(binding);
   vxstn_station_free(st);
+}
+
+static const char* LOB_CONFIG =
+    "{\"main\":{\"name\":\"Lob\",\"slug\":\"lob\",\"version\":\"1.0.0\",\"target\":\"c\"},"
+    "\"needs\":[\"username\",\"password\"],"
+    "\"schemes\":[{\"kind\":\"basic\",\"needs\":[\"username\",\"password\"]}],"
+    "\"options\":{\"auth\":{\"prefix\":\"Basic\"},\"server\":{}},\"entity\":{}}";
+
+static const char* OPEN_CONFIG =
+    "{\"main\":{\"name\":\"Open\",\"slug\":\"open\",\"version\":\"1.0.0\",\"target\":\"c\"},"
+    "\"options\":{},\"entity\":{}}";
+
+/* The Authorization header a live request of the instance carries. Owned. */
+static char* sent_authorization(vxstn_station* st, const char* name) {
+  vxstn_error* err = NULL;
+  vxstn_val* plan =
+      vxstn_inject(st, name, true, "https://api.example.com/v1/notes", NULL, NULL, &err);
+  char* out = NULL == plan ? NULL
+                           : vxstn_sdup(vxstn_strval(
+                                 vxstn_map_get(vxstn_map_get(plan, "headers"), "authorization")));
+  vxstn_error_free(err);
+  vxstn_val_free(plan);
+  return out;
+}
+
+/* A profile's `secret` names both credentials as a list, and the station
+   feature's own option, checked as it is, replaces it whole. */
+static void test_secret_lists(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_binding* binding;
+  vxstn_error* err = NULL;
+  vxstn_val* out;
+  char* header;
+  int client = 0;
+
+  setenv("LOB_USER", "alice", 1);
+  setenv("LOB_PASS", "open sesame", 1);
+  setenv("A_B", "bob", 1);
+  setenv("C_D", "hunter2", 1);
+  unsetenv("LOB_APIKEY");
+  unsetenv("LOB_SECRET");
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json = "{\"station\":1,\"profiles\":{\"default\":{\"sdk\":"
+                     "{\"lob\":{\"secret\":[\"lob.user\",\"lob.pass\"]}}}}}";
+
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, LOB_CONFIG, NULL, NULL, &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK_STR(NULL == binding ? NULL : binding->secretname, "lob.user");
+  vxstn_binding_free(binding);
+  header = sent_authorization(st, "lob");
+  CHECK_STR(header, "Basic YWxpY2U6b3BlbiBzZXNhbWU=");
+  free(header);
+  vxstn_station_free(st);
+
+  st = vxstn_station_new(&opts, NULL);
+  binding =
+      vxstn_register(st, &client, LOB_CONFIG, NULL, "{\"secret\":[\"a.b\",\"c.d\"]}", &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK_STR(NULL == binding ? NULL : binding->secretname, "a.b");
+  vxstn_binding_free(binding);
+  header = sent_authorization(st, "lob");
+  CHECK_STR(header, "Basic Ym9iOmh1bnRlcjI=");
+  free(header);
+  vxstn_station_free(st);
+
+  /* A refused option holds no instance, at any rung. */
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, LOB_CONFIG, NULL, "{\"secret\":3}", &err);
+  CHECK(NULL == binding);
+  CHECK_STR(NULL == err ? NULL : err->message,
+            "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": "
+            "secret name rejected by sekreto: 3");
+  vxstn_error_free(err);
+  err = NULL;
+  CHECK(!vxstn_bound(st, &client));
+  CHECK(NULL == vxstn_rung(st, "lob"));
+  binding = vxstn_register(st, &client, OPEN_CONFIG, NULL,
+                           "{\"secret\":[\"a.b\",\"c.d\",\"e.f\"]}", &err);
+  CHECK(NULL == binding);
+  CHECK_STR(NULL == err ? NULL : err->code, "station_config_invalid");
+  vxstn_error_free(err);
+  err = NULL;
+  binding = vxstn_register(st, &client, OPEN_CONFIG, NULL, "{\"secret\":\"\"}", &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK_STR(NULL == binding ? NULL : binding->rung, "none");
+  vxstn_binding_free(binding);
+  vxstn_station_free(st);
+
+  /* warm() reads the first name by the list rule. */
+  st = vxstn_station_new(&opts, NULL);
+  out = vxstn_warm(st, NULL);
+  CHECK(1 == vxstn_map_get(out, "warmed")->len);
+  vxstn_val_free(out);
+  vxstn_station_free(st);
+  unsetenv("LOB_USER");
+  setenv("LOB_APIKEY", "derived", 1);
+  st = vxstn_station_new(&opts, NULL);
+  out = vxstn_warm(st, NULL);
+  CHECK(1 == vxstn_map_get(out, "missed")->len);
+  vxstn_val_free(out);
+  vxstn_station_free(st);
+
+  unsetenv("LOB_PASS");
+  unsetenv("LOB_APIKEY");
+  unsetenv("A_B");
+  unsetenv("C_D");
 }
 
 static bool warned(vxstn_station* st, const char* part) {
@@ -1182,7 +1292,7 @@ static void test_resolve_proxy(void) {
   vxstn_error* err = NULL;
   vxstn_val* names;
   vxstn_val* out;
-  char* planted;
+  vxstn_val* plan;
   int client = 0;
 
   setenv("TASKPAD_APIKEY", "sk-env", 1);
@@ -1208,17 +1318,21 @@ static void test_resolve_proxy(void) {
   vxstn_val_free(out);
   vxstn_val_free(names);
 
-  planted = vxstn_plant(st, "taskpad", "sk-resident");
-  CHECK_STR(planted, "[station:taskpad]");
-  free(planted);
-  CHECK(NULL == vxstn_inject(st, "taskpad", true, "https://api.example.com/x", NULL, NULL, &err));
-  CHECK(NULL == err);
+  /* An R2 instance gets the placeholder where the SDK placed none, and
+     solo never puts a value in its place. */
+  plan = vxstn_inject(st, "taskpad", true, "https://api.example.com/x", NULL, NULL, &err);
+  CHECK(NULL != plan && NULL == err);
+  CHECK_STR(vxstn_strval(vxstn_map_get(vxstn_map_get(plan, "headers"), "authorization")),
+            "[station:taskpad]");
+  CHECK(!vxstn_map_get(plan, "placed")->b);
+  vxstn_val_free(plan);
 
-  err = vxstn_solo_refusal(st, "taskpad", true, "https://api.example.com/x", NULL);
+  err = vxstn_solo_refusal(st, "taskpad", true, "https://api.example.com/x", NULL, NULL, NULL);
   CHECK(NULL != err && 0 == strcmp(err->code, "station_no_proxy"));
   CHECK(NULL != err && NULL != strstr(err->message, "(resolve: proxy)"));
   vxstn_error_free(err);
-  CHECK(NULL == vxstn_solo_refusal(st, "taskpad", false, "https://api.example.com/x", NULL));
+  CHECK(NULL ==
+        vxstn_solo_refusal(st, "taskpad", false, "https://api.example.com/x", NULL, NULL, NULL));
   vxstn_station_free(st);
   unsetenv("TASKPAD_APIKEY");
   unsetenv("SPARE_APIKEY");
@@ -1920,22 +2034,17 @@ static const vxstn_val* feature_entry(const vxstn_val* options, const char* name
 
 /* What a generated make_options hands its features: the list as a map by
    name, the list's own order aside. Canonical JSON, owned. */
+/* The station feature's own options, from either form of
+   options.feature, as the generated feature hands them to registration. */
 static char* feature_json(const vxstn_val* options) {
   const vxstn_val* feature = vxstn_map_get(options, "feature");
-  vxstn_val* byname;
-  char* json;
   size_t i;
-  if (!vxstn_is_list(feature)) {
-    return vxstn_canonical(feature);
+  for (i = 0; vxstn_is_list(feature) && i < feature->len; i++) {
+    if (0 == strcmp("station", vxstn_strval(vxstn_map_get(feature->items[i], "name")))) {
+      return vxstn_canonical(feature->items[i]);
+    }
   }
-  byname = vxstn_map();
-  for (i = 0; i < feature->len; i++) {
-    vxstn_map_set(byname, vxstn_strval(vxstn_map_get(feature->items[i], "name")),
-                  vxstn_clone(feature->items[i]));
-  }
-  json = vxstn_canonical(byname);
-  vxstn_val_free(byname);
-  return json;
+  return vxstn_canonical(vxstn_is_map(feature) ? vxstn_map_get(feature, "station") : NULL);
 }
 
 /* "a,b,c" from the entry names of a list-form feature. */
@@ -1955,11 +2064,13 @@ static void* fake_construct(const vxstn_val* options, void* ud) {
   fake_client* c = (fake_client*)calloc(1, sizeof(fake_client));
   vxstn_station* st = vxstn_current();
   char* fjson = feature_json(options);
-  vxstn_binding* binding = vxstn_register(st, c, SOLAR_CONFIG, fjson, NULL, NULL);
+  char* ojson = vxstn_canonical(options);
+  vxstn_binding* binding = vxstn_register(st, c, SOLAR_CONFIG, ojson, fjson, NULL);
   (void)ud;
   c->options = vxstn_clone(options);
   c->instance = vxstn_sdup(NULL == binding ? "" : binding->plugin);
   vxstn_binding_free(binding);
+  free(ojson);
   free(fjson);
   CONSTRUCTED++;
   LAST_CLIENT = c;
@@ -1988,12 +2099,14 @@ static const char* JOPLIN_CONFIG =
 static void* joplin_construct(const vxstn_val* options, void* ud) {
   fake_client* c = (fake_client*)calloc(1, sizeof(fake_client));
   char* fjson = feature_json(options);
+  char* ojson = vxstn_canonical(options);
   vxstn_binding* binding =
-      vxstn_register(vxstn_current(), c, JOPLIN_CONFIG, fjson, NULL, NULL);
+      vxstn_register(vxstn_current(), c, JOPLIN_CONFIG, ojson, fjson, NULL);
   (void)ud;
   c->options = vxstn_clone(options);
   c->instance = vxstn_sdup(NULL == binding ? "" : binding->plugin);
   vxstn_binding_free(binding);
+  free(ojson);
   free(fjson);
   return c;
 }
@@ -2146,6 +2259,7 @@ static void test_options_top_level_names(void) {
     vxstn_val* built;
     vxstn_binding* binding;
     char* fjson;
+    char* ojson;
     int client = 0;
 
     vxstn_reset();
@@ -2164,18 +2278,173 @@ static void test_options_top_level_names(void) {
     CHECK_STR(vxstn_strval(vxstn_map_get(built, "prefix")), "/eu");
     CHECK_STR(vxstn_strval(vxstn_map_get(built, "suffix")), ".json");
 
-    fjson = vxstn_canonical(vxstn_map_get(built, "feature"));
-    binding = vxstn_register(st, &client, notes, fjson, NULL, &err);
+    fjson = feature_json(built);
+    ojson = vxstn_canonical(built);
+    binding = vxstn_register(st, &client, notes, ojson, fjson, &err);
     CHECK(NULL != binding);
     CHECK_STR(NULL == binding ? "" : binding->plugin, "notes$eu");
     vxstn_error_free(err);
     vxstn_binding_free(binding);
+    free(ojson);
     free(fjson);
     vxstn_val_free(built);
     vxstn_val_free(extra);
     vxstn_station_free(st);
     vxstn_reset();
   }
+}
+
+static bool warned_with(vxstn_station* st, const char* part) {
+  vxstn_val* events = vxstn_events(st);
+  bool hit = false;
+  size_t i;
+  for (i = 0; i < events->len; i++) {
+    const char* warn = vxstn_strval(vxstn_map_get(vxstn_map_get(events->items[i], "meta"), "warn"));
+    hit = hit || NULL != strstr(warn, part);
+  }
+  vxstn_val_free(events);
+  return hit;
+}
+
+static void* taskpad_construct(const vxstn_val* options, void* ud) {
+  (void)options;
+  return ud;
+}
+
+/* design 3.6: construction takes the credential out of the SDK's options,
+   and registration hoists it from the record its token names; the token
+   names its station for as long as the station lives. */
+static void test_construction_settles_at_registration(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* extra = vxstn_parse_json("{\"apikey\":\"sk-resident\",\"base\":\"http://h\"}", NULL);
+  vxstn_val* built;
+  vxstn_val* plan;
+  vxstn_binding* binding;
+  const vxstn_val* entry;
+  char* token;
+  char* ojson;
+  char* fjson;
+  int client = 0;
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  st = vxstn_station_new(&opts, NULL);
+
+  built = vxstn_options(st, NULL, extra);
+  entry = vxstn_map_get(vxstn_map_get(built, "feature"), "station");
+  CHECK(NULL == vxstn_map_get(built, "apikey"));
+  CHECK_STR(vxstn_strval(vxstn_map_get(built, "base")), "http://h");
+  CHECK(vxstn_is_str(vxstn_map_get(entry, "station")));
+  token = vxstn_sdup(vxstn_strval(vxstn_map_get(entry, "station")));
+  CHECK(st == vxstn_token_station(token));
+  CHECK(NULL == vxstn_token_station("vxstn:0:1"));
+  CHECK(NULL == vxstn_token_station("elsewhere"));
+
+  fjson = vxstn_canonical(entry);
+  ojson = vxstn_canonical(built);
+  binding = vxstn_register(st, &client, TASKPAD_CONFIG, ojson, fjson, &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK(warned_with(st, "a resident credential [apikey] was hoisted out of the SDK's options "
+                        "into the broker, for instance \"taskpad\""));
+  CHECK(!warned_with(st, "pass { instance:"));
+  vxstn_binding_free(binding);
+
+  /* The transport places the hoisted value where the SDK placed none. */
+  plan = vxstn_inject(st, "taskpad", true, "https://api.example.com/x", NULL, NULL, &err);
+  CHECK(NULL != plan && NULL == err);
+  CHECK_STR(vxstn_strval(vxstn_map_get(vxstn_map_get(plan, "headers"), "authorization")),
+            "sk-resident");
+  CHECK(!vxstn_map_get(plan, "placed")->b);
+  vxstn_val_free(plan);
+
+  /* Consumed at registration, the token still names its station. */
+  CHECK(st == vxstn_token_station(token));
+  vxstn_station_free(st);
+  CHECK(NULL == vxstn_token_station(token));
+
+  free(token);
+  free(ojson);
+  free(fjson);
+  vxstn_val_free(built);
+  vxstn_val_free(extra);
+}
+
+/* A named instance of a provided api is constructed with the
+   placeholder, which registration does not hold as the SDK's own. */
+static void test_named_construction_places_the_placeholder(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_val* config = vxstn_parse_json(TASKPAD_CONFIG, NULL);
+  vxstn_val* extra = vxstn_parse_json("{\"token\":\"sk-other\"}", NULL);
+  vxstn_val* built;
+  int client = 0;
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  st = vxstn_station_new(&opts, NULL);
+  CHECK(NULL != vxstn_provide("taskpad", taskpad_construct, &client, config, &err));
+  built = vxstn_options(st, "taskpad", extra);
+  CHECK_STR(vxstn_strval(vxstn_map_get(built, "apikey")), "[station:taskpad]");
+  CHECK(NULL == vxstn_map_get(built, "token"));
+  {
+    char* fjson = vxstn_canonical(vxstn_map_get(vxstn_map_get(built, "feature"), "station"));
+    char* ojson = vxstn_canonical(built);
+    vxstn_binding* binding = vxstn_register(st, &client, TASKPAD_CONFIG, ojson, fjson, &err);
+    CHECK(NULL != binding && NULL == err);
+    CHECK(warned_with(st, "construction took [token] out of the SDK's options, and instance "
+                          "\"taskpad\" does not use them"));
+    CHECK(!warned_with(st, "hold a credential station did not put there"));
+    vxstn_binding_free(binding);
+    free(ojson);
+    free(fjson);
+  }
+  vxstn_val_free(built);
+  vxstn_val_free(extra);
+  vxstn_val_free(config);
+  vxstn_station_free(st);
+}
+
+/* design 16: an entity operation the policy denies is refused at
+   PrePoint, with one error event; one naming no entity is the
+   transport's to check. */
+static void test_refused_at_prepoint(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  vxstn_binding* binding;
+  vxstn_val* op;
+  int client = 0;
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json = "{\"station\":1,\"profiles\":{\"default\":{\"sdk\":{"
+                     "\"taskpad\":{\"policy\":{\"allow\":{\"op\":[\"todo.list\"]}}}}}}}";
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, NULL, &err);
+  CHECK(NULL != binding && NULL == err);
+  vxstn_binding_free(binding);
+
+  op = vxstn_op_ref("todo", "load", NULL);
+  err = vxstn_refused(st, "taskpad", "c1", op);
+  CHECK(NULL != err && 0 == strcmp(err->code, "station_op_allow"));
+  CHECK(NULL != err && NULL != strstr(err->message, "operation \"todo.load\" denied"));
+  vxstn_error_free(err);
+  vxstn_val_free(op);
+
+  op = vxstn_op_ref("todo", "list", NULL);
+  CHECK(NULL == vxstn_refused(st, "taskpad", "c2", op));
+  vxstn_val_free(op);
+
+  op = vxstn_op_ref(NULL, "direct", NULL);
+  CHECK(NULL == vxstn_refused(st, "taskpad", "c3", op));
+  err = vxstn_solo_refusal(st, "taskpad", false, "https://api.example.com/x", op, "GET", NULL);
+  CHECK(NULL != err && 0 == strcmp(err->code, "station_op_allow"));
+  vxstn_error_free(err);
+  vxstn_val_free(op);
+  vxstn_station_free(st);
 }
 
 /* "a,b,c" from the entry names of a list-form feature; "" for a map. */
@@ -3024,6 +3293,7 @@ int main(void) {
   test_register();
   test_secret_broker();
   test_secret_precedence();
+  test_secret_lists();
   test_secret_chain();
 #ifndef VXSTN_ENV_ONLY
   test_memory_values();
@@ -3062,6 +3332,9 @@ int main(void) {
   test_optspec_and_strict();
   test_options_named();
   test_options_top_level_names();
+  test_construction_settles_at_registration();
+  test_named_construction_places_the_placeholder();
+  test_refused_at_prepoint();
   test_parse_config_reads_utf8();
   test_options_list_form();
   test_factory_table();

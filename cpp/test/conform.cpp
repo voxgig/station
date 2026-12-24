@@ -142,14 +142,22 @@ omni::Json to_omni(const vs::Jval& val) {
   return omni::Json::absent();
 }
 
+// The entries the running section has handed its subject.
+size_t RAN = 0;
+
 void testcase(const std::string& name, const std::function<void()>& body) {
   if (!ONLY.empty() && name != ONLY) {
     return;
   }
+  RAN = 0;
   try {
     body();
     PASSCOUNT++;
-    std::cout << "ok   - " << name << "\n";
+    std::cout << "ok   - " << name;
+    if (0 < RAN) {
+      std::cout << ": " << RAN << " cases";
+    }
+    std::cout << "\n";
   } catch (const std::exception& err) {
     FAILCOUNT++;
     std::cout << "FAIL - " << name << "\n" << err.what() << "\n";
@@ -162,7 +170,11 @@ void testcase(const std::string& name, const std::function<void()>& body) {
 
 const omni::Subject SECRETNAME = [](const std::vector<omni::Json>& args) {
   std::string slug = args[0].get("slug").strval;
-  std::string secretname = vs::secretname_default(slug);
+  omni::Json index = args[0].get("index");
+  std::string secretname =
+      vs::secretname_of(slug, index.isnum() ? static_cast<size_t>(index.numval) : 0,
+                        to_station(args[0].get("secret"), false),
+                        to_station(args[0].get("option"), false));
   omni::Json out = omni::Json::map();
   out.set("envtoken", omni::Json::str(vs::envtoken(slug)));
   out.set("secretname", omni::Json::str(secretname));
@@ -281,41 +293,57 @@ const omni::Subject EVENT = [](const std::vector<omni::Json>& args) {
   return shown;
 };
 
-// Design 5.3 at the core calls the generated SDK's bridge makes: _plant
-// at bind, _inject at send. The fetchdef goes in as const arguments, so
-// what the SDK keeps is the input itself.
-const omni::Subject INJECT = [](const std::vector<omni::Json>& args) {
-  const omni::Json& vin = args[0];
-  std::string plugin = vin.get("plugin").strval;
-  std::string resident = vin.get("apikey").strval;
-  std::string url = vin.get("url").strval;
-  omni::Json fetchdef = vin.get("fetchdef");
-  vs::Jval headers = to_station(fetchdef.get("headers"), false);
-  vs::Jval defurl = to_station(fetchdef.get("url"), false);
-
+// The config a fake SDK of `plugin` embeds, over `given`.
+vs::Jval sdkconfig(const std::string& plugin, const vs::Jval& given) {
+  vs::Jval config = given.ismap() ? given : vs::Jval::map();
   vs::Jval main = vs::Jval::map();
   main.set("name", vs::Jval::str(plugin));
   main.set("slug", vs::Jval::str(plugin));
   main.set("version", vs::Jval::str("1.0.0"));
+  config.set("main", main);
+  config.set("entity", vs::Jval::map());
+  return config;
+}
+
+vs::Jval bearerconfig(const std::string& plugin, bool auth) {
   vs::Jval options = vs::Jval::map();
   options.set("server", vs::Jval::map());
-  if (vin.get("auth").isbool() && vin.get("auth").boolval) {
-    vs::Jval auth = vs::Jval::map();
-    auth.set("prefix", vs::Jval::str("Bearer"));
-    options.set("auth", auth);
+  if (auth) {
+    vs::Jval prefix = vs::Jval::map();
+    prefix.set("prefix", vs::Jval::str("Bearer"));
+    options.set("auth", prefix);
   }
   vs::Jval config = vs::Jval::map();
-  config.set("main", main);
   config.set("options", options);
-  config.set("entity", vs::Jval::map());
+  return sdkconfig(plugin, config);
+}
+
+// Design 5.1 and 5.3 at the core calls the generated SDK's bridge makes:
+// the held values hoisted by position before binding, the SDK's options
+// read by _register, _inject at send. The fetchdef and the options go in
+// as const arguments, so what the SDK keeps is the input itself.
+const omni::Subject INJECT = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::string plugin = vin.get("plugin").strval;
+  std::string url = vin.get("url").strval;
+  omni::Json fetchdef = vin.get("fetchdef");
+  vs::Jval headers = to_station(fetchdef.get("headers"), false);
+  vs::Jval defurl = to_station(fetchdef.get("url"), false);
+  vs::Jval options = to_station(vin.get("options"), true);
 
   vs::StationOptions opts;
   opts.has_config = true;
   opts.proxy = "off";
   vs::Station st(opts);
+  const auto& held = vin.get("held").listval;
+  for (size_t i = 0; i < held.size(); i++) {
+    st._hoist(plugin, held[i].strval, i);
+  }
   int client = 0;
-  std::string name = st._register(&client, config, vs::Jval::map()).name;
-  std::string planted = st._plant(name, resident);
+  std::string name =
+      st._register(&client, sdkconfig(plugin, to_station(vin.get("config"), false)), options,
+                   vs::Jval::map())
+          .name;
   std::optional<vs::Injected> plan =
       st._inject(name, "live" == vin.get("mode").strval, url, headers, defurl);
 
@@ -324,13 +352,54 @@ const omni::Subject INJECT = [](const std::vector<omni::Json>& args) {
   sent.set("defurl", to_omni(plan && plan->defurl.isstr() ? plan->defurl : defurl));
   sent.set("headers", to_omni(plan ? plan->headers : headers));
   omni::Json kept = omni::Json::map();
-  kept.set("apikey", omni::Json::str(planted.empty() ? resident : planted));
-  kept.set("url", to_omni(defurl));
   kept.set("headers", to_omni(headers));
+  kept.set("options", to_omni(options));
+  kept.set("url", to_omni(defurl));
   omni::Json out = omni::Json::map();
   out.set("sent", sent);
   out.set("kept", kept);
   return out;
+};
+
+// Design 3.6: what construction hands an SDK's constructor.
+const omni::Subject CONSTRUCT = [](const std::vector<omni::Json>& args) {
+  vs::Jval spec = to_station(args[0], true);
+  return to_omni(vs::construct(spec, vs::placeholder_for(spec.get("plugin").str_or(""))));
+};
+
+// Design 5.3's placement where the SDK placed none.
+const omni::Subject FILL = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::optional<std::string> defurl;
+  if (vin.get("defurl").isstr()) {
+    defurl = vin.get("defurl").strval;
+  }
+  vs::Filled filled = vs::fill(to_station(vin.get("place"), true), vin.get("placeholder").strval,
+                               vin.get("url").strval, defurl,
+                               to_station(vin.get("headers"), true));
+  omni::Json out = omni::Json::map();
+  out.set("url", omni::Json::str(filled.url));
+  if (filled.defurl) {
+    out.set("defurl", omni::Json::str(*filled.defurl));
+  }
+  out.set("headers", to_omni(filled.headers));
+  return out;
+};
+
+// Design 16's check: "ok", or the code that refuses.
+const omni::Subject ALLOW = [](const std::vector<omni::Json>& args) {
+  const omni::Json& vin = args[0];
+  std::optional<vs::OpRef> op;
+  if (vin.get("op").ismap()) {
+    op = vs::OpRef{vin.get("op").get("entity").isstr() ? vin.get("op").get("entity").strval : "",
+                   vin.get("op").get("name").isstr() ? vin.get("op").get("name").strval : "",
+                   vin.get("op").get("action").isstr() ? vin.get("op").get("action").strval : ""};
+  }
+  std::optional<std::string> method;
+  if (vin.get("method").isstr()) {
+    method = vin.get("method").strval;
+  }
+  return omni::Json::str(vs::allow_check(to_station(vin.get("allow"), true), op, method));
 };
 
 // A fake SDK whose features init in the order given, each wrapping the
@@ -434,22 +503,10 @@ const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
   }
 
   std::string plugin = vin.get("plugin").strval;
-  vs::Jval main = vs::Jval::map();
-  main.set("name", vs::Jval::str(plugin));
-  main.set("slug", vs::Jval::str(plugin));
-  main.set("version", vs::Jval::str("1.0.0"));
-  vs::Jval auth = vs::Jval::map();
-  auth.set("prefix", vs::Jval::str("Bearer"));
-  vs::Jval options = vs::Jval::map();
-  options.set("server", vs::Jval::map());
-  options.set("auth", auth);
-  vs::Jval config = vs::Jval::map();
-  config.set("main", main);
-  config.set("options", options);
-  config.set("entity", vs::Jval::map());
+  st._hoist(plugin, vin.get("apikey").strval);
   int client = 0;
-  std::string name = st._register(&client, config, vs::Jval::map()).name;
-  st._plant(name, vin.get("apikey").strval);
+  std::string name =
+      st._register(&client, bearerconfig(plugin, true), vs::Jval::map(), vs::Jval::map()).name;
 
   omni::Json fetchdef = vin.get("fetchdef");
   std::string url = vin.get("url").strval;
@@ -496,27 +553,13 @@ const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
 };
 
 // One request through the solo gate as the generated SDK's bridge makes
-// it: refused, with its error event, or sent, with its http event.
+// it, as the operation `op` where it is given: refused, with its error
+// event, or sent, with its http event.
 const omni::Subject SOLO = [](const std::vector<omni::Json>& args) {
   const omni::Json& vin = args[0];
   std::string plugin = vin.get("plugin").strval;
   std::string url = vin.get("url").strval;
-
-  vs::Jval main = vs::Jval::map();
-  main.set("name", vs::Jval::str(plugin));
-  main.set("slug", vs::Jval::str(plugin));
-  main.set("version", vs::Jval::str("1.0.0"));
-  vs::Jval options = vs::Jval::map();
-  options.set("server", vs::Jval::map());
-  if (vin.get("auth").isbool() && vin.get("auth").boolval) {
-    vs::Jval auth = vs::Jval::map();
-    auth.set("prefix", vs::Jval::str("Bearer"));
-    options.set("auth", auth);
-  }
-  vs::Jval config = vs::Jval::map();
-  config.set("main", main);
-  config.set("options", options);
-  config.set("entity", vs::Jval::map());
+  vs::Jval config = bearerconfig(plugin, vin.get("auth").isbool() && vin.get("auth").boolval);
 
   vs::Jval sdk = vs::Jval::map();
   if (vin.has("block")) {
@@ -534,13 +577,20 @@ const omni::Subject SOLO = [](const std::vector<omni::Json>& args) {
   opts.proxy = vin.get("proxy").strval;
   vs::Station st(opts);
   int client = 0;
-  std::string name = st._register(&client, config, vs::Jval::map()).name;
+  std::string name = st._register(&client, config, vs::Jval::map(), vs::Jval::map()).name;
 
+  std::optional<vs::OpRef> op;
+  if (vin.get("op").ismap()) {
+    omni::Json given = vin.get("op");
+    op = vs::OpRef{given.get("entity").isstr() ? given.get("entity").strval : "",
+                   given.get("name").isstr() ? given.get("name").strval : "",
+                   given.get("action").isstr() ? given.get("action").strval : ""};
+  }
   omni::Json out = omni::Json::map();
   int sent = 0;
   bool hosts = false;
   std::optional<vs::StationError> refusal =
-      st._solo_refusal(name, "live" == vin.get("mode").strval, url, hosts);
+      st._solo_refusal(name, "live" == vin.get("mode").strval, url, op, "GET", hosts);
   if (refusal) {
     st.emit_err(name, "", refusal->code(), refusal->what());
     out.set("err", omni::Json::str(refusal->what()));
@@ -664,6 +714,9 @@ const DriverRow DRIVERS[] = {
     {"order", &ORDER},
     {"scrub", &SCRUB},
     {"solo", &SOLO},
+    {"construct", &CONSTRUCT},
+    {"fill", &FILL},
+    {"allow", &ALLOW},
 };
 
 // The sections this port deliberately does NOT run, with the reason - a
@@ -743,7 +796,11 @@ int main(int argc, char** argv) {
       if (set.isnone()) {
         throw omni::OmniError("corpus section missing: " + std::string(row.name));
       }
-      R.runset(set, *row.subject);
+      const omni::Subject& subject = *row.subject;
+      R.runset(set, [&subject](const std::vector<omni::Json>& args) {
+        RAN++;
+        return subject(args);
+      });
     });
   }
 

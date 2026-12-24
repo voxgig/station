@@ -266,7 +266,7 @@ namespace Voxgig.Station
 
                         if (block.ContainsKey("secret"))
                         {
-                            SecretValue(block["secret"], bpath + ".secret", found.Secrets);
+                            SecretNames(block["secret"], bpath + ".secret", found);
                         }
                         if (Descriptor.GetProp(block, "base") is string base_)
                         {
@@ -383,6 +383,26 @@ namespace Voxgig.Station
                 }
             }
             return false;
+        }
+
+        // One name, or one per credential position.
+        private static void SecretNames(object val, string path, Found found)
+        {
+            if (!(val is IList names))
+            {
+                SecretValue(val, path, found.Secrets);
+                return;
+            }
+            if (Descriptor.SecretOrdinals.Count < names.Count)
+            {
+                found.Invalid.Add(path + " lists " + names.Count.ToString(CultureInfo.InvariantCulture)
+                    + " secret names, but an instance has at most two credentials (§5.1)");
+            }
+            for (int index = 0; index < names.Count; index++)
+            {
+                SecretValue(names[index], path + "." + index.ToString(CultureInfo.InvariantCulture),
+                    found.Secrets);
+            }
         }
 
         private static void SecretValue(object val, string path, List<string> secrets)

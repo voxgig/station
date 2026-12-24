@@ -14,16 +14,20 @@
 // transport wrap lives in the generated adapter and only translated data
 // crosses this seam (the rust port's arrangement):
 //
+//   - constructPlan(...) and construction(...) before construction -
+//     the adapter's stationOptions() applies the plan to its own options
+//     map (design 3.6): the credential options out, the placeholder in;
 //   - featureBinding(...) once at init - the adapter converts the
-//     embedded config to Json, hands over the feature-name list for the
-//     3.3 wrap-position guard, and applies the returned
-//     placeholder/base to its live options map;
+//     embedded config and the options to Json and hands over the
+//     feature-name list for the 3.3 wrap-position guard. It writes
+//     nothing into the SDK's options, which an SDK reads once;
 //   - Binding.transport(...) per request - the adapter deep-clones its
-//     fetchdef before applying the injected header set and the placed
-//     URLs (copy-on-inject, design 5.3: the clone is the adapter's ONLY
-//     job there; which headers and query values change is decided here);
+//     fetchdef before applying the header set and the URLs it is handed
+//     (copy-on-inject, design 5.3: the clone is the adapter's ONLY job
+//     there; what is filled and substituted is decided here);
 //   - Binding.opStart()/opDone() from the hook bridge, keyed by the
-//     SDK's own per-op context id (design 3 item 3).
+//     SDK's own per-op context id (design 3 item 3); opStart() returns
+//     the allowlist's refusal for the adapter's PrePoint short-circuit.
 
 import Foundation
 import VoxgigStationPlugin
@@ -87,12 +91,19 @@ public final class Station {
   }
 
   /// Resolve the station a feature activation binds to: an explicit
-  /// handle (stationOptions() plants one on the feature options as a
-  /// native value the adapter reads back), else the ambient instance.
-  /// No station open -> nil: an activated feature with no opened station
-  /// is an inert no-op that emits nothing and fails nothing (design 3.1).
-  public static func from(_ explicit: Station?) -> Station? {
-    return explicit ?? current()
+  /// handle (stationOptions() plants a Construction, or a Station, on the
+  /// feature options as a native value the adapter reads back), else the
+  /// ambient instance. No station open -> nil: an activated feature with
+  /// no opened station is an inert no-op that emits nothing and fails
+  /// nothing (design 3.1).
+  public static func from(_ handle: Any?) -> Station? {
+    if let station = handle as? Station {
+      return station
+    }
+    if let made = handle as? Construction {
+      return made.station
+    }
+    return current()
   }
 
   // --- state ---
@@ -103,13 +114,21 @@ public final class Station {
     let rung: String
     let client: AnyObject
     let warnings: [String]
+    // By credential position; none at the rung none.
+    let secretnames: [String]
+    let place: Place?
 
-    init(slug: String, descriptor: Json, rung: String, client: AnyObject, warnings: [String]) {
+    init(
+      slug: String, descriptor: Json, rung: String, client: AnyObject, warnings: [String],
+      secretnames: [String], place: Place?
+    ) {
       self.slug = slug
       self.descriptor = descriptor
       self.rung = rung
       self.client = client
       self.warnings = warnings
+      self.secretnames = secretnames
+      self.place = place
     }
   }
 
@@ -119,7 +138,6 @@ public final class Station {
   private let buffer: EventBuffer
   var registry: [String: PluginEntry] = [:]
   private var order: [String] = []
-  var secretOverride: [String: String] = [:]
   var clients: [String: AnyObject] = [:]
   var aliasOf: [String: String] = [:]
   let requireProxy: Bool
@@ -274,9 +292,10 @@ public final class Station {
   // --- inverted binding (design 3.1) ---
 
   /// Build the plain options entries a generated constructor's options
-  /// map carries: the caller's options plus the station activation entry
-  /// carrying this handle. The generated station feature performs
-  /// registration and credential placement during construction. The
+  /// map carries: the caller's options, the credential options taken out
+  /// (design 3.6), plus the station activation entry carrying the
+  /// construction. The generated station feature performs registration
+  /// during construction and writes nothing into the options. The
   /// generated adapter ships a `stationOptions()` sugar that builds the
   /// SDK's own Value-map form of exactly this shape (the library cannot
   /// construct a generated SDK's value types).
@@ -285,8 +304,9 @@ public final class Station {
   /// - the leading name, else a top-level `instance` or full-ref `as`,
   /// else the station entry's own - is constructed with its block's
   /// `options` and `base` under the caller's options, one top-level key
-  /// at a time (3.5). Unnamed, the profile's base is applied at binding
-  /// time, when the slug is known.
+  /// at a time (3.5), and, where a factory gives its api's descriptor,
+  /// with the placeholder at its credential options. An unnamed instance
+  /// gets neither, as its api is known only once the SDK registers.
   public func options(_ extra: [String: Any?]? = nil) -> [String: Any?] {
     return built(nil, extra ?? [:])
   }
@@ -304,6 +324,25 @@ public final class Station {
       return nil
     }
     return Profile.instanceOptions(blockFor(ref), .map([:]))
+  }
+
+  /// The construction step for options the SDK is about to be built with
+  /// (design 3.6), for the generated adapter to apply to its own map:
+  /// `named` holds the `as` and `instance` the caller gave.
+  public func constructPlan(_ named: Json, _ options: Json) -> ConstructPlan {
+    let switched = Construct.switchedOff(options)
+    guard let ref = Station.namedRef(named) else {
+      return Construct.plan(.null, false, switched, "")
+    }
+    let auth = FactoryTable.factoryFor(Profile.refapi(ref))?.descriptor.get("auth")
+    return Construct.plan(
+      auth ?? .null, nil != auth, switched, SecretBroker.placeholderFor(ref), named: true)
+  }
+
+  /// The handle the station entry carries: what the plan took out, which
+  /// the registration that names the instance hoists or drops.
+  public func construction(_ plan: ConstructPlan, _ taken: [String: Json]) -> Construction {
+    return Construction(station: self, taken: taken, named: plan.named)
   }
 
   private func built(_ instance: String?, _ given: [String: Any?]) -> [String: Any?] {
@@ -328,28 +367,27 @@ public final class Station {
       named[key] = .str(text)
     }
 
-    var calleropts = given
+    var merged = given
     if let defaults = instanceDefaults(.map(named))?.asMap {
-      calleropts = [:]
+      merged = [:]
       for (key, val) in defaults {
-        calleropts.updateValue(Station.native(val), forKey: key)
+        merged.updateValue(Station.native(val), forKey: key)
       }
       for (key, val) in given {
-        calleropts.updateValue(val, forKey: key)
+        merged.updateValue(val, forKey: key)
       }
     }
+    merged.removeValue(forKey: "as")
+    merged.removeValue(forKey: "instance")
 
-    var out = calleropts
-    out.removeValue(forKey: "as")
-    out.removeValue(forKey: "instance")
+    let plan = constructPlan(.map(named), Station.jsonOf(merged))
+    let applied = Construct.apply(plan, merged)
+    var out = applied.options
 
     var entry = Station.stationEntry(out["feature"] ?? nil)
     entry["active"] = true
-    entry["station"] = self
-    // The entry rides in options an app may print: it keeps no caller key.
-    var keyless = calleropts
-    keyless.removeValue(forKey: "apikey")
-    entry["calleropts"] = keyless
+    entry["station"] = construction(plan, applied.taken)
+    entry["calleropts"] = applied.calleropts
     for (key, text) in names {
       entry[key] = text
     }
@@ -388,6 +426,33 @@ public final class Station {
     return rest
   }
 
+  /// Native options as Json: a value that is not JSON reads as null.
+  static func jsonOf(_ val: Any?) -> Json {
+    guard let val = val else {
+      return .null
+    }
+    switch val {
+    case let text as String:
+      return .str(text)
+    case let flag as Bool:
+      return .bool(flag)
+    case let num as Double:
+      return .num(num)
+    case let num as Int:
+      return .num(Double(num))
+    case let items as [Any?]:
+      return .list(items.map { jsonOf($0) })
+    case let entries as [String: Any?]:
+      var out: [String: Json] = [:]
+      for (key, entry) in entries {
+        out[key] = jsonOf(entry)
+      }
+      return .map(out)
+    default:
+      return .null
+    }
+  }
+
   /// A Json value in the native form options() hands back.
   static func native(_ json: Json) -> Any? {
     switch json {
@@ -416,25 +481,25 @@ public final class Station {
   /// the Swift spelling of the ts library's featureBinding(). The
   /// generated StationFeature calls it from initFeature() with the
   /// pieces the library cannot reach through generated types: the client
-  /// handle, the feature names in add order, the embedded config and
-  /// options.feature map (as Json), its own feature options (as Json -
+  /// handle, the feature names in add order, the embedded config and the
+  /// SDK's options (as Json), its own feature options (as Json -
   /// `calleropts` included when stationOptions() built them), and the
-  /// resident options.apikey.
+  /// native handle those options carry, whose Construction holds what
+  /// construction took out.
   ///
-  /// Registration at init, wrap position verified, credential
-  /// placeholder planned (a resident credential is hoisted), returns the
-  /// instructions the adapter applies - or nil when this client is
-  /// already bound (same construction, second arrival must no-op; a
-  /// genuinely second client of the same SDK class still fails the slug
-  /// check, design 10.2).
+  /// Registration at init, wrap position verified, a taken credential
+  /// hoisted or dropped (design 3.6). It writes nothing into the SDK's
+  /// options, and returns nil when this client is already bound (same
+  /// construction, second arrival must no-op; a genuinely second client
+  /// of the same SDK class still fails the slug check, design 10.2).
   public func featureBinding(
     _ client: AnyObject,
     _ featureNames: [String],
     _ config: Json,
-    _ activeFeatures: Json,
+    _ options: Json,
     _ featureOpts: Json,
-    _ residentApikey: String
-  ) throws -> Bound? {
+    _ handle: Any? = nil
+  ) throws -> Binding? {
     gate.lock()
     defer { gate.unlock() }
 
@@ -462,7 +527,7 @@ public final class Station {
           + "order is [" + featureNames.joined(separator: ", ") + "]")
     }
 
-    let (descriptor, warnings) = Descriptor.normalizeDescriptor(config, activeFeatures)
+    let (descriptor, warnings) = Descriptor.normalizeDescriptor(config, options.get("feature"))
 
     // Design 7.5: the instance named before construction rides the
     // feature options; a bare binding is the descriptor slug.
@@ -475,28 +540,30 @@ public final class Station {
           + "twice is an error (§10.2)")
     }
 
-    let profilePlugin = blockFor(slug)
+    let block = blockFor(slug)
+    let declared = declaredRef(slug)
+    let option = try Descriptor.secretOption(declared, featureOpts.get("secret"))
+    let auth = descriptor.get("auth")
+    let rung = Construct.rungOf(auth, Construct.switchedOff(options), block.get("resolve").asStr)
 
-    // Secret name precedence: the feature option (in-code, design 9
-    // config.options.secret) beats the profile, which beats the
-    // instance-derived default (an untagged instance's is the
-    // descriptor's own).
-    if let foptSecret = featureOpts.text("secret") {
-      secretOverride[slug] = foptSecret
+    var secretnames: [String] = []
+    if "none" != rung {
+      for at in Construct.ids(auth).indices {
+        secretnames.append(Descriptor.secretnameOf(declared, at, option ?? block.get("secret")))
+      }
     }
-
-    let authActive = true == descriptor.get("auth").get("active").asBool
-    let rung = !authActive ? "none" : "proxy" == profilePlugin.get("resolve").asStr ? "R2" : "R1"
 
     registry[slug] = PluginEntry(
       slug: slug, descriptor: descriptor, rung: rung, client: client,
-      warnings: warnings)
+      warnings: warnings, secretnames: secretnames,
+      place: Construct.placeOf(auth, options, rung))
     order.append(slug)
-    link?.bind(slug, descriptor, declaredRef(slug))
+    link?.bind(slug, descriptor, declared)
 
     for warning in warnings {
       warn(slug, warning)
     }
+    settleCredentials(slug, auth, options, rung, handle as? Construction)
     emit(event("construct", slug, nil, [
       "meta": .map([
         "name": descriptor.get("name"),
@@ -505,42 +572,56 @@ public final class Station {
       ])
     ]))
 
-    // Base URL precedence (design 3.5): caller opts (7) beat the profile
-    // (4), which beats the SDK's config default (1) already in
-    // options.base. `calleropts` is what stationOptions() was handed, so
-    // an explicit caller base wins; without the marker (hand-written
-    // map-form activation) the profile base is conservatively NOT
-    // applied.
-    var base: String? = nil
-    if let calleropts = featureOpts.get("calleropts").asMap,
-      nil == calleropts["base"],
-      let profileBase = profilePlugin.text("base")
-    {
-      base = profileBase
+    return Binding(station: self, entry: registry[slug]!)
+  }
+
+  // What construction took out, now that the instance is known, and what
+  // the SDK's options still hold: one warning for each (design 3.6).
+  private func settleCredentials(
+    _ name: String, _ auth: Json, _ options: Json, _ rung: String, _ pending: Construction?
+  ) {
+    let (hoisted, dropped, kept) = Construct.classify(
+      auth, pending?.taken ?? [:], options, SecretBroker.placeholderFor(name), rung)
+    let ids = Construct.ids(auth)
+
+    let took = hoisted.keys.sorted(by: Descriptor.utf8Less)
+    for option in took {
+      broker.hoist(name, hoisted[option]!, ids.firstIndex(of: option) ?? 0)
+    }
+    if !took.isEmpty {
+      warn(
+        name,
+        "a resident credential [" + took.joined(separator: ", ") + "] was hoisted out of "
+          + "the SDK's options into the broker, for instance \"" + name + "\", which places "
+          + "it on each request; prefer configuring the secret name and letting sekreto "
+          + "resolve it")
     }
 
-    var placeholder: String? = nil
-    if "none" != rung {
-      let plant = SecretBroker.placeholderFor(slug)
-      placeholder = plant
-
-      // A real credential already resident in the options is hoisted
-      // into the broker and replaced by the placeholder before
-      // construction completes (design 3.1 adopt) - optionsMap() and
-      // prepare() output become placeholder-safe from here on.
-      if !residentApikey.isEmpty && plant != residentApikey {
-        broker.hoist(slug, residentApikey)
-        warn(
-          slug,
-          "a resident credential was hoisted into the broker and replaced "
-            + "by the placeholder; prefer configuring the secret name and "
-            + "letting the provider chain resolve it")
-      }
+    for option in kept {
+      broker.hold(Construct.optionValue(options, option).asStr ?? "")
     }
-
-    let binding = Binding(station: self, entry: registry[slug]!)
-
-    return Bound(binding: binding, placeholder: placeholder, base: base)
+    var found: [String] = []
+    if !kept.isEmpty {
+      found.append(
+        "the SDK's options [" + kept.joined(separator: ", ") + "] hold a credential station "
+          + "did not put there, which the SDK places itself and station holds only to scrub"
+          + ("hmac" == auth.get("kind").asStr ? ", since station does not hold an hmac key" : ""))
+    }
+    if !dropped.isEmpty {
+      found.append(
+        "construction took [" + dropped.joined(separator: ", ") + "] out of the SDK's "
+          + "options, and instance \"" + name + "\" does not use them")
+    }
+    if found.isEmpty {
+      return
+    }
+    var fix = "; construct the SDK through station to have it hold the credential"
+    if let pending = pending {
+      fix =
+        pending.named
+        ? "" : "; pass { instance: \"" + name + "\" } to name the instance before construction"
+    }
+    warn(name, found.joined(separator: "; ") + fix)
   }
 
   /// A fresh per-operation correlation id (design 3 item 3).
@@ -575,18 +656,16 @@ public final class Station {
     return Profile.blockOf(profile, declaredRef(name))
   }
 
-  /// The secret name an instance resolves: the feature option, else its
-  /// block's, else the default derived from its declared ref.
+  /// The secret name of an instance's first credential: the one its
+  /// registration chose, else its block's, else the default derived from
+  /// its declared ref.
   func secretnameOf(_ name: String) -> String {
     gate.lock()
     defer { gate.unlock() }
-    if let named = secretOverride[name], !named.isEmpty {
+    if let named = registry[name]?.secretnames.first {
       return named
     }
-    if let named = blockFor(name).text("secret") {
-      return named
-    }
-    return Descriptor.secretnameDefault(declaredRef(name))
+    return Descriptor.secretnameOf(declaredRef(name), 0, blockFor(name).get("secret"))
   }
 
   // --- the query/observe surface (design 3.2, 6) ---
@@ -604,8 +683,8 @@ public final class Station {
         "rung": .str(entry.rung),
         "warnings": .list(entry.warnings.map { .str($0) }),
       ]
-      if "none" != entry.rung {
-        row["secretname"] = .str(secretnameOf(entry.slug))
+      if let secretname = entry.secretnames.first {
+        row["secretname"] = .str(secretname)
       }
       return .map(row)
     }

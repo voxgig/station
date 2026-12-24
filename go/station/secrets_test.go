@@ -17,7 +17,7 @@ func TestAMemoryStoresNumberIsItsTextAndANullFallsThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"pad.apikey": "1e-7", "odd.apikey": "2"} {
-		if got, err := broker.value("unit", name); nil != err || want != got {
+		if got, err := broker.value("unit", name, 0); nil != err || want != got {
 			t.Errorf("%s = %q (%v), want %q", name, got, err, want)
 		}
 	}

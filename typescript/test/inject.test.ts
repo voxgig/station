@@ -5,19 +5,20 @@ import { inspect } from 'node:util'
 
 import { Station } from '../src/Station'
 import { featureBinding } from '../src/adapter'
-import { SecretBroker } from '../src/secrets'
+import { SecretBroker, placeholderFor } from '../src/secrets'
 
 const VALUE = 'tok!en 1'
 const SENT = 'tok%21en%201'
 
 // A live client whose credential goes in the query, the way an SDK
-// generated from an `in: query` security scheme places it.
+// generated from an `in: query` security scheme places it, constructed
+// with the placeholder station's construction plants.
 function liveClient(slug: string, inner: any) {
   const client: any = { _features: [{ name: 'station' }], _mode: 'live' }
   const ctx: any = {
     client,
     utility: { fetcher: inner },
-    options: { feature: {} },
+    options: { apikey: placeholderFor(slug), feature: {} },
     config: {
       main: { slug, name: slug, version: '1.0.0' },
       options: { auth: { prefix: '' }, server: {} },

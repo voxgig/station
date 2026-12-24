@@ -288,7 +288,7 @@ func eventsOf(_ entry: OJson) throws -> OJson {
   let plugin = entry.get("plugin").asstr ?? ""
   guard
     let binding = try st.featureBinding(
-      NSObject(), ["station"], sdkConfig(plugin, plugin), .map([:]), .map([:]), "")?.binding
+      NSObject(), ["station"], sdkConfig(plugin, plugin), .map([:]), .map([:]))
   else {
     return .list([])
   }
@@ -330,29 +330,31 @@ func eventsOf(_ entry: OJson) throws -> OJson {
   return .list(shown)
 }
 
-// One request through a fake SDK's transport, its credential resident in
-// the options' apikey, the plan applied as the generated adapter applies it:
-// what the inner transport is handed, and what the SDK's own fetchdef and
-// options hold after the request.
+// One request through a fake SDK's transport, its credentials held by
+// position, which construction took out: what the inner transport is
+// handed, and what the SDK's own fetchdef and options hold after it.
 func injectOf(_ entry: OJson) throws -> OJson {
   let st = try memStation()
   defer { st.close() }
   let plugin = entry.get("plugin").asstr ?? ""
-  let resident = entry.get("apikey").asstr ?? ""
-  var options: [String: SJson] = ["server": .map([:])]
-  if case .bool(true) = entry.get("auth") {
-    options["auth"] = .map(["prefix": .str("Bearer")])
-  }
-  let config: SJson = .map([
-    "main": .map([
-      "name": .str(plugin), "slug": .str(plugin), "version": .str("1.0.0"),
-      "target": .str("swift"),
-    ]),
-    "options": .map(options),
-    "entity": .map([:]),
+  var main = stationJson(entry.get("config")).asMap ?? [:]
+  main["main"] = .map([
+    "name": .str(plugin), "slug": .str(plugin), "version": .str("1.0.0"), "target": .str("swift"),
   ])
+  main["entity"] = .map([:])
+  let config: SJson = .map(main)
+
+  let (descriptor, _) = Descriptor.normalizeDescriptor(config, .null)
+  let ids = Construct.ids(descriptor.get("auth"))
+  var held: [String: Any?] = [:]
+  for (i, value) in (entry.get("held").aslist ?? []).enumerated() where i < ids.count {
+    held.updateValue(value.asstr, forKey: ids[i])
+  }
+  let made = constructed(st.options(held))
+  let options = stationJson(entry.get("options"))
   guard
-    let bound = try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]), resident)
+    let binding = try st.featureBinding(
+      NSObject(), ["station"], config, options, made.entry, made.handle)
   else {
     return .null
   }
@@ -368,12 +370,13 @@ func injectOf(_ entry: OJson) throws -> OJson {
   }
 
   var sent: SJson = .null
-  _ = try bound.binding.transport(
-    nil, "live" == entry.get("mode").asstr, fullurl, "GET", headers,
+  _ = try binding.transport(
+    nil, "live" == entry.get("mode").asstr, fullurl, fetchdef.get("method").asstr ?? "GET",
+    headers, defurl: defurl,
     { place, injected, _ in
       sent = .map([
         "url": .str(place(fullurl)),
-        "defurl": .str(nil == injected ? defurl : place(defurl)),
+        "defurl": .str(place(defurl)),
         "headers": .map((injected ?? headers).mapValues { SJson.str($0) }),
       ])
       return true
@@ -382,9 +385,9 @@ func injectOf(_ entry: OJson) throws -> OJson {
     .map([
       "sent": sent,
       "kept": .map([
-        "apikey": .str(bound.placeholder ?? resident),
-        "url": .str(defurl),
         "headers": .map(headers.mapValues { SJson.str($0) }),
+        "options": options,
+        "url": .str(defurl),
       ]),
     ]))
 }
@@ -406,9 +409,7 @@ func orderOf(_ entry: OJson) throws -> OJson {
     "options": .map(["server": .map([:])]),
     "entity": .map([:]),
   ])
-  guard
-    let binding = try st.featureBinding(NSObject(), names, config, .map([:]), .map([:]), "")?.binding
-  else {
+  guard let binding = try st.featureBinding(NSObject(), names, config, .map([:]), .map([:])) else {
     return .null
   }
 
@@ -489,7 +490,7 @@ func scrubOf(_ entry: OJson) throws -> OJson {
 
   guard
     let binding = try bindResident(
-      st, entry.get("plugin").asstr ?? "", entry.get("apikey").asstr ?? "")?.binding
+      st, entry.get("plugin").asstr ?? "", entry.get("apikey").asstr ?? "")
   else {
     return .null
   }
@@ -503,9 +504,9 @@ func scrubOf(_ entry: OJson) throws -> OJson {
     }
   }
   let answer = entry.get("answer")
-  let send: Binding.Send<(Int64, Int64)> = { place, injected, _ in
+  let send: Binding.Send<(Int64, Int64)> = { place, _, _ in
     let sendurl = place(fullurl)
-    let senddef = nil == injected ? defurl : place(defurl)
+    let senddef = place(defurl)
     if case .bool(true) = answer.get("fail") {
       throw WireError(description: "failed: GET \(sendurl) (\(senddef))")
     }
@@ -515,7 +516,9 @@ func scrubOf(_ entry: OJson) throws -> OJson {
 
   var shown: [(String, OJson)] = []
   do {
-    _ = try binding.transport(nil, true, fullurl, "GET", headers, send) { ($0.0, $0.1) }
+    _ = try binding.transport(nil, true, fullurl, "GET", headers, defurl: defurl, send) {
+      ($0.0, $0.1)
+    }
   } catch {
     shown.append(("err", .str("\(error)")))
   }
@@ -562,7 +565,7 @@ func soloOf(_ entry: OJson) throws -> OJson {
     "options": .map(options),
     "entity": .map([:]),
   ])
-  guard let binding = try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]), "")?.binding
+  guard let binding = try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]))
   else {
     return .null
   }
@@ -575,7 +578,8 @@ func soloOf(_ entry: OJson) throws -> OJson {
   var shown: [(String, OJson)] = []
   do {
     _ = try binding.transport(
-      nil, "live" == entry.get("mode").asstr, entry.get("url").asstr ?? "", "GET", [:], send
+      nil, "live" == entry.get("mode").asstr, entry.get("url").asstr ?? "", "GET", [:],
+      op: opRef(entry.get("op")), send
     ) { ($0.0, $0.1) }
   } catch {
     shown.append(("err", .str("\(error)")))
@@ -599,7 +603,9 @@ func soloOf(_ entry: OJson) throws -> OJson {
   return OJson.mapOf(shown)
 }
 
-func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Bound? {
+// One instance of a fake SDK, live with auth, constructed through st with a
+// resident credential, which the binding hoists.
+func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Binding? {
   let config: SJson = .map([
     "main": .map([
       "name": .str(name), "slug": .str(name), "version": .str("1.0.0"), "target": .str("swift"),
@@ -607,7 +613,20 @@ func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Bou
     "options": .map(["server": .map([:]), "auth": .map(["prefix": .str("Bearer")])]),
     "entity": .map([:]),
   ])
-  return try st.featureBinding(NSObject(), ["station"], config, .map([:]), .map([:]), apikey)
+  let made = constructed(st.options(["apikey": apikey]))
+  return try st.featureBinding(
+    NSObject(), ["station"], config, .map(["feature": .map(["station": made.entry])]), made.entry,
+    made.handle)
+}
+
+// The operation a case names: an entity operation, or raw access.
+func opRef(_ op: OJson) -> OpRef? {
+  guard case .map = op else {
+    return nil
+  }
+  return OpRef(
+    entity: op.get("entity").asstr, name: op.get("name").asstr ?? "",
+    action: op.get("action").asstr)
 }
 
 // One driver per section this port RUNS. testSectionsCovered holds the
@@ -615,7 +634,9 @@ func bindResident(_ st: Station, _ name: String, _ apikey: String) throws -> Bou
 func drivers() -> [(String, Subject)] {
   let secretname: Subject = { args in
     let slug = args[0].get("slug").asstr ?? ""
-    let secretname = Descriptor.secretnameDefault(slug)
+    let secretname = try Descriptor.secretnameOf(
+      slug, whole(args[0].get("index")), given(args[0].get("secret")) ?? .null,
+      given(args[0].get("option")) ?? .null)
     return OJson.mapOf([
       ("envtoken", .str(Descriptor.envToken(slug))),
       ("secretname", .str(secretname)),
@@ -639,6 +660,41 @@ func drivers() -> [(String, Subject)] {
       ($0, .str(sent.headers[$0] ?? ""))
     }
     return OJson.mapOf([("url", .str(sent.url)), ("headers", .map(pairs))])
+  }
+
+  let construct: Subject = { args in
+    let spec = stationJson(denull(args[0]))
+    return omniJson(
+      Construct.construct(spec, SecretBroker.placeholderFor(spec.get("plugin").asStr ?? "")))
+  }
+
+  let fill: Subject = { args in
+    let spec = stationJson(denull(args[0]))
+    let at = spec.get("place")
+    let place =
+      at.isMap
+      ? Place(
+        at.get("in").asStr ?? "", at.get("name").asStr ?? "", at.get("prefix").asStr ?? "")
+      : nil
+    var headers: [String: String] = [:]
+    for (name, entry) in spec.get("headers").asMap ?? [:] {
+      headers[name] = entry.asStr
+    }
+    let out = SecretBroker.fill(
+      place, spec.get("placeholder").asStr ?? "", spec.get("url").asStr ?? "",
+      spec.get("defurl").asStr, headers)
+    var shown: [(String, OJson)] = [("headers", textMap(out.headers)), ("url", .str(out.url))]
+    if let defurl = out.defurl {
+      shown.insert(("defurl", .str(defurl)), at: 0)
+    }
+    return OJson.mapOf(shown)
+  }
+
+  let allow: Subject = { args in
+    .str(
+      Allow.check(
+        stationJson(denull(args[0].get("allow"))), opRef(args[0].get("op")),
+        args[0].get("method").asstr))
   }
 
   let descriptor: Subject = { args in
@@ -728,6 +784,9 @@ func drivers() -> [(String, Subject)] {
     ("secretname", secretname),
     ("placeholder", placeholder),
     ("substitute", substitute),
+    ("construct", construct),
+    ("fill", fill),
+    ("allow", allow),
     ("descriptor", descriptor),
     ("descriptorwarnings", descriptorwarnings),
     ("canonical", canonical),

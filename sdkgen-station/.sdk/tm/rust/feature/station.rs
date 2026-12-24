@@ -9,8 +9,9 @@ use voxgig_station::Json;
 
 use crate::core::context::Context;
 use crate::core::error::ProjectNameError;
-use crate::core::helpers::{get_str, getp, getpath, jo, json_thunk, setp};
-use crate::core::types::{Entity, Feature, FetcherFn};
+use crate::core::helpers::{get_str, getp, jo, json_thunk, setp};
+use crate::core::sdk::ProjectNameSDK;
+use crate::core::types::{Entity, Feature, FetcherFn, OutVal};
 use crate::feature::support::*;
 use crate::utility::voxgigstruct as vs;
 use crate::utility::voxgigstruct::Value;
@@ -50,7 +51,7 @@ impl Feature for StationFeature {
             return;
         }
 
-        let client = match ctx.client.borrow().clone() {
+        let client = match ctx.client.borrow().get() {
             Some(client) => client,
             None => return,
         };
@@ -69,36 +70,20 @@ impl Feature for StationFeature {
         let opts = ctx.options.borrow().clone();
         let config = ctx.config.borrow().clone();
 
-        let bound = match station::bind(station::BindSpec {
+        // The binding writes nothing into the options: station handed the
+        // constructor what the SDK should hold, and the transport places the
+        // credential (station design 3.6).
+        let binding = match station::bind(station::BindSpec {
             client: client.clone() as Rc<dyn Any>,
             config: value_json(&config),
             feature_names: names,
             active_features: value_json(&getp(&opts, "feature")),
             feature_opts: value_json(options),
-            options_base: get_str(&opts, "base").unwrap_or_default(),
-            config_base: match getpath(&["options", "base"], &config) {
-                Value::Str(base) => base,
-                _ => String::new(),
-            },
-            resident_apikey: get_str(&opts, "apikey").unwrap_or_default(),
+            options: value_json(&opts),
         }) {
-            Some(bound) => bound,
+            Some(binding) => binding,
             None => return,
         };
-
-        // Apply the binding's mutation set to the live options map (shared
-        // with the client and every context): the profile base (station
-        // design 3.5) and the credential placeholder - prepare_auth then
-        // emits the placeholder, and the transport swaps in the real value
-        // at send time, below every recording feature.
-        if let Some(base) = &bound.base {
-            setp(&opts, "base", Value::str(base.clone()));
-        }
-        if let Some(placeholder) = &bound.placeholder {
-            setp(&opts, "apikey", Value::str(placeholder.clone()));
-        }
-
-        let binding = bound.binding.clone();
         self.binding = Some(binding.clone());
 
         // Wrap the transport: clone-and-replace like every transport
@@ -112,9 +97,14 @@ impl Feature for StationFeature {
     // Hook bridge (station design 3 item 3): operation semantics
     // correlated with the http events via the op context's own id.
 
+    // An operation the allowlist refuses ends before its point is chosen
+    // (station design 16).
     fn pre_point(&mut self, ctx: &Rc<Context>) {
         if let Some(binding) = &self.binding {
             binding.op_start(&ctx.id);
+            if let Some(err) = binding.refused(&ctx.id, op_ref(ctx).as_ref()) {
+                ctx.out_set("point", OutVal::Err(ctx.make_error(&err.code, &err.message())));
+            }
         }
     }
 
@@ -140,7 +130,7 @@ fn station_transport(
     fullurl: &str,
     fetchdef: &Value,
 ) -> Result<Value, ProjectNameError> {
-    let live = match ctx.client.borrow().clone() {
+    let live = match ctx.client.borrow().get() {
         Some(client) => "live" == *client.mode.borrow(),
         None => false,
     };
@@ -168,12 +158,19 @@ fn station_transport(
         (_, Some(bytes)) => station::Body::Bytes(bytes),
         _ => station::Body::None,
     };
+    let defurl = match getp(fetchdef, "url") {
+        Value::Str(url) => Some(url),
+        _ => None,
+    };
+    let op = op_ref(ctx);
     let call = station::Call {
         live,
         fullurl,
+        defurl: defurl.as_deref(),
         method: &method,
         headers: &headers,
         body,
+        op: op.as_ref(),
     };
 
     // The library already emitted a failure's events; it surfaces through
@@ -194,20 +191,27 @@ fn station_transport(
 
     // Copy-on-inject (station design 5.3): the generated request machinery
     // shares references (ctrl.explain.fetchdef IS this fetchdef), so the
-    // real value only ever enters a deep clone.
-    let senddef = if plan.headers.is_some() || plan.manual_redirect {
+    // placeholder station fills and the real value only ever enter a deep
+    // clone, whose string headers are those `plan.headers` lists.
+    let senddef = if plan.copies() {
         let cloned = vs::clone(fetchdef);
-        if let Some(injected) = &plan.headers {
-            if !matches!(getp(&cloned, "headers"), Value::Map(_)) {
-                setp(&cloned, "headers", Value::empty_map());
+        if let Some(sent) = &plan.headers {
+            let fresh = Value::empty_map();
+            if let Value::Map(hm) = getp(&cloned, "headers") {
+                for (name, val) in hm.borrow().iter() {
+                    let named = sent.keys().any(|key| key.eq_ignore_ascii_case(name));
+                    if !named && !matches!(val, Value::Str(_)) {
+                        setp(&fresh, name, val.clone());
+                    }
+                }
             }
-            let hm = getp(&cloned, "headers");
-            for (name, val) in injected.iter() {
-                setp(&hm, name, Value::str(val.clone()));
+            for (name, val) in sent.iter() {
+                setp(&fresh, name, Value::str(val.clone()));
             }
+            setp(&cloned, "headers", fresh);
         }
-        if let Value::Str(defurl) = getp(&cloned, "url") {
-            setp(&cloned, "url", Value::str(plan.place(&defurl)));
+        if let Some(defurl) = &defurl {
+            setp(&cloned, "url", Value::str(plan.place(defurl)));
         }
         if plan.manual_redirect {
             setp(&cloned, "redirect", Value::str("manual"));
@@ -381,6 +385,28 @@ fn op_identity(ctx: &Rc<Context>) -> (String, String) {
         }
     }
     (entity, opname)
+}
+
+// The operation as the allowlist reads it: an action rides the op's input as
+// `$action`.
+fn op_ref(ctx: &Rc<Context>) -> Option<station::OpRef> {
+    let op = ctx.op.borrow();
+    let input = if "data" == op.input { &ctx.reqdata } else { &ctx.reqmatch };
+    let action = get_str(&input.borrow(), "$action").unwrap_or_default();
+    station::OpRef::named(&op.entity, &op.name, &action)
+}
+
+// The context holds its client as an Option before sdkgen 4.80, and as a
+// ClientRef, whose own get() is called in its place, since.
+#[allow(dead_code)]
+trait HeldClient {
+    fn get(&self) -> Option<Rc<ProjectNameSDK>>;
+}
+
+impl HeldClient for Option<Rc<ProjectNameSDK>> {
+    fn get(&self) -> Option<Rc<ProjectNameSDK>> {
+        self.clone()
+    }
 }
 
 // The context holds its entity as an Rc before sdkgen 4.73, and as a Weak

@@ -1,6 +1,9 @@
 # The steps tools/fixtures.sh and tools/traffic.sh share, sourced by both.
 # The caller sets ROOT (this checkout), OUT (where the SDKs go) and
 # CREATE_SDKGEN, and VALIDPACK_HOME before it generates with `validpack`.
+# SDKGEN names an sdkgen release to generate with in place of the one the
+# scaffold takes, and SDKGEN_HOME an sdkgen checkout's package root to
+# link in its place, for a release not yet published.
 
 step() {
   local log=$1; shift
@@ -22,6 +25,14 @@ generate() {
   (cd "$OUT" && step "$log" npm create "@voxgig/sdkgen@$CREATE_SDKGEN" -- "$name" -o "$dir" -d "$def")
   (
     cd "$OUT/$dir/.sdk"
+    local from
+    if [ -n "${SDKGEN_HOME:-}" ]; then
+      step "$log" link_sdkgen "$SDKGEN_HOME"
+      from=" from $SDKGEN_HOME at $(git -C "$SDKGEN_HOME" rev-parse --short HEAD 2>/dev/null || echo 'no commit')"
+    elif [ -n "${SDKGEN:-}" ]; then
+      step "$log" npm install --no-audit --no-fund "@voxgig/sdkgen@$SDKGEN"
+    fi
+    echo "fixtures: $dir: sdkgen $(npx --no-install voxgig-sdkgen --version)${from:-}"
     for target in "$@"; do
       step "$log" npx --no-install voxgig-sdkgen target add "$target"
     done
@@ -40,6 +51,32 @@ generate() {
     done
     step "$log" npm run generate
   )
+}
+
+# The checkout is linked into the project's node_modules, and so are the
+# checkout's own copies of its peers, in place of the project's, which
+# are moved aside: TypeScript cannot name a type from a second copy, and
+# the checkout is left as it is.
+link_sdkgen() {
+  node - "$1" <<'EOF'
+const Fs = require('node:fs')
+const Path = require('node:path')
+const home = Fs.realpathSync(process.argv[2])
+const peers = Object.keys(require(Path.join(home, 'package.json')).peerDependencies || {})
+for (const name of ['@voxgig/sdkgen', ...peers]) {
+  const from = '@voxgig/sdkgen' === name ? home : Path.join(home, 'node_modules', name)
+  if (!Fs.existsSync(from)) { continue }
+  const at = Path.join('node_modules', name)
+  const aside = Path.join('node_modules', '.sdkgen-aside', name)
+  if (null != Fs.lstatSync(at, { throwIfNoEntry: false })) {
+    Fs.mkdirSync(Path.dirname(aside), { recursive: true })
+    Fs.renameSync(at, aside)
+  }
+  Fs.mkdirSync(Path.dirname(at), { recursive: true })
+  Fs.symlinkSync(from, at)
+  console.log('linked ' + at + ' -> ' + from)
+}
+EOF
 }
 
 # npm installs a peer dependency it can resolve, which would give the SDK the

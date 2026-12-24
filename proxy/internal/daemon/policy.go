@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,10 +41,54 @@ func envtoken(name string) string {
 }
 
 // secretnameDefault derives the default sekreto name for an instance ref
-// (§5.1): envtoken lowercased plus `.apikey` - `voxgig-solardemo` →
-// `voxgig_solardemo.apikey`, `stripe$test` → `stripe_test.apikey`.
-func secretnameDefault(ref string) string {
+// by position (§5.1): envtoken lowercased plus `.apikey` for the first,
+// `.secret` for the second - `voxgig-solardemo` → `voxgig_solardemo.apikey`,
+// `stripe$test` → `stripe_test.apikey`, `lob` → `lob.secret`.
+func secretnameDefault(ref string, index int) string {
+	if index == 1 {
+		return strings.ToLower(envtoken(ref)) + ".secret"
+	}
 	return strings.ToLower(envtoken(ref)) + ".apikey"
+}
+
+var secretPositions = []string{"first", "second"}
+
+// configuredSecrets reads a profile's `secret` by position (§5.1): one
+// name, the first, or a list of at most two, an empty list naming none.
+// fault is the refusal in the library's words, its code last.
+func configuredSecrets(raw any) (names []string, fault string) {
+	if name, is := raw.(string); is {
+		if !sekreto.ValidName(name) {
+			return nil, "secret name rejected by sekreto: " + jsonText(name) + " (station_secret_name)"
+		}
+		return []string{name}, ""
+	}
+	list, is := raw.([]any)
+	if !is {
+		return nil, "secret name rejected by sekreto: " + jsonText(raw) + " (station_secret_name)"
+	}
+	if len(list) > len(secretPositions) {
+		return nil, fmt.Sprintf("secret lists %d secret names, but an instance has at most "+
+			"two credentials (station_config_invalid)", len(list))
+	}
+	names = make([]string, len(list))
+	for i, item := range list {
+		name, is := item.(string)
+		if !is || !sekreto.ValidName(name) {
+			return nil, secretPositions[i] + " secret name rejected by sekreto: " + jsonText(item) +
+				" (station_secret_name)"
+		}
+		names[i] = name
+	}
+	return names, ""
+}
+
+func jsonText(v any) string {
+	var out bytes.Buffer
+	if err := encodeJSON(&out, v); err != nil {
+		return fmt.Sprint(v)
+	}
+	return out.String()
 }
 
 // refapi returns the api half of a ref: the substring before the first
@@ -102,6 +147,12 @@ func (e instanceEntry) mode() string {
 	policy, _ := e["policy"].(map[string]any)
 	m, _ := policy["mode"].(string)
 	return m
+}
+
+// allow is the instance's §16 allowlist, or nil.
+func (e instanceEntry) allow() any {
+	policy, _ := e["policy"].(map[string]any)
+	return policy["allow"]
 }
 
 func (e instanceEntry) hosts() []string {
@@ -250,8 +301,9 @@ func loadStationConfig(path string, profileName string) (*stationConfig, error) 
 	baseApi, overApi := asMap(base["api"]), asMap(overlay["api"])
 	baseSdk, overSdk := asMap(base["sdk"]), asMap(overlay["sdk"])
 
+	refs := mergedKeys(baseSdk, overSdk)
 	sdk := map[string]instanceEntry{}
-	for _, ref := range mergedKeys(baseSdk, overSdk) {
+	for _, ref := range refs {
 		a := refapi(ref)
 		sdk[ref] = shallow(
 			asMap(baseApi[a]), asMap(baseSdk[ref]),
@@ -261,13 +313,10 @@ func loadStationConfig(path string, profileName string) (*stationConfig, error) 
 
 	// A configured secret name sekreto would reject is caught at load,
 	// not first request (§14 station_secret_name).
-	for ref, entry := range sdk {
-		if name, has := entry["secret"]; has && name != nil {
-			if !sekreto.ValidName(name) {
-				shown, _ := jsjson.Marshal(name)
-				return nil, fmt.Errorf(
-					"station: %s profile %q sdk %q: secret name rejected by sekreto: %s (station_secret_name)",
-					path, profileName, ref, shown)
+	for _, ref := range refs {
+		if name, has := sdk[ref]["secret"]; has && name != nil {
+			if _, fault := configuredSecrets(name); fault != "" {
+				return nil, fmt.Errorf("station: %s profile %q sdk %q: %s", path, profileName, ref, fault)
 			}
 		}
 	}
@@ -286,12 +335,16 @@ func providersOf(profile map[string]any) []any {
 }
 
 // Approval is one blessed base/hosts/name triple (§8.3). NEVER a secret
-// value - the state file persists exactly these fields.
+// value - the state file persists exactly these fields. Kind is the
+// credential's kind as the registration live at approval declared it,
+// empty where none did; Secrets is absent from an older daemon's state.
 type Approval struct {
 	Ref        string   `json:"ref"`
 	Base       string   `json:"base,omitempty"`
 	Hosts      []string `json:"hosts"`
 	Secret     string   `json:"secret"` // sekreto NAME, never a value
+	Secrets    []string `json:"secrets,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
 	ApprovedAt string   `json:"approvedAt"`
 }
 
@@ -306,7 +359,10 @@ type Effective struct {
 	State      string // pending | approved
 	Covered    bool   // a proxy-side profile entry exists for the ref
 	Hosts      []string
-	Secret     string // sekreto name
+	Secret     string   // sekreto name
+	Secrets    []string // sekreto names by position, Secret first
+	Kind       string   // the approval's kind; empty unless approved with one
+	Allow      any      // the §16 allowlist, nil where the profile has none
 	Base       string
 	Resolve    string // library | proxy
 	Capture    string // meta | headers | full
@@ -378,28 +434,38 @@ func (p *PolicyStore) entryFor(ref string) (instanceEntry, bool) {
 	return e, ok
 }
 
-// secretNameFor is the proxy-side instance→secret-name mapping (§8.3:
-// never taken from the client): the config's explicit `secret`, else the
-// §5.1 derivation from the ref.
-func (p *PolicyStore) secretNameFor(ref string) string {
+// Known reports whether the profile declares ref or an approval names it.
+func (p *PolicyStore) Known(ref string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, declared := p.entryFor(ref)
+	_, approved := p.approvals[ref]
+	return declared || approved
+}
+
+// secretNamesFor is the proxy-side instance→secret-name mapping (§8.3:
+// never taken from the client), by position: the names the config's
+// `secret` gives, else the §5.1 derivation from the ref.
+func (p *PolicyStore) secretNamesFor(ref string) []string {
+	names := []string{secretnameDefault(ref, 0), secretnameDefault(ref, 1)}
 	if entry, ok := p.entryFor(ref); ok {
-		if name := entry.str("secret"); name != "" {
-			return name
-		}
+		configured, _ := configuredSecrets(entry["secret"])
+		copy(names, configured)
 	}
-	return secretnameDefault(ref)
+	return names
 }
 
 // approvedLocked reports the standing approval for ref, if it is still
 // valid: any later change to the config-derived parts of the triple
-// (base, hosts, secret name) re-enters pending (§8.3). Config parts the
+// (base, hosts, secret names) re-enters pending (§8.3). Config parts the
 // profile does not declare are governed by the blessed snapshot itself.
 func (p *PolicyStore) approvedLocked(ref string) *Approval {
 	approval, ok := p.approvals[ref]
 	if !ok {
 		return nil
 	}
-	if approval.Secret != p.secretNameFor(ref) {
+	names := p.secretNamesFor(ref)
+	if approval.Secret != names[0] || (approval.Secrets != nil && !equalStrings(approval.Secrets, names)) {
 		return nil
 	}
 	if entry, covered := p.entryFor(ref); covered {
@@ -432,10 +498,12 @@ func (p *PolicyStore) EffectiveFor(ref string) Effective {
 }
 
 func (p *PolicyStore) effectiveLocked(ref string) Effective {
+	names := p.secretNamesFor(ref)
 	eff := Effective{
 		Ref:     ref,
 		State:   StatePending,
-		Secret:  p.secretNameFor(ref),
+		Secret:  names[0],
+		Secrets: names,
 		Resolve: "library",
 		Capture: "meta",
 		Mode:    ModeLive,
@@ -457,11 +525,13 @@ func (p *PolicyStore) effectiveLocked(ref string) Effective {
 		}
 		eff.Base = entry.str("base")
 		eff.AgentWrite = entry.agentWrite()
+		eff.Allow = entry.allow()
 	}
 	if approval := p.approvedLocked(ref); approval != nil {
 		eff.State = StateApproved
 		eff.Approved = approval
 		eff.Hosts = approval.Hosts
+		eff.Kind = approval.Kind
 		if approval.Base != "" {
 			eff.Base = approval.Base
 		}
@@ -469,7 +539,9 @@ func (p *PolicyStore) effectiveLocked(ref string) Effective {
 	return eff
 }
 
-func (p *PolicyStore) Approve(ref string, descriptorBase string) (Approval, error) {
+// Approve blesses ref's triple. The kind comes from the registration live
+// now, the operator's to see in the approval: a later one cannot change it.
+func (p *PolicyStore) Approve(ref string, descriptorBase string, descriptorKind string) (Approval, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -493,11 +565,14 @@ func (p *PolicyStore) Approve(ref string, descriptorBase string) (Approval, erro
 			"cannot determine a hosts allowlist for %q: no proxy-side policy.hosts or base, and no live registration supplies a base", ref)
 	}
 
+	names := p.secretNamesFor(ref)
 	approval := Approval{
 		Ref:        ref,
 		Base:       base,
 		Hosts:      hosts,
-		Secret:     p.secretNameFor(ref),
+		Secret:     names[0],
+		Secrets:    names,
+		Kind:       credentialKind(descriptorKind),
 		ApprovedAt: p.now().UTC().Format(time.RFC3339),
 	}
 	p.approvals[ref] = approval
@@ -507,6 +582,15 @@ func (p *PolicyStore) Approve(ref string, descriptorBase string) (Approval, erro
 	}
 	p.bumpLocked(ref)
 	return approval, nil
+}
+
+// credentialKind is kind where it is one the descriptor names (§4), else "".
+func credentialKind(kind string) string {
+	switch kind {
+	case "apikey", "bearer", "basic", "hmac":
+		return kind
+	}
+	return ""
 }
 
 // hostOfURL extracts the lowercased hostname of a base URL, "" when it

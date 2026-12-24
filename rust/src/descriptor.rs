@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
+use crate::error::StationError;
 use crate::jsonx::{jget, jobj, js_number, js_string, jtext};
 
 pub fn envtoken(name: &str) -> String {
@@ -30,7 +32,97 @@ pub fn envtoken(name: &str) -> String {
 /// lowercased, plus '.apikey'. sekreto's envkey() then yields exactly the
 /// env var the SDK's README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
 pub fn secretname_default(slug: &str) -> String {
-    format!("{}.apikey", envtoken(slug).to_lowercase())
+    secretname_at(slug, 0)
+}
+
+/// The default name of the credential at `index`: Basic's password, the
+/// second, is '.secret'.
+pub fn secretname_at(slug: &str, index: usize) -> String {
+    let suffix = if 1 == index { ".secret" } else { ".apikey" };
+    format!("{}{}", envtoken(slug).to_lowercase(), suffix)
+}
+
+/// A block's `secret` names credentials by position; a string is a list of
+/// one.
+pub fn written_secret(secret: Option<&Json>, index: usize) -> Option<String> {
+    let name = match secret {
+        Some(Json::List(items)) => items.get(index),
+        Some(one) if 0 == index => Some(one),
+        _ => None,
+    };
+    match name {
+        Some(Json::Str(text)) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
+pub const SECRET_ORDINALS: [&str; 2] = ["first", "second"];
+
+/// A profile's `secret` and the station feature's option are checked alike:
+/// one name, or a list of at most two, each a name sekreto accepts.
+pub fn check_secret(secret: &Json, place: &str) -> Result<(), StationError> {
+    let rejected = |ordinal: &str, name: &Json| {
+        StationError::new(
+            "station_secret_name",
+            format!(
+                "{}{}secret name rejected by sekreto: {}",
+                place,
+                ordinal,
+                canonical_serialize(name)
+            ),
+        )
+    };
+    let named = |name: &Json| matches!(name, Json::Str(text) if validname(text));
+    let names = match secret {
+        Json::List(names) => names,
+        one if named(one) => return Ok(()),
+        one => return Err(rejected("", one)),
+    };
+    if SECRET_ORDINALS.len() < names.len() {
+        return Err(StationError::new(
+            "station_config_invalid",
+            format!(
+                "{}secret lists {} secret names, but an instance has at most two \
+                 credentials (§5.1)",
+                place,
+                names.len()
+            ),
+        ));
+    }
+    match names.iter().position(|name| !named(name)) {
+        Some(at) => Err(rejected(&format!("{} ", SECRET_ORDINALS[at]), &names[at])),
+        None => Ok(()),
+    }
+}
+
+/// The station feature's own `secret` option: unset when null or '', its
+/// default, and otherwise checked, since the SDK passes any value through.
+pub fn secret_option(
+    reference: &str,
+    option: Option<&Json>,
+) -> Result<Option<Json>, StationError> {
+    match option {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(text)) if text.is_empty() => Ok(None),
+        Some(set) => {
+            let place = format!(
+                "instance \"{}\" feature \"station\" option \"secret\": ",
+                reference
+            );
+            check_secret(set, &place).map(|_| Some(set.clone()))
+        }
+    }
+}
+
+/// The option, as `secret_option` returns it, replaces the block's whole
+/// wherever it is set.
+pub fn secretname_of(
+    reference: &str,
+    index: usize,
+    secret: Option<&Json>,
+    option: Option<&Json>,
+) -> String {
+    written_secret(option.or(secret), index).unwrap_or_else(|| secretname_at(reference, index))
 }
 
 fn legacy_slug(name: &str) -> String {
@@ -115,7 +207,11 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
     let target = sentinel(main, "target", "unknown");
 
     let mut server: Vec<Json> = Vec::new();
-    if let Some(Json::Map(svr)) = jget(options, "server") {
+    let svr = match jget(options, "server") {
+        Some(found) if matches!(jget(found, "variable"), Some(Json::Map(_))) => jget(found, "variable"),
+        found => found,
+    };
+    if let Some(Json::Map(svr)) = svr {
         for (key, val) in svr.iter() {
             server.push(jobj(vec![
                 ("name", jtext(key.clone())),
@@ -124,27 +220,7 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
         }
     }
 
-    let auth_cfg = jget(options, "auth");
-    let auth_active = matches!(auth_cfg, Some(found) if !matches!(found, Json::Null));
-    let auth_prefix = match auth_cfg {
-        Some(found) if auth_active => textor(found, "prefix"),
-        _ => String::new(),
-    };
-    let mut auth_entries = vec![
-        ("active", Json::Bool(auth_active)),
-        ("prefix", jtext(auth_prefix)),
-        ("secretname", jtext(secretname_default(&slug))),
-    ];
-    // sdkgen writes these only where they differ from a header named Authorization.
-    if let Some(found) = auth_cfg.filter(|_| auth_active) {
-        for key in ["name", "in"] {
-            let text = strdef(found, key);
-            if !text.is_empty() {
-                auth_entries.push((key, jtext(text)));
-            }
-        }
-    }
-    let auth = jobj(auth_entries);
+    let auth = auth_of(config, &slug);
 
     let mut entities = BTreeMap::new();
     if let Some(Json::Map(entdefs)) = jget(config, "entity") {
@@ -257,6 +333,99 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
     ]);
 
     (descriptor, warnings)
+}
+
+// sdkgen writes `auth.name` and `auth.in` only where they differ from a
+// header named Authorization, and its newer configs `in` on the scheme alone.
+fn auth_of(config: &Json, slug: &str) -> Json {
+    let own = match jget(config, "options").and_then(|o| jget(o, "auth")) {
+        None | Some(Json::Null) => None,
+        found => found,
+    };
+    let active = own.is_some_and(|o| !matches!(jget(o, "active"), Some(Json::Bool(false))));
+    let prefix = own.map(|o| textor(o, "prefix")).unwrap_or_default();
+    let mut entries = vec![
+        ("active", Json::Bool(active)),
+        ("prefix", jtext(prefix.clone())),
+        ("secretname", jtext(secretname_default(slug))),
+    ];
+    let Some(own) = own.filter(|_| active) else {
+        entries.push(("credential", Json::List(Vec::new())));
+        return jobj(entries);
+    };
+
+    let primary = primary_scheme(config);
+    let name = strdef(own, "name");
+    if !name.is_empty() {
+        entries.push(("name", jtext(name)));
+    }
+    let own_in = strdef(own, "in");
+    let at: Option<Json> = if !own_in.is_empty() {
+        Some(jtext(own_in))
+    } else {
+        primary.and_then(|p| jget(p, "auth")).and_then(|a| jget(a, "in")).cloned()
+    };
+    if let Some(Json::Str(text)) = &at {
+        if !text.is_empty() {
+            entries.push(("in", jtext(text.clone())));
+        }
+    }
+
+    let kind = credential_kind(primary.and_then(|p| jget(p, "kind")), own, &prefix, at.as_ref());
+    let options: Vec<String> = match jget(config, "needs") {
+        Some(Json::List(needs)) if !needs.is_empty() => needs.iter().take(2).map(js_string).collect(),
+        _ if "basic" == kind => vec!["apikey".to_string(), "secret".to_string()],
+        _ => vec!["apikey".to_string()],
+    };
+    let credential = options
+        .into_iter()
+        .enumerate()
+        .map(|(i, option)| {
+            jobj(vec![
+                ("option", jtext(option)),
+                ("secretname", jtext(secretname_at(slug, i))),
+            ])
+        })
+        .collect();
+    entries.push(("kind", jtext(kind)));
+    entries.push(("credential", Json::List(credential)));
+    jobj(entries)
+}
+
+// The scheme whose `needs` are the config's, else the first.
+fn primary_scheme(config: &Json) -> Option<&Json> {
+    let schemes: Vec<&Json> = match jget(config, "schemes") {
+        Some(Json::List(items)) => items.iter().filter(|s| matches!(s, Json::Map(_))).collect(),
+        _ => Vec::new(),
+    };
+    let needs = jget(config, "needs").map(|n| n.json());
+    schemes
+        .iter()
+        .find(|s| matches!(jget(s, "needs"), Some(own @ Json::List(_)) if needs == Some(own.json())))
+        .or(schemes.first())
+        .copied()
+}
+
+const KINDS: [&str; 4] = ["apikey", "bearer", "basic", "hmac"];
+
+fn credential_kind(declared: Option<&Json>, own: &Json, prefix: &str, at: Option<&Json>) -> String {
+    if let Some(Json::Str(kind)) = declared {
+        if KINDS.contains(&kind.as_str()) {
+            return kind.clone();
+        }
+    }
+    if matches!(jget(own, "basic"), Some(Json::Bool(true))) {
+        return "basic".to_string();
+    }
+    let header = match at {
+        None | Some(Json::Null) => true,
+        Some(Json::Str(text)) => "header" == text,
+        Some(_) => false,
+    };
+    if "bearer" == prefix.to_lowercase() && header {
+        return "bearer".to_string();
+    }
+    "apikey".to_string()
 }
 
 /// bytewise, no insignificant whitespace, minimal JSON escaping. The

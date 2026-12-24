@@ -6,6 +6,10 @@ import json
 import math
 import re
 
+from voxgig_sekreto import validname
+
+from .error import StationError
+
 _ENVTOKEN_RE = re.compile(r'[^A-Z0-9]+')
 
 
@@ -17,12 +21,67 @@ def envtoken(name):
     return _ENVTOKEN_RE.sub('_', str(name or '').upper()).strip('_')
 
 
-def secretname_default(slug):
+def secretname_default(slug, index=None):
     """The default sekreto name for a plugin (design station.md 5.1):
     envtoken(slug) lowercased, plus '.apikey'. sekreto's envkey() then
     yields exactly the env var the SDK's README documents:
-    gnarly_pets.apikey -> GNARLY_PETS_APIKEY."""
-    return envtoken(slug).lower() + '.apikey'
+    gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential,
+    Basic's password, takes '.secret'."""
+    return envtoken(slug).lower() + ('.secret' if 1 == index else '.apikey')
+
+
+def written_secret(secret, index):
+    """The name a block's `secret` writes at a credential position, or
+    None: it names credentials by position, and a string is a list of
+    one."""
+    if isinstance(secret, (list, tuple)):
+        name = secret[index] if index < len(secret) else None
+    else:
+        name = secret if 0 == index else None
+    return name if isinstance(name, str) and '' != name else None
+
+
+SECRET_ORDINALS = ('first', 'second')
+
+
+def check_secret(secret, where):
+    """A profile's `secret` and the station feature's option are checked
+    alike: one name, or a list of at most two, each a name sekreto
+    accepts."""
+    if not isinstance(secret, (list, tuple)):
+        if not validname(secret):
+            raise StationError(
+                'station_secret_name',
+                where + 'secret name rejected by sekreto: ' + json_text(secret))
+        return
+    if len(SECRET_ORDINALS) < len(secret):
+        raise StationError(
+            'station_config_invalid',
+            where + 'secret lists ' + str(len(secret)) + ' secret names, but '
+            'an instance has at most two credentials (§5.1)')
+    for i, name in enumerate(secret):
+        if not validname(name):
+            raise StationError(
+                'station_secret_name',
+                where + SECRET_ORDINALS[i] + ' secret name rejected by sekreto: ' +
+                json_text(name))
+
+
+def secret_option(ref, option):
+    """The station feature's own `secret` option: unset when None or '',
+    its default, and otherwise checked, since the SDK passes any value
+    through."""
+    if option is None or '' == option:
+        return None
+    check_secret(option, 'instance "' + ref + '" feature "station" option "secret": ')
+    return option
+
+
+def secretname_of(ref, index, secret=None, option=None):
+    """The option replaces the block's `secret` whole wherever it is set."""
+    governing = secret_option(ref, option)
+    name = written_secret(secret if governing is None else governing, index)
+    return secretname_default(ref, index) if name is None else name
 
 
 def parse_json(text):
@@ -154,19 +213,12 @@ def normalize_descriptor(config, active_features=None):
 
     server = []
     svr = options.get('server') or {}
+    if isinstance(svr, dict) and isinstance(svr.get('variable'), dict):
+        svr = svr['variable']
     for k in sorted(svr.keys()):
         server.append({'name': k, 'value': text_of(svr[k])})
 
-    optauth = options.get('auth') if isinstance(options.get('auth'), dict) else {}
-    auth = {
-        'active': options.get('auth') is not None,
-        'prefix': _textor(optauth.get('prefix')),
-        'secretname': secretname_default(slug),
-    }
-    # sdkgen writes these only where they differ from a header named Authorization.
-    for key in ('name', 'in'):
-        if _nonempty(optauth.get(key)):
-            auth[key] = optauth[key]
+    auth = _auth_of(config, slug)
 
     entities = {}
     entdefs = config.get('entity') or {}
@@ -251,6 +303,69 @@ def normalize_descriptor(config, active_features=None):
     }
 
     return descriptor, warnings
+
+
+_KINDS = ('apikey', 'bearer', 'basic', 'hmac')
+
+
+def _auth_of(config, slug):
+    # sdkgen writes `auth.name` and `auth.in` only where they differ from
+    # a header named Authorization, and its newer configs `in` on the
+    # scheme alone.
+    given = (config.get('options') or {}).get('auth')
+    opts = given if isinstance(given, dict) else {}
+    active = given is not None and opts.get('active') is not False
+    auth = {
+        'active': active,
+        'prefix': _textor(opts.get('prefix')),
+        'secretname': secretname_default(slug),
+        'credential': [],
+    }
+    if not active:
+        return auth
+
+    primary = _primary_scheme(config) or {}
+    if _nonempty(opts.get('name')):
+        auth['name'] = opts['name']
+    scheme_auth = primary.get('auth') if isinstance(primary.get('auth'), dict) else {}
+    where = opts['in'] if _nonempty(opts.get('in')) else scheme_auth.get('in')
+    if _nonempty(where):
+        auth['in'] = where
+
+    auth['kind'] = _credential_kind(primary.get('kind'), opts, where)
+
+    needs = config.get('needs')
+    if isinstance(needs, list) and 0 < len(needs):
+        names = [text_of(n) for n in needs[:2]]
+    else:
+        names = ['apikey', 'secret'] if 'basic' == auth['kind'] else ['apikey']
+    auth['credential'] = [{'option': option,
+                           'secretname': secretname_default(slug, i)}
+                          for i, option in enumerate(names)]
+    return auth
+
+
+def _primary_scheme(config):
+    # The scheme whose `needs` are the config's, else the first.
+    schemes = config.get('schemes')
+    schemes = [s for s in schemes if isinstance(s, dict)] \
+        if isinstance(schemes, list) else []
+    needs = config.get('needs')
+    for scheme in schemes:
+        if isinstance(scheme.get('needs'), list) and scheme['needs'] == needs:
+            return scheme
+    return schemes[0] if schemes else None
+
+
+def _credential_kind(declared, opts, where):
+    if declared in _KINDS:
+        return declared
+    if opts.get('basic') is True:
+        return 'basic'
+    if 'bearer' == str(opts.get('prefix') or '').lower() \
+            and (where is None or 'header' == where):
+        return 'bearer'
+    return 'apikey'
 
 
 # A surrogate pair held as two characters, or a surrogate with no partner.

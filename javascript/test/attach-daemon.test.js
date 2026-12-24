@@ -11,6 +11,7 @@ const { deepStrictEqual, equal, ok, rejects } = require('node:assert')
 
 const { Station } = require('../src/Station')
 const { featureBinding } = require('../src/adapter')
+const { placeholderFor } = require('../src/secrets')
 
 // station-attach.md §8: the library against the real daemon from proxy/,
 // built with `make -C proxy build`. It skips, naming why, when absent.
@@ -116,10 +117,11 @@ async function withTestkit(config, transcript, run) {
   }
 }
 
+// Constructed with the placeholder station's construction plants.
 function boundTo(st) {
   const client = { _features: [{ name: 'station' }], _mode: 'live' }
   const ctx = {
-    client, options: { feature: {} },
+    client, options: { apikey: placeholderFor('acme'), feature: {} },
     utility: { fetcher: () => { throw new Error('nothing may go direct') } },
     config: {
       main: { slug: 'acme', name: 'acme', version: '1.0.0' },

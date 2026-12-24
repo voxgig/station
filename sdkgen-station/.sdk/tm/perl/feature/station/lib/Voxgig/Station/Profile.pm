@@ -375,39 +375,68 @@ sub resolve_profile {
 # `stripe_test.apikey` and would silently share one credential.
 #
 # Two instances that EXPLICITLY name one secret are not a collision -
-# that is the shared-key case the api-level `secret` exists for.
+# that is the shared-key case the api-level `secret` exists for. Both
+# positions count, the second derived as `.secret` (§5.1).
 sub _checksecrets {
     my ( $sdk, $profile_name ) = @_;
     my @refs = sort keys %$sdk;
 
     for my $ref (@refs) {
-        my $name = $sdk->{$ref}{secret};
-        next if !defined $name;
-        next if Voxgig::Sekreto::validname($name);
-
-        Voxgig::Station::Error::fail( 'station_secret_name',
-            'profile "' . $profile_name . '" sdk "' . $ref
-              . '": secret name rejected by sekreto: '
-              . Voxgig::Station::Descriptor::canonical_serialize($name) );
+        my $secret = $sdk->{$ref}{secret};
+        next if !defined $secret;
+        Voxgig::Station::Descriptor::check_secret( $secret,
+            'profile "' . $profile_name . '" sdk "' . $ref . '": ' );
     }
 
+    # Every first name before any second, so a collision of first names
+    # reads the same whatever the second names hold.
     my %seen;
-    for my $ref (@refs) {
-        my $written = $sdk->{$ref}{secret};
-        my $derived = !defined $written || '' eq $written;
-        my $name =
-          $derived ? Voxgig::Station::Descriptor::secretname_default($ref) : $written;
+    for my $index ( 0 .. $#{ Voxgig::Station::Descriptor::SECRET_ORDINALS() } ) {
+        for my $ref (@refs) {
+            my $written =
+              Voxgig::Station::Descriptor::written_secret( $sdk->{$ref}{secret}, $index );
+            my $derived = !defined $written;
+            my $name =
+              $derived
+              ? Voxgig::Station::Descriptor::secretname_default( $ref, $index )
+              : $written;
 
-        if ( exists $seen{$name} && ( $derived || $seen{$name}[1] ) ) {
-            Voxgig::Station::Error::fail( 'station_secret_collision',
-                'profile "' . $profile_name . '": instances "' . $seen{$name}[0]
-                  . '" and "' . $ref . '" both resolve to secret name "' . $name
-                  . '", so they would share one credential; name it explicitly '
-                  . 'on each, or at the api level to share it deliberately (§5.1)' );
+            my $prior = $seen{$name};
+            if ( defined $prior && ( $derived || $prior->{derived} ) ) {
+                Voxgig::Station::Error::fail(
+                    'station_secret_collision',
+                    $prior->{ref} eq $ref
+                    ? 'profile "'
+                      . $profile_name
+                      . '": instance "'
+                      . $ref
+                      . '" resolves both its credentials to secret name "'
+                      . $name
+                      . '", so they would be one value; name the second '
+                      . 'explicitly too, as a list (§5.1)'
+                    : 'profile "'
+                      . $profile_name
+                      . '": instances '
+                      . _credential_of($prior)
+                      . ' and '
+                      . _credential_of( { ref => $ref, index => $index } )
+                      . ' both resolve to secret name "'
+                      . $name
+                      . '", so they would share one credential; name it '
+                      . 'explicitly on each, or at the api level to share it '
+                      . 'deliberately (§5.1)'
+                );
+            }
+            $seen{$name} = { ref => $ref, index => $index, derived => $derived }
+              unless defined $prior;
         }
-        $seen{$name} = [ $ref, $derived ] unless exists $seen{$name};
     }
     return;
+}
+
+sub _credential_of {
+    my ($at) = @_;
+    return '"' . $at->{ref} . '"' . ( 0 == $at->{index} ? '' : ' (second credential)' );
 }
 
 # The block that governs an instance: its own, else its api's.

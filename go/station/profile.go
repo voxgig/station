@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	plugin "github.com/voxgig/plugin/go/plugin"
-	"github.com/voxgig/sekreto/go/sekreto"
 )
 
 func FindConfigFile(from string) string {
@@ -355,41 +354,56 @@ func checkSecrets(sdk map[string]map[string]any, profileName string) error {
 	sort.Strings(refs)
 
 	for _, ref := range refs {
-		if name, has := sdk[ref]["secret"]; has && nil != name {
-			if !sekreto.ValidName(name) {
-				return fail("station_secret_name",
-					"profile \""+profileName+"\" sdk \""+ref+
-						"\": secret name rejected by sekreto: "+CanonicalSerialize(name))
+		if secret := sdk[ref]["secret"]; nil != secret {
+			err := checkSecret(secret, "profile \""+profileName+"\" sdk \""+ref+"\": ")
+			if nil != err {
+				return err
 			}
 		}
 	}
 
+	// All first names before any second: a clash of first names reads alike.
 	type holder struct {
 		ref     string
+		index   int
 		derived bool
 	}
 	seen := map[string]holder{}
-	for _, ref := range refs {
-		written, _ := sdk[ref]["secret"].(string)
-		derived := "" == written
-		name := written
-		if derived {
-			name = SecretnameDefault(ref)
-		}
+	for index := range secretOrdinals {
+		for _, ref := range refs {
+			name := writtenSecret(sdk[ref]["secret"], index)
+			derived := "" == name
+			if derived {
+				name = SecretnameDefault(ref, index)
+			}
 
-		prior, has := seen[name]
-		if has && (derived || prior.derived) {
-			return fail("station_secret_collision",
-				"profile \""+profileName+"\": instances \""+prior.ref+
-					"\" and \""+ref+"\" both resolve to secret name \""+name+
-					"\", so they would share one credential; name it explicitly "+
-					"on each, or at the api level to share it deliberately (§5.1)")
-		}
-		if !has {
-			seen[name] = holder{ref: ref, derived: derived}
+			prior, has := seen[name]
+			if has && (derived || prior.derived) {
+				if prior.ref == ref {
+					return fail("station_secret_collision",
+						"profile \""+profileName+"\": instance \""+ref+"\" resolves "+
+							"both its credentials to secret name \""+name+"\", so they "+
+							"would be one value; name the second explicitly too, as a list (§5.1)")
+				}
+				return fail("station_secret_collision",
+					"profile \""+profileName+"\": instances "+credentialLabel(prior.ref, prior.index)+
+						" and "+credentialLabel(ref, index)+" both resolve to secret name \""+name+
+						"\", so they would share one credential; name it explicitly "+
+						"on each, or at the api level to share it deliberately (§5.1)")
+			}
+			if !has {
+				seen[name] = holder{ref: ref, index: index, derived: derived}
+			}
 		}
 	}
 	return nil
+}
+
+func credentialLabel(ref string, index int) string {
+	if 0 == index {
+		return "\"" + ref + "\""
+	}
+	return "\"" + ref + "\" (second credential)"
 }
 
 func providersOf(profile map[string]any) []any {

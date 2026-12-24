@@ -51,6 +51,11 @@ const List<String> CODES = [
   'station_feature_unknown',
   'station_feature_option',
   'station_feature_order',
+
+  // The allowlist (design 16): an operation, or a method, a policy does
+  // not admit.
+  'station_op_allow',
+  'station_method_allow',
 ];
 
 class StationError implements Exception {

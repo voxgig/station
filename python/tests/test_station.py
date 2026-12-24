@@ -326,11 +326,11 @@ class TestBinding(unittest.TestCase):
         Station.reset()
         os.environ.pop('GNARLY_PETS_APIKEY', None)
 
-    def test_placeholder_planted_and_injected(self):
+    def test_placeholder_injected_and_nothing_written(self):
         st = Station({'config': None})
         ctx, log = bind(st)
 
-        self.assertEqual('[station:gnarly-pets]', ctx.options['apikey'])
+        self.assertEqual({'apikey': ''}, ctx.options)
 
         fetchdef = {'method': 'GET',
                     'headers': {'authorization': 'Bearer [station:gnarly-pets]'}}
@@ -610,8 +610,9 @@ class TestBinding(unittest.TestCase):
         # without a config file.
         st = Station({'config': None})
         bind(st)
+        log = []
         client = FakeClient()
-        utility = FakeUtility(base_fetcher([]))
+        utility = FakeUtility(base_fetcher(log))
         ctx = FakeCtx(client, utility, {'apikey': ''})
         adapter = adapter_feature(st, None)
         client.features.append(adapter)
@@ -621,7 +622,11 @@ class TestBinding(unittest.TestCase):
                          sorted(p['name'] for p in st.plugins()))
         # 7.2: distinct placeholders, or the injection seam cannot tell
         # which credential a header wants.
-        self.assertEqual('[station:gnarly-pets$test]', ctx.options['apikey'])
+        client.mode = 'test'
+        ctx.utility.fetcher(ctx, 'http://localhost:8903/api/pet',
+                            {'method': 'GET', 'headers': {}})
+        self.assertEqual('Bearer [station:gnarly-pets$test]',
+                         log[0]['fetchdef']['headers']['authorization'])
         # 5.1: the derived secret name follows the INSTANCE.
         tagged = [p for p in st.plugins()
                   if 'gnarly-pets$test' == p['name']][0]
@@ -658,18 +663,98 @@ class TestBinding(unittest.TestCase):
                          built[-1]['feature']['station']['instance'])
         st.close()
 
-    def test_policy_allow_is_enforcement_not_a_default(self):
+    def test_the_sdks_own_options_allow_are_left_as_they_were(self):
         st = Station({'config': {
             'station': 1,
             'profiles': {'default': {'sdk': {'gnarly-pets': {'policy': {
-                'allow': {'op': ['find', 'list'], 'method': ['GET']}}}}}},
+                'allow': {'op': ['load', 'list'], 'method': ['GET']}}}}}},
         }})
-        # Unlike `base`, which is a default the caller may override, an
-        # allowlist is ENFORCEMENT: policy wins on the keys it sets.
-        ctx, _log = bind(st, options={'apikey': '',
-                                      'allow': {'op': 'everything'}})
-        self.assertEqual({'op': 'find,list', 'method': 'GET'},
+        ctx, _log = bind(st, options={'apikey': '', 'allow': {
+            'op': 'create,load,list', 'method': 'GET,POST'}})
+        self.assertEqual({'op': 'create,load,list', 'method': 'GET,POST'},
                          ctx.options['allow'])
+        st.close()
+
+    def test_an_entity_op_the_policy_does_not_admit_is_refused_at_prepoint(self):
+        st = Station({'config': {
+            'station': 1,
+            'profiles': {'default': {'sdk': {'gnarly-pets': {'policy': {
+                'allow': {'op': ['load', 'pet.list']}}}}}},
+        }})
+        client = FakeClient()
+        client.features = [types.SimpleNamespace(name='station')]
+        ctx = FakeCtx(client, FakeUtility(base_fetcher([])), {'apikey': ''})
+        binding = feature_binding(ctx, {'active': True, 'station': st})
+
+        def opctx(entity, name, reqmatch=None):
+            return types.SimpleNamespace(
+                op=types.SimpleNamespace(entity=entity, name=name, input='match'),
+                reqmatch=reqmatch or {}, out={}, entity=None, result=None)
+
+        refused = opctx('pet', 'create')
+        binding.PrePoint(refused)
+        self.assertEqual('station_op_allow', refused.out['point'].code)
+        self.assertEqual('station_op_allow: operation "pet.create" denied by '
+                         'the allow.op policy of plugin "gnarly-pets"',
+                         str(refused.out['point']))
+
+        for entity, name in (('pet', 'load'), ('pet', 'list')):
+            admitted = opctx(entity, name)
+            binding.PrePoint(admitted)
+            self.assertNotIn('point', admitted.out, entity + '.' + name)
+
+        acted = opctx('pet', 'create', {'$action': 'adopt'})
+        binding.PrePoint(acted)
+        self.assertEqual('station_op_allow: operation "pet.create:adopt" denied '
+                         'by the allow.op policy of plugin "gnarly-pets"',
+                         str(acted.out['point']))
+
+        self.assertEqual(['station_op_allow', 'station_op_allow'],
+                         [e['err']['code'] for e in st.events()
+                          if 'error' == e['kind']])
+        st.close()
+
+    def test_each_request_meets_the_policy_in_the_transport_in_test_mode_too(self):
+        st = Station({'config': {
+            'station': 1,
+            'profiles': {'default': {'sdk': {'gnarly-pets': {'policy': {
+                'allow': {'op': ['pet.load', 'direct'], 'method': ['get']}}}}}},
+        }})
+        log = []
+        ctx, _log = bind(st, mode='test', log=log)
+
+        def send(op, method):
+            fctx = types.SimpleNamespace(
+                client=ctx.client,
+                op=None if op is None else types.SimpleNamespace(**op))
+            return ctx.utility.fetcher(fctx, 'https://api.x.com/v1',
+                                       {'method': method, 'headers': {}})
+
+        self.assertEqual(200, send({'entity': 'pet', 'name': 'load'}, 'GET')[0]['status'])
+        self.assertEqual(200, send({'entity': '_', 'name': 'direct'}, 'GET')[0]['status'])
+        self.assertEqual('station_op_allow',
+                         send({'entity': 'pet', 'name': 'remove'}, 'GET')[1].code)
+        self.assertEqual('station_method_allow',
+                         send({'entity': '_', 'name': 'direct'}, 'POST')[1].code)
+        self.assertEqual('station_method_allow', send(None, 'DELETE')[1].code)
+        self.assertEqual(2, len(log))
+        st.close()
+
+    def test_an_api_level_allow_reaches_a_tagged_instance(self):
+        st = Station({'config': {
+            'station': 1,
+            'profiles': {'default': {'api': {'gnarly-pets': {'policy': {
+                'allow': {'method': ['GET']}}}}}},
+        }})
+        client = FakeClient()
+        client.features = [types.SimpleNamespace(name='station')]
+        ctx = FakeCtx(client, FakeUtility(base_fetcher([])), {'apikey': ''})
+        feature_binding(ctx, {'active': True, 'station': st, 'as': 'eu'})
+        _res, err = ctx.utility.fetcher(
+            types.SimpleNamespace(client=client), 'https://api.x.com/v1',
+            {'method': 'POST', 'headers': {}})
+        self.assertEqual('station_method_allow: method "POST" denied by the '
+                         'allow.method policy of plugin "gnarly-pets$eu"', str(err))
         st.close()
 
     def test_hosts_policy_denies_off_list_egress(self):
@@ -776,19 +861,22 @@ class TestBinding(unittest.TestCase):
         self.assertEqual('manual', log[0]['fetchdef']['redirect'])
         st.close()
 
-    def test_adopt_hoists_a_resident_credential(self):
+    def test_a_credential_the_binding_finds_is_the_sdks_and_scrubbed(self):
         st = Station({'config': None})
         ctx, log = bind(st, options={'apikey': 'resident-9'})
-        self.assertEqual('[station:gnarly-pets]', ctx.options['apikey'])
-        warns = [e for e in st.events() if 'station' == e['kind'] and
-                 'hoisted' in str((e.get('meta') or {}).get('warn', ''))]
+        self.assertEqual({'apikey': 'resident-9'}, ctx.options)
+        warns = [e['meta']['warn'] for e in st.events()
+                 if 'station' == e['kind'] and 'gnarly-pets' == e.get('plugin')
+                 and 'warn' in (e.get('meta') or {})]
         self.assertEqual(1, len(warns))
+        self.assertIn('[apikey]', warns[0])
+        self.assertIn('through station', warns[0])
 
-        # The hoisted value is what gets injected, and the scrub hides it.
+        # The SDK places what it holds; station places nothing over it.
         fetchdef = {'method': 'GET',
-                    'headers': {'authorization': '[station:gnarly-pets]'}}
+                    'headers': {'authorization': 'Bearer resident-9'}}
         ctx.utility.fetcher(ctx, 'http://localhost:8903/api/pet', fetchdef)
-        self.assertEqual('resident-9',
+        self.assertEqual('Bearer resident-9',
                          log[0]['fetchdef']['headers']['authorization'])
         self.assertEqual('[redacted]', st.redact('resident-9'))
         st.close()
@@ -1450,13 +1538,14 @@ class TestDeclarative(unittest.TestCase):
 
     def test_an_unnamed_connect_warns_that_options_cannot_reach(self):
         st = Station({'config': cfg(sdk={'pad': {
+            'base': 'http://127.0.0.1:9',
             'options': {'headers': {'x-api-version': '1'}}}})})
         client = st.connect(FakeSDK, {'prefix': '/mine'})
         self.assertNotIn('headers', client.options)
         warns = [e['meta']['warn'] for e in st.events()
                  if 'pad' == e.get('plugin') and 'warn' in (e.get('meta') or {})]
         self.assertEqual(1, len(warns))
-        self.assertIn('[headers]', warns[0])
+        self.assertIn('[base, headers]', warns[0])
         self.assertIn('{ instance: "pad" }', warns[0])
         st.close()
 
@@ -1580,6 +1669,21 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual({'warmed': [], 'missed': ['pad$typo']},
                          st.warm(['pad$typo']))
         self.assertEqual([], asked)
+        st.close()
+
+    def test_warm_asks_for_the_first_name_a_list_of_secret_names_writes(self):
+        st = Station({'config': cfg(
+            api={'pad': {'secret': ['shared.key', 'shared.pass']}},
+            sdk={'pad$a': {}, 'pad$b': {'secret': []}})})
+        asked = []
+
+        def value(_instance, secretname):
+            asked.append(secretname)
+            return 'sk'
+        st._broker.value = value
+
+        self.assertEqual(['pad$a', 'pad$b'], st.warm()['warmed'])
+        self.assertEqual(['pad_b.apikey', 'shared.key'], sorted(asked))
         st.close()
 
     def test_warm_answers_a_hoisted_credential_for_its_own_instance_alone(self):

@@ -172,10 +172,14 @@ Future<void> main(List<String> args) async {
     fail('pad is not registered at rung R1: $plugins');
   }
 
-  final placeholder = options['apikey'];
+  // Binding writes nothing into the SDK's options (design station.md 3.6):
+  // the transport puts the placeholder where the SDK put no credential.
+  if (null != options['apikey']) {
+    fail('the binding wrote the SDK\'s options');
+  }
   final res = await utility.fetcher(ctx, 'https://pad.example/items', <String, dynamic>{
     'method': 'GET',
-    'headers': {'authorization': 'Bearer $placeholder'},
+    'headers': <String, dynamic>{},
   });
   if (res is Error || res is Exception) {
     fail('the request failed: $res');

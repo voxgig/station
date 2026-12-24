@@ -12,6 +12,8 @@ const (
 	CodeProtocol      = "station_protocol"
 	CodeBodyLimit     = "station_body_limit"
 	CodeHostAllow     = "station_host_allow"
+	CodeOpAllow       = "station_op_allow"
+	CodeMethodAllow   = "station_method_allow"
 	CodeBlocked       = "station_blocked"
 	CodeGrantExpired  = "station_grant_expired"
 	CodeSecretNoValue = "station_secret_no_value"

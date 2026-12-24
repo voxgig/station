@@ -1,6 +1,344 @@
 {
  "primary": {
   "station": {
+   "allow": {
+    "set": [
+     {
+      "doc": true,
+      "id": "allow#op-named",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ],
+        "op": [
+         "load",
+         "list"
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "load"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "doc": true,
+      "id": "allow#op-refused",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ],
+        "op": [
+         "load",
+         "list"
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "create"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#op-any-case-trimmed",
+      "in": {
+       "allow": {
+        "op": [
+         " LOAD "
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "load"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#op-by-entity",
+      "in": {
+       "allow": {
+        "op": [
+         "planet.load"
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "load"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#op-by-entity-refuses-another",
+      "in": {
+       "allow": {
+        "op": [
+         "planet.load"
+        ]
+       },
+       "op": {
+        "entity": "moon",
+        "name": "load"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#op-by-action",
+      "in": {
+       "allow": {
+        "op": [
+         "planet.update:terraform"
+        ]
+       },
+       "op": {
+        "action": "terraform",
+        "entity": "planet",
+        "name": "update"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#op-action-needs-the-action",
+      "in": {
+       "allow": {
+        "op": [
+         "planet.update:terraform"
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "update"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#op-star",
+      "in": {
+       "allow": {
+        "op": [
+         "*"
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "remove"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "doc": true,
+      "id": "allow#direct-by-name",
+      "in": {
+       "allow": {
+        "op": [
+         "direct"
+        ]
+       },
+       "op": {
+        "name": "direct"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#direct-refused",
+      "in": {
+       "allow": {
+        "op": [
+         "load"
+        ]
+       },
+       "op": {
+        "name": "direct"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#star-does-not-admit-raw-access",
+      "in": {
+       "allow": {
+        "op": [
+         "*"
+        ]
+       },
+       "op": {
+        "name": "direct"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#graphql-by-name",
+      "in": {
+       "allow": {
+        "op": [
+         "graphql"
+        ]
+       },
+       "op": {
+        "name": "graphql"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#graphql-is-not-direct",
+      "in": {
+       "allow": {
+        "op": [
+         "graphql"
+        ]
+       },
+       "op": {
+        "name": "direct"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#op-empty-list-refuses-all",
+      "in": {
+       "allow": {
+        "op": []
+       },
+       "op": {
+        "entity": "planet",
+        "name": "load"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#method-named",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ],
+        "op": [
+         "load",
+         "list"
+        ]
+       },
+       "method": "GET"
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#method-any-case",
+      "in": {
+       "allow": {
+        "method": [
+         " get "
+        ]
+       },
+       "method": "GET"
+      },
+      "out": "ok"
+     },
+     {
+      "doc": true,
+      "id": "allow#method-refused",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ],
+        "op": [
+         "load",
+         "list"
+        ]
+       },
+       "method": "POST"
+      },
+      "out": "station_method_allow"
+     },
+     {
+      "id": "allow#op-before-method",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ],
+        "op": [
+         "load",
+         "list"
+        ]
+       },
+       "method": "POST",
+       "op": {
+        "entity": "planet",
+        "name": "create"
+       }
+      },
+      "out": "station_op_allow"
+     },
+     {
+      "id": "allow#method-list-alone",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ]
+       },
+       "op": {
+        "entity": "planet",
+        "name": "create"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#method-list-alone-refuses",
+      "in": {
+       "allow": {
+        "method": [
+         "GET"
+        ]
+       },
+       "method": "DELETE",
+       "op": {
+        "entity": "planet",
+        "name": "create"
+       }
+      },
+      "out": "station_method_allow"
+     },
+     {
+      "id": "allow#no-policy",
+      "in": {
+       "method": "DELETE",
+       "op": {
+        "entity": "planet",
+        "name": "create"
+       }
+      },
+      "out": "ok"
+     },
+     {
+      "id": "allow#empty-policy",
+      "in": {
+       "allow": {},
+       "method": "DELETE",
+       "op": {
+        "entity": "planet",
+        "name": "create"
+       }
+      },
+      "out": "ok"
+     }
+    ]
+   },
    "canonical": {
     "set": [
      {
@@ -2231,6 +2569,1358 @@
        },
        "station": 1
       }
+     },
+     {
+      "doc": true,
+      "id": "config#secret-lists-two-names",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "lob": {
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "lob": {
+           "active": true,
+           "feature": {},
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#secret-list-at-the-api-level",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "lob": {
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         },
+         "sdk": {
+          "lob$eu": {}
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {
+          "lob": {
+           "active": true,
+           "feature": {},
+           "secret": [
+            "lob.user",
+            "lob.pass"
+           ]
+          }
+         },
+         "feature": {},
+         "sdk": {
+          "lob$eu": {
+           "active": true,
+           "feature": {}
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "id": "config#secret-empty-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "lob": {
+           "secret": []
+          }
+         }
+        }
+       },
+       "station": 1
+      },
+      "out": {
+       "profiles": {
+        "default": {
+         "api": {},
+         "feature": {},
+         "sdk": {
+          "lob": {
+           "active": true,
+           "feature": {},
+           "secret": []
+          }
+         },
+         "secrets": {
+          "providers": [
+           {
+            "kind": "env"
+           }
+          ]
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_config_secret: profiles.default.sdk.a.secret.1 is not a valid sekreto name, so it cannot be a name and must not be a value: \"sk-live-abc123\"",
+      "id": "config#secret-value-inside-a-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            "sk-live-abc123"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_secret: profiles.default.sdk.a.secret.1 contains an unbroken alphanumeric run of 24 or more characters, which is not a name anybody writes",
+      "id": "config#secret-run-bound-inside-a-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            "550e8400e29b41d4a716446655440000"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_config_invalid: profiles.default.sdk.a.secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "config#secret-three-names",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            "c.d",
+            "e.f"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: profiles.default.api.lob.secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "config#secret-three-names-at-the-api-level",
+      "in": {
+       "profiles": {
+        "default": {
+         "api": {
+          "lob": {
+           "secret": [
+            "a.b",
+            "c.d",
+            "e.f"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: Expected field profiles.default.sdk.a.secret to be at least 1 of nil, string, [child,string], but found list",
+      "id": "config#secret-empty-string-in-a-list",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "",
+            "c.d"
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: Expected field profiles.default.sdk.a.secret to be at least 1 of nil, string, [child,string], but found string",
+      "id": "config#secret-empty-string",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": ""
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     },
+     {
+      "err": "station_config_invalid: Expected field profiles.default.sdk.a.secret to be at least 1 of nil, string, [child,string], but found list",
+      "id": "config#secret-list-holds-strings-only",
+      "in": {
+       "profiles": {
+        "default": {
+         "sdk": {
+          "a": {
+           "secret": [
+            "a.b",
+            3
+           ]
+          }
+         }
+        }
+       },
+       "station": 1
+      }
+     }
+    ]
+   },
+   "construct": {
+    "set": [
+     {
+      "doc": true,
+      "id": "construct#known-bearer-places-the-placeholder",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "headers": {
+         "x-trace": "1"
+        },
+        "token": "RESIDENT"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "headers": {
+         "x-trace": "1"
+        }
+       },
+       "dropped": [],
+       "hoisted": {
+        "token": "RESIDENT"
+       },
+       "kept": [],
+       "options": {
+        "headers": {
+         "x-trace": "1"
+        },
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#known-nothing-resident",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {},
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#known-renamed-header",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "name": "X-API-Key",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "apikey": "K"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {
+        "apikey": "K"
+       },
+       "kept": [],
+       "options": {
+        "apikey": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "x-api-key",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#known-query",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "in": "query",
+        "kind": "apikey",
+        "name": "api_key",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {},
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "apikey": "[station:notes]"
+       },
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#known-cookie",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "in": "cookie",
+        "kind": "apikey",
+        "name": "session",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {},
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "apikey": "[station:notes]"
+       },
+       "place": {
+        "in": "cookie",
+        "name": "session",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "construct#unknown-strips-the-fixed-ids",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": false,
+       "opts": {
+        "apikey": "OLD",
+        "base": "https://eu.example.com",
+        "password": "",
+        "token": "RESIDENT",
+        "username": "u"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "base": "https://eu.example.com"
+       },
+       "dropped": [
+        "apikey",
+        "username"
+       ],
+       "hoisted": {
+        "token": "RESIDENT"
+       },
+       "kept": [],
+       "options": {
+        "base": "https://eu.example.com"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#unknown-nothing-resident",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "name": "X-API-Key",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": false,
+       "opts": {},
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {},
+       "place": {
+        "in": "header",
+        "name": "x-api-key",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#unknown-sdkgen4",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": false,
+       "opts": {
+        "apikey": "RESIDENT",
+        "secret": "S"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [
+        "secret"
+       ],
+       "hoisted": {
+        "apikey": "RESIDENT"
+       },
+       "kept": [],
+       "options": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "construct#basic-hoists-both-and-places-none",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "username",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "password",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "password": "p",
+        "username": "u"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {
+        "password": "p",
+        "username": "u"
+       },
+       "kept": [],
+       "options": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Basic"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#basic-sdkgen4",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "secret",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "apikey": "u"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {
+        "apikey": "u"
+       },
+       "kept": [],
+       "options": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Basic"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#basic-ids-nest",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "admin.user",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "admin.pass",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "admin": {
+         "pass": "p",
+         "user": "u"
+        }
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {
+        "admin.pass": "p",
+        "admin.user": "u"
+       },
+       "kept": [],
+       "options": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Basic"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "construct#hmac-is-left-in-the-sdk",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "key.id",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "key.secret",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "hmac",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "key": {
+         "id": "kid",
+         "secret": "ks"
+        },
+        "token": "T"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [
+        "token"
+       ],
+       "hoisted": {},
+       "kept": [
+        "key.id",
+        "key.secret"
+       ],
+       "options": {
+        "key": {
+         "id": "kid",
+         "secret": "ks"
+        }
+       },
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#hmac-unknown-keeps-key",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "key.id",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "key.secret",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "hmac",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": false,
+       "opts": {
+        "key": {
+         "id": "kid",
+         "secret": "ks"
+        }
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [
+        "key.id",
+        "key.secret"
+       ],
+       "options": {
+        "key": {
+         "id": "kid",
+         "secret": "ks"
+        }
+       },
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#hmac-sdkgen4-known",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "secret",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "hmac",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "apikey": "kid",
+        "secret": "ks",
+        "username": "u"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [
+        "username"
+       ],
+       "hoisted": {},
+       "kept": [
+        "apikey",
+        "secret"
+       ],
+       "options": {
+        "apikey": "kid",
+        "secret": "ks"
+       },
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#hmac-sdkgen4-unknown-strips",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         },
+         {
+          "option": "secret",
+          "secretname": "notes.secret"
+         }
+        ],
+        "kind": "hmac",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": false,
+       "opts": {
+        "apikey": "kid",
+        "secret": "ks"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [
+        "apikey",
+        "secret"
+       ],
+       "hoisted": {},
+       "kept": [],
+       "options": {},
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#no-scheme-drops-a-resident-key",
+      "in": {
+       "auth": {
+        "active": false,
+        "credential": [],
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "apikey": "K"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [
+        "apikey"
+       ],
+       "hoisted": {},
+       "kept": [],
+       "options": {},
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#switched-off-sdkgen4",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "apikey": "K",
+        "auth": null
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "auth": null
+       },
+       "dropped": [
+        "apikey"
+       ],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "auth": null
+       },
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#switched-off",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "auth": {
+         "active": false
+        }
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "auth": {
+         "active": false
+        }
+       },
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "auth": {
+         "active": false
+        }
+       },
+       "place": false,
+       "rung": "none"
+      }
+     },
+     {
+      "id": "construct#resolve-proxy-is-r2",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {},
+       "plugin": "notes",
+       "resolve": "proxy"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R2"
+      }
+     },
+     {
+      "id": "construct#caller-renames-the-credential",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "auth": {
+         "name": "X-Token",
+         "prefix": "Token"
+        }
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "auth": {
+         "name": "X-Token",
+         "prefix": "Token"
+        }
+       },
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "auth": {
+         "name": "X-Token",
+         "prefix": "Token"
+        },
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "x-token",
+        "prefix": "Token"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#caller-empty-name-and-prefix",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "auth": {
+         "name": "",
+         "prefix": ""
+        }
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "auth": {
+         "name": "",
+         "prefix": ""
+        }
+       },
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "auth": {
+         "name": "",
+         "prefix": ""
+        },
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#dotted-id-nests",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "partner.key",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "name": "X-Partner-Key",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "partner": {
+         "key": "K",
+         "region": "eu"
+        }
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "partner": {
+         "region": "eu"
+        }
+       },
+       "dropped": [],
+       "hoisted": {
+        "partner.key": "K"
+       },
+       "kept": [],
+       "options": {
+        "partner": {
+         "key": "[station:notes]",
+         "region": "eu"
+        }
+       },
+       "place": {
+        "in": "header",
+        "name": "x-partner-key",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#unknown-derived-id-stays-in-the-sdk",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "partnerkey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "name": "X-Partner-Key",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": false,
+       "opts": {
+        "partnerkey": "K"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {
+        "partnerkey": "K"
+       },
+       "dropped": [],
+       "hoisted": {},
+       "kept": [
+        "partnerkey"
+       ],
+       "options": {
+        "partnerkey": "K"
+       },
+       "place": {
+        "in": "header",
+        "name": "x-partner-key",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#known-derived-id",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "partnerkey",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "name": "X-Partner-Key",
+        "prefix": "",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "partnerkey": "K"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {
+        "partnerkey": "K"
+       },
+       "kept": [],
+       "options": {
+        "partnerkey": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "x-partner-key",
+        "prefix": ""
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#empty-and-non-string-values-are-not-held",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "apikey": 7,
+        "token": ""
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R1"
+      }
+     },
+     {
+      "id": "construct#own-placeholder-is-not-held",
+      "in": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "notes.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "notes.apikey"
+       },
+       "known": true,
+       "opts": {
+        "token": "[station:notes]"
+       },
+       "plugin": "notes"
+      },
+      "out": {
+       "calleropts": {},
+       "dropped": [],
+       "hoisted": {},
+       "kept": [],
+       "options": {
+        "token": "[station:notes]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "rung": "R1"
+      }
      }
     ]
    },
@@ -3518,6 +5208,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "gnarly_pets.apikey"
+         }
+        ],
+        "kind": "bearer",
         "prefix": "Bearer",
         "secretname": "gnarly_pets.apikey"
        },
@@ -3609,6 +5306,7 @@
       "out": {
        "auth": {
         "active": false,
+        "credential": [],
         "prefix": "",
         "secretname": "joplin.apikey"
        },
@@ -3700,6 +5398,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "voxgigsolardemo.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "",
         "secretname": "voxgigsolardemo.apikey"
        },
@@ -3760,6 +5465,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "invoiceindex.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "",
         "secretname": "invoiceindex.apikey"
        },
@@ -3797,6 +5509,7 @@
       "out": {
        "auth": {
         "active": false,
+        "credential": [],
         "prefix": "",
         "secretname": "solardemo.apikey"
        },
@@ -3837,6 +5550,7 @@
       "out": {
        "auth": {
         "active": false,
+        "credential": [],
         "prefix": "",
         "secretname": "solardemo.apikey"
        },
@@ -3990,6 +5704,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "solardemo.apikey"
+         }
+        ],
+        "kind": "bearer",
         "prefix": "Bearer",
         "secretname": "solardemo.apikey"
        },
@@ -4122,6 +5843,7 @@
       "out": {
        "auth": {
         "active": false,
+        "credential": [],
         "prefix": "",
         "secretname": "solardemo.apikey"
        },
@@ -4192,7 +5914,14 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "taskpad.apikey"
+         }
+        ],
         "in": "query",
+        "kind": "apikey",
         "name": "api_key",
         "prefix": "",
         "secretname": "taskpad.apikey"
@@ -4235,8 +5964,886 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "taskpad.apikey"
+         }
+        ],
+        "kind": "apikey",
         "name": "x-api-key",
         "prefix": "",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "Taskpad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "descriptor#sdkgen5-bearer",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitBearer",
+         "slug": "orbit-bearer",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "token"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "base": "https://api.orbit.example/v1"
+        },
+        "schemes": [
+         {
+          "auth": {
+           "prefix": "Bearer"
+          },
+          "credential": [],
+          "kind": "bearer",
+          "name": "BearerAuth",
+          "needs": [
+           "token"
+          ],
+          "slot": {
+           "token": "token"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "orbit_bearer.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "orbit_bearer.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_BEARER",
+       "features": [],
+       "name": "OrbitBearer",
+       "server": [],
+       "slug": "orbit-bearer",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "descriptor#sdkgen5-basic",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitBasic",
+         "slug": "orbit-basic",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "username",
+         "password"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Basic"
+         },
+         "base": "https://api.orbit.example/v1"
+        },
+        "schemes": [
+         {
+          "auth": {
+           "prefix": "Basic"
+          },
+          "credential": [],
+          "kind": "basic",
+          "name": "BasicAuth",
+          "needs": [
+           "username",
+           "password"
+          ],
+          "slot": {
+           "pass": "password",
+           "user": "username"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "username",
+          "secretname": "orbit_basic.apikey"
+         },
+         {
+          "option": "password",
+          "secretname": "orbit_basic.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
+        "secretname": "orbit_basic.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_BASIC",
+       "features": [],
+       "name": "OrbitBasic",
+       "server": [],
+       "slug": "orbit-basic",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "descriptor#sdkgen5-hmac",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitHmac",
+         "slug": "orbit-hmac",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "key.id",
+         "key.secret"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "base": "https://api.orbit.example/v1"
+        },
+        "schemes": [
+         {
+          "credential": [],
+          "hmac": {
+           "digest": "sha256",
+           "header": "authorization"
+          },
+          "kind": "hmac",
+          "name": "Signed",
+          "needs": [
+           "key.id",
+           "key.secret"
+          ],
+          "slot": {
+           "id": "key.id",
+           "secret": "key.secret"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "key.id",
+          "secretname": "orbit_hmac.apikey"
+         },
+         {
+          "option": "key.secret",
+          "secretname": "orbit_hmac.secret"
+         }
+        ],
+        "kind": "hmac",
+        "prefix": "Bearer",
+        "secretname": "orbit_hmac.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_HMAC",
+       "features": [],
+       "name": "OrbitHmac",
+       "server": [],
+       "slug": "orbit-hmac",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#sdkgen5-in-from-the-scheme",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitApikeyquery",
+         "slug": "orbit-apikeyquery",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "apikey"
+        ],
+        "options": {
+         "auth": {
+          "name": "api_key",
+          "prefix": ""
+         },
+         "base": "https://api.orbit.example/v1"
+        },
+        "schemes": [
+         {
+          "auth": {
+           "in": "query",
+           "name": "api_key",
+           "prefix": ""
+          },
+          "credential": [],
+          "kind": "apikey",
+          "name": "ApiKeyQuery",
+          "needs": [
+           "apikey"
+          ],
+          "slot": {
+           "key": "apikey"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "orbit_apikeyquery.apikey"
+         }
+        ],
+        "in": "query",
+        "kind": "apikey",
+        "name": "api_key",
+        "prefix": "",
+        "secretname": "orbit_apikeyquery.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_APIKEYQUERY",
+       "features": [],
+       "name": "OrbitApikeyquery",
+       "server": [],
+       "slug": "orbit-apikeyquery",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "doc": true,
+      "id": "descriptor#sdkgen5-server-variables",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitServervars",
+         "slug": "orbit-servervars",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "apikey"
+        ],
+        "options": {
+         "auth": {
+          "name": "X-API-Key",
+          "prefix": ""
+         },
+         "base": "https://{tenant}.orbit.example/{region}",
+         "server": {
+          "variable": {
+           "tenant": "acme",
+           "region": "eu"
+          }
+         }
+        },
+        "schemes": [
+         {
+          "auth": {
+           "name": "X-API-Key",
+           "prefix": ""
+          },
+          "credential": [],
+          "kind": "apikey",
+          "name": "ApiKeyAuth",
+          "needs": [
+           "apikey"
+          ],
+          "slot": {
+           "key": "apikey"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "orbit_servervars.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "name": "X-API-Key",
+        "prefix": "",
+        "secretname": "orbit_servervars.apikey"
+       },
+       "base": "https://{tenant}.orbit.example/{region}",
+       "entities": {},
+       "envtoken": "ORBIT_SERVERVARS",
+       "features": [],
+       "name": "OrbitServervars",
+       "server": [
+        {
+         "name": "region",
+         "value": "eu"
+        },
+        {
+         "name": "tenant",
+         "value": "acme"
+        }
+       ],
+       "slug": "orbit-servervars",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#sdkgen5-no-scheme",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitNoscheme",
+         "slug": "orbit-noscheme",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "base": "https://api.orbit.example/v1"
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": false,
+        "credential": [],
+        "prefix": "",
+        "secretname": "orbit_noscheme.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_NOSCHEME",
+       "features": [],
+       "name": "OrbitNoscheme",
+       "server": [],
+       "slug": "orbit-noscheme",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#sdkgen4-basic-flag",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitBasic",
+         "slug": "orbit-basic",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "apikey",
+         "secret"
+        ],
+        "options": {
+         "auth": {
+          "basic": true,
+          "prefix": "Basic"
+         },
+         "base": "https://api.orbit.example/v1",
+         "entity": {}
+        },
+        "schemes": [
+         {
+          "auth": {
+           "basic": true,
+           "prefix": "Basic"
+          },
+          "credential": [],
+          "kind": "basic",
+          "name": "BasicAuth",
+          "needs": [
+           "apikey",
+           "secret"
+          ]
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "orbit_basic.apikey"
+         },
+         {
+          "option": "secret",
+          "secretname": "orbit_basic.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
+        "secretname": "orbit_basic.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_BASIC",
+       "features": [],
+       "name": "OrbitBasic",
+       "server": [],
+       "slug": "orbit-basic",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#sdkgen4-key-scheme-reads-by-prefix",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitBearer",
+         "slug": "orbit-bearer",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "apikey"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "base": "https://api.orbit.example/v1",
+         "entity": {}
+        },
+        "schemes": [
+         {
+          "auth": {
+           "prefix": "Bearer"
+          },
+          "credential": [],
+          "kind": "key",
+          "name": "BearerAuth",
+          "needs": [
+           "apikey"
+          ]
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "orbit_bearer.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "orbit_bearer.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_BEARER",
+       "features": [],
+       "name": "OrbitBearer",
+       "server": [],
+       "slug": "orbit-bearer",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#sdkgen4-hmac",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "OrbitHmac",
+         "slug": "orbit-hmac",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "apikey",
+         "secret"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "base": "https://api.orbit.example/v1",
+         "entity": {}
+        },
+        "schemes": [
+         {
+          "credential": [],
+          "hmac": {
+           "digest": "sha256",
+           "header": "authorization"
+          },
+          "kind": "hmac",
+          "name": "Signed",
+          "needs": [
+           "apikey",
+           "secret"
+          ]
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "orbit_hmac.apikey"
+         },
+         {
+          "option": "secret",
+          "secretname": "orbit_hmac.secret"
+         }
+        ],
+        "kind": "hmac",
+        "prefix": "Bearer",
+        "secretname": "orbit_hmac.apikey"
+       },
+       "base": "https://api.orbit.example/v1",
+       "entities": {},
+       "envtoken": "ORBIT_HMAC",
+       "features": [],
+       "name": "OrbitHmac",
+       "server": [],
+       "slug": "orbit-hmac",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#basic-flag-before-needs",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Lob",
+         "slug": "lob",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "auth": {
+          "basic": true,
+          "prefix": "Basic"
+         },
+         "base": "https://api.lob.com/v1",
+         "entity": {}
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "lob.apikey"
+         },
+         {
+          "option": "secret",
+          "secretname": "lob.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
+        "secretname": "lob.apikey"
+       },
+       "base": "https://api.lob.com/v1",
+       "entities": {},
+       "envtoken": "LOB",
+       "features": [],
+       "name": "Lob",
+       "server": [],
+       "slug": "lob",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#auth-off-by-default",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Taskpad",
+         "slug": "taskpad",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "token"
+        ],
+        "options": {
+         "auth": {
+          "active": false,
+          "prefix": "Bearer"
+         },
+         "base": "http://localhost:8902"
+        },
+        "schemes": [
+         {
+          "auth": {
+           "prefix": "Bearer"
+          },
+          "credential": [],
+          "kind": "bearer",
+          "name": "BearerAuth",
+          "needs": [
+           "token"
+          ],
+          "slot": {
+           "token": "token"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": false,
+        "credential": [],
+        "prefix": "Bearer",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "Taskpad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#primary-scheme-by-needs",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Taskpad",
+         "slug": "taskpad",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "token"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "base": "http://localhost:8902"
+        },
+        "schemes": [
+         {
+          "auth": {
+           "in": "query",
+           "name": "key",
+           "prefix": ""
+          },
+          "credential": [],
+          "kind": "apikey",
+          "name": "KeyQuery",
+          "needs": [
+           "apikey"
+          ],
+          "slot": {
+           "key": "apikey"
+          }
+         },
+         {
+          "auth": {
+           "prefix": "Bearer"
+          },
+          "credential": [],
+          "kind": "bearer",
+          "name": "BearerAuth",
+          "needs": [
+           "token"
+          ],
+          "slot": {
+           "token": "token"
+          }
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "token",
+          "secretname": "taskpad.apikey"
+         }
+        ],
+        "kind": "bearer",
+        "prefix": "Bearer",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "Taskpad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#two-credentials-at-most",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Taskpad",
+         "slug": "taskpad",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "needs": [
+         "username",
+         "password",
+         "realm"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Basic"
+         },
+         "base": "http://localhost:8902"
+        },
+        "schemes": [
+         {
+          "auth": {
+           "prefix": "Basic"
+          },
+          "credential": [],
+          "kind": "basic",
+          "name": "BasicAuth",
+          "needs": [
+           "username",
+           "password",
+           "realm"
+          ]
+         }
+        ]
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "username",
+          "secretname": "taskpad.apikey"
+         },
+         {
+          "option": "password",
+          "secretname": "taskpad.secret"
+         }
+        ],
+        "kind": "basic",
+        "prefix": "Basic",
         "secretname": "taskpad.apikey"
        },
        "base": "http://localhost:8902",
@@ -4304,6 +6911,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "solardemo.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "true",
         "secretname": "solardemo.apikey"
        },
@@ -4408,6 +7022,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "1e_21.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "1e-7",
         "secretname": "1e_21.apikey"
        },
@@ -4500,6 +7121,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "0.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "",
         "secretname": "0.apikey"
        },
@@ -4627,6 +7255,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "a_b.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "[object Object]",
         "secretname": "a_b.apikey"
        },
@@ -4701,6 +7336,13 @@
       "out": {
        "auth": {
         "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "taskpad.apikey"
+         }
+        ],
+        "kind": "apikey",
         "prefix": "",
         "secretname": "taskpad.apikey"
        },
@@ -4737,6 +7379,7 @@
       "out": {
        "auth": {
         "active": false,
+        "credential": [],
         "prefix": "",
         "secretname": "taskpad.apikey"
        },
@@ -6219,6 +8862,14 @@
      },
      {
       "in": "station_bound_twice",
+      "out": true
+     },
+     {
+      "in": "station_op_allow",
+      "out": true
+     },
+     {
+      "in": "station_method_allow",
       "out": true
      },
      {
@@ -7941,14 +10592,500 @@
      }
     ]
    },
+   "fill": {
+    "set": [
+     {
+      "doc": true,
+      "id": "fill#header-with-the-prefix",
+      "in": {
+       "headers": {
+        "accept": "application/json"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "accept": "application/json",
+        "authorization": "Bearer [station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#renamed-header-raw",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "header",
+        "name": "x-api-key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "x-api-key": "[station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#basic-places-the-placeholder",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Basic"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Basic [station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "doc": true,
+      "id": "fill#a-value-is-never-replaced",
+      "in": {
+       "headers": {
+        "Authorization": "Bearer caller-token"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "Authorization": "Bearer caller-token"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#an-empty-header-is-replaced",
+      "in": {
+       "headers": {
+        "Authorization": ""
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Bearer [station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#a-sibling-placeholder-holds-the-slot",
+      "in": {
+       "headers": {
+        "authorization": "Bearer [station:notes$b]"
+       },
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "authorization": "Bearer [station:notes$b]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "doc": true,
+      "id": "fill#the-placeholder-anywhere-stops-it",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?token=%5Bstation%3Anotes%5D"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?token=%5Bstation%3Anotes%5D"
+      }
+     },
+     {
+      "id": "fill#the-placeholder-in-a-header-stops-it",
+      "in": {
+       "headers": {
+        "x-key": "[station:notes]"
+       },
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "x-key": "[station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#the-placeholder-in-the-request-url-stops-it",
+      "in": {
+       "defurl": "https://api.example.com/v1/notes?token=%5Bstation%3Anotes%5D",
+       "headers": {},
+       "place": {
+        "in": "header",
+        "name": "authorization",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "defurl": "https://api.example.com/v1/notes?token=%5Bstation%3Anotes%5D",
+       "headers": {},
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "doc": true,
+      "id": "fill#query-appended",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?fields=id"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?fields=id&api_key=%5Bstation%3Anotes%5D"
+      }
+     },
+     {
+      "id": "fill#query-first-parameter",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key=%5Bstation%3Anotes%5D"
+      }
+     },
+     {
+      "id": "fill#query-after-a-bare-question-mark",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key=%5Bstation%3Anotes%5D"
+      }
+     },
+     {
+      "id": "fill#query-before-the-fragment",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes#top"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key=%5Bstation%3Anotes%5D#top"
+      }
+     },
+     {
+      "id": "fill#query-question-mark-in-the-fragment",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes#a?b"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key=%5Bstation%3Anotes%5D#a?b"
+      }
+     },
+     {
+      "id": "fill#query-both-urls",
+      "in": {
+       "defurl": "https://api.example.com/v1/notes?fields=id",
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?fields=id"
+      },
+      "out": {
+       "defurl": "https://api.example.com/v1/notes?fields=id&api_key=%5Bstation%3Anotes%5D",
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?fields=id&api_key=%5Bstation%3Anotes%5D"
+      }
+     },
+     {
+      "id": "fill#query-each-url-on-its-own",
+      "in": {
+       "defurl": "https://api.example.com/v1/notes",
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?api_key=abc"
+      },
+      "out": {
+       "defurl": "https://api.example.com/v1/notes?api_key=%5Bstation%3Anotes%5D",
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key=abc"
+      }
+     },
+     {
+      "id": "fill#query-value-present",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?api_key=abc"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key=abc"
+      }
+     },
+     {
+      "id": "fill#query-name-present-encoded",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?api%5Fkey=abc"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api%5Fkey=abc"
+      }
+     },
+     {
+      "id": "fill#query-name-present-empty",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "api_key",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes?api_key="
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?api_key="
+      }
+     },
+     {
+      "id": "fill#query-ignores-the-prefix",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "query",
+        "name": "token",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {},
+       "url": "https://api.example.com/v1/notes?token=%5Bstation%3Anotes%5D"
+      }
+     },
+     {
+      "doc": true,
+      "id": "fill#cookie-new",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "cookie",
+        "name": "session",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "cookie": "session=[station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#cookie-appended",
+      "in": {
+       "headers": {
+        "Cookie": "theme=dark"
+       },
+       "place": {
+        "in": "cookie",
+        "name": "session",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "Cookie": "theme=dark; session=[station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#cookie-present",
+      "in": {
+       "headers": {
+        "cookie": "theme=dark; session=abc"
+       },
+       "place": {
+        "in": "cookie",
+        "name": "session",
+        "prefix": ""
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "cookie": "theme=dark; session=abc"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "id": "fill#cookie-ignores-the-prefix",
+      "in": {
+       "headers": {},
+       "place": {
+        "in": "cookie",
+        "name": "session",
+        "prefix": "Bearer"
+       },
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "headers": {
+        "cookie": "session=[station:notes]"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     },
+     {
+      "doc": true,
+      "id": "fill#nothing-to-place",
+      "in": {
+       "defurl": "https://api.example.com/v1/notes",
+       "headers": {
+        "accept": "application/json"
+       },
+       "place": false,
+       "placeholder": "[station:notes]",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "defurl": "https://api.example.com/v1/notes",
+       "headers": {
+        "accept": "application/json"
+       },
+       "url": "https://api.example.com/v1/notes"
+      }
+     }
+    ]
+   },
    "inject": {
     "set": [
      {
       "doc": true,
       "id": "inject#header-swapped-in-the-copy",
       "in": {
-       "apikey": "s3cret",
-       "auth": true,
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {
          "accept": "application/json",
@@ -7957,16 +11094,24 @@
         "method": "GET",
         "url": "https://api.example.com/v1/notes"
        },
+       "held": [
+        "s3cret"
+       ],
        "mode": "live",
+       "options": {
+        "apikey": "[station:vault]"
+       },
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes"
       },
       "out": {
        "kept": {
-        "apikey": "[station:vault]",
         "headers": {
          "accept": "application/json",
          "authorization": "Bearer [station:vault]"
+        },
+        "options": {
+         "apikey": "[station:vault]"
         },
         "url": "https://api.example.com/v1/notes"
        },
@@ -7984,21 +11129,33 @@
       "doc": true,
       "id": "inject#query-swapped-in-the-copy",
       "in": {
-       "apikey": "tok!en 1",
-       "auth": true,
+       "config": {
+        "options": {
+         "auth": {
+          "in": "query",
+          "name": "token",
+          "prefix": ""
+         },
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {},
         "method": "GET",
         "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
        },
+       "held": [
+        "tok!en 1"
+       ],
        "mode": "live",
+       "options": {},
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
       },
       "out": {
        "kept": {
-        "apikey": "[station:vault]",
         "headers": {},
+        "options": {},
         "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
        },
        "sent": {
@@ -8011,21 +11168,33 @@
      {
       "id": "inject#fetchdef-url-swapped-alone",
       "in": {
-       "apikey": "tok!en 1",
-       "auth": true,
+       "config": {
+        "options": {
+         "auth": {
+          "in": "query",
+          "name": "token",
+          "prefix": ""
+         },
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {},
         "method": "GET",
         "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
        },
+       "held": [
+        "tok!en 1"
+       ],
        "mode": "live",
+       "options": {},
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes"
       },
       "out": {
        "kept": {
-        "apikey": "[station:vault]",
         "headers": {},
+        "options": {},
         "url": "https://api.example.com/v1/notes?token=%5Bstation%3Avault%5D"
        },
        "sent": {
@@ -8039,8 +11208,14 @@
       "doc": true,
       "id": "inject#test-mode-sends-the-placeholder",
       "in": {
-       "apikey": "s3cret",
-       "auth": true,
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {
          "authorization": "Bearer [station:vault]"
@@ -8048,16 +11223,20 @@
         "method": "GET",
         "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
        },
+       "held": [
+        "s3cret"
+       ],
        "mode": "test",
+       "options": {},
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
       },
       "out": {
        "kept": {
-        "apikey": "[station:vault]",
         "headers": {
          "authorization": "Bearer [station:vault]"
         },
+        "options": {},
         "url": "https://api.example.com/v1/notes?fields=id%2Ctitle&token=%5Bstation%3Avault%5D"
        },
        "sent": {
@@ -8070,10 +11249,17 @@
       }
      },
      {
-      "id": "inject#nothing-to-swap-goes-as-it-is",
+      "doc": true,
+      "id": "inject#filled-where-the-sdk-placed-nothing",
       "in": {
-       "apikey": "s3cret",
-       "auth": true,
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {
          "accept": "application/json"
@@ -8081,22 +11267,27 @@
         "method": "GET",
         "url": "https://api.example.com/v1/notes"
        },
+       "held": [
+        "s3cret"
+       ],
        "mode": "live",
+       "options": {},
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes"
       },
       "out": {
        "kept": {
-        "apikey": "[station:vault]",
         "headers": {
          "accept": "application/json"
         },
+        "options": {},
         "url": "https://api.example.com/v1/notes"
        },
        "sent": {
         "defurl": "https://api.example.com/v1/notes",
         "headers": {
-         "accept": "application/json"
+         "accept": "application/json",
+         "authorization": "Bearer s3cret"
         },
         "url": "https://api.example.com/v1/notes"
        }
@@ -8106,8 +11297,14 @@
       "doc": true,
       "id": "inject#sibling-placeholder-untouched",
       "in": {
-       "apikey": "s3cret",
-       "auth": true,
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {
          "authorization": "Bearer [station:vault$b]"
@@ -8115,16 +11312,20 @@
         "method": "GET",
         "url": "https://api.example.com/v1/notes"
        },
+       "held": [
+        "s3cret"
+       ],
        "mode": "live",
+       "options": {},
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes"
       },
       "out": {
        "kept": {
-        "apikey": "[station:vault]",
         "headers": {
          "authorization": "Bearer [station:vault$b]"
         },
+        "options": {},
         "url": "https://api.example.com/v1/notes"
        },
        "sent": {
@@ -8138,10 +11339,13 @@
      },
      {
       "doc": true,
-      "id": "inject#auth-inactive-plants-and-injects-nothing",
+      "id": "inject#auth-inactive-places-nothing",
       "in": {
-       "apikey": "s3cret",
-       "auth": false,
+       "config": {
+        "options": {
+         "server": {}
+        }
+       },
        "fetchdef": {
         "headers": {
          "authorization": "Bearer [station:vault]"
@@ -8149,15 +11353,23 @@
         "method": "GET",
         "url": "https://api.example.com/v1/notes"
        },
+       "held": [
+        "s3cret"
+       ],
        "mode": "live",
+       "options": {
+        "apikey": "s3cret"
+       },
        "plugin": "vault",
        "url": "https://api.example.com/v1/notes"
       },
       "out": {
        "kept": {
-        "apikey": "s3cret",
         "headers": {
          "authorization": "Bearer [station:vault]"
+        },
+        "options": {
+         "apikey": "s3cret"
         },
         "url": "https://api.example.com/v1/notes"
        },
@@ -8165,6 +11377,393 @@
         "defurl": "https://api.example.com/v1/notes",
         "headers": {
          "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "id": "inject#test-mode-fills-the-placeholder",
+      "in": {
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [
+        "s3cret"
+       ],
+       "mode": "test",
+       "options": {},
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {},
+        "options": {},
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Bearer [station:vault]"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "id": "inject#query-filled-in-both-urls",
+      "in": {
+       "config": {
+        "options": {
+         "auth": {
+          "in": "query",
+          "name": "api_key",
+          "prefix": ""
+         },
+         "server": {}
+        }
+       },
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes?fields=id"
+       },
+       "held": [
+        "tok!en 1"
+       ],
+       "mode": "live",
+       "options": {},
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes?fields=id"
+      },
+      "out": {
+       "kept": {
+        "headers": {},
+        "options": {},
+        "url": "https://api.example.com/v1/notes?fields=id"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes?fields=id&api_key=tok%21en%201",
+        "headers": {},
+        "url": "https://api.example.com/v1/notes?fields=id&api_key=tok%21en%201"
+       }
+      }
+     },
+     {
+      "id": "inject#cookie-filled",
+      "in": {
+       "config": {
+        "options": {
+         "auth": {
+          "in": "cookie",
+          "name": "session",
+          "prefix": ""
+         },
+         "server": {}
+        }
+       },
+       "fetchdef": {
+        "headers": {
+         "cookie": "theme=dark"
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [
+        "s3cret"
+       ],
+       "mode": "live",
+       "options": {},
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {
+         "cookie": "theme=dark"
+        },
+        "options": {},
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "cookie": "theme=dark; session=s3cret"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "inject#basic-composite",
+      "in": {
+       "config": {
+        "needs": [
+         "username",
+         "password"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Basic"
+         },
+         "server": {}
+        },
+        "schemes": [
+         {
+          "kind": "basic",
+          "needs": [
+           "username",
+           "password"
+          ]
+         }
+        ]
+       },
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [
+        "alice",
+        "open sesame"
+       ],
+       "mode": "live",
+       "options": {},
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {},
+        "options": {},
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Basic YWxpY2U6b3BlbiBzZXNhbWU="
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "id": "inject#basic-blank-password",
+      "in": {
+       "config": {
+        "needs": [
+         "username",
+         "password"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Basic"
+         },
+         "server": {}
+        },
+        "schemes": [
+         {
+          "kind": "basic",
+          "needs": [
+           "username",
+           "password"
+          ]
+         }
+        ]
+       },
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [
+        "alice",
+        ""
+       ],
+       "mode": "live",
+       "options": {},
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {},
+        "options": {},
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Basic YWxpY2U6"
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "inject#hmac-places-nothing",
+      "in": {
+       "config": {
+        "needs": [
+         "key.id",
+         "key.secret"
+        ],
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        },
+        "schemes": [
+         {
+          "kind": "hmac",
+          "needs": [
+           "key.id",
+           "key.secret"
+          ]
+         }
+        ]
+       },
+       "fetchdef": {
+        "headers": {
+         "authorization": "Hmac id=\"kid\""
+        },
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [],
+       "mode": "live",
+       "options": {
+        "key": {
+         "id": "kid",
+         "secret": "ks"
+        }
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {
+         "authorization": "Hmac id=\"kid\""
+        },
+        "options": {
+         "key": {
+          "id": "kid",
+          "secret": "ks"
+         }
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Hmac id=\"kid\""
+        },
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "id": "inject#switched-off-places-nothing",
+      "in": {
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [
+        "s3cret"
+       ],
+       "mode": "live",
+       "options": {
+        "auth": {
+         "active": false
+        }
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {},
+        "options": {
+         "auth": {
+          "active": false
+         }
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {},
+        "url": "https://api.example.com/v1/notes"
+       }
+      }
+     },
+     {
+      "id": "inject#caller-prefix",
+      "in": {
+       "config": {
+        "options": {
+         "auth": {
+          "prefix": "Bearer"
+         },
+         "server": {}
+        }
+       },
+       "fetchdef": {
+        "headers": {},
+        "method": "GET",
+        "url": "https://api.example.com/v1/notes"
+       },
+       "held": [
+        "s3cret"
+       ],
+       "mode": "live",
+       "options": {
+        "auth": {
+         "prefix": "Token"
+        }
+       },
+       "plugin": "vault",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "kept": {
+        "headers": {},
+        "options": {
+         "auth": {
+          "prefix": "Token"
+         }
+        },
+        "url": "https://api.example.com/v1/notes"
+       },
+       "sent": {
+        "defurl": "https://api.example.com/v1/notes",
+        "headers": {
+         "authorization": "Token s3cret"
         },
         "url": "https://api.example.com/v1/notes"
        }
@@ -9154,6 +12753,675 @@
       "out": {
        "base": "http://127.0.0.1:9",
        "suffix": ".json"
+      }
+     },
+     {
+      "doc": true,
+      "id": "instance#secret-lists-both-credentials",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#secret-list-of-one",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.user"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "instance#instance-string-replaces-api-list",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$eu": {
+            "secret": "lob_eu.user"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$eu": {
+         "active": true,
+         "feature": {},
+         "secret": "lob_eu.user"
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#instance-list-replaces-api-list-whole",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$eu": {
+            "secret": [
+             "lob_eu.user"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$eu": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob_eu.user"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#empty-list-replaces-api-list",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$eu": {
+            "secret": []
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$eu": {
+         "active": true,
+         "feature": {},
+         "secret": []
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#overlay-list-replaces-base-list",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          }
+         },
+         "prod": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.admin"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "prod"
+      },
+      "out": {
+       "api": {},
+       "name": "prod",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.admin"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "doc": true,
+      "id": "instance#api-list-shared-by-two-instances-is-legal",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "api": {
+           "lob": {
+            "secret": [
+             "lob.user",
+             "lob.pass"
+            ]
+           }
+          },
+          "sdk": {
+           "lob$a": {},
+           "lob$b": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {
+        "lob": {
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       },
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob$a": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        },
+        "lob$b": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.user",
+          "lob.pass"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#written-names-meeting-across-positions-are-legal",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.key",
+             "shared.key"
+            ]
+           },
+           "b": {
+            "secret": "shared.key"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "a": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "a.key",
+          "shared.key"
+         ]
+        },
+        "b": {
+         "active": true,
+         "feature": {},
+         "secret": "shared.key"
+        }
+       }
+      }
+     },
+     {
+      "id": "instance#one-name-written-in-both-positions-is-legal",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": [
+             "lob.secret",
+             "lob.secret"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {
+        "lob": {
+         "active": true,
+         "feature": {},
+         "secret": [
+          "lob.secret",
+          "lob.secret"
+         ]
+        }
+       }
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_collision: profile \"default\": instances \"b\" and \"a\" (second credential) both resolve to secret name \"b.apikey\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#written-second-equal-to-a-derived-first",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.key",
+             "b.apikey"
+            ]
+           },
+           "b": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_collision: profile \"default\": instances \"notes$a\" (second credential) and \"notes-a\" (second credential) both resolve to secret name \"notes_a.secret\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#derived-second-names-collide",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "notes$a": {
+            "secret": "notes_a.one"
+           },
+           "notes-a": {
+            "secret": "notes_a.two"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_collision: profile \"default\": instances \"a\" and \"b\" (second credential) both resolve to secret name \"b.secret\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#written-first-equal-to-a-derived-second",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": "b.secret"
+           },
+           "b": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_collision: profile \"default\": instance \"lob\" resolves both its credentials to secret name \"lob.secret\", so they would be one value; name the second explicitly too, as a list (\u00a75.1)",
+      "id": "instance#both-credentials-of-one-instance-collide",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "lob": {
+            "secret": "lob.secret"
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_collision: profile \"default\": instances \"c$x\" and \"c-x\" both resolve to secret name \"c_x.apikey\", so they would share one credential; name it explicitly on each, or at the api level to share it deliberately (\u00a75.1)",
+      "id": "instance#first-names-are-checked-before-second-names",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": "b.secret"
+           },
+           "b": {},
+           "c$x": {},
+           "c-x": {}
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: profile \"default\" sdk \"a\": second secret name rejected by sekreto: \"Not Valid\"",
+      "id": "instance#bad-second-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.b",
+             "Not Valid"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_name: profile \"default\" sdk \"a\": second secret name rejected by sekreto:",
+      "id": "instance#non-string-second-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.b",
+             3
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: profile \"default\" sdk \"a\": first secret name rejected by sekreto: \"\"",
+      "id": "instance#empty-first-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "",
+             "c.d"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_secret_name: profile \"default\" sdk \"a\": secret name rejected by sekreto: \"\"",
+      "id": "instance#empty-secret-name",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": ""
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_config_invalid: profile \"default\" sdk \"a\": secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "instance#three-secret-names",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "a.b",
+             "c.d",
+             "e.f"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      }
+     },
+     {
+      "err": "station_config_invalid: profile \"default\" sdk \"a\": secret lists 3 secret names",
+      "id": "instance#three-names-refused-before-their-names-are-read",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "sdk": {
+           "a": {
+            "secret": [
+             "Not Valid",
+             "c.d",
+             "e.f"
+            ]
+           }
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
       }
      }
     ]
@@ -10312,6 +14580,337 @@
        "envtoken": "VOXGIG_SOLARDEMO",
        "secretname": "voxgig_solardemo.apikey"
       }
+     },
+     {
+      "doc": true,
+      "id": "secretname#second-credential",
+      "in": {
+       "index": 1,
+       "slug": "solardemo"
+      },
+      "out": {
+       "envkey": "SOLARDEMO_SECRET",
+       "envtoken": "SOLARDEMO",
+       "secretname": "solardemo.secret"
+      }
+     },
+     {
+      "id": "secretname#second-credential-of-an-instance",
+      "in": {
+       "index": 1,
+       "slug": "stripe$test"
+      },
+      "out": {
+       "envkey": "STRIPE_TEST_SECRET",
+       "envtoken": "STRIPE_TEST",
+       "secretname": "stripe_test.secret"
+      }
+     },
+     {
+      "id": "secretname#first-credential-by-index",
+      "in": {
+       "index": 0,
+       "slug": "gnarly-pets"
+      },
+      "out": {
+       "envkey": "GNARLY_PETS_APIKEY",
+       "envtoken": "GNARLY_PETS",
+       "secretname": "gnarly_pets.apikey"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#profile-names-the-second",
+      "in": {
+       "index": 1,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_PASS",
+       "envtoken": "LOB",
+       "secretname": "lob.pass"
+      }
+     },
+     {
+      "id": "secretname#profile-names-the-first",
+      "in": {
+       "index": 0,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_USER",
+       "envtoken": "LOB",
+       "secretname": "lob.user"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#list-of-one-derives-the-second",
+      "in": {
+       "index": 1,
+       "secret": [
+        "lob.user"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "id": "secretname#a-string-names-the-first",
+      "in": {
+       "secret": "lob.user",
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_USER",
+       "envtoken": "LOB",
+       "secretname": "lob.user"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#a-string-is-a-list-of-one",
+      "in": {
+       "index": 1,
+       "secret": "lob.user",
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "id": "secretname#empty-list-derives-both",
+      "in": {
+       "index": 0,
+       "secret": [],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_APIKEY",
+       "envtoken": "LOB",
+       "secretname": "lob.apikey"
+      }
+     },
+     {
+      "id": "secretname#derived-second-takes-the-instance-ref",
+      "in": {
+       "index": 1,
+       "secret": [
+        "lob_eu.user"
+       ],
+       "slug": "lob$eu"
+      },
+      "out": {
+       "envkey": "LOB_EU_SECRET",
+       "envtoken": "LOB_EU",
+       "secretname": "lob_eu.secret"
+      }
+     },
+     {
+      "doc": true,
+      "id": "secretname#option-replaces-the-block-whole",
+      "in": {
+       "index": 1,
+       "option": "lob.admin",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "id": "secretname#option-names-the-first",
+      "in": {
+       "index": 0,
+       "option": "lob.admin",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_ADMIN",
+       "envtoken": "LOB",
+       "secretname": "lob.admin"
+      }
+     },
+     {
+      "id": "secretname#option-list-names-both",
+      "in": {
+       "index": 1,
+       "option": [
+        "lob.admin",
+        "lob.word"
+       ],
+       "secret": "lob.user",
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_WORD",
+       "envtoken": "LOB",
+       "secretname": "lob.word"
+      }
+     },
+     {
+      "id": "secretname#empty-option-is-unset",
+      "in": {
+       "index": 1,
+       "option": "",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_PASS",
+       "envtoken": "LOB",
+       "secretname": "lob.pass"
+      }
+     },
+     {
+      "id": "secretname#null-option-is-unset",
+      "in": {
+       "index": 1,
+       "option": null,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_PASS",
+       "envtoken": "LOB",
+       "secretname": "lob.pass"
+      }
+     },
+     {
+      "id": "secretname#empty-list-option-derives-both",
+      "in": {
+       "index": 1,
+       "option": [],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      },
+      "out": {
+       "envkey": "LOB_SECRET",
+       "envtoken": "LOB",
+       "secretname": "lob.secret"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": secret name rejected by sekreto: 3",
+      "id": "secretname#option-of-a-number-is-refused",
+      "in": {
+       "option": 3,
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": secret name rejected by sekreto: {\"name\":\"lob.user\"}",
+      "id": "secretname#option-of-a-map-is-refused",
+      "in": {
+       "option": {
+        "name": "lob.user"
+       },
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "doc": true,
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": second secret name rejected by sekreto: 3",
+      "id": "secretname#option-list-holding-a-non-string-is-refused",
+      "in": {
+       "index": 0,
+       "option": [
+        "lob.admin",
+        3
+       ],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": secret name rejected by sekreto: \"Not Valid\"",
+      "id": "secretname#option-name-sekreto-rejects-is-refused",
+      "in": {
+       "option": "Not Valid",
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_config_invalid: instance \"lob\" feature \"station\" option \"secret\": secret lists 3 secret names, but an instance has at most two credentials (\u00a75.1)",
+      "id": "secretname#option-of-three-names-is-refused",
+      "in": {
+       "option": [
+        "a.b",
+        "c.d",
+        "e.f"
+       ],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
+     },
+     {
+      "err": "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": first secret name rejected by sekreto: \"\"",
+      "id": "secretname#option-list-holding-an-empty-string-is-refused",
+      "in": {
+       "index": 1,
+       "option": [
+        "",
+        "lob.word"
+       ],
+       "secret": [
+        "lob.user",
+        "lob.pass"
+       ],
+       "slug": "lob"
+      }
      }
     ]
    },
@@ -10807,6 +15406,373 @@
         }
        ],
        "sent": 0
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#method-refuses",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           "POST"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_method_allow",
+         "kind": "error",
+         "message": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#method-refuses-in-test-mode",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           "POST"
+          ]
+         }
+        }
+       },
+       "mode": "test",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_method_allow",
+         "kind": "error",
+         "message": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#method-any-case",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           " get "
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "solo#method-before-require",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           "POST"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "require",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_method_allow",
+         "kind": "error",
+         "message": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#method-before-block",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           "POST"
+          ]
+         },
+         "mode": "block"
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_method_allow",
+         "kind": "error",
+         "message": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#method-before-hosts",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           "POST"
+          ]
+         },
+         "hosts": [
+          "other.example.com"
+         ]
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_method_allow",
+         "kind": "error",
+         "message": "station_method_allow: method \"GET\" denied by the allow.method policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "doc": true,
+      "id": "solo#direct-refused",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "op": [
+           "load"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "op": {
+        "name": "direct"
+       },
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_op_allow: operation \"direct\" denied by the allow.op policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_op_allow",
+         "kind": "error",
+         "message": "station_op_allow: operation \"direct\" denied by the allow.op policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#direct-admitted",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "op": [
+           "direct"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "op": {
+        "name": "direct"
+       },
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
+      }
+     },
+     {
+      "id": "solo#direct-refused-in-test-mode",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "op": [
+           "load"
+          ]
+         }
+        }
+       },
+       "mode": "test",
+       "op": {
+        "name": "direct"
+       },
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_op_allow: operation \"direct\" denied by the allow.op policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_op_allow",
+         "kind": "error",
+         "message": "station_op_allow: operation \"direct\" denied by the allow.op policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#entity-op-refused",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "op": [
+           "load"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "op": {
+        "entity": "note",
+        "name": "list"
+       },
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_op_allow: operation \"note.list\" denied by the allow.op policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_op_allow",
+         "kind": "error",
+         "message": "station_op_allow: operation \"note.list\" denied by the allow.op policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#op-before-method",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "method": [
+           "POST"
+          ],
+          "op": [
+           "load"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "op": {
+        "name": "direct"
+       },
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "err": "station_op_allow: operation \"direct\" denied by the allow.op policy of plugin \"notes\"",
+       "events": [
+        {
+         "code": "station_op_allow",
+         "kind": "error",
+         "message": "station_op_allow: operation \"direct\" denied by the allow.op policy of plugin \"notes\""
+        }
+       ],
+       "sent": 0
+      }
+     },
+     {
+      "id": "solo#no-operation-no-op-check",
+      "in": {
+       "block": {
+        "policy": {
+         "allow": {
+          "op": [
+           "load"
+          ]
+         }
+        }
+       },
+       "mode": "live",
+       "plugin": "notes",
+       "proxy": "off",
+       "url": "https://api.example.com/v1/notes"
+      },
+      "out": {
+       "events": [
+        {
+         "kind": "http",
+         "status": 200
+        }
+       ],
+       "sent": 1
       }
      }
     ]

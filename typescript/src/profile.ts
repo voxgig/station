@@ -4,9 +4,10 @@ import Os from 'node:os'
 import Path from 'node:path'
 
 import { resolveoptions } from '@voxgig/plugin'
-import { validname } from '@voxgig/sekreto'
 
-import { secretnameDefault } from './descriptor'
+import {
+  SECRET_ORDINALS, checkSecret, secretnameDefault, writtenSecret,
+} from './descriptor'
 import { StationError } from './error'
 import { BLOCK_DEFAULTS, checkkeys } from './shape'
 import { StationConfig, SdkBlock } from './types'
@@ -145,30 +146,39 @@ function checksecrets(
   const refs = Object.keys(sdk).sort()
 
   for (const ref of refs) {
-    const name = sdk[ref].secret
-    if (null != name && !validname(name)) {
-      throw new StationError('station_secret_name',
-        'profile "' + profileName + '" sdk "' + ref +
-        '": secret name rejected by sekreto: ' + JSON.stringify(name))
+    const secret: unknown = sdk[ref].secret
+    if (null != secret) {
+      checkSecret(secret, 'profile "' + profileName + '" sdk "' + ref + '": ')
     }
   }
 
-  const seen = new Map<string, { ref: string, derived: boolean }>()
-  for (const ref of refs) {
-    const written = sdk[ref].secret
-    const derived = null == written || '' === written
-    const name = derived ? secretnameDefault(ref) : (written as string)
+  // Every first name before any second, so a collision of first names
+  // reads the same whatever the second names hold.
+  const seen = new Map<string, { ref: string, index: number, derived: boolean }>()
+  for (let index = 0; index < SECRET_ORDINALS.length; index++) {
+    for (const ref of refs) {
+      const written = writtenSecret(sdk[ref].secret, index)
+      const derived = undefined === written
+      const name = written ?? secretnameDefault(ref, index)
 
-    const prior = seen.get(name)
-    if (undefined !== prior && (derived || prior.derived)) {
-      throw new StationError('station_secret_collision',
-        'profile "' + profileName + '": instances "' + prior.ref + '" and "' +
-        ref + '" both resolve to secret name "' + name +
-        '", so they would share one credential; name it explicitly on ' +
-        'each, or at the api level to share it deliberately (§5.1)')
+      const prior = seen.get(name)
+      if (undefined !== prior && (derived || prior.derived)) {
+        throw new StationError('station_secret_collision', prior.ref === ref
+          ? 'profile "' + profileName + '": instance "' + ref + '" resolves ' +
+            'both its credentials to secret name "' + name + '", so they ' +
+            'would be one value; name the second explicitly too, as a list (§5.1)'
+          : 'profile "' + profileName + '": instances ' + credentialOf(prior) +
+            ' and ' + credentialOf({ ref, index }) + ' both resolve to secret name "' +
+            name + '", so they would share one credential; name it explicitly on ' +
+            'each, or at the api level to share it deliberately (§5.1)')
+      }
+      if (undefined === prior) { seen.set(name, { ref, index, derived }) }
     }
-    if (undefined === prior) { seen.set(name, { ref, derived }) }
   }
+}
+
+function credentialOf(at: { ref: string, index: number }): string {
+  return '"' + at.ref + '"' + (0 === at.index ? '' : ' (second credential)')
 }
 
 function sortedkeys(...maps: any[]): string[] {

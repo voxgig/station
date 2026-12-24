@@ -1,6 +1,7 @@
 package station_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,11 +72,19 @@ func bindConfig(t *testing.T, st *station.Station, config map[string]any,
 	t.Helper()
 
 	client := &fakeClient{mode: "live", fetcher: base}
-	options := map[string]any{"apikey": resident, "feature": map[string]any{}}
 
+	// Constructed as station constructs it (§3.6): with the placeholder its
+	// construction plants, or with a resident key it took out.
+	options := map[string]any{"apikey": "", "feature": map[string]any{}}
 	fopts := map[string]any{"active": true, "calleropts": map[string]any{}}
 	if nil != st {
+		slug, _ := config["main"].(map[string]any)["slug"].(string)
+		options["apikey"] = station.PlaceholderFor(slug)
 		fopts["station"] = st
+		if "" != resident {
+			options = st.Options(map[string]any{"apikey": resident})
+			fopts = options["feature"].(map[string]any)["station"].(map[string]any)
+		}
 	}
 	options["feature"].(map[string]any)["station"] = fopts
 
@@ -173,9 +182,9 @@ func TestBindInjectsAndStaysPlaceholderSafe(t *testing.T) {
 		t.Fatal("expected a binding")
 	}
 
-	// The placeholder was planted at bind time (design §5.3 R1).
+	// The binding writes nothing into the SDK's options (design §3.6).
 	if "[station:fakepad]" != h.options["apikey"] {
-		t.Fatalf("placeholder not planted: %v", h.options["apikey"])
+		t.Fatalf("options changed: %v", h.options["apikey"])
 	}
 
 	// A prepared fetchdef carries the placeholder; the wire gets the
@@ -359,8 +368,9 @@ func TestHoistOfResidentCredential(t *testing.T) {
 
 	h := bindOne(t, st, "fakepad", []string{"station"}, base, "resident-key-3")
 
-	if "[station:fakepad]" != h.options["apikey"] {
-		t.Fatalf("resident credential not replaced: %v", h.options["apikey"])
+	// An unnamed construction takes the key out, and plants nothing (§3.6).
+	if _, has := h.options["apikey"]; has {
+		t.Fatalf("the SDK still holds the key: %v", h.options["apikey"])
 	}
 
 	warns := 0
@@ -373,9 +383,10 @@ func TestHoistOfResidentCredential(t *testing.T) {
 		t.Fatalf("expected one hoist warning, got %d", warns)
 	}
 
-	// The hoisted value is what injection uses - and the scrub hides it.
+	// The transport places the hoisted value where the SDK put none - and
+	// the scrub hides it.
 	if _, err := h.client.fetcher(nil, "http://localhost:8920/api/todo",
-		map[string]any{"headers": map[string]any{"authorization": "[station:fakepad]"}}); nil != err {
+		map[string]any{"headers": map[string]any{}}); nil != err {
 		t.Fatal(err)
 	}
 	if "resident-key-3" != seen["headers"].(map[string]any)["authorization"] {
@@ -383,6 +394,127 @@ func TestHoistOfResidentCredential(t *testing.T) {
 	}
 	if "[redacted]" != st.Redact("resident-key-3") {
 		t.Fatal("hoisted value not scrubbed")
+	}
+}
+
+// A Basic SDK whose credentials are its username and password, bound with
+// the station feature's own options.
+func bindBasic(st *station.Station, sdkopts map[string]any, fopts map[string]any,
+	base station.TransportFunc) *fakeClient {
+
+	config := fakeConfig("lob", "FakeSDK", true)
+	config["options"].(map[string]any)["auth"] = map[string]any{"prefix": "Basic"}
+	config["needs"] = []any{"username", "password"}
+	config["schemes"] = []any{map[string]any{
+		"kind": "basic", "name": "BasicAuth", "needs": []any{"username", "password"},
+		"auth": map[string]any{"prefix": "Basic"},
+	}}
+	fopts["station"] = st
+	options := map[string]any{"feature": map[string]any{"station": fopts}}
+	for key, val := range sdkopts {
+		options[key] = val
+	}
+
+	client := &fakeClient{mode: "live", fetcher: base}
+	station.Bind(&station.BindSpec{
+		Client: client, Config: config,
+		SDKOptions:   options,
+		FeatureOpts:  fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return client.mode },
+		Fetch:        client.fetcher,
+		SetFetch:     func(next station.TransportFunc) { client.fetcher = next },
+	})
+	return client
+}
+
+func TestBasicProfileNamesBothCredentialsByPositionAndTheOptionReplacesThem(t *testing.T) {
+	sent := func(secret any, fopts map[string]any) string {
+		t.Helper()
+		st, err := station.New(&station.Options{
+			NoConfig: true,
+			Config: map[string]any{"station": 1, "profiles": map[string]any{
+				"default": map[string]any{
+					"secrets": map[string]any{"providers": []any{map[string]any{
+						"kind": "memory", "values": map[string]string{
+							"LOB_USER": "alice", "LOB_PASS": "open sesame",
+							"LOB_ADMIN": "root", "LOB_SECRET": "derived",
+						},
+					}}},
+					"sdk": map[string]any{"lob": map[string]any{"secret": secret}},
+				},
+			}},
+		})
+		if nil != err {
+			t.Fatal(err)
+		}
+		defer st.Close()
+
+		var seen map[string]any
+		client := bindBasic(st, nil, fopts,
+			func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+				seen = fetchdef
+				return okResponse()(opctx, fullurl, fetchdef)
+			})
+		if _, err := client.fetcher(nil, "http://localhost:8920/api/todo",
+			map[string]any{"headers": map[string]any{}}); nil != err {
+			t.Fatal(err)
+		}
+		placed, _ := seen["headers"].(map[string]any)["authorization"].(string)
+		pair, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(placed, "Basic "))
+		if nil != err {
+			t.Fatalf("not a Basic credential: %q", placed)
+		}
+		return st.Plugins()[0].Secretname + " " + string(pair)
+	}
+
+	for _, one := range []struct {
+		secret any
+		fopts  map[string]any
+		want   string
+	}{
+		{[]any{"lob.user", "lob.pass"}, map[string]any{}, "lob.user alice:open sesame"},
+		{[]any{"lob.user"}, map[string]any{}, "lob.user alice:derived"},
+		{"lob.user", map[string]any{}, "lob.user alice:derived"},
+		{[]any{"lob.user", "lob.pass"}, map[string]any{"secret": "lob.admin"}, "lob.admin root:derived"},
+		{[]any{"lob.user", "lob.pass"}, map[string]any{"secret": ""}, "lob.user alice:open sesame"},
+		{"lob.user", map[string]any{"secret": []any{"lob.admin", "lob.pass"}}, "lob.admin root:open sesame"},
+		{"lob.user", map[string]any{"secret": []string{"lob.admin", "lob.pass"}}, "lob.admin root:open sesame"},
+	} {
+		if got := sent(one.secret, one.fopts); one.want != got {
+			t.Fatalf("secret %v, options %v: want %q, got %q", one.secret, one.fopts, one.want, got)
+		}
+	}
+}
+
+func TestAStationSecretOptionThatIsNotANameOrAListOfNamesFailsConstruction(t *testing.T) {
+	st := newStation(t, map[string]string{})
+	defer st.Close()
+	where := "instance \"lob\" feature \"station\" option \"secret\": "
+	for _, one := range []struct {
+		secret any
+		want   string
+	}{
+		{3, "station_secret_name: " + where + "secret name rejected by sekreto: 3"},
+		{[]any{"lob.user", 7}, "station_secret_name: " + where + "second secret name rejected by sekreto: 7"},
+		{[]any{"a.b", "c.d", "e.f"}, "station_config_invalid: " + where + "secret lists 3 secret names"},
+	} {
+		func() {
+			defer func() {
+				err, _ := recover().(*station.Error)
+				if nil == err || !strings.HasPrefix(err.Error(), one.want) {
+					t.Fatalf("secret %v: want %q, got %v", one.secret, one.want, err)
+				}
+			}()
+			bindBasic(st, nil, map[string]any{"secret": one.secret}, okResponse())
+		}()
+	}
+	// Checked before the rung is chosen, so where auth is switched off too.
+	expectPanicCode(t, "station_secret_name", func() {
+		bindBasic(st, map[string]any{"auth": nil}, map[string]any{"secret": 3}, okResponse())
+	})
+	if 0 != len(st.Plugins()) {
+		t.Fatalf("a refused option registered an instance: %v", st.Plugins())
 	}
 }
 
@@ -437,6 +569,90 @@ func TestNoOpenStationIsInert(t *testing.T) {
 	// The options were never touched.
 	if "" != h.options["apikey"] {
 		t.Fatalf("inert binding mutated options: %v", h.options["apikey"])
+	}
+}
+
+type allowCtx struct{ op *station.OpRef }
+
+func TestPolicyAllowRefusesAtPrePointAndInTheTransport(t *testing.T) {
+	st, err := station.New(&station.Options{
+		NoConfig: true,
+		Config: map[string]any{
+			"station": 1,
+			"profiles": map[string]any{
+				"default": map[string]any{
+					"sdk": map[string]any{
+						"fakepad": map[string]any{"policy": map[string]any{
+							"allow": map[string]any{"op": []any{"load", "todo.list", "direct"}},
+						}},
+					},
+				},
+			},
+		},
+	})
+	if nil != err {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	sent := 0
+	client := &fakeClient{mode: "test"}
+	options := map[string]any{"feature": map[string]any{}}
+	fopts := map[string]any{"active": true, "station": st}
+	binding := station.Bind(&station.BindSpec{
+		Client: client, Config: fakeConfig("fakepad", "FakeSDK", true),
+		SDKOptions: options, FeatureOpts: fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return client.mode },
+		Fetch: func(any, string, map[string]any) (any, error) {
+			sent++
+			return map[string]any{"status": 200}, nil
+		},
+		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+		OpOf: func(opctx any) *station.OpRef {
+			if one, is := opctx.(*allowCtx); is {
+				return one.op
+			}
+			return nil
+		},
+	})
+	op := func(entity string, name string, action string) *allowCtx {
+		return &allowCtx{op: &station.OpRef{Entity: entity, Name: name, Action: action}}
+	}
+
+	refused := expectCode(t, "station_op_allow", binding.PrePoint(op("todo", "create", "")))
+	if `station_op_allow: operation "todo.create" denied by the allow.op policy of plugin "fakepad"` !=
+		refused.Error() {
+		t.Fatalf("message: %v", refused)
+	}
+	for _, name := range []string{"load", "list"} {
+		if err := binding.PrePoint(op("todo", name, "")); nil != err {
+			t.Fatalf("todo.%s refused: %v", name, err)
+		}
+	}
+	acted := expectCode(t, "station_op_allow", binding.PrePoint(op("todo", "create", "launch")))
+	if !strings.Contains(acted.Message, `operation "todo.create:launch"`) {
+		t.Fatalf("message: %v", acted)
+	}
+
+	// Each request is checked in the transport, in test mode too.
+	send := func(opctx any) error {
+		_, err := client.fetcher(opctx, "http://localhost:8920/api/todo",
+			map[string]any{"method": "GET", "headers": map[string]any{}})
+		return err
+	}
+	for _, admitted := range []any{op("todo", "load", ""), op("", "direct", ""), nil} {
+		if err := send(admitted); nil != err {
+			t.Fatal(err)
+		}
+	}
+	expectCode(t, "station_op_allow", send(op("todo", "remove", "")))
+	expectCode(t, "station_op_allow", send(op("", "graphql", "")))
+	if 3 != sent {
+		t.Fatalf("expected three requests sent, got %d", sent)
+	}
+	if 4 != len(filterEvents(st.Events(), "error")) {
+		t.Fatalf("expected four refusals recorded, got %d", len(filterEvents(st.Events(), "error")))
 	}
 }
 
@@ -909,7 +1125,7 @@ func TestOptionsBuildsTheActivationEntry(t *testing.T) {
 	if true != fopts["active"] {
 		t.Fatal("activation entry missing")
 	}
-	if st != fopts["station"] {
+	if nil == fopts["station"] {
 		t.Fatal("handle missing")
 	}
 	if "http://x" != fopts["calleropts"].(map[string]any)["base"] {
@@ -931,17 +1147,16 @@ func TestOptionsActivationEntryKeepsNoCallerKey(t *testing.T) {
 	const secret = "exposure-key-101"
 
 	opts := st.Options(map[string]any{"apikey": secret})
-	if secret != opts["apikey"] {
-		t.Fatal("the SDK still gets the key it is given")
+	if _, has := opts["apikey"]; has {
+		t.Fatal("construction takes the key out")
 	}
-	entry := opts["feature"].(map[string]any)["station"]
-	text, err := json.Marshal(entry)
+	text, err := json.Marshal(opts)
 	if nil != err {
 		t.Fatal(err)
 	}
-	for _, shown := range []string{string(text), fmt.Sprintf("%+v", entry), fmt.Sprintf("%#v", entry)} {
+	for _, shown := range []string{string(text), fmt.Sprintf("%+v", opts), fmt.Sprintf("%#v", opts)} {
 		if strings.Contains(shown, secret) {
-			t.Fatalf("the activation entry shows the key: %s", shown)
+			t.Fatalf("the options show the key: %s", shown)
 		}
 	}
 }
@@ -949,58 +1164,52 @@ func TestOptionsActivationEntryKeepsNoCallerKey(t *testing.T) {
 // --- base precedence (design §3.5) ---
 
 func TestProfileBaseAppliesWhenCallerSetsNone(t *testing.T) {
-	make_ := func(callerBase string) (*station.Station, map[string]any) {
-		st, err := station.New(&station.Options{
-			NoConfig: true,
-			Config: map[string]any{
-				"station": 1,
-				"profiles": map[string]any{
-					"default": map[string]any{
-						"sdk": map[string]any{
-							"fakepad": map[string]any{"base": "http://profile:9"},
-						},
+	st, err := station.New(&station.Options{
+		NoConfig: true,
+		Config: map[string]any{
+			"station": 1,
+			"profiles": map[string]any{
+				"default": map[string]any{
+					"sdk": map[string]any{
+						"fakepad": map[string]any{"base": "http://profile:9"},
 					},
 				},
 			},
-		})
-		if nil != err {
-			t.Fatal(err)
-		}
-
-		client := &fakeClient{mode: "live", fetcher: okResponse()}
-		calleropts := map[string]any{}
-		if "" != callerBase {
-			calleropts["base"] = callerBase
-		}
-		options := map[string]any{"apikey": "", "base": "http://config:1",
-			"feature": map[string]any{}}
-		fopts := map[string]any{"active": true, "station": st, "calleropts": calleropts}
-		options["feature"].(map[string]any)["station"] = fopts
-
-		station.Bind(&station.BindSpec{
-			Client: client, Config: fakeConfig("fakepad", "FakeSDK", true),
-			SDKOptions: options, FeatureOpts: fopts,
-			FeatureNames: []string{"station"},
-			Mode:         func() string { return client.mode },
-			Fetch:        client.fetcher,
-			SetFetch:     func(next station.TransportFunc) { client.fetcher = next },
-		})
-		return st, options
+		},
+	})
+	if nil != err {
+		t.Fatal(err)
 	}
+	defer st.Close()
 
-	// Caller set no base: the profile's per-plugin base wins over the
-	// SDK config default (layer 4 over layer 1).
-	_, options := make_("")
-	if "http://profile:9" != options["base"] {
-		t.Fatalf("profile base not applied: %v", options["base"])
+	// Caller set no base: the profile's per-instance base reaches the
+	// constructor of a named instance (layer 4 over layer 1).
+	if base := st.OptionsFor("fakepad", nil)["base"]; "http://profile:9" != base {
+		t.Fatalf("profile base not applied: %v", base)
 	}
 
 	// Caller opts (layer 7) beat the profile.
-	_, options = make_("http://caller:7")
+	if base := st.OptionsFor("fakepad",
+		map[string]any{"base": "http://caller:7"})["base"]; "http://caller:7" != base {
+		t.Fatalf("caller base overridden: %v", base)
+	}
+
+	// The binding writes nothing: an SDK reads its options once, when it is
+	// constructed (§3.6), so an unnamed construction keeps its own base.
+	client := &fakeClient{mode: "live", fetcher: okResponse()}
+	options := map[string]any{"base": "http://config:1", "feature": map[string]any{}}
+	fopts := map[string]any{"active": true, "station": st, "calleropts": map[string]any{}}
+	options["feature"].(map[string]any)["station"] = fopts
+	station.Bind(&station.BindSpec{
+		Client: client, Config: fakeConfig("fakepad", "FakeSDK", true),
+		SDKOptions: options, FeatureOpts: fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return client.mode },
+		Fetch:        client.fetcher,
+		SetFetch:     func(next station.TransportFunc) { client.fetcher = next },
+	})
 	if "http://config:1" != options["base"] {
-		// options["base"] was already resolved by the SDK's makeOptions
-		// from the caller's value before Init; Bind must NOT overwrite it.
-		t.Fatalf("caller base overridden: %v", options["base"])
+		t.Fatalf("the binding wrote the base: %v", options["base"])
 	}
 }
 

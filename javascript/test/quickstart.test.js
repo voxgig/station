@@ -20,6 +20,7 @@ const Os = require('node:os')
 const { inspect } = require('node:util')
 
 const { Station } = require('../src/Station')
+const { normalizeDescriptor } = require('../src/descriptor')
 
 const SDK_ROOT = process.env.STATION_TEST_SDKS || '/home/user/voxgig-sdk'
 const API_ROOT = Path.join(__dirname, '..', '..', 'test', 'api')
@@ -30,6 +31,13 @@ function loadSDK() {
   // The generated js package runs straight from src; require the entry.
   return require(Path.join(SDK_ROOT, 'gnarly-pets-sdk', 'js', 'src', 'GnarlyPetsSDK'))
     .GnarlyPetsSDK
+}
+
+// The option the SDK takes its credential in, by station's own rule:
+// sdkgen 5.0.0 names a bearer credential `token`, and earlier SDKs `apikey`.
+function credentialOption() {
+  const { config } = require(Path.join(SDK_ROOT, 'gnarly-pets-sdk', 'js', 'src', 'Config'))
+  return normalizeDescriptor(config).descriptor.auth.credential[0].option
 }
 
 // The integration suites run against REAL generated SDKs; without a
@@ -136,7 +144,7 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
     }
   })
 
-  test('options() and prepare() are placeholder-safe (R1)', async () => {
+  test('options() and prepare() never hold the key (R1)', async () => {
     process.env.GNARLY_PETS_APIKEY = APIKEY
     try {
       const station = Station.open({ config: null })
@@ -144,14 +152,11 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
 
       // The key is out of app code's way: options() never exposes the
       // value, prepare() output is safe to hand to an agent (§5.3, §11).
-      const opts = pets.options()
-      equal('[station:gnarly-pets]', opts.apikey)
-
+      ok(!JSON.stringify(pets.options()).includes(APIKEY))
       const fetchdef = await pets.prepare({ path: '/api/pet', method: 'GET' })
-      match(JSON.stringify(fetchdef.headers), /\[station:gnarly-pets\]/)
       ok(!JSON.stringify(fetchdef).includes(APIKEY))
 
-      // And the wire still gets the real value.
+      // And the wire still gets the real value, which the transport places.
       const result = await pets.Pet().list()
       ok(Array.isArray(result))
 
@@ -160,6 +165,50 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
     finally {
       delete process.env.GNARLY_PETS_APIKEY
     }
+  })
+
+  test('a named instance is constructed with the placeholder (R1)', async () => {
+    process.env.GNARLY_PETS_APIKEY = APIKEY
+    try {
+      const station = Station.open({ config: null })
+      const pets = station.connect(loadSDK(), { instance: 'gnarly-pets' })
+
+      equal(pets.options()[credentialOption()], '[station:gnarly-pets]')
+      const fetchdef = await pets.prepare({ path: '/api/pet', method: 'GET' })
+      match(JSON.stringify(fetchdef.headers), /\[station:gnarly-pets\]/)
+      ok(!JSON.stringify(fetchdef).includes(APIKEY))
+
+      const result = await pets.Pet().list()
+      ok(Array.isArray(result))
+
+      station.close()
+    }
+    finally {
+      delete process.env.GNARLY_PETS_APIKEY
+    }
+  })
+
+  test('an operation the allowlist does not admit is refused before its request', async () => {
+    const station = Station.open({
+      config: {
+        station: 1,
+        profiles: { default: { sdk: { 'gnarly-pets': { policy: { allow: { op: ['load'] } } } } } },
+      },
+    })
+    const pets = station.connect(loadSDK(), { instance: 'gnarly-pets' })
+
+    let thrown = null
+    try { await pets.Pet().list() }
+    catch (e) { thrown = e }
+    match(String(thrown?.message), /station_op_allow: operation "pet.list" denied/)
+    equal(0, station.events().filter((e) => 'http' === e.kind).length)
+
+    // One refusal: the operation ends at PrePoint, so the transport, which
+    // would refuse it again, never sees it.
+    deepEqual(station.events().filter((e) => 'error' === e.kind).map((e) => e.err.code),
+      ['station_op_allow'])
+
+    station.close()
   })
 
   // The generated pipeline reaches PreDone with the 404, then PreUnexpected.
@@ -181,9 +230,9 @@ describe('quickstart', { skip: !HAVE_SDKS }, () => {
 
   test('adopt hoists a resident credential', async () => {
     const station = Station.open({ config: null })
-    const pets = station.adopt(loadSDK(), { apikey: APIKEY })
+    const pets = station.adopt(loadSDK(), { [credentialOption()]: APIKEY })
 
-    equal('[station:gnarly-pets]', pets.options().apikey)
+    ok(!JSON.stringify(pets.options()).includes(APIKEY), 'the SDK never holds the key')
 
     const result = await pets.Pet().list()
     ok(Array.isArray(result))

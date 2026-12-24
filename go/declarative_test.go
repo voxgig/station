@@ -703,6 +703,44 @@ func TestWarmDedupesBySecretNameAndMissesTypos(t *testing.T) {
 	}
 }
 
+func TestWarmAsksForTheFirstNameAListOfSecretNamesWrites(t *testing.T) {
+	provideFake(t, "fakepad", nil)
+	st, err := station.New(&station.Options{
+		NoConfig: true,
+		Config: map[string]any{
+			"station": 1,
+			"profiles": map[string]any{
+				"default": map[string]any{
+					"secrets": map[string]any{"providers": []any{
+						map[string]any{"kind": "memory", "values": map[string]string{
+							"SHARED_KEY": "k",
+						}},
+					}},
+					"api": map[string]any{
+						"fakepad": map[string]any{"secret": []any{"shared.key", "shared.pass"}},
+					},
+					"sdk": map[string]any{
+						"fakepad$a": map[string]any{},
+						"fakepad$b": map[string]any{"secret": []any{}},
+					},
+				},
+			},
+		},
+	})
+	if nil != err {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// fakepad$b's empty list sets the api's aside, so it asks for its own
+	// derived name, which the store does not hold.
+	result := st.Warm(nil)
+	if "fakepad$a" != strings.Join(result.Warmed, ", ") ||
+		"fakepad$b" != strings.Join(result.Missed, ", ") {
+		t.Fatalf("warm: %+v", result)
+	}
+}
+
 func TestWarmAnswersAHoistedCredentialForItsOwnInstanceAlone(t *testing.T) {
 	provideFake(t, "fakepad", nil)
 	warm := func(values map[string]string, names []string) station.WarmResult {
@@ -1166,7 +1204,7 @@ func TestCheckFeaturesTakesAFuncAsAFunction(t *testing.T) {
 	}
 }
 
-func TestPolicyAllowlistReachesTheSDKOptions(t *testing.T) {
+func TestPolicyAllowlistIsStationsOwn(t *testing.T) {
 	provideFake(t, "fakepad", nil)
 	st := declarative(t, map[string]any{
 		"default": map[string]any{
@@ -1185,6 +1223,7 @@ func TestPolicyAllowlistReachesTheSDKOptions(t *testing.T) {
 			},
 		},
 	})
+	defer st.Close()
 
 	client, err := st.SDK("fakepad")
 	if nil != err {
@@ -1195,12 +1234,23 @@ func TestPolicyAllowlistReachesTheSDKOptions(t *testing.T) {
 		t.Fatal("expected the fake client")
 	}
 
-	// The options map the constructor was handed is the one Bind
-	// mutated; read it back through the station's own view of the
-	// instance rather than the client, which the fake does not keep.
+	// The SDK is constructed with the block's own options, its own allow
+	// as it was (§16).
 	allow, _ := fake.options["allow"].(map[string]any)
-	if "find,list" != allow["op"] || "GET" != allow["method"] {
-		t.Fatalf("policy must win over the block's own options: %v", allow)
+	if "everything" != allow["op"] {
+		t.Fatalf("the SDK's own allow changed: %v", allow)
+	}
+
+	// Station refuses in its transport, in every mode.
+	fake.mode = "test"
+	send := func(method string) error {
+		_, err := fake.fetcher(nil, "http://localhost:8920/api/todo",
+			map[string]any{"method": method, "headers": map[string]any{}})
+		return err
+	}
+	expectCode(t, "station_method_allow", send("POST"))
+	if err := send("GET"); nil != err {
+		t.Fatal(err)
 	}
 }
 

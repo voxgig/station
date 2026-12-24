@@ -11,23 +11,38 @@
 # application the way a user would, and the sekreto, plugin and struct
 # checkouts station's php port requires (SEKRETO_HOME, PLUGIN_HOME and
 # STRUCT_HOME, or siblings).
+#
+# FIXTURE_PORTS=typescript generates only the ts SDKs the typescript
+# suites read, and needs only the typescript port. With SDKGEN or
+# SDKGEN_HOME (tools/sdkgen.sh), that is how one generation of sdkgen is
+# set beside another.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:?usage: tools/fixtures.sh <dir>}
 CREATE_SDKGEN=${CREATE_SDKGEN:-0.35.0}
+PORTS=${FIXTURE_PORTS:-all}
+
+case "$PORTS" in
+  all | typescript) ;;
+  *) echo "fixtures: FIXTURE_PORTS is all or typescript, not $PORTS" >&2; exit 1 ;;
+esac
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 
-for f in typescript/dist/src/index.js typescript/node_modules javascript/node_modules; do
+NEEDED="typescript/dist/src/index.js typescript/node_modules"
+if [ all = "$PORTS" ]; then
+  NEEDED="$NEEDED javascript/node_modules"
+fi
+for f in $NEEDED; do
   if [ ! -e "$ROOT/$f" ]; then
     echo "fixtures: $f is missing: install and build the typescript and javascript ports first" >&2
     exit 1
   fi
 done
 
-if ! command -v composer >/dev/null; then
+if [ all = "$PORTS" ] && ! command -v composer >/dev/null; then
   echo "fixtures: composer is missing: the php SDK is installed with it" >&2
   exit 1
 fi
@@ -42,9 +57,11 @@ checkout() {
   (cd "$dir" && pwd)
 }
 
-SEKRETO=$(checkout SEKRETO_HOME sekreto php/src/Sekreto.php)
-PLUGIN=$(checkout PLUGIN_HOME plugin php/src/plugin.php)
-STRUCT=$(checkout STRUCT_HOME struct php/src/Struct.php)
+if [ all = "$PORTS" ]; then
+  SEKRETO=$(checkout SEKRETO_HOME sekreto php/src/Sekreto.php)
+  PLUGIN=$(checkout PLUGIN_HOME plugin php/src/plugin.php)
+  STRUCT=$(checkout STRUCT_HOME struct php/src/Struct.php)
+fi
 
 . "$ROOT/tools/sdkgen.sh"
 
@@ -89,19 +106,31 @@ EOF
 
 TASKPAD="$ROOT/test/api/taskpad/taskpad-1.0.0-openapi-3.0.0.yaml"
 
-generate taskpad taskpad-sdk "$TASKPAD" station ts rb php perl py go
-generate gnarly-pets gnarly-pets-sdk "$ROOT/test/api/gnarly-pets/gnarly-pets-1.0.0-openapi-3.0.0.yaml" station ts js
+if [ all = "$PORTS" ]; then
+  TASKPAD_TARGETS="ts rb php perl py go" PETS_TARGETS="ts js" PLAIN_TARGETS="ts js rb php perl py"
+else
+  TASKPAD_TARGETS=ts PETS_TARGETS=ts PLAIN_TARGETS=ts
+fi
+
+# The target lists are split into words on purpose.
+# shellcheck disable=SC2086
+generate taskpad taskpad-sdk "$TASKPAD" station $TASKPAD_TARGETS
+# shellcheck disable=SC2086
+generate gnarly-pets gnarly-pets-sdk "$ROOT/test/api/gnarly-pets/gnarly-pets-1.0.0-openapi-3.0.0.yaml" station $PETS_TARGETS
 generate solardemo voxgig-solardemo-sdk "$ROOT/test/api/solardemo/solardemo-1.0.0-openapi-3.0.0.yaml" station ts
 # Without the station feature: what connect() and adopt() retrofit.
-generate taskpad taskpad-plain-sdk "$TASKPAD" retry ts js rb php perl py
+# shellcheck disable=SC2086
+generate taskpad taskpad-plain-sdk "$TASKPAD" retry $PLAIN_TARGETS
 
 install taskpad-sdk/ts @voxgig/station typescript
 install gnarly-pets-sdk/ts @voxgig/station typescript
 install voxgig-solardemo-sdk/ts @voxgig/station typescript
-install gnarly-pets-sdk/js @voxgig/station-js javascript
 install taskpad-plain-sdk/ts @voxgig/station typescript
-install taskpad-plain-sdk/js @voxgig/station-js javascript
-composer_app taskpad-php-app taskpad-sdk/php
-composer_app taskpad-plain-php-app taskpad-plain-sdk/php
+if [ all = "$PORTS" ]; then
+  install gnarly-pets-sdk/js @voxgig/station-js javascript
+  install taskpad-plain-sdk/js @voxgig/station-js javascript
+  composer_app taskpad-php-app taskpad-sdk/php
+  composer_app taskpad-plain-php-app taskpad-plain-sdk/php
+fi
 
 echo "fixtures: done; run the suites with STATION_TEST_SDKS=$OUT"

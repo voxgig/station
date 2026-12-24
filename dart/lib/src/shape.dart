@@ -287,10 +287,10 @@ _Found _scanConfig(dynamic cfg) {
         }
         final bpath = ppath + '.' + bkey + '.' + ref.toString();
 
-        // The block's own `secret` holds a NAME, checked here for the
+        // The block's own `secret` holds names, checked here for the
         // whole file at once.
         if (block.containsKey('secret')) {
-          _secretvalue(block['secret'], bpath + '.secret', found.secrets);
+          _secretnames(block['secret'], bpath + '.secret', found);
         }
 
         final base = block['base'];
@@ -393,6 +393,23 @@ bool _credentialkey(String key) {
   }
   final tok = envtoken(key);
   return _credentialSuffix.any((s) => tok.endsWith(s));
+}
+
+// A block's `secret`: one name, or one per credential position.
+void _secretnames(dynamic val, String path, _Found found) {
+  if (val is! List) {
+    _secretvalue(val, path, found.secrets);
+    return;
+  }
+  if (SECRET_ORDINALS.length < val.length) {
+    found.invalid.add(path +
+        ' lists ' +
+        val.length.toString() +
+        ' secret names, but an instance has at most two credentials (§5.1)');
+  }
+  for (var i = 0; i < val.length; i++) {
+    _secretvalue(val[i], path + '.' + i.toString(), found.secrets);
+  }
 }
 
 void _secretvalue(dynamic val, String path, List<String> secrets) {

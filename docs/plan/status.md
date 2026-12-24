@@ -1,6 +1,6 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W7.4's fifth and
+Snapshot, **2026-12-24**. `main`'s last code change is W7.4's fifth and
 last part: the swift port resolves secrets through sekreto, as every
 other port already could. sekreto's Swift port is sources with no
 manifest, which SwiftPM cannot take (`sekreto-4`), so the swift package
@@ -11,7 +11,11 @@ SwiftPM takes one target of a name in a build. A chain may name any
 kind sekreto has but the mini vault, which its Swift port lacks, and on
 a platform other than macOS and Linux only the four built-in kinds.
 Before, a lookup that reached any store but the environment failed.
-Before it came W2.32
+Before it came W11 (voxgig/station#235, D-2026-12-23-2): every port and
+the proxy hand an SDK that reads its options once only what its
+constructor reads, place the credential at the SDK's transport and
+enforce the allowlist themselves, and a profile's `secret` can name both
+credentials, as a list. Before it came W2.32
 (voxgig/station#240): where a memory store in `station.json` holds a
 value that is not text, every port and the daemon hand on what
 JavaScript's `String(value)` gives, and a null is no value. The
@@ -676,18 +680,19 @@ wrong status file is worse than none.**
 ## How this snapshot was checked
 
 - **W7.4's swift part, run here on its branch**, with swift 6.4.1 on
-  Linux and the daemon built. The whole suite passes, 169 cases where
-  `main` passes 151, and so do `make -C swift build-clean` and
-  `beside-sdk`. Of twenty-six deliberate breaks twenty-five fail the
-  suite, and leaving out sekreto's own `redact` goes unseen, as in the
-  canonical. Of 20,000 texts the copy's reader refused 881 that node
-  reads, and since its repair none. Two taskpad SDKs sdkgen 4.60.0 generated in swift, with
-  `secrets` and without, build beside the port, and the first passes its
-  own 159 cases, 3 of them skipped. An application over each sends the
-  credential a vault, a dotenv file and the environment hold, and sends
-  nothing where the vault is sealed. No Apple platform was built. `make
-  comments comments-test version-check omni-isolation vendor-check`
-  pass, and every pending patch still applies.
+  Linux and the daemon built. The whole suite passes, with W11 merged
+  in, 173 cases where `main` passes 155, and so do `make -C swift
+  build-clean` and `beside-sdk`. Of twenty-six deliberate breaks
+  twenty-five fail the suite, and leaving out sekreto's own `redact` goes
+  unseen, as in the canonical. Of 20,000 texts the copy's reader refused
+  881 that node reads, and since its repair none. Two taskpad SDKs sdkgen
+  4.60.0 generated in swift, with `secrets` and without, build beside the
+  port, and the first passes its own 159 cases, 3 of them skipped. An
+  application over each sends the credential a vault, a dotenv file and
+  the environment hold, and sends nothing where the vault is sealed. No
+  Apple platform was built. `make comments comments-test version-check
+  omni-isolation vendor-check` pass, and every pending patch still
+  applies.
 - **W4.4's patch, run here on `main` at `9b937c9`**, in a copy of CI's
   directory layout with struct at `358af9d`. The sixteen ports' whole
   suites, the go, rust and swift builds with no omni, `make
@@ -1900,6 +1905,22 @@ one, and on a struct from before the change each refuses it.
 
 ## In flight
 
+**W11 is done but for its CI lane** (D-2026-12-23-2). An SDK that
+reads its options once, at construction, as ts and js SDKs have since
+sdkgen 4.67.0 and every SDK of 5.0.0 does, ignored what station's init
+wrote into them, so no credential, base or allowlist of station's
+reached a request (`station.md` §3.6). Every port now hands an SDK only
+constructor options and places the credential at its transport (W11.2),
+enforces the allowlist itself (W11.3), and carries Basic through
+station, a profile's `secret` naming both credentials as a list, with
+hmac declared unmanaged (W11.4). The proxy reads the kind and both
+credentials (W11.5), and no sdkgen-station template writes into an
+SDK's options (W11.6). Every port runs `construct`, `fill`, `allow` and
+what W11.1 added to five more sections, and the suites pass against SDKs
+of sdkgen 4.60.0, 4.80.1 and 5.0.0 (W11.7). The lane that runs them in
+CI is two patches for the maintainer, `generations-ci-lane.patch` and
+then `generations-5.0-ci-lane.patch`, in [`patch/`](patch/README.md).
+
 **W8.4 is done**: python, ruby, php, java, perl, rust, c, csharp, cpp,
 swift, dart, elixir and lua take voxgig/plugin for their ref grammar,
 feature order and option ladder, as typescript and go do. javascript's
@@ -2022,6 +2043,8 @@ and the rest waits on the owner.
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
    W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W8.7, W4.2,
    W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
+2. **W11.7**'s lane, which the maintainer applies from its two
+   patches in [`patch/`](patch/README.md).
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -2450,7 +2473,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Eighteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `struct-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. `struct-ci-pin.patch` was written on 2026-12-24, with the same pin put into `fixtures-ci-lane.patch` and `e2e-ci-lane.patch`; against `main` at `9b937c9` the eighteen apply alone, two at a time in both orders, and all together in 602 orders, each leaving the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W4.4, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 when its patch is written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Twenty are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `struct-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch`, `proxy-release.patch`, `generations-ci-lane.patch` and `generations-5.0-ci-lane.patch`. They apply in any order, except that `generations-5.0-ci-lane.patch` goes on top of `generations-ci-lane.patch`: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. `struct-ci-pin.patch` was written on 2026-12-24, with the same pin put into `fixtures-ci-lane.patch` and `e2e-ci-lane.patch`; against `main` at `9b937c9` the eighteen apply alone, two at a time in both orders, and all together in 602 orders, each leaving the same tree. `generations-ci-lane.patch`, written for W11.7 on 2026-12-23, adds a workflow of its own, `generations.yml`, which `generations-5.0-ci-lane.patch` extends and no other patch touches; against `954138f`, where W11 merged `main` at `ac31e95`, the twenty apply together in the order `patch/README.md` lists them. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W4.4, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8, W5.9 and W11.7 now; W3.11 when its patch is written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. Since W8.4's swift part it builds voxgig/plugin's Swift sources too, which have no manifest anywhere (`plugin-18`), so the route has to carry those as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
@@ -2470,8 +2493,9 @@ Everything here needs the maintainer, and most of it fits one sitting.
 The other `BLOCKED` rows wait on work, not on the owner: W7.1 on W5 and
 on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
 `sdkgen-10` and `sdkgen-11`. Every release
-is the owner's: the next is 0.6.0, the attach release
-(D-2026-12-04-1), and `make release-plan` shows nothing to do until
+is the owner's: the next is 0.6.0, which carries W11, since W11 is
+ready before attach, and attach moves to 0.7.0 (D-2026-12-23-2); `make
+release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
 `sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-22`, `plugin-14`

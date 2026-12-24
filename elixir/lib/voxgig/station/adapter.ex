@@ -10,6 +10,11 @@
 # copy-on-inject, hooks bridged to op events. Anything changed here
 # changes both paths - which is the point.
 #
+# THE STRUCT SCOPE. A generated SDK that runs each call in a struct scope
+# frees, when the call ends, the nodes the call made that its result does
+# not reach. Station keeps no node a call made, and moves no node-making
+# work to another process; a client its cache holds goes through keep/1.
+#
 # A port of typescript/src/adapter.ts (plus the struct-facing half of
 # Station.ts's _transport), which is canonical.
 #
@@ -29,7 +34,7 @@
 #  - anonymous functions cannot carry a marker property, so the
 #    double-wrap flag lives as a companion prop on the reference-stable
 #    utility node ("__station_wrap__") rather than on the closure;
-#  - the station handle rides the options as a ZERO-ARITY CLOSURE: the
+#  - the station handle rides the options as a CLOSURE (handle/2): the
 #    generated make_options deep-clones its options node, and closures
 #    pass through that clone by reference while nested nodes do not;
 #  - the carried adapter installs ALL its closures in adapter_feature/2
@@ -51,110 +56,90 @@ defmodule Voxgig.Station.Adapter do
   @compile {:no_warn_undefined, Voxgig.Struct}
 
   alias Voxgig.Station
+  alias Voxgig.Station.Allow
   alias Voxgig.Station.Attach
   alias Voxgig.Station.Error
   alias Voxgig.Station.Json
-  alias Voxgig.Station.Profile
   alias Voxgig.Station.ProxyLink
-  alias Voxgig.Station.Ref
   alias Voxgig.Station.Secrets
 
   alias Voxgig.Struct, as: S
 
   # --- binding forms (the node-building half of Station.options/connect) ---
 
-  # Inverted binding (design station.md 3.1): the plain options node a
-  # generated constructor already accepts - the caller's opts plus the
-  # activation entry carrying the handle. A name takes its block's options
-  # under the caller's.
-  def binding_options(station, extra \\ nil, name \\ nil) do
-    extra_node = to_node(extra)
-    given = if S.ismap(extra_node), do: S.clone(extra_node), else: S.jm([])
-    if nil != name, do: S.setprop(given, "instance", name)
-    calleropts = declared(station, given)
-    out = S.clone(calleropts)
-    activate(out, station, calleropts)
-    station_keys(out)
+  @pending :"voxgig_station$pending"
+
+  # A caller's options as plain data, which construction strips. A
+  # feature on extend keeps its identity, since its closures hold it.
+  def plain_options(opts) do
+    cond do
+      S.ismap(opts) ->
+        Map.new(S.keysof(opts), &{&1, plain_option(&1, S.getprop(opts, &1))})
+
+      is_map(opts) and not is_struct(opts) ->
+        Map.new(opts, fn {k, v} -> {to_string(k), plain_option(to_string(k), v)} end)
+
+      is_list(opts) and [] != opts and Keyword.keyword?(opts) ->
+        plain_options(Map.new(opts))
+
+      true ->
+        %{}
+    end
   end
 
-  # connect/adopt options: the activation entry PLUS the carried adapter
-  # on options.extend, for SDKs generated without the station feature
-  # (design station.md 3.1 adopt - construction-time sugar, not post-hoc
-  # attachment). When the generated feature exists both are active on one
-  # client; the second arrival into feature_binding is made inert by
-  # Station.bound_entry, so behavior is identical either way.
-  def construct_options(station, opts \\ nil) do
-    opts_node = to_node(opts)
-    calleropts = if S.ismap(opts_node), do: declared(station, opts_node), else: S.jm([])
-    out = S.clone(calleropts)
-    activate(out, station, calleropts)
-    station_keys(out)
+  defp plain_option("extend", list) do
+    cond do
+      S.islist(list) -> entries(list)
+      is_list(list) -> list
+      true -> deep_plain(list)
+    end
+  end
 
-    adapter = adapter_feature(station, keyless(calleropts))
-    current = S.getprop(out, "extend")
+  defp plain_option(_key, value), do: deep_plain(value)
 
-    if S.islist(current) do
-      S.setprop(current, S.size(current), adapter)
-    else
-      S.setprop(out, "extend", S.jt([adapter]))
+  defp deep_plain(v) do
+    cond do
+      S.ismap(v) or S.islist(v) -> plain(v)
+      is_map(v) and not is_struct(v) -> Map.new(v, fn {k, x} -> {to_string(k), deep_plain(x)} end)
+      is_list(v) -> Enum.map(v, &deep_plain/1)
+      true -> v
+    end
+  end
+
+  # The activation entry's closure: it answers the station, and this
+  # token alone the values its construction took out (design station.md
+  # 3.6). It rides the options, which an app may inspect, and a closure
+  # shows nothing it holds.
+  def handle(station, pending), do: fn ask -> if @pending === ask, do: pending, else: station end
+
+  def pending_of(handle) when is_function(handle, 1) do
+    case safe_call(fn -> handle.(@pending) end) do
+      %{taken: _, named: _} = pending -> pending
+      _ -> nil
+    end
+  end
+
+  def pending_of(_handle), do: nil
+
+  # The node a generated constructor accepts. connect/adopt carry the
+  # adapter on options.extend for SDKs generated without the station
+  # feature (design station.md 3.1 adopt); when the generated feature
+  # exists both are active on one client, and the second arrival into
+  # feature_binding is made inert by Station.bound_entry.
+  def assembled(options, carry) do
+    out = to_node(options)
+
+    if carry do
+      own = station_entry(S.getprop(out, "feature"))
+      adapter = adapter_feature(S.getprop(own, "station"), S.getprop(own, "calleropts"))
+      current = S.getprop(out, "extend")
+
+      if S.islist(current),
+        do: S.setprop(current, S.size(current), adapter),
+        else: S.setprop(out, "extend", S.jt([adapter]))
     end
 
     out
-  end
-
-  # station.md 3.5: a named instance's block sits under the caller's
-  # options, per top-level key.
-  defp declared(station, opts) do
-    case named_ref(opts) do
-      nil ->
-        opts
-
-      ref ->
-        merged = to_node(Profile.instance_options(Station.block_for(station, ref), nil))
-        Enum.each(S.keysof(opts), fn key -> S.setprop(merged, key, S.getprop(opts, key)) end)
-        merged
-    end
-  end
-
-  # The ref a caller names before construction: an explicit instance, or
-  # an `as` that is a full ref. A bare tag needs the SDK's api, so not.
-  def named_ref(opts) do
-    entry = station_entry(S.getprop(opts, "feature"))
-    pick = fn key -> Enum.find([S.getprop(opts, key), S.getprop(entry, key)], &textual?/1) end
-    Ref.named_ref(%{"instance" => pick.("instance"), "as" => pick.("as")})
-  end
-
-  defp textual?(val), do: is_binary(val) and "" != val
-
-  @doc false
-  def absent_keys(options, keys), do: Enum.reject(keys, &(nil != S.getprop(options, &1)))
-
-  defp activate(options, station, calleropts) do
-    entry = station_slot(options)
-    S.setprop(entry, "active", true)
-    S.setprop(entry, "station", fn -> station end)
-    S.setprop(entry, "calleropts", keyless(calleropts))
-    options
-  end
-
-  # The activation entry rides in the SDK's options, which an app may
-  # inspect: it keeps no caller key.
-  defp keyless(calleropts) do
-    if S.ismap(calleropts), do: S.delprop(S.clone(calleropts), "apikey"), else: calleropts
-  end
-
-  # `as` and `instance` are station's own: they ride the feature entry,
-  # never the SDK's options, which a generated SDK checks as closed.
-  defp station_keys(options) do
-    entry = station_entry(S.getprop(options, "feature"))
-
-    Enum.each(["as", "instance"], fn key ->
-      val = S.getprop(options, key)
-      if nil != val, do: S.setprop(entry, key, val)
-      S.delprop(options, key)
-    end)
-
-    options
   end
 
   # sdkgen's ordered form of options.feature is a list of named entries.
@@ -164,46 +149,37 @@ defmodule Voxgig.Station.Adapter do
       else: S.getprop(feature, "station")
   end
 
-  # A list is init order as given, so station takes its pinned place itself.
-  defp station_slot(options) do
-    feature = S.getprop(options, "feature")
-
-    if S.islist(feature) do
-      found = station_entry(feature)
-      entry = if S.ismap(found), do: found, else: S.jm(["name", "station"])
-      rest = Enum.reject(entries(feature), &("station" == S.getprop(&1, "name")))
-      at = (Enum.find_index(rest, &("test" == S.getprop(&1, "name"))) || -1) + 1
-      S.setprop(options, "feature", S.jt(List.insert_at(rest, at, entry)))
-      entry
-    else
-      ensure_map(ensure_map(options, "feature"), "station")
-    end
-  end
-
   defp entries(list) do
     n = S.size(list)
     if 0 == n, do: [], else: Enum.map(0..(n - 1), &S.getelem(list, &1))
   end
 
-  defp ensure_map(node, key) do
-    cur = S.getprop(node, key)
+  # The operation a context names, if it names one, as Voxgig.Station.Allow
+  # reads it.
+  def op_of(ctx) do
+    op = if S.ismap(ctx), do: S.getprop(ctx, "op")
+    name = if S.ismap(op), do: S.getprop(op, "name")
 
-    if S.ismap(cur) do
-      cur
-    else
-      fresh = S.jm([])
-      S.setprop(node, key, fresh)
-      fresh
+    if named?(name) do
+      req = S.getprop(ctx, if("data" == S.getprop(op, "input"), do: "reqdata", else: "reqmatch"))
+      action = if S.ismap(req), do: S.getprop(req, "$action")
+      entity = S.getprop(op, "entity")
+      found = %{"name" => name}
+      found = if named?(entity), do: Map.put(found, "entity", entity), else: found
+      if is_binary(action) and "" != action, do: Map.put(found, "action", action), else: found
     end
   end
+
+  # An SDK names no entity as '' or '_'.
+  defp named?(v), do: is_binary(v) and "" != v and "_" != v
 
   # --- the binding (design station.md 3 items 1-4) ---
 
   # Resolve the station this activation binds to: an explicit handle in
-  # the feature options (connect/adopt and Station.options/2 pass one,
-  # as a zero-arity closure), else the ambient instance. No station open
-  # -> nil: an activated feature with no opened station is an inert
-  # no-op that emits nothing and fails nothing (design station.md 3.1).
+  # the feature options (connect/adopt and Station.options/3 pass one, as
+  # a closure), else the ambient instance. No station open -> nil: an
+  # activated feature with no opened station is an inert no-op that emits
+  # nothing and fails nothing (design station.md 3.1).
   def feature_binding(ctx, fopts) do
     station =
       resolve_station(if(S.ismap(fopts), do: S.getprop(fopts, "station"), else: nil)) ||
@@ -218,6 +194,10 @@ defmodule Voxgig.Station.Adapter do
 
   defp resolve_station(v) do
     cond do
+      is_function(v, 1) ->
+        handle = safe_call(fn -> v.(nil) end)
+        if Station.alive?(handle), do: handle, else: nil
+
       is_function(v, 0) ->
         handle = safe_call(v)
         if Station.alive?(handle), do: handle, else: nil
@@ -248,46 +228,30 @@ defmodule Voxgig.Station.Adapter do
       nil
     else
       utility = S.getprop(ctx, "utility")
-      options = S.getprop(ctx, "options")
-      calleropts = if S.ismap(fopts), do: S.getprop(fopts, "calleropts"), else: nil
 
       guard_position(client)
 
+      # `secret` is a name or a list of names, which registration checks.
       ident =
         if S.ismap(fopts),
-          do: Map.new(["as", "instance", "secret"], &{&1, S.getprop(fopts, &1)}),
+          do:
+            Map.new(["as", "instance", "station"], &{&1, S.getprop(fopts, &1)})
+            |> Map.put("secret", plain(S.getprop(fopts, "secret"))),
           else: %{}
 
-      {binding, profile_plugin} =
-        Station.register(station, client, plain(S.getprop(ctx, "config")), ident)
+      # Registration reads the SDK's options and writes nothing into them:
+      # an SDK reads its options once, before any feature inits (design
+      # station.md 3.6).
+      {binding, _block} =
+        Station.register(
+          station,
+          client,
+          plain(S.getprop(ctx, "config")),
+          ident,
+          plain(S.getprop(ctx, "options"))
+        )
 
       slug = binding.plugin
-
-      # Base URL precedence (design station.md 3.5): caller opts (7) beat
-      # the profile (4), which beats the SDK's config default (1) already
-      # in options.base. calleropts is knowable on every binding form
-      # (connect/adopt and Station.options/2 all pass it).
-      if S.ismap(calleropts) and nil == S.getprop(calleropts, "base") and
-           is_map(profile_plugin) and is_binary(profile_plugin["base"]) do
-        S.setprop(options, "base", profile_plugin["base"])
-      end
-
-      if "none" != binding.rung do
-        placeholder = binding.placeholder
-
-        # A real credential already resident in the options is hoisted
-        # into the broker and replaced by the placeholder before
-        # construction completes (design station.md 3.1 adopt) -
-        # options_map/1 and prepare/2 output become placeholder-safe
-        # from here on.
-        resident = S.getprop(options, "apikey")
-
-        if is_binary(resident) and resident != "" and resident != placeholder do
-          Station.hoist(station, slug, resident)
-        end
-
-        S.setprop(options, "apikey", placeholder)
-      end
 
       # Wrap the transport. Copy-on-inject (design station.md 5.3)
       # happens inside transport/6; auth-inactive plugins skip credential
@@ -355,6 +319,12 @@ defmodule Voxgig.Station.Adapter do
       rung = if nil != entry, do: entry.rung, else: "none"
       live = live?(fctx)
       require = "require" == Station.proxy_mode(station)
+      block = Station.block_for(station, slug)
+      policy = if is_map(block), do: block["policy"], else: nil
+
+      # Design station.md 16: the allowlist, in every mode, before every
+      # other check.
+      allowed(station, slug, corr, policy, fctx, fetchdef)
 
       # Fail-closed means traffic (station.md 2.1): under `require` every
       # operation waits, bounded, for attachment - the operation path, never
@@ -363,8 +333,6 @@ defmodule Voxgig.Station.Adapter do
         throw({:station_ret, no_proxy_require(station, slug, corr)})
       end
 
-      block = Station.block_for(station, slug)
-      policy = if is_map(block), do: block["policy"], else: nil
       mode = if is_map(policy) and nil != policy["mode"], do: policy["mode"], else: "live"
 
       if "live" != mode and live do
@@ -454,6 +422,28 @@ defmodule Voxgig.Station.Adapter do
     end
   end
 
+  defp allowed(station, slug, corr, policy, fctx, fetchdef) do
+    allow = if is_map(policy), do: policy["allow"]
+
+    if nil != allow do
+      op = op_of(fctx)
+
+      method =
+        case S.getprop(fetchdef, "method") do
+          m when m in [nil, ""] -> "GET"
+          m -> to_string(m)
+        end
+
+      code = Allow.allow_check(allow, op, method)
+
+      if "ok" != code do
+        err = Allow.allow_refusal(code, slug, op, method)
+        Station.emit_err(station, slug, corr, err)
+        throw({:station_ret, {nil, err}})
+      end
+    end
+  end
+
   defp no_proxy_require(station, slug, corr) do
     err =
       Error.new(
@@ -488,6 +478,7 @@ defmodule Voxgig.Station.Adapter do
       no_proxy_r2(station, slug, corr)
     else
       placeholder = Secrets.placeholder_for(slug)
+      {fullurl_filled, senddef} = filled(slug, entry, fullurl, senddef, fetchdef)
 
       # Injection: at the last boundary, below every recording feature,
       # and never into mock transports (station.md 3.3) - in test/mock
@@ -496,13 +487,14 @@ defmodule Voxgig.Station.Adapter do
       # fetchdef.headers IS spec.headers and ctrl.explain holds the
       # fetchdef by reference, so the fetchdef (headers included) is
       # cloned before the swap - the object graph reachable from
-      # ctx/spec/ctrl keeps the placeholder, ever (station.md 5.3).
+      # ctx/spec/ctrl keeps what the SDK put there (station.md 5.3).
       {senddef, sendurl, placed} =
-        if live and nil != entry and "R1" == entry.rung do
-          value = secret_of(station, slug, corr)
+        if live and nil != entry and "R1" == entry.rung and
+             carries?(placeholder, fullurl_filled, senddef) do
+          value = credential_of(station, slug, corr)
           d = if senddef == fetchdef, do: S.clone(fetchdef), else: senddef
           headers = S.getprop(d, "headers")
-          {sendurl, sent} = Secrets.substitute(fullurl, plain(headers), placeholder, value)
+          {sendurl, sent} = Secrets.substitute(fullurl_filled, plain(headers), placeholder, value)
 
           if S.ismap(headers) do
             Enum.each(sent, fn {h, v} -> if is_binary(v), do: S.setprop(headers, h, v) end)
@@ -519,9 +511,9 @@ defmodule Voxgig.Station.Adapter do
               false
             end
 
-          {d, sendurl, sendurl != fullurl or defplaced}
+          {d, sendurl, sendurl != fullurl_filled or defplaced}
         else
-          {senddef, fullurl, false}
+          {senddef, fullurl_filled, false}
         end
 
       method = S.getprop(senddef, "method")
@@ -547,14 +539,51 @@ defmodule Voxgig.Station.Adapter do
     end
   end
 
-  defp secret_of(station, slug, corr) do
-    case Station.secret_value(station, slug) do
+  defp credential_of(station, slug, corr) do
+    case Station.credential_of(station, slug) do
       {:ok, value} ->
         value
 
       {:error, err} ->
         Station.emit_err(station, slug, corr, err)
         throw({:station_ret, {nil, err}})
+    end
+  end
+
+  # A request whose SDK placed its own credential needs no value (design
+  # station.md 3.6).
+  defp carries?(placeholder, url, def) do
+    defurl = S.getprop(def, "url")
+
+    Secrets.holds(url, plain(S.getprop(def, "headers")), placeholder) or
+      (is_binary(defurl) and Secrets.holds(defurl, nil, placeholder))
+  end
+
+  # Design station.md 5.3: the placeholder where the SDK placed no
+  # credential, in a copy of the fetchdef.
+  defp filled(slug, entry, url, senddef, fetchdef) do
+    if nil == entry or "none" == entry.rung or false == entry.place do
+      {url, senddef}
+    else
+      defurl = S.getprop(senddef, "url")
+      defurl = if is_binary(defurl), do: defurl
+
+      headers =
+        case plain(S.getprop(senddef, "headers")) do
+          map when is_map(map) -> map
+          _ -> %{}
+        end
+
+      out = Secrets.fill(entry.place, Secrets.placeholder_for(slug), url, defurl, headers)
+
+      if out["headers"] == headers and out["url"] == url and out["defurl"] == defurl do
+        {url, senddef}
+      else
+        d = if senddef == fetchdef, do: S.clone(fetchdef), else: senddef
+        S.setprop(d, "headers", to_node(out["headers"]))
+        if nil != defurl, do: S.setprop(d, "url", out["defurl"])
+        {out["url"], d}
+      end
     end
   end
 
@@ -581,6 +610,7 @@ defmodule Voxgig.Station.Adapter do
   # would leak.
   defp via_proxy(station, link, slug, entry, inner, fctx, fullurl, senddef, fetchdef) do
     rung = if nil != entry, do: entry.rung, else: "none"
+    {fullurl, senddef} = filled(slug, entry, fullurl, senddef, fetchdef)
 
     op = %{
       station: station,
@@ -607,7 +637,10 @@ defmodule Voxgig.Station.Adapter do
         )
 
       session ->
-        value = if "R1" == rung, do: secret_of(station, slug, op.corr), else: ""
+        value =
+          if "R1" == rung and carries?(Secrets.placeholder_for(slug), fullurl, senddef),
+            do: credential_of(station, slug, op.corr),
+            else: ""
         method = S.getprop(senddef, "method")
         body = S.getprop(senddef, "body")
         streamed = nil != body and not is_binary(body) and nil != Enumerable.impl_for(body)
@@ -1021,29 +1054,37 @@ defmodule Voxgig.Station.Adapter do
   #
   # Operation semantics correlated with the HTTP events via a
   # per-operation id carried on the SDK's own ctx (the "station$" prop).
-  # Hook dispatch ignores return values (the SDK contract), so hook/3
-  # always returns nil.
+  # PrePoint answers the allowlist's refusal of the operation, which the
+  # caller places at ctx.out.point, where the SDK's own short-circuit ends
+  # the operation before its request (design station.md 16); every other
+  # hook answers nil.
   def hook(nil, _name, _ctx), do: nil
 
   def hook(%{station: station, slug: slug}, name, ctx) do
     case name do
       "PrePoint" ->
-        S.setprop(
-          ctx,
-          "station$",
-          S.jm(["corr", next_corr(), "start", Station.now_ms()])
-        )
+        corr = next_corr()
+        S.setprop(ctx, "station$", S.jm(["corr", corr, "start", Station.now_ms()]))
+        Station.refused(station, slug, op_of(ctx), corr)
 
       "PreDone" ->
         op_event(station, slug, ctx, result_outcome(ctx))
+        nil
 
       "PreUnexpected" ->
         op_event(station, slug, ctx, "unexpected")
+        nil
 
       _ ->
         nil
     end
+  end
 
+  # The carried adapter cannot name the SDK's error module, so it places
+  # station's own error, which the SDK's short-circuit takes as any other.
+  defp place_refusal(ctx, refused) do
+    out = if is_exception(refused) and S.ismap(ctx), do: S.getprop(ctx, "out")
+    if S.ismap(out), do: S.setprop(out, "point", refused)
     nil
   end
 
@@ -1110,7 +1151,7 @@ defmodule Voxgig.Station.Adapter do
   # It must stay behaviorally identical to the generated feature template
   # in sdkgen-station. See the module doc for why every closure is
   # installed HERE and captures this original node.
-  def adapter_feature(station, calleropts) do
+  def adapter_feature(handle, calleropts) do
     f = S.jm([])
     S.setprop(f, "name", "station")
     S.setprop(f, "version", "0.0.1")
@@ -1120,7 +1161,7 @@ defmodule Voxgig.Station.Adapter do
 
     S.setprop(f, "init", fn ctx, fopts ->
       merged = if S.ismap(fopts), do: S.clone(fopts), else: S.jm([])
-      S.setprop(merged, "station", fn -> station end)
+      S.setprop(merged, "station", handle)
       S.setprop(merged, "calleropts", calleropts)
       S.setprop(f, "_binding", feature_binding(ctx, merged))
       nil
@@ -1128,8 +1169,7 @@ defmodule Voxgig.Station.Adapter do
 
     Enum.each(["PrePoint", "PreDone", "PreUnexpected"], fn name ->
       S.setprop(f, name, fn ctx ->
-        hook(S.getprop(f, "_binding"), name, ctx)
-        nil
+        place_refusal(ctx, hook(S.getprop(f, "_binding"), name, ctx))
       end)
     end)
 
@@ -1166,6 +1206,11 @@ defmodule Voxgig.Station.Adapter do
       [] == names -> S.jm([])
       true -> S.jm(["__before__", hd(names)])
     end
+  end
+
+  # Struct copies without scopes have no keep/1, and need none.
+  def keep(value) do
+    if Code.ensure_loaded?(S) and function_exported?(S, :keep, 1), do: S.keep(value), else: value
   end
 
   # --- plain <-> node conversion (the struct seam's edge) ---

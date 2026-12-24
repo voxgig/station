@@ -81,6 +81,83 @@ function substitute(url, headers, placeholder, value) {
   return { url: url.substring(0, q + 1) + query + url.substring(end), headers: out }
 }
 
+// Whether the placeholder is where `substitute` would find it.
+function holds(url, headers, placeholder) {
+  if ('' === placeholder) { return false }
+  for (const v of Object.values(headers || {})) {
+    if ('string' === typeof v && v.includes(placeholder)) { return true }
+  }
+  const q = url.indexOf('?')
+  const hash = url.indexOf('#')
+  if (-1 === q || (-1 !== hash && hash < q)) { return false }
+  const end = -1 === hash ? url.length : hash
+  for (let i = q + 1; i < end; i++) {
+    if (0 < matchAt(url, i, end, placeholder)) { return true }
+  }
+  return false
+}
+
+// The placeholder where the SDK placed no credential, by the proxy's rules
+// (`fillCredential`): a request that holds one keeps what it holds. The
+// headers are a copy.
+function fill(place, placeholder, url, defurl, headers) {
+  const out = { ...(headers || {}) }
+  const filled = { url, headers: out, ...(undefined === defurl ? {} : { defurl }) }
+  if (null == place || false === place || holds(url, out, placeholder) ||
+    ('string' === typeof defurl && holds(defurl, null, placeholder))) {
+    return filled
+  }
+
+  if ('query' === place.in) {
+    filled.url = fillQuery(url, place.name, placeholder)
+    if ('string' === typeof defurl) { filled.defurl = fillQuery(defurl, place.name, placeholder) }
+    return filled
+  }
+
+  if ('cookie' === place.in) {
+    const pair = place.name + '=' + placeholder
+    const at = Object.keys(out).find((h) => 'cookie' === h.toLowerCase())
+    if (null == at) { out.cookie = pair; return filled }
+    const jar = 'string' === typeof out[at] ? out[at] : ''
+    if (jar.split(';').some((c) => c.trim().split('=')[0] === place.name)) { return filled }
+    out[at] = '' === jar ? pair : jar + '; ' + pair
+    return filled
+  }
+
+  const name = place.name.toLowerCase()
+  const same = Object.keys(out).filter((h) => name === h.toLowerCase())
+  if (same.some((h) => 'string' === typeof out[h] && '' !== out[h])) { return filled }
+  for (const h of same) { delete out[h] }
+  out[name] = '' === place.prefix ? placeholder : place.prefix + ' ' + placeholder
+  return filled
+}
+
+// A URL holding a parameter of that name, as a form decoder reads it, keeps it.
+function fillQuery(url, name, placeholder) {
+  const hash = url.indexOf('#')
+  const end = -1 === hash ? url.length : hash
+  const q = url.substring(0, end).indexOf('?')
+  if (-1 !== q) {
+    for (const pair of url.substring(q + 1, end).split('&')) {
+      const cut = pair.indexOf('=')
+      if (name === formDecode(-1 === cut ? pair : pair.substring(0, cut))) { return url }
+    }
+  }
+  const sep = -1 === q ? '?' : q === end - 1 ? '' : '&'
+  return url.substring(0, end) + sep + encodeQueryValue(name) + '=' +
+    encodeQueryValue(placeholder) + url.substring(end)
+}
+
+// A key with a malformed escape names no parameter, as Go's ParseQuery skips it.
+function formDecode(text) {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, ' '))
+  }
+  catch (_e) {
+    return null
+  }
+}
+
 // Every form of every value is matched against the original text and the
 // union of the matches redacted, so no replacement can hide another form.
 function redactValues(text, values) {
@@ -118,7 +195,7 @@ function redactValues(text, values) {
 // ES private fields: no serialiser or inspector reaches a held value.
 class SecretBroker {
   #sekreto
-  // Values hoisted by adopt() from resident options.apikey (design §3.1).
+  // Resident credentials construction took out, by instance and position (design §3.6).
   #overrides = new Map()
   #cache = new Map()
   #refreshes = 0
@@ -138,13 +215,22 @@ class SecretBroker {
     this.#sekreto = new Sekreto({ plugins: allplugins, providers, cache: false })
   }
 
-  hoist(slug, value) {
-    this.#overrides.set(slug, value)
-    this.#held.push(value)
+  hoist(slug, value, index = 0) {
+    const held = this.#overrides.get(slug) ?? []
+    held[index] = value
+    this.#overrides.set(slug, held)
+    this.hold(value)
   }
 
-  hoisted(slug) {
-    return this.#overrides.has(slug)
+  hoisted(slug, index = 0) {
+    return null != this.#overrides.get(slug)?.[index]
+  }
+
+  // A value the scrub keeps out of events and errors, never placed.
+  hold(value) {
+    if ('string' === typeof value && '' !== value && !this.#held.includes(value)) {
+      this.#held.push(value)
+    }
   }
 
   // Resolve the value for a plugin's secret name. Misses and store
@@ -162,8 +248,8 @@ class SecretBroker {
   //
   // Keying the cache by instance instead is the defect this replaces: at
   // 26 instances over 20 apis it turns one store round-trip into 26.
-  async value(slug, name) {
-    const override = this.#overrides.get(slug)
+  async value(slug, name, index = 0) {
+    const override = this.#overrides.get(slug)?.[index]
     if (null != override) { return override }
 
     const cached = this.#cache.get(name)
@@ -183,7 +269,7 @@ class SecretBroker {
     }
 
     if (refreshes === this.#refreshes) { this.#cache.set(name, value) }
-    this.#held.push(value)
+    this.hold(value)
     return value
   }
 
@@ -212,6 +298,8 @@ class SecretBroker {
 module.exports = {
   SecretBroker,
   encodeQueryValue,
+  fill,
+  holds,
   placeholderFor,
   substitute,
 }

@@ -536,10 +536,16 @@ defmodule Voxgig.Station.AttachTest do
           {answered("direct"), nil}
         end
 
+    # The placeholder in the options and the key in the broker, as station's
+    # construction leaves an SDK it names.
+    slug = Keyword.get(opts, :slug, "acme")
+    key = Keyword.get(opts, :key, @value)
+    if "" != key, do: Station.hoist(st, slug, key)
+
     client = S.jm(["mode", "live", "features", [S.jm(["name", "station"])]])
     utility = S.jm(["fetcher", inner])
-    options = S.jm(["apikey", Keyword.get(opts, :key, @value), "feature", S.jm([])])
-    config = Adapter.to_node(acme_config(Keyword.get(opts, :slug, "acme")))
+    options = S.jm(["apikey", Voxgig.Station.Secrets.placeholder_for(slug), "feature", S.jm([])])
+    config = Adapter.to_node(acme_config(slug))
     ctx = S.jm(["client", client, "utility", utility, "options", options, "config", config])
     Adapter.feature_binding(ctx, S.jm(["station", fn -> st end, "calleropts", S.jm([])]))
     %{client: client, utility: utility, options: options, direct: direct, corr: Keyword.get(opts, :corr, "c1")}

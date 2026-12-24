@@ -111,11 +111,11 @@ defmodule Voxgig.Station.PlacementTest do
   test "connect hands the carried adapter the anchor of the caller's features" do
     st = Station.new(%{"config" => nil, "proxy" => "off"})
 
-    options =
-      Adapter.construct_options(st, %{
-        "feature" => %{"retry" => %{"active" => true}, "cache" => %{"active" => true}}
-      })
+    Station.connect(st, CaptureSDK, %{
+      "feature" => %{"retry" => %{"active" => true}, "cache" => %{"active" => true}}
+    })
 
+    assert_received {:captured, options}
     [adapter] = Adapter.plain(Voxgig.Struct.getprop(options, "extend"))
     assert %{"__before__" => "cache"} == adapter["_options"]
   end

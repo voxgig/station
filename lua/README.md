@@ -81,6 +81,12 @@ local untap = st:tap(print)                   -- live events
 print(st:canonical_descriptor('taskpad'))     -- byte-stable descriptor v1
 ```
 
+The SDK's options never hold the value: construction takes any
+credential out of them, and an instance named before construction is
+built with the `[station:taskpad]` placeholder in its place. The
+middleware places the placeholder where the SDK put none, and swaps in
+the real value at send time (design station.md §3.6, §5).
+
 The SDK-facing seams follow the generated Lua SDKs' conventions: the
 transport middleware returns the `(res, err)` multi-return pair, client
 mode is `client.mode`, per-op correlation rides the `station$` slot on
@@ -211,6 +217,7 @@ port with a wire client does: `proxy` is `'auto'`, `'require'`,
 ```sh
 make test           # unit suite, front door, conformance corpus, attach
 lua5.4 test/station.lua
+lua5.4 test/construct.lua     # an SDK that reads its options once
 lua5.4 test/declarative.lua
 lua5.4 test/plugin.lua
 STATION_SEKRETO=off lua5.4 test/declarative.lua  # env-only
@@ -223,17 +230,17 @@ Every suite needs a voxgig/struct checkout (`STRUCT_HOME`, or a
 sibling), which stands in for the generated SDK's copy, and voxgig/sekreto
 and voxgig/plugin checkouts (`SEKRETO_HOME` and `PLUGIN_HOME`, or
 siblings), which stand in for its sekreto. `make test` runs the unit,
-declarative and plugin suites once more with `STATION_SEKRETO=off`,
-which leaves sekreto off the path, and then every suite again in
-Turkish, by [`tools/turkish.sh`](../tools/turkish.sh), since
-`string.lower`, `<` and a number's text follow the locale an
+construct, declarative and plugin suites once more with
+`STATION_SEKRETO=off`, which leaves sekreto off the path, and then
+every suite again in Turkish, by [`tools/turkish.sh`](../tools/turkish.sh),
+since `string.lower`, `<` and a number's text follow the locale an
 application sets. The plugin suite holds station's
 side of each call into the module's copy of plugin, and runs the
 module in a process with nothing else on the path. The mini vault
 cases build sekreto's
 `native/sekretovault.c` where the lua5.4 headers and libcrypto are, and
 skip, saying so, where they are not. The conformance
-suite runs all nineteen sections from a table of drivers; its
+suite runs all twenty-two sections from a table of drivers; its
 `sections-covered` guard holds them against the corpus. The attach
 suite runs the link against a fake proxy, a child process of its own,
 and skips, saying so, without luasocket. The daemon suite runs it

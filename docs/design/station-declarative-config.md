@@ -223,7 +223,7 @@ A **block** — the same keys in both positions:
 | `package` | string | the module/package providing this api's SDK (§6.3) |
 | `export` | string | the constructor's exported name; only needed for SDKs generated without the station feature (§6.3) |
 | `base` | string | base URL override |
-| `secret` | string | sekreto secret **name** — never a value (§5) |
+| `secret` | string, or a list of at most two | sekreto secret **names**, one per credential by position — never a value (§5) |
 | `resolve` | `"library"` \| `"proxy"` | R1 in-process, or R2 proxy-side (`station.md` §5.3) |
 | `policy` | `{ "hosts": [string], "mode": ... }` | egress allowlist, and §16's `mode` kill switch |
 | `capture` | `"meta"` \| `"headers"` \| `"full"` | capture depth for this instance, read by the proxy (`station.md` §8.5) |
@@ -619,7 +619,8 @@ against the cases in §4.5.
             "`$NOF`",
             {"min": 1},
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            ["`$CHILD`", "`$STRING`"]
           ],
           "resolve": [
             "`$NOF`",
@@ -689,7 +690,8 @@ against the cases in §4.5.
             "`$NOF`",
             {"min": 1},
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            ["`$CHILD`", "`$STRING`"]
           ],
           "resolve": [
             "`$NOF`",
@@ -920,6 +922,49 @@ name the same secret are not a collision — that is the shared-key case
 the api-level `secret` exists for, and saying so out loud is how you
 ask for it.
 
+**An instance whose credential is two values has two names, by
+position** (`station.md` §5.1). The second derives `.secret` where the
+first derives `.apikey`, and a block's `secret` is a string, which
+names the first, or a list of at most two, which names the first and
+the second: `["lob.user", "lob.pass"]`. A position the list does not
+reach keeps its derived name, so `["lob.user"]` reads as `"lob.user"`
+does, and `[]` derives both: it is how a file that validates sets an
+api-level list aside, since §5.2 refuses `secret: null`. An instance's
+list replaces its api's whole, as every block key replaces (§8.3). A
+list of three or more is `station_config_invalid`, at `open()` and in
+`resolveProfile` alike, before any name in it is read. The station
+feature's own `secret` option also replaces the list whole wherever it
+is set; it takes a name or a list of names, as a block's `secret` does,
+is checked at construction as `resolveProfile` checks a block's
+(`station.md` §5.1), and its unset default is the empty string.
+
+The collision rule covers every resolved name, first and second,
+written or derived. Two instances whose derived second names alone are
+equal collide; so does a name one instance writes, in either position,
+that another derives, in either; and so does one instance whose written
+first name is its own derived second, `"lob.secret"` on `lob`, which
+would make its two values one. Every first name is checked before any
+second, so a collision of first names reads as it did before the list.
+A one-credential API pays for this: two instances that write distinct
+first names still collide when their derived second names meet, and
+the remedy is the one any collision has, to write the name.
+
+Where this departs from the proposal W11.4 started from:
+
+- **An empty string is never a name.** The proposal derived a position
+  whose entry was empty. struct's `` `$STRING` `` refuses the empty
+  string in every port, as struct's own corpus pins, so the shape
+  refuses `""` and `["", "lob.pass"]` at `open()` with
+  `station_config_invalid`, and `resolveProfile` refuses either with
+  `station_secret_name`. A list that derives the first and names the
+  second writes the derived name: `["lob.apikey", "lob.pass"]`.
+- **A name sekreto rejects is refused at `open()` as §5.2 refuses it,**
+  `station_config_secret`, with the position in the path:
+  `profiles.default.sdk.a.secret.1`. `station_secret_name`, which names
+  the position in words (`second secret name rejected by sekreto`), is
+  `resolveProfile`'s, reached without validation, and the proxy's,
+  which reads the file without struct.
+
 The `secretname` corpus section extends to cover instance names in both
 directions and the collision case, because this is still the point where
 three independently maintained grammars meet.
@@ -957,12 +1002,13 @@ then the residual:
 
    **A key that holds a secret *name* is exempt, and this is not a
    loophole — it is the whole design.** The top-level `secret` key holds
-   a name, and so does station's own feature option of the same name
-   (`config.options.secret`, `station.md` §9). A blanket key deny-list
-   would reject the very mechanism that keeps values out of the file.
-   The rule: **a `secret`-named key whose value passes sekreto's
-   `validname()` *and* the run bound below is a name and is allowed;
-   anything else under that key is `station_config_secret`.**
+   a name or a list of names, and so does station's own feature option
+   of the same name (`config.options.secret`, `station.md` §9). A
+   blanket key deny-list would reject the very mechanism that keeps
+   values out of the file. The rule: **a `secret`-named key whose value,
+   or each name in a block's list, passes sekreto's `validname()` *and*
+   the run bound below is a name and is allowed; anything else under
+   that key is `station_config_secret`.**
 
    **What `validname()` actually excludes, stated precisely, because
    this is the load-bearing check and it was designed as a name grammar
@@ -1010,10 +1056,11 @@ then the residual:
    `options` map set anything this SDK would actually send as a
    credential?" — happens where the answer is knowable: at bind time,
    and eagerly for every instance under `station.check()` (§6.6).
-3. **The value never survives anyway.** An `options.apikey` that got
-   past both is hoisted into the broker and replaced by the placeholder
-   before construction completes — that is `adopt()`'s existing
-   behaviour (`station.md` §3.1), and it emits a warning event.
+3. **The value never survives anyway.** A credential option that got
+   past both is taken out of the options every construction path
+   builds, and hoisted into the broker, before the SDK is constructed
+   (`station.md` §3.6); one the instance did not need is dropped, and
+   either way a warning event names it.
 
 **The residual, stated.** A determined author can still put a working
 credential in `options` under a key none of the above recognises and
@@ -1040,8 +1087,8 @@ The broker's internal keying is corrected while it is being touched.
 Today `SecretBroker` caches by slug (`typescript/src/secrets.ts`), which
 at instance granularity is simply wrong. The decomposition is:
 
-- **hoisted overrides keyed by instance** — `adopt()` lifting a resident
-  `options.apikey` is a property of that one client;
+- **hoisted overrides keyed by instance** — a credential construction
+  took out of one client's options is a property of that one client;
 - **the resolution cache keyed by secret name** — so several instances
   naming one secret share a single resolution, which is the behaviour
   the api-level `secret` key implies;
@@ -1397,13 +1444,13 @@ New error codes for `station.md` §14's catalog:
 
 | code | when |
 |---|---|
-| `station_config_invalid` | the text is not UTF-8, is not JSON or holds an unpaired surrogate escape, or struct validation failed; message carries every error with paths |
+| `station_config_invalid` | the text is not UTF-8, is not JSON or holds an unpaired surrogate escape, struct validation failed, or a `secret` lists more than two names (§5.1); message carries every error with paths |
 | `station_config_secret` | a credential-shaped key in an `options` block (§5.2) |
 | `station_no_instance` | `sdk(ref)` for an undeclared ref; message lists the declared ones |
 | `station_instance_api` | `connect(SDK, {as})` given a full ref whose name is not the SDK's api slug (§6.1) |
 | `station_instance_inactive` | the instance is declared with `active: false` |
 | `station_sdk_load` | `package` could not be imported, `export` is absent from it, or it is ESM-only and `station.load()` was not awaited (§6.3) |
-| `station_secret_collision` | two instances derive the same secret name (§5.1) |
+| `station_secret_collision` | two resolved secret names are equal, first or second, and at least one of them is derived (§5.1) |
 | `station_feature_unknown` | a configured feature the SDK does not have; message lists what it does (§8.5) |
 | `station_feature_option` | an option key the feature does not declare, or the wrong type (§8.5) |
 | `station_feature_order` | a constraint cycle, a `base` feature resolved anywhere but innermost, or an ordering that would move the pinned station wrap (§8.4) |
@@ -1651,7 +1698,7 @@ implicit, the whole merge behaviour is one table:
 
 | key | merge | why |
 |---|---|---|
-| scalars (`base`, `secret`, `resolve`, `active`, `package`, `export`) | replace | last writer wins; the §3.3 order decides who that is |
+| scalars (`base`, `secret`, `resolve`, `active`, `package`, `export`) | replace | last writer wins; the §3.3 order decides who that is. A `secret` list replaces whole, never by position (§5.1) |
 | `policy` | **replace wholesale** | an allowlist that silently widens because two levels merged is the failure mode worth designing against (§3.2) |
 | `options` | replace wholesale | opaque passthrough; station cannot merge what it cannot interpret |
 | `feature` | **merge per feature name, then per option key** | composition is the entire point: a fleet default plus a per-instance tweak |
@@ -2079,7 +2126,12 @@ library exists.**
   that is the collision refs make likely rather than theoretical, and
   the migration case that depends on the same insensitivity — an
   instance renamed from `stripe-test` to `stripe$test` keeps its
-  environment variable (§3.4).
+  environment variable (§3.4). W11.4 carries the rule over both
+  credential positions: `instance` pins a second name colliding with a
+  first, two derived second names, one instance's two names, and the
+  first names read before the second; `secretname` pins a block's list
+  and the feature option's against each position; `config` pins a list
+  at `open()`.
 - **`feature` (new)** — the three-level merge of §8.3 (profile ⊕ api ⊕
   instance, across base ⊕ overlay), per-name and then per-option-key,
   **including the depth boundary**: a map-valued feature option

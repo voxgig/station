@@ -11,26 +11,6 @@
 
 import Foundation
 
-/// What featureBinding() hands back for the adapter to apply - the one
-/// mutation set the library cannot perform itself on the SDK's Value
-/// maps.
-public final class Bound {
-  public let binding: Binding
-  /// Plant into options.apikey (nil when the plugin's model opted out of
-  /// auth - such plugins skip credential planning, design 5.3).
-  public let placeholder: String?
-  /// Apply to options.base (the profile's per-plugin base, design 3.5
-  /// rung 4 - only handed back when the caller's own options carried no
-  /// base, so an app-passed base always wins).
-  public let base: String?
-
-  init(binding: Binding, placeholder: String?, base: String?) {
-    self.binding = binding
-    self.placeholder = placeholder
-    self.base = base
-  }
-}
-
 public final class Binding {
   public let slug: String
 
@@ -59,12 +39,28 @@ public final class Binding {
 
   /// PrePoint: open the per-op correlation. The http events the
   /// middleware emits for this op context carry the same corr as the op
-  /// event PreDone/PreUnexpected will emit.
-  public func opStart(_ ctxId: String) {
+  /// event PreDone/PreUnexpected will emit. An entity operation the
+  /// allowlist does not admit is refused here, before its request (design
+  /// 16): the adapter hands the returned error to the SDK's own
+  /// short-circuit.
+  @discardableResult
+  public func opStart(_ ctxId: String, _ op: OpRef? = nil) -> StationError? {
     let next = station.nextCorr()
     gate.lock()
     corr[ctxId] = (corr: next, start: Station.now())
     gate.unlock()
+
+    guard let op = op, nil != op.entity else {
+      return nil
+    }
+    let policy = station.blockFor(slug).get("policy").get("allow")
+    let code = Allow.check(policy, op, nil)
+    if "ok" == code {
+      return nil
+    }
+    let err = Allow.refusal(code, slug, op, nil)
+    station.emitErr(slug, next, err)
+    return err
   }
 
   /// The current op's correlation id, if PrePoint opened one (nil on the
@@ -103,6 +99,7 @@ public final class Binding {
   private struct Call {
     let corr: String?
     let fullurl: String
+    let defurl: String?
     let method: String
     let headers: [String: String]
     let policed: Bool
@@ -117,36 +114,39 @@ public final class Binding {
   ) throws -> R
 
   /// The station middleware body, called by the generated wrap on every
-  /// request: policy, injection, and the http event. `live` is whether
+  /// request: policy, placement, and the http event. `live` is whether
   /// the base transport is the real one (mock modes ride through
   /// untouched, so real credentials never enter in-memory mock stores,
   /// design 3.3); `ctxId` correlates with the op events (nil skips
-  /// correlation).
+  /// correlation); `defurl` is the fetchdef's own url, and `op` the
+  /// operation the request belongs to, which the allowlist reads.
   ///
   /// `send` performs the actual request: it receives `place`, which
-  /// rewrites a URL's query for the wire (the URL it sends to, and the
-  /// fetchdef's own url; identity when nothing is placed), the full
-  /// injected header set (nil when nothing is to change) and the
-  /// manual-redirect flag, MUST deep-clone the fetchdef - headers map
-  /// included - before applying any of them (copy-on-inject, design 5.3:
-  /// the generated request machinery shares references, fetchdef.headers
-  /// IS spec.headers and ctrl.explain holds fetchdef by reference, so the
-  /// real value only ever enters the clone), and returns the SDK-shaped
-  /// response untouched. `inspect` reads (status, bytes) off that
-  /// response for the http event - wire truth, one event per attempt
-  /// (design 6).
+  /// rewrites a URL for the wire (the URL it sends to, and the fetchdef's
+  /// own url; identity when nothing changes), the whole header set as it
+  /// goes on (nil when nothing is to change: a string header it lacks is
+  /// removed) and the manual-redirect flag, MUST deep-clone the fetchdef -
+  /// headers map included - before applying any of them (copy-on-inject,
+  /// design 5.3: the generated request machinery shares references,
+  /// fetchdef.headers IS spec.headers and ctrl.explain holds fetchdef by
+  /// reference, so the real value only ever enters the clone), and
+  /// returns the SDK-shaped response untouched. `inspect` reads (status,
+  /// bytes) off that response for the http event - wire truth, one event
+  /// per attempt (design 6).
   public func transport<R>(
     _ ctxId: String?,
     _ live: Bool,
     _ fullurl: String,
     _ method: String,
     _ headers: [String: String],
+    defurl: String? = nil,
+    op: OpRef? = nil,
     _ send: Send<R>,
     _ inspect: (R) -> (status: Int64, bytes: Int64)
   ) throws -> R {
     return try transport(
-      ctxId, live, fullurl, method, headers, body: .other, cancelled: nil,
-      send: send, respond: nil, inspect: inspect)
+      ctxId, live, fullurl, method, headers, defurl: defurl, op: op, body: .other,
+      cancelled: nil, send: send, respond: nil, inspect: inspect)
   }
 
   /// As above, for an adapter that hands over the request body and builds
@@ -160,6 +160,8 @@ public final class Binding {
     _ fullurl: String,
     _ method: String,
     _ headers: [String: String],
+    defurl: String? = nil,
+    op: OpRef? = nil,
     body: Attach.Body,
     cancelled: (() -> Bool)?,
     send: Send<R>,
@@ -168,6 +170,19 @@ public final class Binding {
   ) throws -> R {
     let corr = corrOf(ctxId)
     let rung = entry.rung
+    let profilePlugin = station.blockFor(slug)
+
+    // The allowlist (design 16), in every mode, before every other check.
+    let policy = profilePlugin.get("policy").get("allow")
+    if !policy.isNull {
+      let verb = method.isEmpty ? "GET" : method
+      let code = Allow.check(policy, op, verb)
+      if "ok" != code {
+        let err = Allow.refusal(code, slug, op, verb)
+        station.emitErr(slug, corr, err)
+        throw err
+      }
+    }
 
     // Fail-closed means traffic (design 2.1): under `require` every
     // operation waits, bounded, for attachment - the operation path, never
@@ -175,8 +190,6 @@ public final class Binding {
     if station.requireProxy && nil != station.routed(rung, live).raise {
       throw station.noProxyRequire(slug, corr)
     }
-
-    let profilePlugin = station.blockFor(slug)
 
     // Policy mode (design 16): `block` is the kill switch, and record,
     // replay and mock need a proxy that serves them, so each fails closed
@@ -220,7 +233,9 @@ public final class Binding {
       }
     }
 
-    let call = Call(corr: corr, fullurl: fullurl, method: method, headers: headers, policed: policed)
+    let call = Call(
+      corr: corr, fullurl: fullurl, defurl: defurl, method: method, headers: headers,
+      policed: policed)
     let next = station.routed(rung, live)
     if nil != next.raise {
       throw station.requireProxy
@@ -232,6 +247,42 @@ public final class Binding {
     return try direct(call, live, send, inspect)
   }
 
+  // The placeholder where the SDK placed no credential (design 5.3), in
+  // what the adapter sends, in either mode.
+  private func filled(_ call: Call) -> (url: String, defurl: String?, headers: [String: String]) {
+    if "none" == entry.rung {
+      return (call.fullurl, call.defurl, call.headers)
+    }
+    return SecretBroker.fill(entry.place, placeholder, call.fullurl, call.defurl, call.headers)
+  }
+
+  // A request whose SDK placed its own credential needs no value (design 3.6).
+  private func carries(_ url: String, _ defurl: String?, _ headers: [String: String]) -> Bool {
+    return SecretBroker.holds(url, headers, placeholder)
+      || (defurl.map { SecretBroker.holds($0, nil, placeholder) } ?? false)
+  }
+
+  // A Basic credential is placed as one value, its second empty where no
+  // store has it (design 5.3).
+  private func credentialOf() throws -> String {
+    let names = entry.secretnames
+    let first = try station.broker.value(slug, names.first ?? station.secretnameOf(slug), 0)
+    if "basic" != entry.descriptor.get("auth").get("kind").asStr {
+      return first
+    }
+    var second = ""
+    if 1 < names.count {
+      do {
+        second = try station.broker.value(slug, names[1], 1)
+      } catch let err as StationError where "station_secret_no_value" == err.code {
+        second = ""
+      }
+    }
+    let composite = Data((first + ":" + second).utf8).base64EncodedString()
+    station.broker.hold(composite)
+    return composite
+  }
+
   private func direct<R>(
     _ call: Call, _ live: Bool, _ send: Send<R>,
     _ inspect: (R) -> (status: Int64, bytes: Int64)
@@ -240,30 +291,34 @@ public final class Binding {
       throw station.noProxyR2(slug, call.corr)
     }
 
+    var (sendurl, senddef, headers) = filled(call)
+    var placed = false
+
     // Injection: at the last boundary, below every recording feature,
     // and never into mock transports (design 3.3).
-    var injected: [String: String]? = nil
-    var placed = false
-    var place: (String) -> String = { $0 }
-    if live && "R1" == entry.rung {
-      let secretname = station.secretnameOf(slug)
-
+    if live && "R1" == entry.rung && carries(sendurl, senddef, headers) {
       let value: String
       do {
-        value = try station.broker.value(slug, secretname)
+        value = try credentialOf()
       } catch {
         station.emitErr(slug, call.corr, error)
         throw error
       }
 
-      let mark = placeholder
-      injected = SecretBroker.substitute(call.fullurl, call.headers, mark, value).headers
-      place = { url in
-        let sent = SecretBroker.substitute(url, nil, mark, value).url
-        placed = placed || sent != url
-        return sent
-      }
+      let sent = SecretBroker.substitute(sendurl, headers, placeholder, value)
+      let swapped = senddef.map { SecretBroker.substitute($0, nil, placeholder, value).url }
+      placed = sent.url != sendurl || swapped != senddef
+      sendurl = sent.url
+      senddef = swapped
+      headers = sent.headers
     }
+
+    // Each URL the adapter hands back is one it handed in.
+    let wire: [String: String] = [call.fullurl: sendurl].merging(
+      call.defurl.map { [$0: senddef ?? $0] } ?? [:]
+    ) { first, _ in first }
+    let place: (String) -> String = { wire[$0] ?? $0 }
+    let injected: [String: String]? = headers == call.headers ? nil : headers
 
     let started = Station.now()
 
@@ -305,10 +360,12 @@ public final class Binding {
         send, inspect)
     }
 
+    // A route aside fills the call it is handed again, to the same result.
+    let (fullurl, defurl, filled) = self.filled(call)
     var value = ""
-    if "R1" == rung {
+    if "R1" == rung && carries(fullurl, defurl, filled) {
       do {
-        value = try station.broker.value(slug, station.secretnameOf(slug))
+        value = try credentialOf()
       } catch {
         station.emitErr(slug, call.corr, error)
         throw error
@@ -332,7 +389,7 @@ public final class Binding {
       // What a forward can carry is the binding's to say, and a renewal
       // may change it.
       let carries = session.binding.carries
-      let put = Attach.placed(rung, call.fullurl, call.headers, placeholder, value, carries)
+      let put = Attach.placed(rung, fullurl, filled, placeholder, value, carries)
       if nil != put.gap {
         return try sideways(
           call, "the credential of \"" + slug + "\" goes in the URL, where the proxy "
@@ -346,7 +403,7 @@ public final class Binding {
       if let implicit = implicit, !put.headers.keys.contains(where: { "content-type" == $0.lowercased() }) {
         headers["content-type"] = .str(implicit)
       }
-      guard let env = Attach.envelopeOf(call.fullurl, call.method, headers, body, carries) else {
+      guard let env = Attach.envelopeOf(fullurl, call.method, headers, body, carries) else {
         return try sideways(
           call, "the request body of \"" + slug + "\" is "
             + (Attach.carried(carries, "body") ? "neither text nor bytes" : "not text")

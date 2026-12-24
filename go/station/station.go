@@ -1,6 +1,7 @@
 package station
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -44,8 +45,22 @@ type PluginEntry struct {
 	// Secretname is the EFFECTIVE name, resolved once at registration
 	// (§7.4). The transport seam reads it from here with no fallback.
 	Secretname string
-	Client     any
-	Warnings   []string
+	// Secretnames holds one name per credential, by position: Basic's second
+	// is its password (§5.1). Empty at rung none.
+	Secretnames []string
+	// Place is where the transport puts the placeholder the SDK did not, or nil.
+	Place    *Place
+	Client   any
+	Warnings []string
+}
+
+// construction is the handle a construction through station leaves in the
+// station entry of the SDK's options: what it took out waits there, out of
+// the SDK's reach, for the registration that names the instance (§3.6).
+type construction struct {
+	st    *Station
+	taken map[string]any
+	named bool
 }
 
 // Instance is one DECLARED instance (design §6.1) - a different question
@@ -353,9 +368,9 @@ func (st *Station) RepoScoped() bool {
 }
 
 // Options builds the plain options map a generated constructor already
-// accepts - the handle, the activation entry, and the caller's own opts
-// (whose base, when set, wins over the profile's per-instance base at
-// bind time, design §3.5).
+// accepts: the caller's own opts less every credential, and the activation
+// entry (§3.6). It names no instance, so a profile's options and base reach
+// the SDK only through OptionsFor.
 func (st *Station) Options(extra map[string]any) map[string]any {
 	return st.OptionsFor("", extra)
 }
@@ -366,6 +381,16 @@ func (st *Station) Options(extra map[string]any) map[string]any {
 // so the name gets its own method and every existing Options({...}) call
 // is unchanged.
 func (st *Station) OptionsFor(instance string, extra map[string]any) map[string]any {
+	return st.assemble(instance, extra, nil)
+}
+
+// assemble builds what an SDK is constructed with (§3.6): the block's
+// options where the instance is known, every credential taken out, and
+// the placeholder where its descriptor is known too. auth is the
+// descriptor's, else the registered factory's.
+func (st *Station) assemble(instance string, extra map[string]any,
+	auth map[string]any) map[string]any {
+
 	names := map[string]any{}
 	for _, k := range []string{"as", "instance"} {
 		if v, has := extra[k]; has && nil != v {
@@ -379,34 +404,40 @@ func (st *Station) OptionsFor(instance string, extra map[string]any) map[string]
 	for k, v := range names {
 		named[k] = v
 	}
-	if ref := namedRef(named); "" != ref {
+	ref := namedRef(named)
+	if "" != ref {
 		extra = InstanceOptions(st.BlockFor(ref), extra)
 	}
 
-	// calleropts snapshots what the CALLER passed - never the built
-	// options map, which would make options.feature.station.calleropts
-	// a cycle the SDK's own deep clone cannot survive - less its key:
-	// the entry rides in options an app may print.
-	calleropts := map[string]any{}
-	out := map[string]any{}
+	sdkopts := map[string]any{}
 	for k, v := range extra {
-		if "apikey" != k {
-			calleropts[k] = v
-		}
 		if "as" != k && "instance" != k {
-			out[k] = v
+			sdkopts[k] = v
 		}
 	}
+	placeholder := ""
+	if "" != ref {
+		placeholder = PlaceholderFor(ref)
+		if factory := FactoryFor(RefApi(ref)); nil == auth && nil != factory {
+			auth = asMap(factory.Descriptor["auth"])
+		}
+	}
+	stripped := Strip(auth, nil != auth, sdkopts, placeholder)
 
-	sopts := stationEntryOf(out["feature"])
+	// calleropts is what the caller passed less its credentials: the
+	// entry rides in options an app may print.
+	sopts := stationEntryOf(stripped.Options["feature"])
 	sopts["active"] = true
-	sopts["station"] = st
-	sopts["calleropts"] = calleropts
+	sopts["station"] = &construction{st: st, taken: stripped.Taken, named: "" != ref}
+	sopts["calleropts"] = stripped.Calleropts
 	for k, v := range names {
 		sopts[k] = v
 	}
+	out := map[string]any{}
+	for k, v := range stripped.Options {
+		out[k] = v
+	}
 	out["feature"] = withStation(out["feature"], sopts)
-
 	return out
 }
 
@@ -480,12 +511,6 @@ func (st *Station) boundEntry(client any) *PluginEntry {
 	return nil
 }
 
-type registration struct {
-	entry       *PluginEntry
-	placeholder string
-	block       map[string]any
-}
-
 func (st *Station) BlockFor(name string) map[string]any {
 	declared := st.DeclaredRef(name)
 	st.mu.Lock()
@@ -503,7 +528,7 @@ func (st *Station) DeclaredRef(name string) string {
 }
 
 func (st *Station) register(client any, config map[string]any,
-	options map[string]any, fopts map[string]any) *registration {
+	options map[string]any, fopts map[string]any, pending *construction) *PluginEntry {
 
 	descriptor, warnings := st.describe(config)
 	api := asString(descriptor["slug"])
@@ -518,26 +543,27 @@ func (st *Station) register(client any, config map[string]any,
 	}
 
 	block := st.BlockFor(name)
-
-	secretname := asString(fopts["secret"])
-	if "" == secretname {
-		secretname = asString(block["secret"])
-	}
-	if "" == secretname {
-		secretname = SecretnameDefault(st.DeclaredRef(name))
-	}
-
 	auth := asMap(descriptor["auth"])
-	authActive := true == auth["active"]
-	rung := "none"
-	if authActive {
-		rung = "R1"
-		if "proxy" == asString(block["resolve"]) {
-			rung = "R2"
+	declared := st.DeclaredRef(name)
+	option, err := secretOption(declared, fopts["secret"])
+	if nil != err {
+		panic(err)
+	}
+	rung := RungOf(auth, SwitchedOff(options), asString(block["resolve"]))
+
+	secretnames := []string{}
+	if "none" != rung {
+		for i := range CredentialOptionsOf(auth) {
+			secretname, err := SecretnameOf(declared, i, block["secret"], option)
+			if nil != err {
+				panic(err)
+			}
+			secretnames = append(secretnames, secretname)
 		}
 	}
-	if !authActive {
-		secretname = ""
+	secretname := ""
+	if 0 < len(secretnames) {
+		secretname = secretnames[0]
 	}
 
 	st.mu.Lock()
@@ -550,18 +576,20 @@ func (st *Station) register(client any, config map[string]any,
 
 	entry := &PluginEntry{
 		Name: name, API: api, Slug: api, Descriptor: descriptor, Rung: rung,
-		Secretname: secretname, Client: client, Warnings: warnings,
+		Secretname: secretname, Secretnames: secretnames,
+		Place: PlaceOf(auth, options, rung), Client: client, Warnings: warnings,
 	}
 	st.registry[name] = entry
 	st.mu.Unlock()
 	if nil != st.link {
-		st.link.bind(name, descriptor, st.DeclaredRef(name))
+		st.link.bind(name, descriptor, declared)
 	}
 
 	for _, warning := range warnings {
 		st.emit(Event{T: nowMs(), Kind: "station", Plugin: name, API: api,
 			Meta: map[string]any{"warn": warning}})
 	}
+	st.settleCredentials(name, api, auth, options, rung, pending)
 	st.emit(Event{
 		T: nowMs(), Kind: "construct", Plugin: name, API: api,
 		Meta: map[string]any{
@@ -571,11 +599,144 @@ func (st *Station) register(client any, config map[string]any,
 		},
 	})
 
-	return &registration{
-		entry:       entry,
-		placeholder: PlaceholderFor(name),
-		block:       block,
+	return entry
+}
+
+// What construction took out, now that the instance is known, and what the
+// SDK's options still hold: one warning for each (§3.6).
+func (st *Station) settleCredentials(name string, api string, auth map[string]any,
+	options map[string]any, rung string, pending *construction) {
+
+	placeholder := PlaceholderFor(name)
+	var taken map[string]any
+	if nil != pending {
+		taken = pending.taken
 	}
+	hoisted, dropped, kept := Classify(auth, taken, options, placeholder, rung)
+	ids := CredentialOptionsOf(auth)
+	warn := func(text string) {
+		st.emit(Event{T: nowMs(), Kind: "station", Plugin: name, API: api,
+			Meta: map[string]any{"warn": text}})
+	}
+
+	took := make([]string, 0, len(hoisted))
+	for option := range hoisted {
+		took = append(took, option)
+	}
+	sort.Strings(took)
+	for _, option := range took {
+		for i, id := range ids {
+			if id == option {
+				st.broker.hoist(name, hoisted[option], i)
+			}
+		}
+	}
+	if 0 < len(took) {
+		warn("a resident credential [" + strings.Join(took, ", ") + "] was hoisted out of " +
+			"the SDK's options into the broker, for instance \"" + name + "\", which places " +
+			"it on each request; prefer configuring the secret name and letting sekreto " +
+			"resolve it")
+	}
+
+	for _, option := range kept {
+		st.broker.hold(stringText(OptionValue(options, option)))
+	}
+	found := []string{}
+	if 0 < len(kept) {
+		why := ""
+		if "hmac" == asString(auth["kind"]) {
+			why = ", since station does not hold an hmac key"
+		}
+		found = append(found, "the SDK's options ["+strings.Join(kept, ", ")+"] hold a "+
+			"credential station did not put there, which the SDK places itself and "+
+			"station holds only to scrub"+why)
+	}
+	if 0 < len(dropped) {
+		found = append(found, "construction took ["+strings.Join(dropped, ", ")+"] out of "+
+			"the SDK's options, and instance \""+name+"\" does not use them")
+	}
+	if 0 == len(found) {
+		return
+	}
+	fix := ""
+	if nil == pending {
+		fix = "; construct the SDK through station to have it hold the credential"
+	} else if !pending.named {
+		fix = "; pass { instance: \"" + name + "\" } to name the instance before construction"
+	}
+	warn(strings.Join(found, "; ") + fix)
+}
+
+// §16: an entity operation the allowlist does not admit, refused before its request.
+func (st *Station) refused(name string, opOf func(any) *OpRef, opctx any) error {
+	policy := asMap(st.BlockFor(name)["policy"])["allow"]
+	if nil == policy || nil == opOf {
+		return nil
+	}
+	op := opOf(opctx)
+	if nil == op || "" == op.Entity {
+		return nil
+	}
+	code := AllowCheck(policy, op, "")
+	if "ok" == code {
+		return nil
+	}
+	err := AllowRefusal(code, name, op, "")
+	st.emitErr(name, opctx, err)
+	return err
+}
+
+// A Basic credential is placed as one value, its second empty where no
+// store has it (§5.3).
+func (st *Station) credentialOf(entry *PluginEntry) (string, error) {
+	first, err := st.broker.value(entry.Name, entry.Secretname, 0)
+	if nil != err {
+		return "", err
+	}
+	if "basic" != asString(asMap(entry.Descriptor["auth"])["kind"]) {
+		return first, nil
+	}
+	second := ""
+	if 1 < len(entry.Secretnames) {
+		got, err := st.broker.value(entry.Name, entry.Secretnames[1], 1)
+		var serr *Error
+		if nil != err && (!errors.As(err, &serr) || "station_secret_no_value" != serr.Code) {
+			return "", err
+		}
+		second = got
+	}
+	composite := base64.StdEncoding.EncodeToString([]byte(first + ":" + second))
+	st.broker.hold(composite)
+	return composite, nil
+}
+
+// A request whose SDK placed its own credential needs no value (§3.6).
+func (st *Station) carries(placeholder string, fullurl string, def map[string]any) bool {
+	if Holds(fullurl, asMap(def["headers"]), placeholder) {
+		return true
+	}
+	defurl, is := def["url"].(string)
+	return is && Holds(defurl, nil, placeholder)
+}
+
+// §5.3: the placeholder where the SDK placed no credential, in the copy.
+func (st *Station) filled(entry *PluginEntry, fullurl string,
+	def map[string]any) (string, map[string]any) {
+
+	if nil == entry || "none" == entry.Rung || nil == entry.Place {
+		return fullurl, def
+	}
+	var defurl *string
+	if text, is := def["url"].(string); is {
+		defurl = &text
+	}
+	out := Fill(entry.Place, PlaceholderFor(entry.Name), fullurl, defurl, asMap(def["headers"]))
+	sent := cloneFetchdef(def)
+	sent["headers"] = out.Headers
+	if nil != out.Defurl {
+		sent["url"] = *out.Defurl
+	}
+	return out.URL, sent
 }
 
 func (st *Station) describe(config map[string]any) (map[string]any, []string) {
@@ -600,26 +761,32 @@ func (st *Station) describe(config map[string]any) (map[string]any, []string) {
 	return descriptor, warnings
 }
 
-func (st *Station) hoist(name string, value string) {
-	st.broker.hoist(name, value)
-	st.emit(Event{
-		T: nowMs(), Kind: "station", Plugin: name, API: RefApi(name),
-		Meta: map[string]any{
-			"warn": "a resident credential was hoisted into the broker and " +
-				"replaced by the placeholder; prefer configuring the secret " +
-				"name and letting sekreto resolve it",
-		},
-	})
-}
-
 func (st *Station) transport(entry *PluginEntry, mode func() string,
-	inner TransportFunc, streams func(any) bool, opctx any, fullurl string,
-	fetchdef map[string]any) (any, error) {
+	inner TransportFunc, streams func(any) bool, opOf func(any) *OpRef, opctx any,
+	fullurl string, fetchdef map[string]any) (any, error) {
 
 	st.settle(opctx)
 	name := entry.Name
 	rung := entry.Rung
 	live := "live" == mode()
+	block := st.BlockFor(name)
+
+	// §16: the allowlist, in every mode, before every other check.
+	if policy := asMap(block["policy"])["allow"]; nil != policy {
+		var op *OpRef
+		if nil != opOf {
+			op = opOf(opctx)
+		}
+		method := asString(fetchdef["method"])
+		if "" == method {
+			method = "GET"
+		}
+		if code := AllowCheck(policy, op, method); "ok" != code {
+			err := AllowRefusal(code, name, op, method)
+			st.emitErr(name, opctx, err)
+			return nil, err
+		}
+	}
 
 	// Fail-closed means traffic (§2.1): under `require` every operation
 	// waits, bounded, for attachment - the operation path, never the
@@ -627,8 +794,6 @@ func (st *Station) transport(entry *PluginEntry, mode func() string,
 	if st.requireProxy && "" != st.routed(rung, live).Raise {
 		return nil, st.noProxyRequire(name, opctx)
 	}
-
-	block := st.BlockFor(name)
 
 	// `block` is §16's kill switch; record, replay and mock need a proxy
 	// that serves them, so each fails closed here.
@@ -1040,7 +1205,7 @@ func (st *Station) Build(name string, as string, overrides map[string]any) (
 		registerAs = as
 	}
 
-	return entry.Construct(st.OptionsFor(registerAs, opts)), nil
+	return entry.Construct(st.assemble(registerAs, opts, asMap(entry.Descriptor["auth"]))), nil
 }
 
 func (st *Station) ResolveFactory(api string, block map[string]any) (
@@ -1393,7 +1558,7 @@ func (st *Station) Warm(names []string) WarmResult {
 
 		// A hoisted credential answers for its own instance alone, so it
 		// stays out of the lookup a secret name shares.
-		if st.broker.hoisted(name) {
+		if st.broker.hoisted(name, 0) {
 			warmed = append(warmed, name)
 			continue
 		}
@@ -1403,10 +1568,7 @@ func (st *Station) Warm(names []string) WarmResult {
 			secretname = entry.Secretname
 		}
 		if "" == secretname {
-			secretname = asString(st.BlockFor(name)["secret"])
-		}
-		if "" == secretname {
-			secretname = SecretnameDefault(st.DeclaredRef(name))
+			secretname, _ = SecretnameOf(st.DeclaredRef(name), 0, st.BlockFor(name)["secret"], nil)
 		}
 
 		if _, has := bysecret[secretname]; !has {
@@ -1422,7 +1584,7 @@ func (st *Station) Warm(names []string) WarmResult {
 		wg.Add(1)
 		go func(i int, secretname string) {
 			defer wg.Done()
-			_, err := st.broker.value(bysecret[secretname][0], secretname)
+			_, err := st.broker.value(bysecret[secretname][0], secretname, 0)
 			results[i] = nil == err
 		}(i, secretname)
 	}

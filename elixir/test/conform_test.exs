@@ -16,7 +16,9 @@ defmodule Voxgig.Station.ConformTest do
   use ExUnit.Case, async: false
 
   alias Voxgig.Station.Adapter
+  alias Voxgig.Station.Allow
   alias Voxgig.Station.Attach
+  alias Voxgig.Station.Construct
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Feature
@@ -85,6 +87,9 @@ defmodule Voxgig.Station.ConformTest do
     "secretname",
     "placeholder",
     "substitute",
+    "construct",
+    "fill",
+    "allow",
     "descriptor",
     "descriptorwarnings",
     "canonical",
@@ -181,9 +186,10 @@ defmodule Voxgig.Station.ConformTest do
     shown
   end
 
-  # One request through a fake SDK's transport, its credential resident in
-  # the options' apikey: what the inner transport is handed, and what the
-  # SDK's own fetchdef and options hold after the request.
+  # One request through a fake SDK's transport, built with the case's
+  # options and the broker holding each `held` value at its position: what
+  # the inner transport is handed, and what the SDK's own fetchdef and
+  # options hold after the request.
   defp inject_of(vin) do
     st = Voxgig.Station.new(%{"config" => nil, "proxy" => "off"})
     jm = &Voxgig.Struct.jm/1
@@ -202,20 +208,25 @@ defmodule Voxgig.Station.ConformTest do
     end
 
     slug = vin["plugin"]
-    sdkopts = if vin["auth"], do: %{"auth" => %{"prefix" => "Bearer"}}, else: %{}
 
     config =
-      Adapter.to_node(%{
+      vin["config"]
+      |> Map.merge(%{
         "main" => %{"slug" => slug, "name" => slug, "version" => "1.0.0"},
-        "options" => Map.put(sdkopts, "server", %{}),
+        "feature" => %{},
         "entity" => %{}
       })
+      |> Adapter.to_node()
+
+    vin["held"]
+    |> Enum.with_index()
+    |> Enum.each(fn {value, i} -> Voxgig.Station.hoist(st, slug, value, i) end)
 
     client = jm.(["mode", vin["mode"], "features", [jm.(["name", "station"])]])
     utility = jm.(["fetcher", inner])
-    options = jm.(["apikey", vin["apikey"], "feature", jm.([])])
+    options = Adapter.to_node(vin["options"])
     ctx = jm.(["client", client, "utility", utility, "options", options, "config", config])
-    Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
+    Adapter.feature_binding(ctx, jm.(["active", true, "station", fn -> st end]))
 
     fetchdef = Adapter.to_node(vin["fetchdef"])
     getprop.(utility, "fetcher").(jm.(["client", client]), vin["url"], fetchdef)
@@ -226,9 +237,9 @@ defmodule Voxgig.Station.ConformTest do
     %{
       "sent" => sent,
       "kept" => %{
-        "apikey" => getprop.(options, "apikey"),
-        "url" => getprop.(fetchdef, "url"),
-        "headers" => Adapter.plain(getprop.(fetchdef, "headers"))
+        "headers" => Adapter.plain(getprop.(fetchdef, "headers")),
+        "options" => Adapter.plain(options),
+        "url" => getprop.(fetchdef, "url")
       }
     }
   end
@@ -275,8 +286,9 @@ defmodule Voxgig.Station.ConformTest do
 
     client = jm.(["mode", "live", "features", [jm.(["name", "station"])]])
     utility = jm.(["fetcher", inner])
-    options = jm.(["apikey", vin["apikey"], "feature", jm.([])])
+    options = jm.(["feature", jm.([])])
     ctx = jm.(["client", client, "utility", utility, "options", options, "config", config])
+    Voxgig.Station.hoist(st, slug, vin["apikey"])
     Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
 
     fetchdef = Adapter.to_node(vin["fetchdef"])
@@ -296,8 +308,9 @@ defmodule Voxgig.Station.ConformTest do
     if nil == err, do: out, else: Map.put(out, "err", Exception.message(err))
   end
 
-  # One request through a fake SDK's transport with no proxy to reach:
-  # refused, with its error event, or sent, with its http event.
+  # One request through a fake SDK's transport with no proxy to reach, as
+  # the operation `op` where the case names one: refused, with its error
+  # event, or sent, with its http event.
   defp solo_of(vin) do
     slug = vin["plugin"]
     sdk = if Map.has_key?(vin, "block"), do: %{slug => vin["block"]}, else: %{}
@@ -342,8 +355,14 @@ defmodule Voxgig.Station.ConformTest do
     ctx = jm.(["client", client, "utility", utility, "options", jm.(["feature", jm.([])]), "config", config])
     Adapter.feature_binding(ctx, jm.(["station", fn -> st end, "calleropts", jm.([])]))
 
+    fctx =
+      case vin["op"] do
+        nil -> jm.(["client", client])
+        op -> jm.(["client", client, "op", Adapter.to_node(Map.take(op, ["entity", "name"]))])
+      end
+
     fetchdef = jm.(["method", "GET", "headers", jm.([])])
-    {_res, err} = getprop.(utility, "fetcher").(jm.(["client", client]), vin["url"], fetchdef)
+    {_res, err} = getprop.(utility, "fetcher").(fctx, vin["url"], fetchdef)
 
     events =
       for ev <- Voxgig.Station.events(st), ev["kind"] in ["http", "error"] do
@@ -460,8 +479,12 @@ defmodule Voxgig.Station.ConformTest do
     %{"sent" => Agent.get(state, & &1["sent"]), "events" => events}
   end
 
+  # omni reads every number as a float, and a list takes an integer index.
   defp driver("secretname", [vin | _]) do
-    secretname = Descriptor.secretname_default(vin["slug"])
+    index = if is_number(vin["index"]), do: trunc(vin["index"]), else: 0
+
+    secretname =
+      Descriptor.secretname_of(vin["slug"], index, denull(vin["secret"]), denull(vin["option"]))
 
     %{
       "envtoken" => Descriptor.envtoken(vin["slug"]),
@@ -478,6 +501,18 @@ defmodule Voxgig.Station.ConformTest do
 
     %{"url" => url, "headers" => headers}
   end
+
+  defp driver("construct", [vin | _]) do
+    spec = denull(vin)
+    Construct.construct(spec, Secrets.placeholder_for(spec["plugin"]))
+  end
+
+  defp driver("fill", [vin | _]) do
+    v = denull(vin)
+    Secrets.fill(v["place"], v["placeholder"], v["url"], v["defurl"], v["headers"])
+  end
+
+  defp driver("allow", [vin | _]), do: Allow.allow_check(denull(vin["allow"]), denull(vin["op"]), vin["method"])
 
   defp driver("descriptor", [vin | _]) do
     {descriptor, _warnings} = Descriptor.normalize(denull(vin["config"]), vin["feature"])

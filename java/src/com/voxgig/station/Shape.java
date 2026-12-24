@@ -520,11 +520,11 @@ public final class Shape {
           Map<String, Object> block = (Map<String, Object>) be.getValue();
           String bpath = ppath + "." + bkey + "." + be.getKey();
 
-          // The block's own `secret` holds a NAME. resolveProfile checks it
-          // again per instance (station_secret_name); this catches it at
-          // open(), for the whole file at once.
+          // The block's own `secret` holds NAMES. resolveProfile checks
+          // them again per instance (station_secret_name); this catches
+          // them at open(), for the whole file at once.
           if (block.containsKey("secret")) {
-            secretvalue(block.get("secret"), bpath + ".secret", scan);
+            secretnames(block.get("secret"), bpath + ".secret", scan);
           }
 
           if (block.get("base") instanceof String) {
@@ -659,6 +659,22 @@ public final class Shape {
       }
     }
     return false;
+  }
+
+  // One name, or one per credential position.
+  private static void secretnames(Object val, String path, Scan scan) {
+    if (!(val instanceof List)) {
+      secretvalue(val, path, scan);
+      return;
+    }
+    List<Object> names = (List<Object>) val;
+    if (Descriptor.SECRET_ORDINALS.size() < names.size()) {
+      scan.invalid.add(path + " lists " + names.size() + " secret names, but an "
+          + "instance has at most two credentials (§5.1)");
+    }
+    for (int index = 0; index < names.size(); index++) {
+      secretvalue(names.get(index), path + "." + index, scan);
+    }
   }
 
   /**

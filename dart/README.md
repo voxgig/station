@@ -192,6 +192,22 @@ generated constructor's featureorder tolerance (sdkgen station.md 9.3):
 final pad = station.adopt(TaskpadSDK.new, {'apikey': resident});
 ```
 
+A generated SDK reads its options once, as it is constructed, so station
+writes nothing into them after that (design §3.6). Every construction
+path, `connect()`, `adopt()`, `options()`, `sdk()` and `create()`, takes
+the credential options out of what the SDK is constructed with
+(`lib/src/construct.dart`). An instance whose api is provided and takes
+an API key or a bearer token gets the placeholder at each of its
+credential options. Registration hoists what the instance's auth takes,
+and warns once of what the SDK still holds and of what was dropped; an
+hmac instance keeps its key options, as station holds no hmac key. The
+transport wrap checks the profile's allowlist first (`lib/src/allow.dart`),
+puts the placeholder where the SDK placed none, in a header, the query
+or a cookie, and swaps the value in at the last boundary, the two values
+of a Basic instance as one composite. An entity operation the allowlist
+denies ends at `PrePoint`, with the refusal in `ctx.out['point']`, which
+a generated SDK takes as the operation's failure.
+
 ## The declarative front door (design §6)
 
 `station.json` declares the instances; the application asks for one by
@@ -279,6 +295,8 @@ section pins every code for every port) and is never raised.
 | `lib/src/shape.dart` | `normalizeConfig` + `validateConfig`, over struct's validate (ports `shape.ts`) |
 | `lib/src/config_shape.dart` | the generated mirror of `spec/config-shape.json` (`make sync-shape`) |
 | `lib/src/adapter.dart` | featureBinding, wrap-position guard, the callable-class transport wrap, hook bridge, carried adapter |
+| `lib/src/construct.dart` | what a construction hands the SDK: the credential options taken out, the placeholder, and where the transport places it (ports `construct.ts`) |
+| `lib/src/allow.dart` | the allowlist: the keys an operation is admitted by, and the refusal (ports `allow.ts`) |
 | `lib/src/descriptor.dart` | envtoken/secretname grammar, descriptor normalizer, canonical serializer |
 | `lib/src/profile.dart` | station.json lookup, profile resolution, the design-3.3 instance merge, on plugin's option ladder |
 | `lib/src/secrets.dart` | the broker, over the copy of sekreto in `lib/src/vendor/` |
@@ -287,6 +305,7 @@ section pins every code for every port) and is never raised.
 | `lib/src/error.dart` | the station.md 14 error catalog |
 | `test/conform.dart` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
 | `test/declarative.dart` | the front door, against a stand-in SDK |
+| `test/construct.dart` | construction against a stand-in SDK that reads its options once, and the allowlist's refusals |
 | `test/plugin.dart` | station's side of each call into voxgig/plugin: the grammar, the order and the ladder |
 | `test/station.dart` | unit cases the corpus cannot reach without an SDK |
 | `test/attach.dart` | attaching: an in-process fake proxy, an `http` event's bytes, and the daemon in `proxy/`, run plainly and as the testkit, when it is built |

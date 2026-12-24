@@ -78,6 +78,121 @@ public final class SecretBroker {
     return (url: String(decoding: sent, as: UTF8.self), headers: out)
   }
 
+  /// Is the placeholder in the request already: in a header value, or in
+  /// the URL's query, where substitute() would find it?
+  public static func holds(
+    _ url: String, _ headers: [String: String]?, _ placeholder: String
+  ) -> Bool {
+    if placeholder.isEmpty {
+      return false
+    }
+    if (headers ?? [:]).values.contains(where: { $0.contains(placeholder) }) {
+      return true
+    }
+    let bytes = Array(url.utf8)
+    let hash = bytes.firstIndex(of: 0x23)
+    guard let q = bytes.firstIndex(of: 0x3F), hash.map({ q < $0 }) ?? true else {
+      return false
+    }
+    let end = hash ?? bytes.count
+    let find = Array(placeholder.utf8)
+    return (q + 1..<max(q + 1, end)).contains { nil != matchAt(bytes, $0, end, find) }
+  }
+
+  /// The placeholder where the SDK placed no credential (design 5.3), by
+  /// the rules the proxy places one with: nothing changes where it is in
+  /// the request already, a query fills each URL on its own, and a value
+  /// the SDK set is never replaced. The headers are a copy.
+  public static func fill(
+    _ place: Place?, _ placeholder: String, _ url: String, _ defurl: String?,
+    _ headers: [String: String]?
+  ) -> (url: String, defurl: String?, headers: [String: String]) {
+    var out = headers ?? [:]
+    guard let place = place, !holds(url, out, placeholder),
+      !(defurl.map { holds($0, nil, placeholder) } ?? false)
+    else {
+      return (url, defurl, out)
+    }
+
+    if "query" == place.location {
+      return (
+        fillQuery(url, place.name, placeholder),
+        defurl.map { fillQuery($0, place.name, placeholder) }, out
+      )
+    }
+
+    if "cookie" == place.location {
+      let pair = place.name + "=" + placeholder
+      guard let at = out.keys.sorted().first(where: { "cookie" == $0.lowercased() }) else {
+        out["cookie"] = pair
+        return (url, defurl, out)
+      }
+      let jar = out[at] ?? ""
+      let present = jar.split(separator: ";", omittingEmptySubsequences: false).contains {
+        let cookie = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        return place.name == cookie.split(separator: "=", omittingEmptySubsequences: false)
+          .first.map(String.init)
+      }
+      if !present {
+        out[at] = jar.isEmpty ? pair : jar + "; " + pair
+      }
+      return (url, defurl, out)
+    }
+
+    let name = place.name.lowercased()
+    let same = out.keys.filter { name == $0.lowercased() }
+    if same.contains(where: { !(out[$0] ?? "").isEmpty }) {
+      return (url, defurl, out)
+    }
+    for header in same {
+      out.removeValue(forKey: header)
+    }
+    out[name] = place.prefix.isEmpty ? placeholder : place.prefix + " " + placeholder
+    return (url, defurl, out)
+  }
+
+  // A parameter whose name a form decoder reads as `name` keeps its value.
+  static func fillQuery(_ url: String, _ name: String, _ placeholder: String) -> String {
+    let bytes = Array(url.utf8)
+    let end = bytes.firstIndex(of: 0x23) ?? bytes.count
+    let q = bytes[..<end].firstIndex(of: 0x3F)
+    if let q = q {
+      for pair in bytes[(q + 1)..<end].split(separator: 0x26, omittingEmptySubsequences: false) {
+        let key = pair.firstIndex(of: 0x3D).map { pair[..<$0] } ?? pair
+        if name == formDecode(Array(key)) {
+          return url
+        }
+      }
+    }
+    let sep = nil == q ? "?" : (q == end - 1 ? "" : "&")
+    return String(decoding: bytes[..<end], as: UTF8.self) + sep + encodeQueryValue(name) + "="
+      + encodeQueryValue(placeholder) + String(decoding: bytes[end...], as: UTF8.self)
+  }
+
+  // decodeURIComponent after `+` becomes a space: nil on a malformed escape
+  // or bytes that are not UTF-8.
+  static func formDecode(_ bytes: [UInt8]) -> String? {
+    var out: [UInt8] = []
+    var i = 0
+    while i < bytes.count {
+      if 0x2B == bytes[i] {
+        out.append(0x20)
+        i += 1
+      } else if 0x25 == bytes[i] {
+        guard i + 2 < bytes.count, let hi = hexValue(bytes[i + 1]), let lo = hexValue(bytes[i + 2])
+        else {
+          return nil
+        }
+        out.append(hi * 16 + lo)
+        i += 3
+      } else {
+        out.append(bytes[i])
+        i += 1
+      }
+    }
+    return String(bytes: out, encoding: .utf8)
+  }
+
   // The placeholder's length at `at`, each of its bytes literal or as %XX
   // in either hex case; nil when it is not there.
   private static func matchAt(
@@ -160,9 +275,9 @@ public final class SecretBroker {
   // whole lookup.
   private let sekreto: Sekreto
 
-  // Values hoisted by adopt-style binding from a resident options apikey
-  // (design 3.1), by instance; resolved values, by secret name.
-  private var overrides: [String: String] = [:]
+  // Resident credentials construction took out, by instance and position
+  // (design 3.6); resolved values, by secret name.
+  private var overrides: [String: [Int: String]] = [:]
   private var cache: [String: String] = [:]
 
   // Every value this broker ever held, for the exact-value scrub.
@@ -183,28 +298,42 @@ public final class SecretBroker {
     }
   }
 
-  public func hoist(_ slug: String, _ value: String) {
+  public func hoist(_ slug: String, _ value: String, _ index: Int = 0) {
     gate.lock()
     defer { gate.unlock() }
-    overrides[slug] = value
-    held.append(value)
+    overrides[slug, default: [:]][index] = value
+    keep(value)
   }
 
-  public func hoisted(_ slug: String) -> Bool {
+  public func hoisted(_ slug: String, _ index: Int = 0) -> Bool {
     gate.lock()
     defer { gate.unlock() }
-    return nil != overrides[slug]
+    return nil != overrides[slug]?[index]
   }
 
-  /// Resolve the value for a plugin's secret name. Misses and store
-  /// errors keep sekreto's distinction (design 5.2): a miss is
-  /// station_secret_no_value, a store that could not answer is
-  /// station_secret_error - and never a retry against a weaker store.
-  public func value(_ slug: String, _ name: String) throws -> String {
+  /// A value the scrub keeps out of events and errors, never placed.
+  public func hold(_ value: String) {
+    gate.lock()
+    defer { gate.unlock() }
+    keep(value)
+  }
+
+  private func keep(_ value: String) {
+    if !value.isEmpty && !held.contains(value) {
+      held.append(value)
+    }
+  }
+
+  /// Resolve the value for a plugin's secret name, at the credential's
+  /// position. Misses and store errors keep sekreto's distinction (design
+  /// 5.2): a miss is station_secret_no_value, a store that could not
+  /// answer is station_secret_error - and never a retry against a weaker
+  /// store.
+  public func value(_ slug: String, _ name: String, _ index: Int = 0) throws -> String {
     gate.lock()
     defer { gate.unlock() }
 
-    if let over = overrides[slug] {
+    if let over = overrides[slug]?[index] {
       return over
     }
     if let cached = cache[name] {
@@ -223,7 +352,7 @@ public final class SecretBroker {
         "no store had \"" + name + "\" for plugin \"" + slug + "\"")
     }
     cache[name] = value
-    held.append(value)
+    keep(value)
     return value
   }
 

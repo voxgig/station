@@ -32,13 +32,80 @@ public enum Descriptor {
     return out
   }
 
-  /// The default sekreto name for a plugin (design 5.1): envToken(slug)
-  /// lowercased, plus '.apikey'. sekreto's envkey() then yields exactly
-  /// the env var the SDK's README documents: gnarly_pets.apikey ->
-  /// GNARLY_PETS_APIKEY.
-  public static func secretnameDefault(_ slug: String) -> String {
-    return envToken(slug).lowercased() + ".apikey"
+  /// The default sekreto name for a plugin's credential at a position
+  /// (design 5.1): envToken(slug) lowercased, plus '.apikey', or '.secret'
+  /// for the second. sekreto's envkey() then yields exactly the env var
+  /// the SDK's README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
+  public static func secretnameDefault(_ slug: String, _ index: Int = 0) -> String {
+    return envToken(slug).lowercased() + (1 == index ? ".secret" : ".apikey")
   }
+
+  /// A block's `secret` names credentials by position; a string is a
+  /// list of one.
+  public static func writtenSecret(_ secret: Json, _ index: Int) -> String? {
+    var name = 0 == index ? secret : .null
+    if let items = secret.asList {
+      name = index < items.count ? items[index] : .null
+    }
+    guard let text = name.asStr, !text.isEmpty else { return nil }
+    return text
+  }
+
+  public static let secretOrdinals = ["first", "second"]
+
+  /// A profile's `secret` and the station feature's option are checked
+  /// alike: one name, or a list of at most two, each a name sekreto
+  /// accepts.
+  public static func checkSecret(_ secret: Json, _ prefix: String) throws {
+    guard let items = secret.asList else {
+      if !SecretBroker.validname(secret.asStr) {
+        throw StationError(
+          "station_secret_name",
+          prefix + "secret name rejected by sekreto: " + canonicalSerialize(secret))
+      }
+      return
+    }
+    if secretOrdinals.count < items.count {
+      throw StationError(
+        "station_config_invalid",
+        prefix + "secret lists " + String(items.count) + " secret names, but an "
+          + "instance has at most two credentials (§5.1)")
+    }
+    for (index, name) in items.enumerated() where !SecretBroker.validname(name.asStr) {
+      throw StationError(
+        "station_secret_name",
+        prefix + secretOrdinals[index] + " secret name rejected by sekreto: "
+          + canonicalSerialize(name))
+    }
+  }
+
+  /// The station feature's own `secret` option: unset when null or '', its
+  /// default, and otherwise checked, since the SDK passes any value
+  /// through.
+  public static func secretOption(_ ref: String, _ option: Json) throws -> Json? {
+    if option.isNull || "" == option.asStr {
+      return nil
+    }
+    try checkSecret(option, "instance \"" + ref + "\" feature \"station\" option \"secret\": ")
+    return option
+  }
+
+  /// The name of an instance's credential at a position: the one its
+  /// block's `secret` writes there, else the one derived from its ref.
+  public static func secretnameOf(_ ref: String, _ index: Int, _ secret: Json) -> String {
+    return writtenSecret(secret, index) ?? secretnameDefault(ref, index)
+  }
+
+  /// The option replaces the block's whole wherever it is set.
+  public static func secretnameOf(
+    _ ref: String, _ index: Int, _ secret: Json, _ option: Json
+  ) throws -> String {
+    let governing = try secretOption(ref, option) ?? secret
+    return secretnameOf(ref, index, governing)
+  }
+
+  /// The kinds of credential station knows how to place.
+  static let kinds: Set<String> = ["apikey", "bearer", "basic", "hmac"]
 
   // Best-effort slug from a camel name, for SDKs whose embedded config
   // predates main.slug (design 4 legacy sentinels). The hyphen caveat is
@@ -72,7 +139,8 @@ public enum Descriptor {
     let target = textOf(main.get("target"), "unknown")
 
     var server: [Json] = []
-    if let svr = options.get("server").asMap {
+    let variable = options.get("server").get("variable")
+    if let svr = variable.isMap ? variable.asMap : options.get("server").asMap {
       for key in sortedKeys(svr) {
         server.append(.map([
           "name": .str(key),
@@ -81,21 +149,7 @@ public enum Descriptor {
       }
     }
 
-    let authActive = !options.get("auth").isNull
-    var authEntries: [String: Json] = [
-      "active": .bool(authActive),
-      "prefix": .str(textOrNone(options.get("auth").get("prefix"))),
-      "secretname": .str(secretnameDefault(slug)),
-    ]
-    // sdkgen writes these only where they differ from a header named Authorization.
-    if authActive {
-      for key in ["name", "in"] {
-        if let text = options.get("auth").text(key) {
-          authEntries[key] = .str(text)
-        }
-      }
-    }
-    let auth: Json = .map(authEntries)
+    let auth = authOf(config, slug)
 
     var entities: [String: Json] = [:]
     if let entdefs = config.get("entity").asMap {
@@ -194,6 +248,68 @@ public enum Descriptor {
     ])
 
     return (descriptor, warnings)
+  }
+
+  // sdkgen writes `name` and `in` only where they differ from a header
+  // named Authorization; 5.0.0 writes `in` on the scheme alone.
+  static func authOf(_ config: Json, _ slug: String) -> Json {
+    let opts = config.get("options").get("auth")
+    let active = !opts.isNull && false != opts.get("active").asBool
+    var auth: [String: Json] = [
+      "active": .bool(active),
+      "prefix": .str(textOrNone(opts.get("prefix"))),
+      "secretname": .str(secretnameDefault(slug)),
+      "credential": .list([]),
+    ]
+    if !active {
+      return .map(auth)
+    }
+
+    let primary = primaryScheme(config)
+    if let name = opts.text("name") {
+      auth["name"] = .str(name)
+    }
+    let place = opts.text("in") ?? primary.get("auth").get("in").asStr
+    if let place = place, !place.isEmpty {
+      auth["in"] = .str(place)
+    }
+    let kind = credentialKind(primary.get("kind").asStr, opts, place)
+    auth["kind"] = .str(kind)
+
+    var options = ["apikey"]
+    if let needs = config.get("needs").asList, !needs.isEmpty {
+      options = needs.prefix(2).map { Attach.stringText($0) }
+    } else if "basic" == kind {
+      options = ["apikey", "secret"]
+    }
+    auth["credential"] = .list(
+      options.enumerated().map { at, option in
+        .map(["option": .str(option), "secretname": .str(secretnameDefault(slug, at))])
+      })
+    return .map(auth)
+  }
+
+  // The scheme whose `needs` are the config's, else the first.
+  static func primaryScheme(_ config: Json) -> Json {
+    let schemes = (config.get("schemes").asList ?? []).filter { $0.isMap }
+    let needs = canonicalSerialize(config.get("needs"))
+    return schemes.first {
+      nil != $0.get("needs").asList && canonicalSerialize($0.get("needs")) == needs
+    } ?? schemes.first ?? .null
+  }
+
+  static func credentialKind(_ declared: String?, _ opts: Json, _ place: String?) -> String {
+    if let declared = declared, kinds.contains(declared) {
+      return declared
+    }
+    if true == opts.get("basic").asBool {
+      return "basic"
+    }
+    let prefix = (opts.get("prefix").asStr ?? "").lowercased()
+    if "bearer" == prefix && (nil == place || "header" == place) {
+      return "bearer"
+    }
+    return "apikey"
   }
 
   /// Canonical serialization (design 4): UTF-8, object keys sorted
