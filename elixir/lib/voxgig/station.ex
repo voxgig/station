@@ -533,7 +533,7 @@ defmodule Voxgig.Station do
     state = state!(station)
     slug = mapof(mapof(config)["main"])["slug"]
 
-    case textual?(slug) and state.descriptors[slug] do
+    case nil != slug and state.descriptors[Attach.js_string(slug)] do
       {_, _} = hit ->
         hit
 

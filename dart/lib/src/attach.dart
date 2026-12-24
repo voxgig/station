@@ -430,10 +430,6 @@ Map<String, dynamic> _envelopeHeaders(Map headers) {
   return out;
 }
 
-// What String(value) gives in the canonical, for the values a header holds.
-// String(value) for a number, dart's own text for the rest.
-String jsString(dynamic value) => value is num ? numberText(value) : '$value';
-
 // JSON.stringify's text, each number as the canonical writes it.
 String jsonText(dynamic value) {
   if (value is Map) {

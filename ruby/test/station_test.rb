@@ -2276,7 +2276,7 @@ class TestCanonicalNumber < Minitest::Test
       [1_234_567.5, '1234567.5'], [1e21, '1e+21'], [100.0, '100'], [-10**400, '-Infinity'],
     ].each do |num, text|
       assert_equal text, VoxgigStation.number_text(num), text
-      assert_equal text, VoxgigStation::Attach.header_text(num), 'header ' + text
+      assert_equal text, VoxgigStation.string_text(num), 'string ' + text
       assert_equal text, link.send(:version_text, num), 'version ' + text
     end
 
@@ -2294,5 +2294,24 @@ class TestCanonicalNumber < Minitest::Test
                                              'options' => { 'server' => { 'port' => 2**63 } },
                                            }, nil)[:descriptor]
     assert_equal ['100', '1e+21', '9223372036854776000'], [d['version'], d['target'], d['server'][0]['value']]
+  end
+
+  # JavaScript holds no such byte: it reads one as U+FFFD.
+  def test_a_byte_of_no_character_is_written_as_the_replacement_character
+    %i[canonical_serialize json_text].each do |write|
+      [["a\xFFb", "a\u{FFFD}b"], ["a\xFFb".b, "a\u{FFFD}b"], ["\xE2\x82".b, "\u{FFFD}"],
+       ["\u2028".b, "\u2028"], ['é'.encode('ISO-8859-1'), 'é']].each do |held, text|
+        assert_equal %({"#{text}":"#{text}"}), VoxgigStation.send(write, { held => held }), write.to_s
+      end
+    end
+  end
+
+  # An answer is JSON if JSON.parse takes it.
+  def test_an_escaped_surrogate_with_no_partner_reads_as_the_replacement_character
+    [['\ud83d', "\u{FFFD}"], ['\uDE00x\ud83d\ud83d', "\u{FFFD}x\u{FFFD}\u{FFFD}"], ['\ud83d\ude00', "\u{1F600}"],
+     ['\\\\ud83d', '\ud83d']].each do |escaped, text|
+      body = %({"error":{"code":"c","message":"#{escaped}"}})
+      assert_equal({ 'code' => 'c', 'message' => text }, VoxgigStation::Attach.wire_error(body), body)
+    end
   end
 end

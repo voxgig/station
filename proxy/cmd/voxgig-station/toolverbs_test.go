@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -79,6 +80,32 @@ func TestCallSendsTheOpAsOneToolCall(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"status": 201`) {
 		t.Errorf("output %q does not show the payload", out.String())
+	}
+}
+
+func TestJSONIsSentAndPrintedAsItIs(t *testing.T) {
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/health" {
+			w.Header().Set("Station-Proof", daemon.Proof(testToken, r.URL.Query().Get("nonce")))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		sent = string(body)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":` +
+			`"{\"reqUrl\":\"http://h/x?a=1&b=<2>\",\"id\":12345678901234567890}"}]}}`))
+	}))
+	t.Cleanup(srv.Close)
+	out := captureStdout(t)
+	data := `{"name":"<Mars> & co","id":12345678901234567890,"a":1.0}`
+	if err := callCmd([]string{"solardemo", "planet", "create", "--data", data, "--url", srv.URL, "--token", testToken}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sent, `"data":`+data) {
+		t.Errorf("sent %s, want its data to be %s", sent, data)
+	}
+	if want := "{\n  \"id\": 12345678901234567890,\n  \"reqUrl\": \"http://h/x?a=1&b=<2>\"\n}\n"; out.String() != want {
+		t.Errorf("printed %s, want %s", out.String(), want)
 	}
 }
 

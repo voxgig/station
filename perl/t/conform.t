@@ -563,7 +563,7 @@ my @DRIVERS = (
         descriptor => sub {
             my ($vin) = @_;
             my ($descriptor) =
-              normalize_descriptor( $vin->{config}, $vin->{feature} );
+              normalize_descriptor( denull( $vin->{config} ), $vin->{feature} );
             return $descriptor;
         }
     ],
@@ -572,7 +572,7 @@ my @DRIVERS = (
         descriptorwarnings => sub {
             my ($vin) = @_;
             my ( undef, $warnings ) =
-              normalize_descriptor( $vin->{config}, $vin->{feature} );
+              normalize_descriptor( denull( $vin->{config} ), $vin->{feature} );
             return scalar @$warnings;
         }
     ],

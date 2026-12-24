@@ -1,13 +1,13 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"net"
 	"os"
 
 	"github.com/voxgig/station/proxy/internal/daemon"
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 const testkitListen = "127.0.0.1:0"
@@ -61,7 +61,7 @@ func testkitCmd(args []string) error {
 		cfg.Testkit = kit
 		return cfg
 	}, func(ln net.Listener, _ string) {
-		line, _ := json.Marshal(testkitAnnouncement{
+		line, _ := jsjson.Marshal(testkitAnnouncement{
 			URL: "http://" + ln.Addr().String(), TokenFile: tokenPath,
 		})
 		fmt.Println(string(line))

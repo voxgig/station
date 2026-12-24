@@ -120,11 +120,11 @@ defmodule Voxgig.Station.Descriptor do
     main = mmap(mget(config, "main"))
     options = mmap(mget(config, "options"))
 
-    name = strv(main["name"])
+    name = text_or_none(main["name"])
 
     {slug, warnings} =
-      case main["slug"] do
-        s when is_binary(s) and s != "" ->
+      case text(main["slug"], "") do
+        s when s != "" ->
           {s, []}
 
         _ ->
@@ -137,8 +137,8 @@ defmodule Voxgig.Station.Descriptor do
            ]}
       end
 
-    version = if nil != main["version"], do: text(main["version"]), else: "0.0.0"
-    target = if nil != main["target"], do: text(main["target"]), else: "unknown"
+    version = text(main["version"], "0.0.0")
+    target = text(main["target"], "unknown")
 
     svr =
       case mmap(options["server"]) do
@@ -151,7 +151,7 @@ defmodule Voxgig.Station.Descriptor do
       |> Map.keys()
       |> Enum.map(&to_string/1)
       |> Enum.sort()
-      |> Enum.map(fn k -> %{"name" => k, "value" => text(svr[k])} end)
+      |> Enum.map(fn k -> %{"name" => k, "value" => Attach.js_string(svr[k])} end)
 
     auth = auth_of(config, options["auth"], slug)
 
@@ -176,7 +176,7 @@ defmodule Voxgig.Station.Descriptor do
       "envtoken" => envtoken(slug),
       "version" => version,
       "target" => target,
-      "base" => strv(options["base"]),
+      "base" => text_or_none(options["base"]),
       "server" => server,
       "auth" => auth,
       "entities" => entities,
@@ -188,12 +188,13 @@ defmodule Voxgig.Station.Descriptor do
 
   # sdkgen writes `auth.name` and `auth.in` only where they differ from a
   # header named Authorization, and its newer configs `in` on the scheme alone.
-  defp auth_of(config, opts, slug) do
-    active = is_map(opts) and not is_struct(opts) and false != opts["active"]
+  defp auth_of(config, given, slug) do
+    opts = mmap(given)
+    active = nil != given and false != opts["active"]
 
     auth = %{
       "active" => active,
-      "prefix" => strv(mget(opts, "prefix")),
+      "prefix" => text_or_none(opts["prefix"]),
       "secretname" => secretname_default(slug),
       "credential" => []
     }
@@ -206,7 +207,7 @@ defmodule Voxgig.Station.Descriptor do
 
       options =
         cond do
-          is_list(needs) and [] != needs -> needs |> Enum.take(2) |> Enum.map(&text/1)
+          is_list(needs) and [] != needs -> needs |> Enum.take(2) |> Enum.map(&Attach.js_string/1)
           "basic" == kind -> ["apikey", "secret"]
           true -> ["apikey"]
         end
@@ -240,7 +241,7 @@ defmodule Voxgig.Station.Descriptor do
   defp credential_kind(_declared, opts, where) do
     cond do
       true == opts["basic"] -> "basic"
-      "bearer" == String.downcase(strv(opts["prefix"])) and where in [nil, "header"] -> "bearer"
+      "bearer" == String.downcase(text_or_none(opts["prefix"])) and where in [nil, "header"] -> "bearer"
       true -> "apikey"
     end
   end
@@ -263,15 +264,18 @@ defmodule Voxgig.Station.Descriptor do
 
     row = if is_boolean(fdef["strict"]), do: Map.put(row, "strict", fdef["strict"]), else: row
 
-    case fdef["transport"] do
-      nil -> row
+    case text(fdef["transport"], "") do
       "" -> row
-      transport -> Map.put(row, "transport", text(transport))
+      transport -> Map.put(row, "transport", transport)
     end
   end
 
-  defp text(v) when is_number(v), do: Attach.js_string(v)
-  defp text(v), do: to_string(v)
+  defp text(nil, alt), do: alt
+  defp text(v, _alt), do: Attach.js_string(v)
+
+  # The text of a field for which 0 and false are none.
+  defp text_or_none(v) when v in [nil, false] or v == 0, do: ""
+  defp text_or_none(v), do: Attach.js_string(v)
 
   defp entity_view(e) do
     fields =
@@ -283,7 +287,7 @@ defmodule Voxgig.Station.Descriptor do
           kind = if nonempty?(f["kind"]), do: f["kind"], else: kind_of(f["type"])
           field = %{"kind" => kind}
           field = if true == f["req"], do: Map.put(field, "req", true), else: field
-          Map.put(acc, to_string(f["name"]), field)
+          Map.put(acc, Attach.js_string(f["name"]), field)
         else
           acc
         end
@@ -305,9 +309,11 @@ defmodule Voxgig.Station.Descriptor do
               |> Enum.map(&param_of/1)
               |> Enum.reject(&is_nil/1)
 
+            orig = text_or_none(p["orig"])
+
             point = %{
-              "method" => strv(p["method"]),
-              "path" => strv(first_str(p["orig"], p["path"])),
+              "method" => text_or_none(p["method"]),
+              "path" => if("" == orig, do: text_or_none(p["path"]), else: orig),
               "params" => params
             }
 
@@ -367,7 +373,7 @@ defmodule Voxgig.Station.Descriptor do
 
   defp json_string(s) do
     inner =
-      for <<c::utf8 <- s>>, into: "" do
+      for <<c::utf8 <- Attach.lossy_text(s)>>, into: "" do
         case c do
           ?" -> "\\\""
           ?\\ -> "\\\\"
@@ -399,9 +405,6 @@ defmodule Voxgig.Station.Descriptor do
   defp listv(v) when is_list(v), do: v
   defp listv(_), do: []
 
-  defp strv(v) when is_binary(v), do: v
-  defp strv(_), do: ""
-
   defp nonempty?(v), do: is_binary(v) and v != ""
 
   # A path parameter is written `:name`, or `{name}` as sdkgen writes it.
@@ -424,14 +427,6 @@ defmodule Voxgig.Station.Descriptor do
     do: Enum.map_join(members, "|", &kind_of/1)
 
   defp kind_of(_), do: ""
-
-  defp first_str(a, b) do
-    cond do
-      is_binary(a) and a != "" -> a
-      is_binary(b) and b != "" -> b
-      true -> ""
-    end
-  end
 
   # Convenience: the sekreto env key of this plugin's default secret name
   # (used by remediation messages; the mapping itself lives in Secrets).

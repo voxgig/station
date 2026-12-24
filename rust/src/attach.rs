@@ -10,7 +10,7 @@ use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 use voxgig_sekreto_plugins::aws::crypto::{hex, hmac};
 
 use crate::error::is_known_code;
-use crate::jsonx::{jget, jobj, js_number, jtext};
+use crate::jsonx::{jget, jobj, js_string, jtext};
 use crate::profile::parse_json;
 use crate::secrets::{encode_query_value, substitute};
 
@@ -599,18 +599,6 @@ fn envelope_headers(headers: &Json) -> Json {
         }
     }
     Json::Map(out)
-}
-
-/// What String(value) gives in the canonical, for the values a header holds.
-pub fn js_string(value: &Json) -> String {
-    match value {
-        Json::Str(text) => text.clone(),
-        Json::Num(num) => js_number(*num),
-        Json::Bool(flag) => flag.to_string(),
-        Json::Null => "null".to_string(),
-        Json::List(items) => items.iter().map(js_string).collect::<Vec<_>>().join(","),
-        Json::Map(_) | Json::Opaque(_) => "[object Object]".to_string(),
-    }
 }
 
 /// Each byte that does not decode becomes U+FFFD, as the SDK's fetcher reads.

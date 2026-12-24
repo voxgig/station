@@ -90,11 +90,27 @@ function parse_config(string $text, ?string $file = null): ?array
         throw new StationError('station_config_invalid',
             $where . ' is not valid JSON: ' . $e->getMessage());
     }
+    if (str_contains($text, '\u0000') && zero_named($out)) {
+        throw new StationError('station_config_invalid',
+            $where . ' has a name that starts with \u0000, which PHP cannot hold');
+    }
     // `[]` decodes as `{}` does, so the text tells the two apart.
     if (null !== $out && !str_starts_with(ltrim($text), '{')) {
         validate_config($out);
     }
     return $out;
+}
+
+// PHP refuses an object a property whose name starts with a zero byte, and
+// struct's validate makes an object of each map.
+function zero_named(mixed $value): bool
+{
+    foreach (is_array($value) ? $value : [] as $name => $one) {
+        if (str_starts_with((string) $name, "\0") || zero_named($one)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**

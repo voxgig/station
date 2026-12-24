@@ -1715,6 +1715,67 @@ subtest 'canonical: a number is written as the canonical writes it' => sub {
     );
 };
 
+# omni's runner takes 0.3 for 0.30000000000000004, and 5 for "5".
+subtest 'a descriptor holds String(value) of a number' => sub {
+    my ($descriptor) = Voxgig::Station::Descriptor::normalize_descriptor(
+        {
+            main    => { name => 0.1 + 0.2, slug => 1e21, version => 1e-7, target => 9007199254740993 },
+            options => {
+                auth   => { name => 5, prefix => 100.0 },
+                base   => -2.5,
+                server => { a    => 1.5e300, b => 0 },
+            },
+            entity => {
+                pet => {
+                    fields => [ { name => 10, kind => 'String' } ],
+                    op => { load => { points => [ { method => 1.5, orig => 0, path => 2.5 } ] } },
+                }
+            },
+            feature => { t => { transport => 0 } },
+        },
+        {}
+    );
+    is(
+        Voxgig::Station::Descriptor::canonical_serialize($descriptor),
+        '{"auth":{"active":true,"credential":[{"option":"apikey","secretname":"1e_21.apikey"}],'
+          . '"kind":"apikey","prefix":"100","secretname":"1e_21.apikey"},"base":"-2.5",'
+          . '"entities":{"pet":{"fields":{"10":{"kind":"String"}},'
+          . '"ops":{"load":{"points":[{"method":"1.5","params":[],"path":"2.5"}]}}}},'
+          . '"envtoken":"1E_21","features":[{"active":false,"name":"t","transport":"0"}],'
+          . '"name":"0.30000000000000004",'
+          . '"server":[{"name":"a","value":"1.5e+300"},{"name":"b","value":"0"}],'
+          . '"slug":"1e+21","station":1,"target":"9007199254740992","version":"1e-7"}'
+    );
+};
+
+subtest 'canonical: a surrogate with no partner is escaped' => sub {
+    no warnings 'surrogate';
+    is(
+        Voxgig::Station::Descriptor::canonical_serialize( { "a\x{d800}" => "\x{dfff}b\x{ffff}" } ),
+        qq({"a\\ud800":"\\udfffb\x{ffff}"}), 'in a name and in a value'
+    );
+};
+
+subtest 'an answer is read as JSON.parse reads it' => sub {
+    for (
+        [ '\ud83d'               => "\x{fffd}" ],
+        [ '\uDE00x\ud83d\ud83d'  => "\x{fffd}x\x{fffd}\x{fffd}" ],
+        [ '\ud83d\ude00'         => "\x{1f600}" ],
+        [ '\\\\ud83d'             => '\ud83d' ],
+        [ "\xef\xbf\xbf"        => "\x{ffff}" ],
+        [ "\xed\xa0\x80\xc3\xa9" => "\x{fffd}\x{e9}" ],
+        [ "\xf4\x90\x80\x80"     => "\x{fffd}" ],
+      )
+    {
+        my ( $held, $text ) = @$_;
+        my $failure =
+          Voxgig::Station::Attach::wire_error( '{"error":{"code":"c","message":"' . $held . '"}}' );
+        is( $failure->{message}, $text, unpack 'H*', $held );
+    }
+    is( Voxgig::Station::Attach::wire_error('{"error":{"code":"c","message":"\ud8zz"}}'),
+        undef, 'an escape that is no hex' );
+};
+
 # The normalized form is an input to VALIDATION and to nothing else, so
 # the raw config every other consumer reads must come back untouched.
 subtest 'normalize_config never mutates its input' => sub {

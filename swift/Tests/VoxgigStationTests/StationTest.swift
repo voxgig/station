@@ -810,8 +810,6 @@ final class StationTest: XCTestCase {
         XCTAssertTrue(err is JsonError, text.debugDescription)
       }
     }
-    // JSON.parse takes this one; a Swift string cannot hold it.
-    XCTAssertThrowsError(try SJson.parse(#""\ud800""#))
   }
 
   func testTransportPlacesAQueryCredentialEncodedAndNothingElse() throws {

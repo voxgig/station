@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // oneTimeHeaders are stripped from a replay and minted afresh, so the API
@@ -327,7 +329,7 @@ func (r *replayRequest) apply(raw json.RawMessage, c *CaptureEntry, rawDesc json
 	var args struct {
 		Set json.RawMessage `json:"set"`
 	}
-	_ = json.Unmarshal(raw, &args)
+	_ = jsjson.Unmarshal(raw, &args)
 	if len(args.Set) == 0 || string(args.Set) == "null" {
 		return nil
 	}
@@ -364,7 +366,7 @@ func (r *replayRequest) apply(raw json.RawMessage, c *CaptureEntry, rawDesc json
 				return invalid(key, "a path parameter is a string, number or boolean")
 			}
 			var desc mcpDescriptor
-			if rawDesc == nil || json.Unmarshal(rawDesc, &desc) != nil {
+			if rawDesc == nil || jsjson.Unmarshal(rawDesc, &desc) != nil {
 				return invalid(key, fmt.Sprintf("no live registration of %q holds a descriptor to find the path's parameters in", c.Plugin))
 			}
 			next, err := setPathParam(r.capURL, &desc, name, text)
@@ -484,7 +486,8 @@ func setPathParam(rawURL string, desc *mcpDescriptor, name string, value string)
 	if at < 0 {
 		return "", fmt.Errorf("no point of the descriptor places a path parameter %q in %s", name, path)
 	}
-	return rawURL[:start+at] + url.PathEscape(value) + rawURL[start+to:], nil
+	text, err := pathText(name, value)
+	return rawURL[:start+at] + text + rawURL[start+to:], err
 }
 
 // pathSpan is where the path of a raw absolute URL starts and ends.
@@ -619,13 +622,11 @@ func encodeJSON(out *bytes.Buffer, v any) error {
 		}
 		out.WriteByte(']')
 	default:
-		var scalar bytes.Buffer
-		enc := json.NewEncoder(&scalar)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(t); err != nil {
+		scalar, err := jsjson.Marshal(t)
+		if err != nil {
 			return err
 		}
-		out.Write(bytes.TrimRight(scalar.Bytes(), "\n"))
+		out.Write(scalar)
 	}
 	return nil
 }

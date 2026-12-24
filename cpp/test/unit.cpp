@@ -1036,6 +1036,16 @@ int main(int argc, char** argv) {
   });
 
   // Each text is node's JSON.stringify of the number, or its String().
+  // JavaScript holds no such byte: it reads one as U+FFFD.
+  testcase("canonical: a byte of no character is written as U+FFFD", [] {
+    vs::Jval held = vs::Jval::map();
+    held.set("a\xFF", vs::Jval::str("\xE2\x82|\xED\xA0\x80|\xF0\x9F\x98\x80\xC3"));
+    checkeq(vs::canonical_serialize(held),
+            "{\"a\xEF\xBF\xBD\":\"\xEF\xBF\xBD\xEF\xBF\xBD|\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD|"
+            "\xF0\x9F\x98\x80\xEF\xBF\xBD\"}",
+            "in a name and in a value");
+  });
+
   testcase("canonical: a number is written as the canonical writes it", [] {
     const std::vector<std::pair<double, std::string>> cases = {
         {9223372036854775807.0, "9223372036854776000"},
@@ -1086,7 +1096,7 @@ int main(int argc, char** argv) {
         {1234567.5, "1234567.5"},
     };
     for (const auto& c : strings) {
-      checkeq(vs::scalar_str(vs::Jval::num(c.first)), c.second, "String() " + c.second);
+      checkeq(vs::string_text(vs::Jval::num(c.first)), c.second, "String() " + c.second);
     }
   });
 

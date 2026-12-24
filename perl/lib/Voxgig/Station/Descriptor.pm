@@ -27,7 +27,7 @@ use Voxgig::Station::Error ();
 use Exporter 'import';
 our @EXPORT_OK = qw(
   SECRET_ORDINALS canonical_serialize check_secret envtoken normalize_descriptor
-  secret_option secretname_default secretname_of written_secret
+  secret_option secretname_default secretname_of string_text written_secret
 );
 
 # The ONLY way to build an env-var token in station, mirroring sdkgen's
@@ -131,10 +131,21 @@ sub legacy_slug {
 sub _ismap  { return ref( $_[0] ) eq 'HASH' ? 1 : 0 }
 sub _islist { return ref( $_[0] ) eq 'ARRAY' ? 1 : 0 }
 
-# A defined, non-empty plain string.
-sub _str {
+# What String(value) gives in JavaScript, for a value JSON can hold.
+sub string_text {
     my ($val) = @_;
-    return defined $val && !ref $val ? "$val" : '';
+    return 'null' unless defined $val;
+    return $val ? 'true' : 'false' if _isbool($val);
+    return join ',', map { defined $_ ? string_text($_) : '' } @$val if _islist($val);
+    return '[object Object]' if _ismap($val);
+    return created_as_number($val) ? number_text($val) : "$val";
+}
+
+# The text of a field for which 0 and false are none.
+sub _textor {
+    my ($val) = @_;
+    return '' if !defined $val || ( _isbool($val) && !$val ) || ( created_as_number($val) && 0 == $val );
+    return string_text($val);
 }
 
 sub _isbool {
@@ -159,7 +170,7 @@ sub _truthy {
 
 sub _nonempty {
     my ($val) = @_;
-    return defined $val && !ref $val && '' ne $val ? 1 : 0;
+    return defined $val && !ref $val && '' ne $val && !created_as_number($val) ? 1 : 0;
 }
 
 # A path parameter is written `:name`, or `{name}` as sdkgen writes it.
@@ -174,7 +185,7 @@ sub _param_of {
 # A type is a backticked struct sentinel, or a `$ONE` list of them.
 sub _kind_of {
     my ($type) = @_;
-    if ( defined $type && !ref $type ) {
+    if ( _nonempty($type) ) {
         return $type =~ /\A`\$.*`\z/s
           ? substr( $type, 2, length($type) - 3 )
           : "$type";
@@ -205,14 +216,12 @@ sub _isfalse {
 # header named Authorization, and its newer configs `in` on the scheme alone.
 sub _auth_of {
     my ( $config, $slug ) = @_;
-    my $opts =
-      _ismap( $config->{options} ) && _ismap( $config->{options}{auth} )
-      ? $config->{options}{auth}
-      : undef;
-    my $active = defined $opts && !_isfalse( $opts->{active} ) ? 1 : 0;
-    my $auth = {
+    my $given  = _ismap( $config->{options} ) ? $config->{options}{auth} : undef;
+    my $opts   = _ismap($given) ? $given : {};
+    my $active = defined $given && !_isfalse( $opts->{active} ) ? 1 : 0;
+    my $auth   = {
         active     => $active ? JSON::PP::true : JSON::PP::false,
-        prefix     => defined $opts ? _str( $opts->{prefix} ) : '',
+        prefix     => _textor( $opts->{prefix} ),
         secretname => secretname_default($slug),
         credential => [],
     };
@@ -230,7 +239,7 @@ sub _auth_of {
 
     my $needs = $config->{needs};
     my @options =
-        _islist($needs) && @$needs ? map { _str($_) } @$needs[ 0 .. ( @$needs > 1 ? 1 : 0 ) ]
+        _islist($needs) && @$needs ? map { string_text($_) } @$needs[ 0 .. ( @$needs > 1 ? 1 : 0 ) ]
       : 'basic' eq $auth->{kind} ? qw(apikey secret)
       :                            qw(apikey);
     $auth->{credential} = [
@@ -256,7 +265,7 @@ sub _credential_kind {
     return "$declared" if _nonempty($declared) && grep { $declared eq $_ } @CREDENTIAL_KINDS;
     return 'basic' if _isbool( $opts->{basic} ) && $opts->{basic};
     return 'bearer'
-      if 'bearer' eq lc( _str( $opts->{prefix} ) ) && ( !defined $where || 'header' eq $where );
+      if 'bearer' eq lc( _textor( $opts->{prefix} ) ) && ( !defined $where || 'header' eq $where );
     return 'apikey';
 }
 
@@ -270,18 +279,17 @@ sub normalize_descriptor {
     my $main    = _ismap( $config->{main} )    ? $config->{main}    : {};
     my $options = _ismap( $config->{options} ) ? $config->{options} : {};
 
-    my $name = _str( $main->{name} );
-    my $slug = $main->{slug};
-    if ( !defined $slug || ( !ref $slug && '' eq $slug ) ) {
+    my $name = _textor( $main->{name} );
+    my $slug = defined $main->{slug} ? string_text( $main->{slug} ) : '';
+    if ( '' eq $slug ) {
         $slug = legacy_slug($name);
         push @warnings,
           'descriptor: legacy config has no main.slug; derived "' . $slug
           . '" from the camel name - hyphens in the original name are lost';
     }
-    $slug = _str($slug);
 
-    my $version = defined $main->{version} ? _str( $main->{version} ) : '0.0.0';
-    my $target  = defined $main->{target}  ? _str( $main->{target} )  : 'unknown';
+    my $version = defined $main->{version} ? string_text( $main->{version} ) : '0.0.0';
+    my $target  = defined $main->{target}  ? string_text( $main->{target} )  : 'unknown';
 
     my @server;
     my $svr =
@@ -290,7 +298,7 @@ sub normalize_descriptor {
       : _ismap( $options->{server} ) ? $options->{server}
       :                                {};
     for my $key ( sort keys %$svr ) {
-        push @server, { name => $key, value => _str( $svr->{$key} ) };
+        push @server, { name => $key, value => string_text( $svr->{$key} ) };
     }
 
     my $auth = _auth_of( $config, $slug );
@@ -310,7 +318,7 @@ sub normalize_descriptor {
             };
             $row->{req} = JSON::PP::true
               if _isbool( $field->{req} ) && $field->{req};
-            $fields{ $field->{name} } = $row;
+            $fields{ string_text( $field->{name} ) } = $row;
         }
 
         my %ops;
@@ -320,13 +328,10 @@ sub normalize_descriptor {
             my @points;
             for my $p ( @{ _islist( $op->{points} ) ? $op->{points} : [] } ) {
                 next unless _ismap($p);
-                my $path =
-                  defined $p->{orig} && '' ne _str( $p->{orig} )
-                  ? $p->{orig}
-                  : $p->{path};
+                my $orig  = _textor( $p->{orig} );
                 my $point = {
-                    method => _str( $p->{method} ),
-                    path   => _str($path),
+                    method => _textor( $p->{method} ),
+                    path   => '' eq $orig ? _textor( $p->{path} ) : $orig,
                     params => [
                         grep { defined $_ }
                         map  { _param_of($_) }
@@ -372,8 +377,8 @@ sub normalize_descriptor {
         $row->{options} = $fdef->{options} if _ismap( $fdef->{options} );
         $row->{optspec} = $fdef->{optspec} if _ismap( $fdef->{optspec} );
         $row->{strict}  = $fdef->{strict}  if _isbool( $fdef->{strict} );
-        $row->{transport} = _str( $fdef->{transport} )
-          if defined $fdef->{transport} && '' ne _str( $fdef->{transport} );
+        my $transport = defined $fdef->{transport} ? string_text( $fdef->{transport} ) : '';
+        $row->{transport} = $transport if '' ne $transport;
         push @features, $row;
     }
 
@@ -384,7 +389,7 @@ sub normalize_descriptor {
         envtoken => envtoken($slug),
         version  => $version,
         target   => $target,
-        base     => _str( $options->{base} ),
+        base     => _textor( $options->{base} ),
         server   => \@server,
         auth     => $auth,
         entities => \%entities,
@@ -415,9 +420,9 @@ sub canonical_serialize {
     my $r = ref $value;
 
     if ( '' eq $r ) {
-        return number_text($value) if created_as_number($value);
-        my $out = $SCALAR_JSON->encode($value);
-        return $out =~ /\A["tf]/ ? $out : number_text($value);
+        return _number_json($value) if created_as_number($value);
+        my $out = _scalar_json($value);
+        return $out =~ /\A["tf]/ ? $out : _number_json($value);
     }
 
     if ( 'ARRAY' eq $r ) {
@@ -427,7 +432,7 @@ sub canonical_serialize {
     if ( 'HASH' eq $r ) {
         return '{'
           . join( ',',
-            map { $SCALAR_JSON->encode("$_") . ':' . canonical_serialize( $value->{$_} ) }
+            map { _scalar_json("$_") . ':' . canonical_serialize( $value->{$_} ) }
             sort keys %$value )
           . '}';
     }
@@ -444,6 +449,13 @@ sub canonical_serialize {
     return 'null';
 }
 
+# JSON.stringify escapes a surrogate that has no partner.
+sub _scalar_json {
+    my $out = $SCALAR_JSON->encode( $_[0] );
+    $out =~ s/([\x{D800}-\x{DFFF}])/sprintf '\\u%04x', ord $1/ge;
+    return $out;
+}
+
 # JSON::PP's guess, which compares the number's text with its sum with 0,
 # takes some whole doubles past 2^53 for strings.
 sub created_as_number {
@@ -451,11 +463,18 @@ sub created_as_number {
     return $flags & ( B::SVf_IOK | B::SVf_NOK ) && !( $flags & B::SVf_POK );
 }
 
-# JSON.stringify's text of the double nearest the number. Perl's own text
-# keeps 15 digits, which can name another number.
+# JSON.stringify writes null for a number that is not finite.
+sub _number_json {
+    my $text = number_text( $_[0] );
+    return $text =~ /n/i ? 'null' : $text;
+}
+
+# String's text of the double nearest the number. Perl's own text keeps 15
+# digits, which can name another number.
 sub number_text {
     my $num = unpack 'd', pack 'd', $_[0];
-    return 'null' if $num != $num || 0 != $num * 0;
+    return 'NaN' if $num != $num;
+    return 0 < $num ? 'Infinity' : '-Infinity' if 0 != $num * 0;
 
     my $sign = $num < 0 ? '-' : '';
     my ( $digits, $point ) = shortest_digits( abs $num );

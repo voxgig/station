@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
-use crate::jsonx::{jget, jlist, jobj, jstr, jtext, jtextof};
+use crate::jsonx::{jget, jlist, jobj, js_string, jstr, jtext};
 
 /// The names any sdkgen SDK has used for a credential option.
 pub const CREDENTIAL_OPTIONS: [&str; 5] = ["apikey", "token", "username", "password", "secret"];
@@ -184,7 +184,7 @@ pub fn place_of(auth: Option<&Json>, opts: &Json, rung: &str) -> Option<Place> {
     };
     let at = match jget(auth, "in") {
         None | Some(Json::Null) => "header".to_string(),
-        Some(found) => jtextof(found).to_lowercase(),
+        Some(found) => js_string(found).to_lowercase(),
     };
     let at = if "query" == at || "cookie" == at {
         at
@@ -203,7 +203,7 @@ pub fn place_of(auth: Option<&Json>, opts: &Json, rung: &str) -> Option<Place> {
         Some(Json::Str(text)) => text.clone(),
         _ => match jget(auth, "prefix") {
             None | Some(Json::Null) => String::new(),
-            Some(found) => jtextof(found),
+            Some(found) => js_string(found),
         },
     };
     Some(Place {

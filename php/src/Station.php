@@ -599,12 +599,12 @@ class Station
     public function describe(mixed $config): array
     {
         $slug = is_array($config) && is_array($config['main'] ?? null)
-            ? (string) ($config['main']['slug'] ?? '') : '';
+            ? string_text($config['main']['slug'] ?? '') : '';
         if ('' !== $slug && isset($this->descriptor_cache[$slug])) {
             return $this->descriptor_cache[$slug];
         }
         $out = normalize_descriptor($config, null);
-        $this->descriptor_cache[(string) $out['descriptor']['slug']] = $out;
+        $this->descriptor_cache[$out['descriptor']['slug']] = $out;
         return $out;
     }
 

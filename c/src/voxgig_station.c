@@ -556,24 +556,44 @@ static void number_text(vxstn_sb* sb, double num) {
   }
 }
 
-/* String() of a scalar config value (descriptor normalization). Owned. */
+/* What String(value) gives in JavaScript, "" for no value. Owned. */
 char* vxstn_val_to_string(const vxstn_val* v) {
   vxstn_sb sb;
-  if (NULL == v) {
+  size_t i;
+  if (NULL == v || VXSTN_UNDEF == v->kind) {
     return vxstn_sdup("");
   }
   switch (v->kind) {
   case VXSTN_STR:
     return vxstn_sdup(v->str);
+  case VXSTN_NULL:
+    return vxstn_sdup("null");
   case VXSTN_BOOL:
     return vxstn_sdup(v->b ? "true" : "false");
   case VXSTN_NUM:
     vxstn_sb_init(&sb);
     number_text(&sb, v->num);
     return sb.buf;
+  case VXSTN_LIST:
+    vxstn_sb_init(&sb);
+    for (i = 0; i < v->len; i++) {
+      char* item = vxstn_val_to_string(vxstn_is_nil(v->items[i]) ? NULL : v->items[i]);
+      if (0 < i) {
+        vxstn_sb_putc(&sb, ',');
+      }
+      vxstn_sb_put(&sb, item);
+      free(item);
+    }
+    return sb.buf;
   default:
-    return vxstn_sdup("");
+    return vxstn_sdup("[object Object]");
   }
+}
+
+/* The text of a field for which 0 and false are none. Owned. */
+static char* text_or_none(const vxstn_val* v) {
+  bool none = NULL != v && ((VXSTN_BOOL == v->kind && !v->b) || (VXSTN_NUM == v->kind && 0 == v->num));
+  return vxstn_val_to_string(none ? NULL : v);
 }
 
 /* =========================================================================
@@ -1015,32 +1035,39 @@ static long unpaired_surrogate(const char* text, size_t n, size_t* len) {
   return -1;
 }
 
-/* RFC 8259 8.1 asks for UTF-8, read strictly: no overlong form, no
-   surrogate, nothing past U+10FFFF. */
-static bool valid_utf8(const char* text, size_t n) {
+/* The bytes of the character `p` starts with, or 0. UTF-8 is read strictly,
+   as RFC 8259 8.1 asks: no overlong form, no surrogate, nothing past
+   U+10FFFF. The NUL that ends the text ends a character cut short. */
+static size_t utf8_char(const char* p) {
   static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
-  size_t i = 0;
-  while (i < n) {
-    unsigned char lead = (unsigned char)text[i];
-    size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
-                : 0xF0 == (lead & 0xF8) ? 3 : 4;
-    uint32_t cp;
-    size_t k;
-    if (4 == more || i + more >= n) {
+  unsigned char lead = (unsigned char)*p;
+  size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
+              : 0xF0 == (lead & 0xF8) ? 3 : 4;
+  uint32_t cp;
+  size_t k;
+  if (4 == more) {
+    return 0;
+  }
+  cp = 0 == more ? lead : (uint32_t)(lead & (0x3F >> more));
+  for (k = 1; k <= more; k++) {
+    unsigned char next = (unsigned char)p[k];
+    if (0x80 != (next & 0xC0)) {
+      return 0;
+    }
+    cp = (cp << 6) | (next & 0x3F);
+  }
+  if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
+    return 0;
+  }
+  return more + 1;
+}
+
+static bool valid_utf8(const char* text) {
+  size_t took;
+  for (; *text; text += took) {
+    if (0 == (took = utf8_char(text))) {
       return false;
     }
-    cp = 0 == more ? lead : (uint32_t)(lead & (0x3F >> more));
-    for (k = 1; k <= more; k++) {
-      unsigned char next = (unsigned char)text[i + k];
-      if (0x80 != (next & 0xC0)) {
-        return false;
-      }
-      cp = (cp << 6) | (next & 0x3F);
-    }
-    if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
-      return false;
-    }
-    i += more + 1;
   }
   return true;
 }
@@ -1060,7 +1087,7 @@ vxstn_val* vxstn_parse_config(const char* text, vxstn_error** err) {
   vxstn_sb_init(&msg);
   /* A byte order mark is valid UTF-8 and stays in the text, where the
      JSON parse refuses it. */
-  if (!valid_utf8(src, n)) {
+  if (!valid_utf8(src)) {
     vxstn_seterr(err, "station_config_invalid", "station.json is not UTF-8");
   } else if (-1 != at) {
     vxstn_sb_put(&msg, "station.json has an unpaired surrogate escape in ");
@@ -1113,8 +1140,10 @@ static void canon_escape(vxstn_sb* sb, const char* s) {
       if (c < 0x20) {
         vxstn_sb_putf(sb, "\\u%04x", (unsigned)c);
       } else {
-        /* Minimal escaping: UTF-8 bytes ride through verbatim. */
-        vxstn_sb_putn(sb, (const char*)p, 1);
+        /* A byte of no character is U+FFFD, as a reader would have it. */
+        size_t took = utf8_char((const char*)p);
+        vxstn_sb_putn(sb, 0 == took ? "\xEF\xBF\xBD" : (const char*)p, 0 == took ? 3 : took);
+        p += 0 == took ? 0 : took - 1;
       }
     }
   }
@@ -1556,7 +1585,7 @@ bool vxstn_holds(const char* url, const vxstn_val* headers, const char* placehol
    throw. Owned. */
 static char* form_decode(const char* text, size_t n) {
   char* out = (char*)malloc(n + 1);
-  size_t i, o = 0;
+  size_t i, o = 0, took;
   for (i = 0; i < n; i++) {
     if ('%' == text[i]) {
       if (i + 2 >= n || 0 > hexdigit(text[i + 1]) || 0 > hexdigit(text[i + 2])) {
@@ -1570,9 +1599,11 @@ static char* form_decode(const char* text, size_t n) {
     }
   }
   out[o] = '\0';
-  if (!valid_utf8(out, o)) {
-    free(out);
-    return NULL;
+  for (i = 0; i < o; i += took) {
+    if (0 == (took = utf8_char(out + i))) {
+      free(out);
+      return NULL;
+    }
   }
   return out;
 }
@@ -1879,8 +1910,8 @@ static const char* credential_kind(const vxstn_val* declared, const vxstn_val* o
 static vxstn_val* auth_of(const vxstn_val* config, const vxstn_val* options, const char* slug) {
   const vxstn_val* opts = vxstn_map_get(options, "auth");
   const vxstn_val* activev = vxstn_map_get(opts, "active");
-  bool active = vxstn_is_map(opts) && !(NULL != activev && VXSTN_BOOL == activev->kind &&
-                                        !activev->b);
+  bool active = !vxstn_is_nil(opts) && !(NULL != activev && VXSTN_BOOL == activev->kind &&
+                                          !activev->b);
   vxstn_val* auth = vxstn_map();
   vxstn_val* credential = vxstn_list();
   const vxstn_val* primary;
@@ -1891,15 +1922,8 @@ static vxstn_val* auth_of(const vxstn_val* config, const vxstn_val* options, con
 
   vxstn_map_set(auth, "active", vxstn_bool(active));
   {
-    const vxstn_val* prefix = vxstn_map_get(opts, "prefix");
-    char* text = vxstn_is_map(opts) && !vxstn_is_nil(prefix) &&
-                         !(VXSTN_STR == prefix->kind && '\0' == prefix->str[0]) &&
-                         !(VXSTN_BOOL == prefix->kind && !prefix->b) &&
-                         !(VXSTN_NUM == prefix->kind && 0 == prefix->num)
-                     ? vxstn_val_to_string(prefix)
-                     : vxstn_sdup("");
     vxstn_val* pv = val_new(VXSTN_STR);
-    pv->str = text;
+    pv->str = text_or_none(vxstn_getk(opts, "prefix"));
     vxstn_map_set(auth, "prefix", pv);
   }
   {
@@ -1959,7 +1983,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   vxstn_val* warnings = vxstn_list();
   const vxstn_val* main_ = vxstn_getk(config, "main");
   const vxstn_val* options = vxstn_getk(config, "options");
-  const vxstn_val* slugv;
   const vxstn_val* entdefs;
   const vxstn_val* fdefs;
   char* name;
@@ -1975,12 +1998,12 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   const char** keys;
   size_t nkeys, i;
 
-  name = vxstn_is_str(vxstn_getk(main_, "name")) ? vxstn_sdup(vxstn_strval(vxstn_getk(main_, "name")))
-                                           : vxstn_val_to_string(vxstn_getk(main_, "name"));
+  name = text_or_none(vxstn_getk(main_, "name"));
 
-  slugv = vxstn_getk(main_, "slug");
-  if (NULL == slugv || (vxstn_is_str(slugv) && '\0' == slugv->str[0])) {
+  slug = vxstn_val_to_string(vxstn_getk(main_, "slug"));
+  if ('\0' == slug[0]) {
     vxstn_sb warn;
+    free(slug);
     slug = legacy_slug(name);
     vxstn_sb_init(&warn);
     vxstn_sb_put(&warn, "descriptor: legacy config has no main.slug; derived \"");
@@ -1991,8 +2014,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
       w->str = warn.buf;
       vxstn_list_push(warnings, w);
     }
-  } else {
-    slug = vxstn_val_to_string(slugv);
   }
 
   version = NULL == vxstn_getk(main_, "version") ? vxstn_sdup("0.0.0")
@@ -2009,7 +2030,7 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
     keys = vxstn_sortedkeys(svr, &nkeys);
     for (i = 0; i < nkeys; i++) {
       vxstn_val* entry = vxstn_map();
-      char* value = vxstn_val_to_string(vxstn_getk(svr, keys[i]));
+      char* value = vxstn_val_to_string(vxstn_map_get(svr, keys[i]));
       vxstn_map_set(entry, "name", vxstn_str(keys[i]));
       {
         vxstn_val* vv = val_new(VXSTN_STR);
@@ -2077,7 +2098,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
           vxstn_val* point;
           vxstn_val* params;
           const vxstn_val* parts;
-          const vxstn_val* pathv;
           const vxstn_val* sel;
           if (vxstn_is_nil(p)) {
             continue;
@@ -2097,19 +2117,18 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
             }
           }
           {
-            char* ms = vxstn_val_to_string(vxstn_getk(p, "method"));
+            char* ms = text_or_none(vxstn_getk(p, "method"));
             vxstn_val* mv = val_new(VXSTN_STR);
             mv->str = ms;
             vxstn_map_set(point, "method", mv);
           }
-          pathv = vxstn_getk(p, "orig");
-          if (NULL == pathv || (vxstn_is_str(pathv) && '\0' == pathv->str[0])) {
-            pathv = vxstn_getk(p, "path"); /* ts: p.orig || p.path - '' falls through */
-          }
           {
-            char* ps = vxstn_val_to_string(pathv);
             vxstn_val* pv = val_new(VXSTN_STR);
-            pv->str = ps;
+            pv->str = text_or_none(vxstn_getk(p, "orig"));
+            if ('\0' == pv->str[0]) {
+              free(pv->str);
+              pv->str = text_or_none(vxstn_getk(p, "path"));
+            }
             vxstn_map_set(point, "path", pv);
           }
           vxstn_map_set(point, "params", params);
@@ -2200,10 +2219,8 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
     vxstn_map_set(descriptor, "target", tv);
   }
   {
-    char* base = NULL == vxstn_getk(options, "base") ? vxstn_sdup("")
-                                               : vxstn_val_to_string(vxstn_getk(options, "base"));
     vxstn_val* bv = val_new(VXSTN_STR);
-    bv->str = base;
+    bv->str = text_or_none(vxstn_getk(options, "base"));
     vxstn_map_set(descriptor, "base", bv);
   }
   vxstn_map_set(descriptor, "server", server);
@@ -3788,18 +3805,18 @@ void vxstn_binding_free(vxstn_binding* b) {
    the first instance's feature map would make vxstn_descriptor_of
    construction-order-dependent. Borrowed - the station owns it. */
 static const vxstn_desc_entry* describe(vxstn_station* st, const vxstn_val* config) {
-  const char* slug = vxstn_strval(vxstn_getk(vxstn_getk(config, "main"), "slug"));
+  char* slug = vxstn_val_to_string(vxstn_getk(vxstn_getk(config, "main"), "slug"));
   vxstn_desc_entry* entry;
   vxstn_val* warnings = NULL;
   size_t i;
 
-  if ('\0' != slug[0]) {
-    for (i = 0; i < st->ndescriptors; i++) {
-      if (0 == strcmp(st->descriptors[i].api, slug)) {
-        return &st->descriptors[i];
-      }
+  for (i = 0; i < st->ndescriptors; i++) {
+    if ('\0' != slug[0] && 0 == strcmp(st->descriptors[i].api, slug)) {
+      free(slug);
+      return &st->descriptors[i];
     }
   }
+  free(slug);
 
   st->descriptors = (vxstn_desc_entry*)realloc(
       st->descriptors, (st->ndescriptors + 1) * sizeof(vxstn_desc_entry));

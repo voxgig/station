@@ -96,7 +96,7 @@ namespace Voxgig.Station
             {
                 foreach (object one in list)
                 {
-                    out_.Add(Attach.HeaderText(Descriptor.GetProp(one, "option")));
+                    out_.Add(Attach.StringText(Descriptor.GetProp(one, "option")));
                 }
             }
             return out_;
@@ -239,7 +239,7 @@ namespace Voxgig.Station
             }
             object given = Descriptor.GetProp(opts, "auth");
             object in_ = Descriptor.GetProp(auth, "in");
-            string where = (null == in_ ? "header" : Attach.HeaderText(in_)).ToLowerInvariant();
+            string where = (null == in_ ? "header" : Attach.StringText(in_)).ToLowerInvariant();
             string at = "query" == where || "cookie" == where ? where : "header";
             string name = Descriptor.GetProp(given, "name") is string own && 0 < own.Length ? own
                 : Descriptor.GetProp(auth, "name") is string declared && 0 < declared.Length ? declared
@@ -247,7 +247,7 @@ namespace Voxgig.Station
             object prefix = Descriptor.GetProp(auth, "prefix");
             return new Place(at, "header" == at ? name.ToLowerInvariant() : name,
                 Descriptor.GetProp(given, "prefix") is string ownPrefix ? ownPrefix
-                    : null == prefix ? "" : Attach.HeaderText(prefix));
+                    : null == prefix ? "" : Attach.StringText(prefix));
         }
 
         /// <summary>The whole construction step, as the corpus states it.</summary>
@@ -355,7 +355,7 @@ namespace Voxgig.Station
 
         private static string TextOf(IDictionary<string, object> map, string key)
         {
-            return map.TryGetValue(key, out object val) && null != val ? Attach.HeaderText(val) : null;
+            return map.TryGetValue(key, out object val) && null != val ? Attach.StringText(val) : null;
         }
     }
 }

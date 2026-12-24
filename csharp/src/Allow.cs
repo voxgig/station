@@ -36,7 +36,7 @@ namespace Voxgig.Station
                 }
                 object name = Descriptor.GetProp(map, "name");
                 return new OpRef(Descriptor.GetProp(map, "entity") as string,
-                    null == name ? "" : Attach.HeaderText(name),
+                    null == name ? "" : Attach.StringText(name),
                     Descriptor.GetProp(map, "action") as string);
             }
         }

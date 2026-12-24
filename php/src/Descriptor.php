@@ -165,11 +165,11 @@ function descriptor_kind_of(mixed $type): string
 function descriptor_auth(array $config, string $slug): array
 {
     $given = $config['options']['auth'] ?? null;
-    $opts = is_map($given) ? map_entries($given) : null;
-    $active = null !== $opts && false !== ($opts['active'] ?? null);
+    $opts = is_map($given) ? map_entries($given) : [];
+    $active = null !== $given && false !== ($opts['active'] ?? null);
     $auth = [
         'active' => $active,
-        'prefix' => null !== $opts ? string_text($opts['prefix'] ?? '') : '',
+        'prefix' => string_or_none($opts['prefix'] ?? null),
         'secretname' => secretname_default($slug),
         'credential' => [],
     ];
@@ -245,14 +245,13 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
     $main = is_array($config['main'] ?? null) ? $config['main'] : [];
     $options = is_array($config['options'] ?? null) ? $config['options'] : [];
 
-    $name = string_text($main['name'] ?? '');
-    $slug = $main['slug'] ?? null;
-    if (null === $slug || '' === $slug) {
+    $name = string_or_none($main['name'] ?? null);
+    $slug = string_text($main['slug'] ?? '');
+    if ('' === $slug) {
         $slug = legacy_slug($name);
         $warnings[] = 'descriptor: legacy config has no main.slug; derived "' .
             $slug . '" from the camel name - hyphens in the original name are lost';
     }
-    $slug = (string) $slug;
 
     $version = null === ($main['version'] ?? null) ? '0.0.0' : string_text($main['version']);
     $target = null === ($main['target'] ?? null) ? 'unknown' : string_text($main['target']);
@@ -285,7 +284,7 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
                 if (true === ($f['req'] ?? null)) {
                     $field['req'] = true;
                 }
-                $fields[$f['name']] = $field;
+                $fields[string_text($f['name'])] = $field;
             }
         }
 
@@ -307,9 +306,10 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
                         $params[] = $param;
                     }
                 }
+                $orig = string_or_none($p['orig'] ?? null);
                 $point = [
-                    'method' => string_text($p['method'] ?? ''),
-                    'path' => string_text($p['orig'] ?? $p['path'] ?? ''),
+                    'method' => string_or_none($p['method'] ?? null),
+                    'path' => '' === $orig ? string_or_none($p['path'] ?? null) : $orig,
                     'params' => $params,
                 ];
                 if (null !== ($p['select'] ?? null)) {
@@ -359,9 +359,9 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
         if (is_bool($fdef['strict'] ?? null)) {
             $row['strict'] = $fdef['strict'];
         }
-        $transport = $fdef['transport'] ?? null;
-        if (null !== $transport && '' !== $transport) {
-            $row['transport'] = string_text($transport);
+        $transport = string_text($fdef['transport'] ?? '');
+        if ('' !== $transport) {
+            $row['transport'] = $transport;
         }
         $features[] = $row;
     }
@@ -373,7 +373,7 @@ function normalize_descriptor(mixed $config, mixed $active_features = null): arr
         'envtoken' => envtoken($slug),
         'version' => $version,
         'target' => $target,
-        'base' => string_text($options['base'] ?? ''),
+        'base' => string_or_none($options['base'] ?? null),
         'server' => $server,
         'auth' => $auth,
         'entities' => $entities,
@@ -457,10 +457,26 @@ function number_text(int|float $value): string
         (0 <= $exp ? 'e+' : 'e-') . abs($exp);
 }
 
-/** String(value) for a number, PHP's own text for the rest. */
+/** What String(value) gives in JavaScript, for a value JSON can hold. */
 function string_text(mixed $value): string
 {
-    return is_int($value) || is_float($value) ? number_text($value) : (string) $value;
+    if (null === $value || is_bool($value)) {
+        return json_encode($value);
+    }
+    if (is_int($value) || is_float($value)) {
+        return number_text($value);
+    }
+    if (is_array($value) && array_is_list($value)) {
+        return implode(',', array_map(fn($one) => null === $one ? '' : string_text($one), $value));
+    }
+    return is_array($value) || !(is_string($value) || $value instanceof \Stringable)
+        ? '[object Object]' : (string) $value;
+}
+
+/** The text of a field for which 0 and false are none. */
+function string_or_none(mixed $value): string
+{
+    return in_array($value, [null, false, 0, 0.0], true) ? '' : string_text($value);
 }
 
 // A string as JSON.stringify writes it, a byte that is not UTF-8 as U+FFFD.

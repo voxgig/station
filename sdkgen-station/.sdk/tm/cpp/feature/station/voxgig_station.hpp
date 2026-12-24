@@ -492,10 +492,36 @@ inline std::string envkey(const std::string& name) {
 // JSON: canonical serializer + a small strict parser
 // ---------------------------------------------------------------------
 
+// The bytes of the character that starts at `at`, or 0. UTF-8 is read
+// strictly, as RFC 8259 §8.1 asks: no overlong form, no surrogate, nothing
+// past U+10FFFF.
+inline size_t utf8_char(const std::string& text, size_t at) {
+  unsigned char lead = static_cast<unsigned char>(text[at]);
+  size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
+              : 0xF0 == (lead & 0xF8) ? 3 : 4;
+  if (4 == more || at + more >= text.size()) {
+    return 0;
+  }
+  uint32_t cp = 0 == more ? lead : lead & (0x3F >> more);
+  for (size_t k = 1; k <= more; k++) {
+    unsigned char next = static_cast<unsigned char>(text[at + k]);
+    if (0x80 != (next & 0xC0)) {
+      return 0;
+    }
+    cp = (cp << 6) | (next & 0x3F);
+  }
+  static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
+  if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
+    return 0;
+  }
+  return more + 1;
+}
+
 inline std::string escape_json_string(const std::string& s) {
   std::string out;
   out.reserve(s.size() + 2);
-  for (unsigned char c : s) {
+  for (size_t i = 0; i < s.size(); i++) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
     switch (c) {
       case '"': out += "\\\""; break;
       case '\\': out += "\\\\"; break;
@@ -509,8 +535,11 @@ inline std::string escape_json_string(const std::string& s) {
           char buf[8];
           std::snprintf(buf, sizeof(buf), "\\u%04x", c);
           out += buf;
+        } else if (size_t took = utf8_char(s, i)) {
+          out.append(s, i, took);
+          i += took - 1;
         } else {
-          out.push_back(static_cast<char>(c));
+          out += "\xEF\xBF\xBD";
         }
     }
   }
@@ -1026,13 +1055,25 @@ struct Normalized {
   std::vector<std::string> warnings;
 };
 
-// Stringify a scalar the way ts String(v) reads in the config cases.
-inline std::string scalar_str(const Jval& v) {
+// What String(value) gives in JavaScript, "" for no value.
+inline std::string string_text(const Jval& v) {
   if (v.isstr()) return v.sval;
   if (v.isnum()) return number_text(v.nval);
   if (v.isbool()) return v.bval ? "true" : "false";
   if (v.isnull()) return "null";
-  return "";
+  if (v.ismap()) return "[object Object]";
+  std::string texts;
+  for (std::size_t i = 0; i < v.lval.size(); ++i) {
+    if (0 < i) texts += ',';
+    if (!v.lval[i].isnone()) texts += string_text(v.lval[i]);
+  }
+  return texts;
+}
+
+// The text of a field for which 0 and false are none.
+inline std::string text_or_none(const Jval& v) {
+  bool none = v.isnone() || (v.isbool() && !v.bval) || (v.isnum() && 0 == v.nval);
+  return none ? "" : string_text(v);
 }
 
 // A path parameter is written `:name`, or `{name}` as sdkgen writes it.
@@ -1077,7 +1118,7 @@ inline std::string truthy_text(const Jval& v) {
       (v.isstr() && v.sval.empty())) {
     return "";
   }
-  return v.islist() || v.ismap() ? canonical_serialize(v) : scalar_str(v);
+  return string_text(v);
 }
 
 // The scheme whose `needs` are the config's, else the first.
@@ -1131,10 +1172,10 @@ inline std::string credential_kind(const Jval& declared, const Jval& opts, const
 inline Jval auth_of(const Jval& config, const std::string& slug) {
   Jval opts = config.get("options").get("auth");
   Jval activev = opts.get("active");
-  bool active = opts.ismap() && !(activev.isbool() && !activev.bval);
+  bool active = !opts.isnone() && !(activev.isbool() && !activev.bval);
   Jval auth = Jval::map();
   auth.set("active", Jval::boolean(active));
-  auth.set("prefix", Jval::str(opts.ismap() ? truthy_text(opts.get("prefix")) : ""));
+  auth.set("prefix", Jval::str(text_or_none(opts.get("prefix"))));
   auth.set("secretname", Jval::str(secretname_default(slug)));
   Jval credential = Jval::list();
   if (active) {
@@ -1156,8 +1197,7 @@ inline Jval auth_of(const Jval& config, const std::string& slug) {
     if (needs.islist() && !needs.lval.empty()) {
       for (size_t i = 0; i < needs.lval.size() && i < 2; i++) {
         const Jval& need = needs.lval[i];
-        ids.push_back(need.islist() || need.ismap() ? canonical_serialize(need)
-                                                    : scalar_str(need));
+        ids.push_back(string_text(need));
       }
     } else {
       ids.push_back("apikey");
@@ -1182,13 +1222,11 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   Jval main = config.get("main");
   Jval options = config.get("options");
 
-  std::string name = main.get("name").str_or("");
+  std::string name = text_or_none(main.get("name"));
 
   Jval slugval = main.get("slug");
-  std::string slug;
-  if (slugval.isstr() && !slugval.sval.empty()) {
-    slug = slugval.sval;
-  } else {
+  std::string slug = slugval.isnone() ? "" : string_text(slugval);
+  if (slug.empty()) {
     slug = legacy_slug(name);
     out.warnings.push_back(
         "descriptor: legacy config has no main.slug; derived \"" + slug +
@@ -1196,9 +1234,9 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   }
 
   Jval vv = main.get("version");
-  std::string version = vv.isnone() ? "0.0.0" : scalar_str(vv);
+  std::string version = vv.isnone() ? "0.0.0" : string_text(vv);
   Jval tv = main.get("target");
-  std::string target = tv.isnone() ? "unknown" : scalar_str(tv);
+  std::string target = tv.isnone() ? "unknown" : string_text(tv);
 
   // server: sorted server-variable names, under `variable` from sdkgen 5.
   Jval server = Jval::list();
@@ -1213,7 +1251,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
     for (const auto& key : keys) {
       Jval item = Jval::map();
       item.set("name", Jval::str(key));
-      item.set("value", Jval::str(scalar_str(svr.get(key))));
+      item.set("value", Jval::str(string_text(svr.get(key))));
       server.push(item);
     }
   }
@@ -1242,7 +1280,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
                                                                         : kind_of(f.get("type"))));
             Jval req = f.get("req");
             if (req.isbool() && req.bval) fd.set("req", Jval::boolean(true));
-            fields.set(scalar_str(fname), fd);
+            fields.set(string_text(fname), fd);
           }
         }
       }
@@ -1262,9 +1300,9 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
                 continue;
               }
               Jval point = Jval::map();
-              point.set("method", Jval::str(p.get("method").str_or("")));
-              point.set("path",
-                        Jval::str(first_truthy_str(p.get("orig"), p.get("path"))));
+              std::string orig = text_or_none(p.get("orig"));
+              point.set("method", Jval::str(text_or_none(p.get("method"))));
+              point.set("path", Jval::str(orig.empty() ? text_or_none(p.get("path")) : orig));
               Jval params = Jval::list();
               Jval parts = p.get("parts");
               if (parts.islist()) {
@@ -1322,7 +1360,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
       }
       Jval ftransport = fdef.get("transport");
       if (!ftransport.isnone()) {
-        std::string role = scalar_str(ftransport);
+        std::string role = string_text(ftransport);
         if (!role.empty()) {
           f.set("transport", Jval::str(role));
         }
@@ -1338,7 +1376,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   d.set("envtoken", Jval::str(envtoken(slug)));
   d.set("version", Jval::str(version));
   d.set("target", Jval::str(target));
-  d.set("base", Jval::str(options.get("base").str_or("")));
+  d.set("base", Jval::str(text_or_none(options.get("base"))));
   d.set("server", server);
   d.set("auth", auth);
   d.set("entities", entities);
@@ -2757,11 +2795,11 @@ inline std::vector<std::string> listof(const Jval& v) {
   }
   if (v.islist()) {
     for (const auto& item : v.lval) {
-      out.push_back(scalar_str(item));
+      out.push_back(string_text(item));
     }
     return out;
   }
-  out.push_back(scalar_str(v));
+  out.push_back(string_text(v));
   return out;
 }
 
@@ -3132,7 +3170,7 @@ inline std::vector<FeatureFault> check_features(const Jval& merged,
   Jval features = descriptor.get("features");
   if (features.islist()) {
     for (const auto& row : features.lval) {
-      std::string name = scalar_str(row.get("name"));
+      std::string name = string_text(row.get("name"));
       if (0 == byname.count(name)) {
         declared.push_back(name);
       }
@@ -3275,30 +3313,13 @@ inline std::string find_config_file(const std::string& from = "") {
   return "";
 }
 
-// RFC 8259 §8.1 asks for UTF-8, read strictly: no overlong form, no
-// surrogate, nothing past U+10FFFF.
 inline bool valid_utf8(const std::string& text) {
-  size_t i = 0;
-  while (i < text.size()) {
-    unsigned char lead = static_cast<unsigned char>(text[i]);
-    size_t more = lead < 0x80 ? 0 : 0xC0 == (lead & 0xE0) ? 1 : 0xE0 == (lead & 0xF0) ? 2
-                : 0xF0 == (lead & 0xF8) ? 3 : 4;
-    if (4 == more || i + more >= text.size()) {
+  size_t took = 0;
+  for (size_t i = 0; i < text.size(); i += took) {
+    took = utf8_char(text, i);
+    if (0 == took) {
       return false;
     }
-    uint32_t cp = 0 == more ? lead : lead & (0x3F >> more);
-    for (size_t k = 1; k <= more; k++) {
-      unsigned char next = static_cast<unsigned char>(text[i + k]);
-      if (0x80 != (next & 0xC0)) {
-        return false;
-      }
-      cp = (cp << 6) | (next & 0x3F);
-    }
-    static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
-    if (cp < least[more] || (0xD800 <= cp && 0xDFFF >= cp) || 0x10FFFF < cp) {
-      return false;
-    }
-    i += more + 1;
   }
   return true;
 }
@@ -4358,9 +4379,7 @@ inline Jval place_of(const Jval& auth, const Jval& opts, const std::string& rung
   place.set("name", Jval::str(name));
   place.set("prefix", Jval::str(own.get("prefix").isstr() ? own.get("prefix").sval
                                 : prefix.isnone()           ? ""
-                                : prefix.islist() || prefix.ismap()
-                                    ? canonical_serialize(prefix)
-                                    : scalar_str(prefix)));
+                                                            : string_text(prefix)));
   return place;
 }
 
@@ -5548,11 +5567,11 @@ class Station : public std::enable_shared_from_this<Station> {
   // answer; a cache keyed by slug but built from the first instance's
   // feature map would make descriptor_of() construction-order-dependent.
   Normalized describe(const Jval& config) {
-    std::string slug = config.get("main").get("slug").str_or("");
+    Jval slug = config.get("main").get("slug");
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (!slug.empty()) {
-        auto hit = descriptor_cache_.find(slug);
+      if (!slug.isnone()) {
+        auto hit = descriptor_cache_.find(string_text(slug));
         if (descriptor_cache_.end() != hit) {
           return hit->second;
         }

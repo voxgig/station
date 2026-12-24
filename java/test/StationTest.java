@@ -135,12 +135,12 @@ public final class StationTest {
 
   static final Subject DESCRIPTOR = args -> {
     Map<?, ?> vin = (Map<?, ?>) args[0];
-    return Descriptor.normalizeDescriptor(vin.get("config"), vin.get("feature")).descriptor;
+    return Descriptor.normalizeDescriptor(denull(vin.get("config")), vin.get("feature")).descriptor;
   };
 
   static final Subject DESCWARN = args -> {
     Map<?, ?> vin = (Map<?, ?>) args[0];
-    return Descriptor.normalizeDescriptor(vin.get("config"), vin.get("feature"))
+    return Descriptor.normalizeDescriptor(denull(vin.get("config")), vin.get("feature"))
         .warnings.size();
   };
 

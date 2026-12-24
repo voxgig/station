@@ -828,6 +828,26 @@ defmodule Voxgig.StationTest do
     assert "\"a\\u0001b\\nc\"" == Descriptor.canonical_serialize("a" <> <<1>> <> "b\nc")
   end
 
+  # JavaScript holds no such byte: it reads one as U+FFFD.
+  test "canonical: a byte of no character is written as U+FFFD" do
+    held = "a" <> <<0xFF>> <> "b\u2028"
+
+    assert "{\"a\uFFFDb\u2028\":\"a\uFFFDb\u2028\"}" ==
+             Descriptor.canonical_serialize(%{held => held})
+  end
+
+  test "an answer's escaped surrogate with no partner reads as U+FFFD" do
+    for {escaped, text} <- [
+          {~S(\ud83d), "\uFFFD"},
+          {~S(\uDE00x\ud83d\ud83d), "\uFFFDx\uFFFD\uFFFD"},
+          {~S(\ud83d\ude00), "\u{1F600}"},
+          {~S(\\ud83d), ~S(\ud83d)}
+        ] do
+      body = ~S({"error":{"code":"c","message":") <> escaped <> ~S("}})
+      assert %{"code" => "c", "message" => text} == Attach.wire_error(body), escaped
+    end
+  end
+
   test "envtoken trims and collapses non-alphanumerics" do
     assert "GNARLY_PETS" == Descriptor.envtoken("gnarly-pets")
     assert "WEIRD_NAME_2" == Descriptor.envtoken("Weird--Name..2")

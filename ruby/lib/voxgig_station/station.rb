@@ -498,7 +498,7 @@ module VoxgigStation
     # feature map would make descriptor_of() construction-order-dependent.
     def describe(config)
       slug = config.is_a?(Hash) && config['main'].is_a?(Hash) ?
-        config['main']['slug'].to_s : ''
+        VoxgigStation.string_text(config['main']['slug'] || '') : ''
       unless '' == slug
         hit = @descriptor_cache[slug]
         return hit unless hit.nil?

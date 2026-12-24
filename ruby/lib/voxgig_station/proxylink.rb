@@ -1340,24 +1340,10 @@ module VoxgigStation
       nil
     end
 
-    # An event is not lost for its text: bytes no encoding reads go as U+FFFD.
     def event_line(event)
       VoxgigStation.json_text(event)
     rescue StandardError
-      begin
-        VoxgigStation.json_text(scrubbed(event))
-      rescue StandardError
-        nil
-      end
-    end
-
-    def scrubbed(value)
-      case value
-      when String then value.dup.force_encoding(Encoding::UTF_8).scrub
-      when Hash then value.to_h { |key, one| [scrubbed(key), scrubbed(one)] }
-      when Array then value.map { |one| scrubbed(one) }
-      else value
-      end
+      nil
     end
 
     def unanswered(err, signal)

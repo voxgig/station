@@ -16,12 +16,12 @@ use std::time::{Duration, Instant};
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::attach::{
-    answer_of, js_string, lossy_text, new_nonce, next_backoff, opening, probe_request, raw_header,
+    answer_of, lossy_text, new_nonce, next_backoff, opening, probe_request, raw_header,
     read_token, reprobes, verdict, wire_error, wire_headers, Base, Health, BACKOFF_MIN,
     CALL_TIMEOUT, CLOSE_WAIT, FLUSH_DELAY, FORWARD_TIMEOUT, POLL_TIMEOUT, PROBE_TIMEOUT, QUEUE_MAX,
 };
 use crate::descriptor::canonical_serialize;
-use crate::jsonx::{jget, jlist, jobj, jstr, jtext};
+use crate::jsonx::{jget, jlist, jobj, js_string, jstr, jtext};
 use crate::profile::parse_json;
 
 /// What a registration's answer says the proxy holds for an instance.

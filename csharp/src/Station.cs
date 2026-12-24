@@ -658,7 +658,7 @@ namespace Voxgig.Station
 
             foreach (string option in classified.Kept)
             {
-                broker.Hold(Attach.HeaderText(Construct.OptionValue(options, option)));
+                broker.Hold(Attach.StringText(Construct.OptionValue(options, option)));
             }
             var found = new List<string>();
             if (0 < classified.Kept.Count)

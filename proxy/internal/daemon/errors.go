@@ -1,8 +1,9 @@
 package daemon
 
 import (
-	"encoding/json"
 	"net/http"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 const (
@@ -52,8 +53,8 @@ func writeError(w http.ResponseWriter, status int, code string, message string) 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
 	// Encoding a value built by this package cannot fail; ignore the error
 	// (the client vanishing mid-write is not actionable here).
-	_ = enc.Encode(v)
+	text, _ := jsjson.Marshal(v)
+	_, _ = w.Write(append(text, '\n'))
 }

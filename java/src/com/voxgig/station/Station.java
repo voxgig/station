@@ -672,7 +672,7 @@ public class Station {
     }
 
     for (String option : classified.kept) {
-      broker.hold(Descriptor.stringText(Construct.optionValue(options, option)));
+      broker.hold(Attach.stringText(Construct.optionValue(options, option)));
     }
     List<String> found = new ArrayList<>();
     if (!classified.kept.isEmpty()) {
@@ -841,14 +841,11 @@ public class Station {
    * would make descriptorOf() construction-order-dependent.
    */
   private synchronized Descriptor.Normalized describe(Object config) {
-    String slug = String.valueOf(
-        Descriptor.textor(Descriptor.getprop(
-            Descriptor.getprop(config, "main"), "slug"), ""));
-    if (!slug.isEmpty()) {
-      Descriptor.Normalized hit = descriptorCache.get(slug);
-      if (null != hit) {
-        return hit;
-      }
+    Object slug = Descriptor.getprop(Descriptor.getprop(config, "main"), "slug");
+    Descriptor.Normalized hit =
+        null == slug ? null : descriptorCache.get(Attach.stringText(slug));
+    if (null != hit) {
+      return hit;
     }
     Descriptor.Normalized out = Descriptor.normalizeDescriptor(config, null);
     descriptorCache.put((String) out.descriptor.get("slug"), out);

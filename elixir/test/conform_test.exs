@@ -515,12 +515,12 @@ defmodule Voxgig.Station.ConformTest do
   defp driver("allow", [vin | _]), do: Allow.allow_check(denull(vin["allow"]), denull(vin["op"]), vin["method"])
 
   defp driver("descriptor", [vin | _]) do
-    {descriptor, _warnings} = Descriptor.normalize(vin["config"], vin["feature"])
+    {descriptor, _warnings} = Descriptor.normalize(denull(vin["config"]), vin["feature"])
     descriptor
   end
 
   defp driver("descriptorwarnings", [vin | _]) do
-    {_descriptor, warnings} = Descriptor.normalize(vin["config"], vin["feature"])
+    {_descriptor, warnings} = Descriptor.normalize(denull(vin["config"]), vin["feature"])
     length(warnings)
   end
 

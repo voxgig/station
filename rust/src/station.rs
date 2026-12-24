@@ -21,7 +21,7 @@ use crate::feature::{
     feature_sources, merge_features, resolve_order,
 };
 use crate::instance::{instance_ref, named_ref};
-use crate::jsonx::{jget, jobj, jstr, jtext, jtextof, now_ms};
+use crate::jsonx::{jget, jobj, js_string, jstr, jtext, now_ms};
 use crate::proxylink::ProxyLink;
 use crate::profile::{
     block_of, config_scope, instance_options, load_config, refapi, resolve_profile,
@@ -618,7 +618,7 @@ impl Station {
 
         for option in &found.kept {
             if let Some(value) = option_value(options, option) {
-                self.broker.hold(&jtextof(value));
+                self.broker.hold(&js_string(value));
             }
         }
         let mut said: Vec<String> = Vec::new();

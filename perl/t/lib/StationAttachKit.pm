@@ -380,7 +380,8 @@ sub get {
 # gives the milliseconds to wait before answering the nth request on a path.
 # policy($instance, $version, $n, $fake) answers the nth long-poll with a
 # version, a status, a cut, or undef, which holds it until the client hangs
-# up; a test lets one go on with signal($name), which it awaits.
+# up; a test lets one go on with signal($name), which it awaits. member is
+# the JSON text of a member each answer gains.
 # Each connection is served by a process of its own, which records the request
 # before it answers.
 package StationAttachKit::Fake;
@@ -663,9 +664,10 @@ sub _record {
 
 sub _answer {
     my ( $self, $conn, $path, $status, $value, $extra ) = @_;
+    my $text = JSON::PP->new->utf8->canonical->encode($value);
+    $text =~ s/\}\z/,$self->{member}}/ if $self->{member};
     return $self->_respond( $conn, $path, $status,
-        [ [ 'Content-Type', 'application/json' ], @{ $extra || [] } ],
-        JSON::PP->new->utf8->canonical->encode($value) );
+        [ [ 'Content-Type', 'application/json' ], @{ $extra || [] } ], $text );
 }
 
 sub _respond {

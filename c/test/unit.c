@@ -188,6 +188,15 @@ static void test_canonical(void) {
   CHECK_STR(out, "{\"n\":9007199254740991,\"s\":\"q\\\"\\\\\\n\\u0001é\"}");
   free(out);
   vxstn_val_free(m);
+
+  /* JavaScript holds no such byte: it reads one as U+FFFD. */
+  m = vxstn_map();
+  vxstn_map_set(m, "a\xFF", vxstn_str("\xE2\x82|\xED\xA0\x80|\xF0\x9F\x98\x80\xC3"));
+  out = vxstn_canonical(m);
+  CHECK_STR(out, "{\"a\xEF\xBF\xBD\":\"\xEF\xBF\xBD\xEF\xBF\xBD|"
+                 "\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD|\xF0\x9F\x98\x80\xEF\xBF\xBD\"}");
+  free(out);
+  vxstn_val_free(m);
 }
 
 /* Each text is node's JSON.stringify of the number, or its String(). */

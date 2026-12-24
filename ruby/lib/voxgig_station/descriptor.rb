@@ -126,9 +126,9 @@ module VoxgigStation
     main = config['main'].is_a?(Hash) ? config['main'] : {}
     options = config['options'].is_a?(Hash) ? config['options'] : {}
 
-    name = string_text(main['name'] || '')
-    slug = main['slug']
-    if slug.nil? || '' == slug
+    name = string_or_none(main['name'])
+    slug = main['slug'].nil? ? '' : string_text(main['slug'])
+    if '' == slug
       slug = legacy_slug(name)
       warnings << ('descriptor: legacy config has no main.slug; derived "' +
         slug + '" from the camel name - hyphens in the original name are lost')
@@ -157,7 +157,7 @@ module VoxgigStation
 
         field = { 'kind' => descriptor_nonempty(f['kind']) ? f['kind'] : descriptor_kind_of(f['type']) }
         field['req'] = true if true == f['req']
-        fields[f['name']] = field
+        fields[string_text(f['name'])] = field
       end
 
       ops = {}
@@ -168,9 +168,10 @@ module VoxgigStation
         (op['points'].is_a?(Array) ? op['points'] : []).each do |p|
           next unless p.is_a?(Hash)
 
+          orig = string_or_none(p['orig'])
           point = {
-            'method' => string_text(p['method'] || ''),
-            'path' => string_text(p['orig'] || p['path'] || ''),
+            'method' => string_or_none(p['method']),
+            'path' => '' == orig ? string_or_none(p['path']) : orig,
             'params' => (p['parts'].is_a?(Array) ? p['parts'] : [])
               .map { |s| descriptor_param_of(s) }.compact,
           }
@@ -210,9 +211,8 @@ module VoxgigStation
       row['options'] = fdef['options'] if fdef['options'].is_a?(Hash)
       row['optspec'] = fdef['optspec'] if fdef['optspec'].is_a?(Hash)
       row['strict'] = fdef['strict'] if true == fdef['strict'] || false == fdef['strict']
-      if !fdef['transport'].nil? && '' != fdef['transport']
-        row['transport'] = string_text(fdef['transport'])
-      end
+      transport = fdef['transport'].nil? ? '' : string_text(fdef['transport'])
+      row['transport'] = transport unless '' == transport
       features << row
     end
 
@@ -223,7 +223,7 @@ module VoxgigStation
       'envtoken' => envtoken(slug),
       'version' => version,
       'target' => target,
-      'base' => string_text(options['base'] || ''),
+      'base' => string_or_none(options['base']),
       'server' => server,
       'auth' => auth,
       'entities' => entities,
@@ -239,11 +239,12 @@ module VoxgigStation
   # header named Authorization, and its newer configs `in` on the scheme
   # alone.
   def descriptor_auth(config, slug)
-    opts = config['options'].is_a?(Hash) ? config['options']['auth'] : nil
-    active = opts.is_a?(Hash) && false != opts['active']
+    given = config['options'].is_a?(Hash) ? config['options']['auth'] : nil
+    opts = given.is_a?(Hash) ? given : {}
+    active = !given.nil? && false != opts['active']
     auth = {
       'active' => active,
-      'prefix' => opts.is_a?(Hash) ? string_text(opts['prefix'] || '') : '',
+      'prefix' => string_or_none(opts['prefix']),
       'secretname' => secretname_default(slug),
       'credential' => [],
     }
@@ -313,19 +314,37 @@ module VoxgigStation
     end
   end
 
-  # String(value) for a number, to_s for the rest.
+  # What String(value) gives in JavaScript, for a value JSON can hold.
   def string_text(value)
-    value.is_a?(Integer) || value.is_a?(Float) ? number_text(value) : value.to_s
+    case value
+    when nil then 'null'
+    when Integer, Float then number_text(value)
+    when Array then value.map { |one| one.nil? ? '' : string_text(one) }.join(',')
+    when Hash then '[object Object]'
+    else value.to_s
+    end
+  end
+
+  # The text of a field for which 0 and false are none.
+  def string_or_none(value)
+    [nil, false, 0].include?(value) ? '' : string_text(value)
+  end
+
+  # JSON.stringify's text of a string, a byte of no character as U+FFFD.
+  def string_json(text)
+    JSON.generate(text)
+  rescue JSON::GeneratorError, EncodingError
+    JSON.generate(text.dup.force_encoding(Encoding::UTF_8).scrub)
   end
 
   # JSON.stringify's text, each number as the canonical writes it.
   def json_text(value)
     case value
     when Hash
-      '{' + value.map { |k, v| JSON.generate(k.to_s) + ':' + json_text(v) }.join(',') + '}'
+      '{' + value.map { |k, v| string_json(k.to_s) + ':' + json_text(v) }.join(',') + '}'
     when Array
       '[' + value.map { |v| json_text(v) }.join(',') + ']'
-    when Integer, Float
+    when Integer, Float, String
       canonical_serialize(value)
     else
       JSON.generate(value)
@@ -339,8 +358,10 @@ module VoxgigStation
   # the adversarial cases.
   def canonical_serialize(value)
     case value
-    when nil, true, false, String
+    when nil, true, false
       JSON.generate(value)
+    when String
+      string_json(value)
     when Integer, Float
       value.to_f.finite? ? number_text(value) : 'null'
     when Array
@@ -351,7 +372,7 @@ module VoxgigStation
       # so mixed encodings cannot change the order).
       keys = value.keys.sort_by { |k| k.to_s.dup.force_encoding(Encoding::BINARY) }
       '{' + keys.map { |k|
-        JSON.generate(k.to_s) + ':' + canonical_serialize(value[k])
+        string_json(k.to_s) + ':' + canonical_serialize(value[k])
       }.join(',') + '}'
     else
       'null'

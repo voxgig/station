@@ -218,14 +218,14 @@ var (
 	DESCRIPTOR = omni.Subject(func(args ...any) (any, error) {
 		entry := entrymap(args[0])
 		descriptor, _ := station.NormalizeDescriptor(
-			entrymap(entry["config"]), entrymap(entry["feature"]))
+			denullmap(entry["config"]), entrymap(entry["feature"]))
 		return descriptor, nil
 	})
 
 	DESCRIPTORWARNINGS = omni.Subject(func(args ...any) (any, error) {
 		entry := entrymap(args[0])
 		_, warnings := station.NormalizeDescriptor(
-			entrymap(entry["config"]), entrymap(entry["feature"]))
+			denullmap(entry["config"]), entrymap(entry["feature"]))
 		return len(warnings), nil
 	})
 

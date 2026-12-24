@@ -2436,7 +2436,7 @@ fn canonical_a_number_is_written_as_the_canonical_writes_it() {
         (82575135323620.125, "82575135323620.12"),
     ];
     for (num, text) in strings {
-        assert_eq!(text, voxgig_station::attach::js_string(&Json::Num(num)), "header {}", text);
+        assert_eq!(text, voxgig_station::jsonx::js_string(&Json::Num(num)), "header {}", text);
     }
 
     let (descriptor, _warnings) = normalize_descriptor(

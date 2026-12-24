@@ -374,8 +374,11 @@ defmodule Voxgig.Station.Attach do
 
   defp envelope_headers(_), do: %{}
 
-  # What String(value) gives in the canonical, for the values a header holds.
+  # What String(value) gives in JavaScript, for a value JSON can hold.
   def js_string(v) when is_binary(v), do: v
+  def js_string(nil), do: "null"
+  def js_string(v) when is_list(v), do: Enum.map_join(v, ",", &if(nil == &1, do: "", else: js_string(&1)))
+  def js_string(v) when is_map(v), do: "[object Object]"
   def js_string(v) when is_integer(v) and abs(v) <= @exact, do: Integer.to_string(v)
   def js_string(v) when is_integer(v) and v >= @infinite, do: "Infinity"
   def js_string(v) when is_integer(v) and v <= -@infinite, do: "-Infinity"

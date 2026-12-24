@@ -365,11 +365,11 @@ DRIVERS = {
   'allow' => ->(vin) { VoxgigStation.allow_check(denull(vin['allow']), vin['op'], vin['method']) },
 
   'descriptor' => lambda { |vin|
-    VoxgigStation.normalize_descriptor(vin['config'], vin['feature'])[:descriptor]
+    VoxgigStation.normalize_descriptor(denull(vin['config']), vin['feature'])[:descriptor]
   },
 
   'descriptorwarnings' => lambda { |vin|
-    VoxgigStation.normalize_descriptor(vin['config'], vin['feature'])[:warnings].length
+    VoxgigStation.normalize_descriptor(denull(vin['config']), vin['feature'])[:warnings].length
   },
 
   'canonical' => ->(vin) { VoxgigStation.canonical_serialize(denull(vin)) },

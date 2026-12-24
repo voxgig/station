@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -44,7 +45,9 @@ func TestStationCallBuildsTheRequestAsTheSDKDoes(t *testing.T) {
 }
 
 func TestCanonicalPointFallsBackToTheFirst(t *testing.T) {
-	action := func(name string) map[string]any { return map[string]any{"$action": name} }
+	action := func(name string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"$action": json.RawMessage(`"` + name + `"`)}
+	}
 	points := []mcpPoint{{Path: "/a", Select: action("a")}, {Path: "/b", Select: action("b")}}
 	if got := canonicalPoint(points).Path; got != "/a" {
 		t.Errorf("all action routes: got %q, want the first, /a", got)
@@ -331,5 +334,37 @@ func TestStationCallFailsOnABodyThatFails(t *testing.T) {
 	entries := srv.captures.Snapshot()
 	if last := entries[len(entries)-1]; !strings.Contains(last.Reason, "upstream body failed") || last.ResBodyBytes != 17 {
 		t.Errorf("capture reason %q with %d bytes, want the body's failure with 17", last.Reason, last.ResBodyBytes)
+	}
+}
+
+// A whole . or .. in a path is a dot segment, which a server reads as
+// another route, so a generated SDK refuses it, and so does the daemon.
+func TestAPathParameterIsNoDotSegment(t *testing.T) {
+	up, srv, tool := solardemoTool(t)
+	load := func(id string) (string, bool) {
+		return tool("station_call", fmt.Sprintf(`{"plugin":"voxgig-solardemo","entity":"planet","op":"load","query":{"id":%q}}`, id))
+	}
+	for _, id := range []string{"...", "..a", ".a", "a.."} {
+		if text, isErr := load(id); isErr || up.last(t).Path != "/planet/"+id {
+			t.Errorf("id %q went to %s (%s), want /planet/%s", id, up.last(t).Path, text, id)
+		}
+	}
+	entries := srv.captures.Snapshot()
+	seen, sent := entries[len(entries)-1].ID, up.count()
+	for _, id := range []string{".", ".."} {
+		want := fmt.Sprintf(`path parameter \"id\" cannot be \"%s\"`, id)
+		if text, isErr := load(id); !isErr || !strings.Contains(text, want) || !strings.Contains(text, CodeForwardInvalid) {
+			t.Errorf("station_call with the id %q: %s, want a refusal that says %s", id, text, want)
+		}
+		text, isErr := tool("station_replay", fmt.Sprintf(`{"id":%d,"set":{"params.id":%q}}`, seen, id))
+		if !isErr || !strings.Contains(text, want) || !strings.Contains(text, CodeForwardInvalid) {
+			t.Errorf("station_replay with the id %q: %s, want a refusal that says %s", id, text, want)
+		}
+	}
+	if up.count() != sent {
+		t.Error("a refused id was sent all the same")
+	}
+	if text, isErr := tool("station_replay", fmt.Sprintf(`{"id":%d,"set":{"params.id":"p.2"}}`, seen)); isErr || up.last(t).Path != "/planet/p.2" {
+		t.Errorf("a replay with the id p.2 went to %s (%s)", up.last(t).Path, text)
 	}
 }

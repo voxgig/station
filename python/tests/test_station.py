@@ -34,10 +34,11 @@ except ImportError:
     # imports plugin - a sekreto on the path with no plugin beside it
     # raises ModuleNotFoundError rather than resolving.
     for name in ('plugin', 'sekreto'):
-        for cand in (os.path.join(_HERE, '..', '..', '..', name),
+        for cand in (os.environ.get(name.upper() + '_HOME'),
+                     os.path.join(_HERE, '..', '..', '..', name),
                      os.path.join(_HERE, '..', '..', '..', '..', name),
                      '/workspace/' + name, '/home/user/' + name):
-            if os.path.isdir(os.path.join(cand, 'python')):
+            if cand and os.path.isdir(os.path.join(cand, 'python')):
                 sys.path.insert(0, os.path.abspath(os.path.join(cand, 'python')))
                 break
 
@@ -65,10 +66,10 @@ from voxgig_station import (  # noqa: E402
     reset_factories,
 )
 from voxgig_station import proxylink  # noqa: E402
-from voxgig_station.attach import _header_text  # noqa: E402
 from voxgig_station.descriptor import (  # noqa: E402
     canonical_serialize,
     json_text,
+    text_of,
 )
 from voxgig_station.events import EventBuffer  # noqa: E402
 from voxgig_station.profile import parse_config  # noqa: E402
@@ -2105,7 +2106,7 @@ class TestCanonicalNumber(unittest.TestCase):
                    (1234567.5, '1234567.5'), (1e21, '1e+21'), (100.0, '100'),
                    (-10 ** 400, '-Infinity')]
         for num, text in strings:
-            self.assertEqual(text, _header_text(num), 'header ' + text)
+            self.assertEqual(text, text_of(num), 'header ' + text)
             self.assertEqual(text, proxylink._version_text(num), 'version ' + text)
 
         # The link writes JSON.stringify's text, in the order it was given.
@@ -2138,7 +2139,7 @@ class TestCanonicalNumber(unittest.TestCase):
             ctx.prec = 6
             ctx.traps[decimal.Inexact] = True
             self.assertEqual('123456.789', canonical_serialize(123456.789))
-            self.assertEqual('0.30000000000000004', _header_text(0.1 + 0.2))
+            self.assertEqual('0.30000000000000004', text_of(0.1 + 0.2))
             self.assertEqual('{"amount":123456.789,"big":9223372036854776000}',
                              json_text({'amount': 123456.789, 'big': 2 ** 63}))
 

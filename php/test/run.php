@@ -2362,6 +2362,18 @@ testcase('config_scope_reads_the_repo_review_boundary', function () {
         eq('station_config_invalid: station.json at ' . $dir . '/station.json'
             . ' has an unpaired surrogate escape in "x\\ud800"', $e->getMessage());
 
+        $with = fn(string $options) => '{ "station": 1, "profiles": { "default": { "sdk": '
+            . '{ "joplin": { "options": ' . $options . ' } } } } }';
+        foreach (['{ "\\u0000a": 1 }', '{ "list": [{ "\\u0000": null }] }'] as $options) {
+            file_put_contents($dir . '/station.json', $with($options));
+            $e = raises(fn() => \Voxgig\Station\load_config($dir), 'station_config_invalid');
+            eq('station_config_invalid: station.json at ' . $dir . '/station.json has a name'
+                . ' that starts with \\u0000, which PHP cannot hold', $e->getMessage());
+        }
+        file_put_contents($dir . '/station.json', $with('{ "a\\u0000b": "\\u0000c" }'));
+        $options = \Voxgig\Station\load_config($dir)['profiles']['default']['sdk']['joplin']['options'];
+        eq(["a\0b" => "\0c"], $options);
+
         // The corpus is JSON text, so it cannot carry these bytes.
         $doc = fn(string $note) => '{ "station": 1, "profiles": { "default": { "sdk": '
             . '{ "joplin": { "options": { "note": "' . $note . '" } } } } } }';

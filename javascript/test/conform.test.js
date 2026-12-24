@@ -88,10 +88,10 @@ const DRIVERS = {
   allow: (vin) => allowCheck(denull(vin.allow), vin.op, vin.method),
 
   descriptor: (vin) =>
-    normalizeDescriptor(vin.config, vin.feature).descriptor,
+    normalizeDescriptor(denull(vin.config), vin.feature).descriptor,
 
   descriptorwarnings: (vin) =>
-    normalizeDescriptor(vin.config, vin.feature).warnings.length,
+    normalizeDescriptor(denull(vin.config), vin.feature).warnings.length,
 
   canonical: (vin) => canonicalSerialize(denull(vin)),
 

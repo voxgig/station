@@ -208,14 +208,14 @@ public final class Construct {
     Object given = null == opts ? null : opts.get("auth");
     Map<String, Object> own = given instanceof Map ? (Map<String, Object>) given : Map.of();
     Object in = auth.get("in");
-    String where = (null == in ? "header" : Descriptor.stringText(in)).toLowerCase(Locale.ROOT);
+    String where = (null == in ? "header" : Attach.stringText(in)).toLowerCase(Locale.ROOT);
     String at = "query".equals(where) || "cookie".equals(where) ? where : "header";
     String name = nonempty(own.get("name")) ? (String) own.get("name")
         : nonempty(auth.get("name")) ? (String) auth.get("name") : "Authorization";
     Object prefix = auth.get("prefix");
     return new Place(at, "header".equals(at) ? name.toLowerCase(Locale.ROOT) : name,
         own.get("prefix") instanceof String ? (String) own.get("prefix")
-            : null == prefix ? "" : Descriptor.stringText(prefix));
+            : null == prefix ? "" : Attach.stringText(prefix));
   }
 
   /** The whole construction step, as the corpus states it. */

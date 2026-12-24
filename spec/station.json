@@ -6857,6 +6857,543 @@
        "target": "ts",
        "version": "0.0.1"
       }
+     },
+     {
+      "id": "descriptor#booleans-and-null-as-text",
+      "in": {
+       "config": {
+        "entity": {
+         "planet": {
+          "fields": [
+           {
+            "kind": "String",
+            "name": true
+           }
+          ],
+          "op": {
+           "load": {
+            "points": [
+             {
+              "method": true,
+              "orig": true,
+              "parts": []
+             }
+            ]
+           }
+          }
+         }
+        },
+        "feature": {
+         "retry": {
+          "transport": false
+         }
+        },
+        "main": {
+         "name": true,
+         "slug": "solardemo",
+         "target": true,
+         "version": false
+        },
+        "options": {
+         "auth": {
+          "prefix": true
+         },
+         "base": true,
+         "server": {
+          "a": null,
+          "b": true,
+          "c": false
+         }
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "solardemo.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "prefix": "true",
+        "secretname": "solardemo.apikey"
+       },
+       "base": "true",
+       "entities": {
+        "planet": {
+         "fields": {
+          "true": {
+           "kind": "String"
+          }
+         },
+         "ops": {
+          "load": {
+           "points": [
+            {
+             "method": "true",
+             "params": [],
+             "path": "true"
+            }
+           ]
+          }
+         }
+        }
+       },
+       "envtoken": "SOLARDEMO",
+       "features": [
+        {
+         "active": false,
+         "name": "retry",
+         "transport": "false"
+        }
+       ],
+       "name": "true",
+       "server": [
+        {
+         "name": "a",
+         "value": "null"
+        },
+        {
+         "name": "b",
+         "value": "true"
+        },
+        {
+         "name": "c",
+         "value": "false"
+        }
+       ],
+       "slug": "solardemo",
+       "station": 1,
+       "target": "true",
+       "version": "false"
+      }
+     },
+     {
+      "id": "descriptor#numbers-in-every-text-field",
+      "in": {
+       "config": {
+        "entity": {
+         "planet": {
+          "fields": [
+           {
+            "kind": 5,
+            "name": 10,
+            "type": 7
+           }
+          ],
+          "op": {
+           "load": {
+            "points": [
+             {
+              "method": 100,
+              "orig": -2.5,
+              "parts": []
+             }
+            ]
+           }
+          }
+         }
+        },
+        "feature": {
+         "retry": {
+          "transport": 0
+         }
+        },
+        "main": {
+         "name": 1.5,
+         "slug": 1e21,
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "auth": {
+          "in": 5,
+          "name": 5,
+          "prefix": 1e-7
+         },
+         "base": 0.25
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "1e_21.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "prefix": "1e-7",
+        "secretname": "1e_21.apikey"
+       },
+       "base": "0.25",
+       "entities": {
+        "planet": {
+         "fields": {
+          "10": {
+           "kind": ""
+          }
+         },
+         "ops": {
+          "load": {
+           "points": [
+            {
+             "method": "100",
+             "params": [],
+             "path": "-2.5"
+            }
+           ]
+          }
+         }
+        }
+       },
+       "envtoken": "1E_21",
+       "features": [
+        {
+         "active": false,
+         "name": "retry",
+         "transport": "0"
+        }
+       ],
+       "name": "1.5",
+       "server": [],
+       "slug": "1e+21",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#zero-false-and-empty-are-none",
+      "in": {
+       "config": {
+        "entity": {
+         "planet": {
+          "fields": [],
+          "op": {
+           "load": {
+            "points": [
+             null,
+             {
+              "method": 0,
+              "orig": 0,
+              "parts": [],
+              "path": "/a"
+             },
+             {
+              "method": false,
+              "orig": "",
+              "parts": [],
+              "path": "/b"
+             },
+             {
+              "orig": false,
+              "parts": [],
+              "path": 0
+             }
+            ]
+           }
+          }
+         }
+        },
+        "feature": {},
+        "main": {
+         "name": 0,
+         "slug": 0,
+         "target": false,
+         "version": 0
+        },
+        "options": {
+         "auth": {
+          "prefix": 0
+         },
+         "base": false
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "0.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "prefix": "",
+        "secretname": "0.apikey"
+       },
+       "base": "",
+       "entities": {
+        "planet": {
+         "fields": {},
+         "ops": {
+          "load": {
+           "points": [
+            {
+             "method": "",
+             "params": [],
+             "path": "/a"
+            },
+            {
+             "method": "",
+             "params": [],
+             "path": "/b"
+            },
+            {
+             "method": "",
+             "params": [],
+             "path": ""
+            }
+           ]
+          }
+         }
+        }
+       },
+       "envtoken": "0",
+       "features": [],
+       "name": "",
+       "server": [],
+       "slug": "0",
+       "station": 1,
+       "target": "false",
+       "version": "0"
+      }
+     },
+     {
+      "id": "descriptor#lists-and-maps-as-text",
+      "in": {
+       "config": {
+        "entity": {
+         "planet": {
+          "fields": [
+           {
+            "kind": "String",
+            "name": [
+             "x",
+             "y"
+            ]
+           }
+          ],
+          "op": {
+           "load": {
+            "points": [
+             {
+              "method": [
+               "GET"
+              ],
+              "orig": [],
+              "parts": [],
+              "path": "/api/planet"
+             }
+            ]
+           }
+          }
+         }
+        },
+        "feature": {
+         "retry": {
+          "options": [
+           1
+          ],
+          "optspec": [
+           1
+          ],
+          "transport": []
+         }
+        },
+        "main": {
+         "name": [
+          "a",
+          null,
+          [
+           "b",
+           2
+          ]
+         ],
+         "slug": [
+          "a",
+          "b"
+         ],
+         "target": {
+          "k": 1
+         },
+         "version": []
+        },
+        "options": {
+         "auth": {
+          "prefix": {
+           "k": 1
+          }
+         },
+         "base": [
+          "http://localhost:8901"
+         ],
+         "server": {
+          "a": [],
+          "b": {
+           "k": 1
+          },
+          "c": [
+           true,
+           null,
+           0.5
+          ]
+         }
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "a_b.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "prefix": "[object Object]",
+        "secretname": "a_b.apikey"
+       },
+       "base": "http://localhost:8901",
+       "entities": {
+        "planet": {
+         "fields": {
+          "x,y": {
+           "kind": "String"
+          }
+         },
+         "ops": {
+          "load": {
+           "points": [
+            {
+             "method": "GET",
+             "params": [],
+             "path": "/api/planet"
+            }
+           ]
+          }
+         }
+        }
+       },
+       "envtoken": "A_B",
+       "features": [
+        {
+         "active": false,
+         "name": "retry"
+        }
+       ],
+       "name": "a,,b,2",
+       "server": [
+        {
+         "name": "a",
+         "value": ""
+        },
+        {
+         "name": "b",
+         "value": "[object Object]"
+        },
+        {
+         "name": "c",
+         "value": "true,,0.5"
+        }
+       ],
+       "slug": "a,b",
+       "station": 1,
+       "target": "[object Object]",
+       "version": ""
+      }
+     },
+     {
+      "id": "descriptor#auth-not-a-map",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "Taskpad",
+         "slug": "taskpad",
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "auth": true,
+         "base": "http://localhost:8902"
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": true,
+        "credential": [
+         {
+          "option": "apikey",
+          "secretname": "taskpad.apikey"
+         }
+        ],
+        "kind": "apikey",
+        "prefix": "",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "Taskpad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
+     },
+     {
+      "id": "descriptor#slug-with-no-text",
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "TaskPad",
+         "slug": [],
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "base": "http://localhost:8902"
+        }
+       },
+       "feature": {}
+      },
+      "out": {
+       "auth": {
+        "active": false,
+        "credential": [],
+        "prefix": "",
+        "secretname": "taskpad.apikey"
+       },
+       "base": "http://localhost:8902",
+       "entities": {},
+       "envtoken": "TASKPAD",
+       "features": [],
+       "name": "TaskPad",
+       "server": [],
+       "slug": "taskpad",
+       "station": 1,
+       "target": "ts",
+       "version": "0.0.1"
+      }
      }
     ]
    },
@@ -6959,6 +7496,75 @@
        "feature": {}
       },
       "out": 1
+     },
+     {
+      "in": {
+       "config": {
+        "entity": {},
+        "feature": {},
+        "main": {
+         "name": "TaskPad",
+         "slug": [],
+         "target": "ts",
+         "version": "0.0.1"
+        },
+        "options": {
+         "base": "http://localhost:8902"
+        }
+       },
+       "feature": {}
+      },
+      "out": 1
+     },
+     {
+      "in": {
+       "config": {
+        "entity": {
+         "planet": {
+          "fields": [],
+          "op": {
+           "load": {
+            "points": [
+             null,
+             {
+              "method": 0,
+              "orig": 0,
+              "parts": [],
+              "path": "/a"
+             },
+             {
+              "method": false,
+              "orig": "",
+              "parts": [],
+              "path": "/b"
+             },
+             {
+              "orig": false,
+              "parts": [],
+              "path": 0
+             }
+            ]
+           }
+          }
+         }
+        },
+        "feature": {},
+        "main": {
+         "name": 0,
+         "slug": 0,
+         "target": false,
+         "version": 0
+        },
+        "options": {
+         "auth": {
+          "prefix": 0
+         },
+         "base": false
+        }
+       },
+       "feature": {}
+      },
+      "out": 0
      }
     ]
    },
@@ -7286,6 +7892,66 @@
           "a",
           "b"
          ]
+        },
+        "method": "GET",
+        "url": "https://api.pets.example/v1/pets"
+       },
+       "headers": {
+        "authorization": "Bearer tok-1",
+        "content-type": "application/json",
+        "station-plugin": "pets$prod",
+        "station-protocol": "1",
+        "station-session": "sess-1"
+       }
+      }
+     },
+     {
+      "id": "envelope#request-headers-as-text",
+      "in": {
+       "request": {
+        "headers": {
+         "x-flag": false,
+         "x-long": 0.30000000000000004,
+         "x-map": {
+          "k": 1
+         },
+         "x-mixed": [
+          null,
+          true,
+          1e21,
+          [
+           "a",
+           null,
+           2.5
+          ],
+          {
+           "k": 1
+          }
+         ],
+         "x-zero": 0
+        },
+        "instance": "pets$prod",
+        "method": "GET",
+        "session": "sess-1",
+        "token": "tok-1",
+        "url": "https://api.pets.example/v1/pets"
+       }
+      },
+      "out": {
+       "envelope": {
+        "body": "",
+        "headers": {
+         "x-flag": "false",
+         "x-long": "0.30000000000000004",
+         "x-map": "[object Object]",
+         "x-mixed": [
+          "null",
+          "true",
+          "1e+21",
+          "a,,2.5",
+          "[object Object]"
+         ],
+         "x-zero": "0"
         },
         "method": "GET",
         "url": "https://api.pets.example/v1/pets"
@@ -8045,6 +8711,42 @@
        "lost": {
         "delivered": true
        }
+      }
+     },
+     {
+      "id": "envelope#answer-json-surrogate-with-no-partner",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"},\"n\":\"\\ud83d\"}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "egress denied",
+       "refused": "station_blocked"
+      }
+     },
+     {
+      "id": "envelope#answer-json-number-past-the-largest-double",
+      "in": {
+       "answer": {
+        "body": "{\"error\":{\"code\":\"station_blocked\",\"message\":\"egress denied\"},\"n\":1e400}",
+        "headers": [
+         [
+          "Content-Type",
+          "application/json"
+         ]
+        ]
+       }
+      },
+      "out": {
+       "message": "egress denied",
+       "refused": "station_blocked"
       }
      },
      {

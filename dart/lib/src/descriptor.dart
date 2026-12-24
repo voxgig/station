@@ -145,22 +145,17 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   final main = _mget(config, 'main') ?? {};
   final options = _mget(config, 'options') ?? {};
 
-  final name = _text(_mget(main, 'name') ?? '');
-  var slug = _mget(main, 'slug');
-  if (null == slug || '' == slug) {
+  final name = _textOrNone(_mget(main, 'name'));
+  var slug = jsString(_mget(main, 'slug') ?? '');
+  if ('' == slug) {
     slug = _legacySlug(name);
     warnings.add('descriptor: legacy config has no main.slug; derived "' +
-        slug.toString() +
+        slug +
         '" from the camel name - hyphens in the original name are lost');
   }
-  slug = slug.toString();
 
-  final version = null != _mget(main, 'version')
-      ? _text(_mget(main, 'version'))
-      : '0.0.0';
-  final target = null != _mget(main, 'target')
-      ? _text(_mget(main, 'target'))
-      : 'unknown';
+  final version = jsString(_mget(main, 'version') ?? '0.0.0');
+  final target = jsString(_mget(main, 'target') ?? 'unknown');
 
   final server = <Map<String, dynamic>>[];
   final variable = _mget(_mget(options, 'server'), 'variable');
@@ -168,7 +163,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
   if (svr is Map) {
     final skeys = svr.keys.map((k) => k.toString()).toList()..sort();
     for (final k in skeys) {
-      server.add(<String, dynamic>{'name': k, 'value': _text(svr[k])});
+      server.add(<String, dynamic>{'name': k, 'value': jsString(svr[k])});
     }
   }
 
@@ -192,7 +187,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
             if (true == f['req']) {
               field['req'] = true;
             }
-            fields[f['name'].toString()] = field;
+            fields[jsString(f['name'])] = field;
           }
         }
       }
@@ -219,9 +214,10 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
                   }
                 }
               }
+              final orig = _textOrNone(p['orig']);
               final point = <String, dynamic>{
-                'method': _text(p['method'] ?? ''),
-                'path': _text(p['orig'] ?? p['path'] ?? ''),
+                'method': _textOrNone(p['method']),
+                'path': '' == orig ? _textOrNone(p['path']) : orig,
                 'params': params,
               };
               if (null != p['select']) {
@@ -262,9 +258,9 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
       if (strict is bool) {
         row['strict'] = strict;
       }
-      final transport = _mget(fdef, 'transport');
-      if (null != transport && '' != _text(transport)) {
-        row['transport'] = _text(transport);
+      final transport = jsString(_mget(fdef, 'transport') ?? '');
+      if ('' != transport) {
+        row['transport'] = transport;
       }
       features.add(row);
     }
@@ -277,7 +273,7 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
     'envtoken': envtoken(slug),
     'version': version,
     'target': target,
-    'base': _text(_mget(options, 'base') ?? ''),
+    'base': _textOrNone(_mget(options, 'base')),
     'server': server,
     'auth': auth,
     'entities': entities,
@@ -290,11 +286,12 @@ Normalized normalizeDescriptor(dynamic config, [dynamic activeFeatures]) {
 // sdkgen writes `auth.name` and `auth.in` only where they differ from a
 // header named Authorization, and its newer configs `in` on the scheme alone.
 Map<String, dynamic> _authOf(dynamic config, String slug) {
-  final opts = _mget(_mget(config, 'options'), 'auth');
-  final active = opts is Map && false != opts['active'];
+  final given = _mget(_mget(config, 'options'), 'auth');
+  final opts = given is Map ? given : const <String, dynamic>{};
+  final active = null != given && false != opts['active'];
   final auth = <String, dynamic>{
     'active': active,
-    'prefix': opts is Map ? _truthyText(opts['prefix']) : '',
+    'prefix': _textOrNone(opts['prefix']),
     'secretname': secretnameDefault(slug),
     'credential': <dynamic>[],
   };
@@ -316,7 +313,7 @@ Map<String, dynamic> _authOf(dynamic config, String slug) {
 
   final needs = _mget(config, 'needs');
   final options = needs is List && needs.isNotEmpty
-      ? [for (final n in needs.take(2)) _text(n)]
+      ? [for (final n in needs.take(2)) jsString(n)]
       : 'basic' == auth['kind']
           ? ['apikey', 'secret']
           : ['apikey'];
@@ -364,7 +361,7 @@ String _credentialKind(dynamic declared, Map opts, dynamic where) {
 String _truthyText(dynamic v) =>
     null == v || false == v || '' == v || (v is num && (0 == v || v.isNaN))
         ? ''
-        : _text(v);
+        : jsString(v);
 
 String? _jsonOf(dynamic v) {
   if (null == v) {
@@ -421,8 +418,20 @@ String numberText(num value) {
   return d.toString();
 }
 
-// String(value) for a number, dart's own text for the rest.
-String _text(dynamic value) => value is num ? numberText(value) : value.toString();
+// What String(value) gives in JavaScript, for a value JSON can hold.
+String jsString(dynamic value) {
+  if (value is num) {
+    return numberText(value);
+  }
+  if (value is List) {
+    return value.map((one) => null == one ? '' : jsString(one)).join(',');
+  }
+  return value is Map ? '[object Object]' : value.toString();
+}
+
+// The text of a field for which 0 and false are none.
+String _textOrNone(dynamic value) =>
+    null == value || false == value || 0 == value ? '' : jsString(value);
 
 // Bytewise sort: compare UTF-8 byte sequences, not UTF-16 code units.
 

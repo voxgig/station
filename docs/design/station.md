@@ -796,6 +796,16 @@ each rule with an entry in sdkgen's own shape
 entries, each from a config the two generators wrote). The two fields
 are additive, so the descriptor stays version 1.
 
+**A value that is not text.** A text field holds what JavaScript's
+`String(value)` gives for one, in every language: `true`, `null`, a
+number with the fewest digits, a list's items joined with commas, and
+`[object Object]` for a map. In `name`, `base`, the auth `prefix` and a
+point's `method` and `path`, null, `false` and 0 are none, so such an
+`orig` leaves the path to the config's `path`. An absent `version` or
+`target` is its sentinel, and a slug with no text is derived from the
+name. The corpus pins each rule, from
+`descriptor#booleans-and-null-as-text` on.
+
 **Canonical form.** "Byte-equivalent descriptors across languages" is
 only meaningful with a serialization spec, so descriptor v1 defines
 one: UTF-8, object keys sorted bytewise, no insignificant whitespace,
@@ -1350,7 +1360,10 @@ value *that* sekreto instance resolved — and without sekreto's
 four-character readability floor, which is right for logs and wrong
 here. On this boundary and in capture redaction, station scrubs
 every resolved credential exactly, whatever its length, because the
-promise is absolute. With that in place, an agent given full
+promise is absolute. An echo may stand inside JSON, whose writer can
+escape any character of it (`/` as `\/` in PHP, `+` as `\u002B` in
+.NET), so a value is found with a JSON string's escapes too, as it is
+or percent-encoded. With that in place, an agent given full
 station access can
 operate every integration without being *able* to read a credential
 — the §5 caveats about in-process code do not apply on the MCP side

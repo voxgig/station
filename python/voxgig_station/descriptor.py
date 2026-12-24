@@ -138,11 +138,22 @@ def number_text(value):
             ('e+' if 0 < point else 'e-') + str(abs(point - 1)))
 
 
-def _text(value):
-    # String(value) for a number, str for the rest.
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+def text_of(value):
+    """What String(value) gives in JavaScript, for a value JSON can hold."""
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, (int, float)):
         return number_text(value)
-    return str(value)
+    if isinstance(value, (list, tuple)):
+        return ','.join('' if one is None else text_of(one) for one in value)
+    return '[object Object]' if isinstance(value, dict) else str(value)
+
+
+def _textor(value):
+    # The text of a field for which 0 and false are none.
+    return '' if value in (None, False, 0) else text_of(value)
 
 
 def _legacy_slug(name):
@@ -189,23 +200,23 @@ def normalize_descriptor(config, active_features=None):
     main = config.get('main') or {}
     options = config.get('options') or {}
 
-    name = _text(main.get('name') or '')
-    slug = main.get('slug')
-    if slug is None or '' == slug:
+    name = _textor(main.get('name'))
+    slug = '' if main.get('slug') is None else text_of(main['slug'])
+    if '' == slug:
         slug = _legacy_slug(name)
         warnings.append(
             'descriptor: legacy config has no main.slug; derived "' + slug +
             '" from the camel name - hyphens in the original name are lost')
 
-    version = _text(main['version']) if main.get('version') is not None else '0.0.0'
-    target = _text(main['target']) if main.get('target') is not None else 'unknown'
+    version = text_of(main['version']) if main.get('version') is not None else '0.0.0'
+    target = text_of(main['target']) if main.get('target') is not None else 'unknown'
 
     server = []
     svr = options.get('server') or {}
     if isinstance(svr, dict) and isinstance(svr.get('variable'), dict):
         svr = svr['variable']
     for k in sorted(svr.keys()):
-        server.append({'name': k, 'value': _text(svr[k])})
+        server.append({'name': k, 'value': text_of(svr[k])})
 
     auth = _auth_of(config, slug)
 
@@ -220,7 +231,7 @@ def normalize_descriptor(config, active_features=None):
                 field = {'kind': kind if _nonempty(kind) else _kind_of(f.get('type'))}
                 if True is f.get('req'):
                     field['req'] = True
-                fields[f['name']] = field
+                fields[text_of(f['name'])] = field
         ops = {}
         opdefs = e.get('op') or {}
         for opname in sorted(opdefs.keys()):
@@ -230,8 +241,8 @@ def normalize_descriptor(config, active_features=None):
                 if p is None:
                     continue
                 point = {
-                    'method': _text(p.get('method') or ''),
-                    'path': _text(p.get('orig') or p.get('path') or ''),
+                    'method': _textor(p.get('method')),
+                    'path': _textor(p.get('orig')) or _textor(p.get('path')),
                     'params': [name for name in map(_param_of, p.get('parts') or [])
                                if name is not None],
                 }
@@ -273,8 +284,8 @@ def normalize_descriptor(config, active_features=None):
             if isinstance(fdef.get('strict'), bool):
                 row['strict'] = fdef['strict']
             transport = fdef.get('transport')
-            if transport is not None and '' != transport:
-                row['transport'] = _text(transport)
+            if transport is not None and '' != text_of(transport):
+                row['transport'] = text_of(transport)
         features.append(row)
 
     descriptor = {
@@ -284,7 +295,7 @@ def normalize_descriptor(config, active_features=None):
         'envtoken': envtoken(slug),
         'version': version,
         'target': target,
-        'base': _text(options.get('base') or ''),
+        'base': _textor(options.get('base')),
         'server': server,
         'auth': auth,
         'entities': entities,
@@ -301,11 +312,12 @@ def _auth_of(config, slug):
     # sdkgen writes `auth.name` and `auth.in` only where they differ from
     # a header named Authorization, and its newer configs `in` on the
     # scheme alone.
-    opts = (config.get('options') or {}).get('auth')
-    active = isinstance(opts, dict) and opts.get('active') is not False
+    given = (config.get('options') or {}).get('auth')
+    opts = given if isinstance(given, dict) else {}
+    active = given is not None and opts.get('active') is not False
     auth = {
         'active': active,
-        'prefix': _text(opts.get('prefix') or '') if isinstance(opts, dict) else '',
+        'prefix': _textor(opts.get('prefix')),
         'secretname': secretname_default(slug),
         'credential': [],
     }
@@ -324,7 +336,7 @@ def _auth_of(config, slug):
 
     needs = config.get('needs')
     if isinstance(needs, list) and 0 < len(needs):
-        names = [_text(n) for n in needs[:2]]
+        names = [text_of(n) for n in needs[:2]]
     else:
         names = ['apikey', 'secret'] if 'basic' == auth['kind'] else ['apikey']
     auth['credential'] = [{'option': option,

@@ -85,8 +85,8 @@ defmodule Voxgig.Station.Json do
   defp parse_string("\"" <> rest, out),
     do: {out |> Enum.reverse() |> IO.iodata_to_binary(), rest}
 
-  # An escaped pair is one character. A lone surrogate has no UTF-8 form
-  # and raises here; the config reader refuses one before it gets here.
+  # An escaped pair is one character. A surrogate with no partner has no
+  # UTF-8 form and reads as U+FFFD.
   defp parse_string("\\u" <> rest, out) do
     {code, more} =
       with <<hex::binary-size(4), more::binary>> <- rest,
@@ -105,8 +105,11 @@ defmodule Voxgig.Station.Json do
             parse_string(tail, [<<pair::utf8>> | out])
 
           _ ->
-            parse_string(more, [<<code::utf8>> | out])
+            parse_string(more, [<<0xFFFD::utf8>> | out])
         end
+
+      {code, _} when code in 0xD800..0xDFFF ->
+        parse_string(more, [<<0xFFFD::utf8>> | out])
 
       _ ->
         parse_string(more, [<<code::utf8>> | out])

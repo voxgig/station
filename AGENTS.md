@@ -191,8 +191,8 @@ Where station reads or writes JSON, a port does what JavaScript's
 does. The owner ruled it (D-2026-12-23-1, `docs/design/decisions.md`), and
 the record names the few places where station's own rules stand instead. So
 check a new reader or writer against node, not against the library. The
-ports do not all keep the rule yet: W2.28 in `docs/plan/progress.md` lists
-where each still parts from it.
+few places where a port's language still parts from it are at the end of
+W2.28's row in `docs/plan/progress.md`.
 
 Nor does an answer depend on the machine's language. A port changes
 letter case, sorts, and reads and writes a number the same way in every

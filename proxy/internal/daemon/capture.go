@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // redactHeaderList is the header redaction list seeded from the debug
@@ -482,59 +486,110 @@ func encodeQueryValue(value string) string {
 	return out.String()
 }
 
-func scrubForms(values []string) []string {
-	forms := []string{}
+// scrubText redacts every value, with no length floor (§7), and reports
+// whether it replaced any.
+func scrubText(text string, values []string) (string, bool) {
+	return formsOf(values).redact(text)
+}
+
+// scrubForms holds each value as it is and percent-encoded, by first byte.
+type scrubForms [256][]string
+
+func formsOf(values []string) *scrubForms {
+	forms := new(scrubForms)
 	for _, value := range values {
-		if value != "" {
-			forms = append(forms, value, encodeQueryValue(value))
+		if value == "" {
+			continue
+		}
+		for _, form := range []string{value, encodeQueryValue(value)} {
+			if known := &forms[form[0]]; !slices.Contains(*known, form) {
+				*known = append(*known, form)
+			}
 		}
 	}
 	return forms
 }
 
-// scrubText redacts every form of every value, with no length floor (§7),
-// and reports whether anything was replaced.
-func scrubText(text string, values []string) (string, bool) {
-	forms := scrubForms(values)
-	found := false
-	for _, form := range forms {
-		if strings.Contains(text, form) {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return text, false
-	}
-
-	// Every form is matched against the original text and the union of
-	// the matches redacted, so no replacement can split another value.
-	reach := func(at int) int {
-		end := at
-		for _, form := range forms {
-			if at+len(form) > end && strings.HasPrefix(text[at:], form) {
-				end = at + len(form)
-			}
-		}
-		return end
-	}
+// redact matches every form against the original text and redacts the
+// union of the matches, so no replacement can split another value.
+func (forms *scrubForms) redact(text string) (string, bool) {
 	var out strings.Builder
-	for i := 0; i < len(text); {
-		stop := reach(i)
+	kept := 0
+	for i := 0; i < len(text); i++ {
+		stop := i + forms.match(text[i:])
 		if stop == i {
-			out.WriteByte(text[i])
-			i++
 			continue
 		}
 		for j := i + 1; j < stop; j++ {
-			if end := reach(j); end > stop {
-				stop = end
-			}
+			stop = max(stop, j+forms.match(text[j:]))
 		}
-		out.WriteString(redactedMarker)
-		i = stop
+		out.WriteString(text[kept:i] + redactedMarker)
+		i, kept = stop-1, stop
 	}
-	return out.String(), true
+	if kept == 0 {
+		return text, false
+	}
+	return out.String() + text[kept:], true
+}
+
+// match is how much of the start of text spells a form, as it is or as a
+// JSON string escapes it.
+func (forms *scrubForms) match(text string) int {
+	size := 0
+	for _, form := range forms[text[0]] {
+		if strings.HasPrefix(text, form) {
+			size = max(size, len(form))
+		}
+	}
+	first, _ := jsonChar(text)
+	for _, form := range forms[first[0]] {
+		size = max(size, escaped(text, form))
+	}
+	return size
+}
+
+func escaped(text string, form string) int {
+	at := 0
+	for form != "" {
+		if at == len(text) {
+			return 0
+		}
+		char, size := jsonChar(text[at:])
+		if !strings.HasPrefix(form, char) {
+			return 0
+		}
+		form, at = form[len(char):], at+size
+	}
+	return at
+}
+
+// jsonChar is what the start of text stands for in a JSON string, and how
+// long it is. A backslash that begins no escape stands for itself.
+func jsonChar(text string) (string, int) {
+	if text[0] != '\\' || len(text) == 1 {
+		return text[:1], 1
+	}
+	if at := strings.IndexByte(`"\/bfnrt`, text[1]); at >= 0 {
+		return "\"\\/\b\f\n\r\t"[at : at+1], 2
+	}
+	unit := func(at int) rune {
+		if len(text) < at+6 || text[at:at+2] != `\u` {
+			return -1
+		}
+		n, err := strconv.ParseUint(text[at+2:at+6], 16, 16)
+		if err != nil {
+			return -1
+		}
+		return rune(n)
+	}
+	char := unit(0)
+	if char < 0 {
+		return text[:1], 1
+	}
+	if pair := utf16.DecodeRune(char, unit(6)); pair != utf8.RuneError {
+		return string(pair), 12
+	}
+	return string(char), 6
 }
 
 // scrubHeaders copies headers with redact-list and named-credential

@@ -10,6 +10,7 @@ import (
 
 	"github.com/voxgig/sekreto/go/plugins"
 	"github.com/voxgig/sekreto/go/sekreto"
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 type broker struct {
@@ -32,7 +33,7 @@ func newBroker(providers []any) (*broker, error) {
 		return nil, fmt.Errorf("station: invalid provider chain: %w", err)
 	}
 	var specs []*sekreto.ProviderSpec
-	if err := json.Unmarshal(text, &specs); err != nil {
+	if err := jsjson.Unmarshal(text, &specs); err != nil {
 		return nil, fmt.Errorf("station: invalid provider chain: %w", err)
 	}
 	sek, err := sekreto.New(&sekreto.Options{
@@ -108,11 +109,14 @@ func (b *broker) credential(ref string, names []string, kind string) (string, *r
 // scrub replaces every value this broker ever held, then sekreto's Redact
 // catches what it resolved that station never saw (§7, §15). In the other
 // order, Redact could split a held value.
-func (b *broker) scrub(text string) string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out, _ := scrubText(text, b.held)
-	return b.sek.Redact(out)
+func (b *broker) scrub(text string) string { return b.scrubber()(text) }
+
+func (b *broker) scrubber() func(string) string {
+	forms := formsOf(b.heldValues())
+	return func(text string) string {
+		out, _ := forms.redact(text)
+		return b.sek.Redact(out)
+	}
 }
 
 func (b *broker) heldValues() []string {

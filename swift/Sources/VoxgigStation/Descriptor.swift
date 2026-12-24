@@ -126,8 +126,8 @@ public enum Descriptor {
     let main = config.get("main")
     let options = config.get("options")
 
-    let name = main.text("name") ?? ""
-    var slug = main.text("slug") ?? ""
+    let name = textOrNone(main.get("name"))
+    var slug = textOf(main.get("slug"), "")
     if slug.isEmpty {
       slug = legacySlug(name)
       warnings.append(
@@ -135,8 +135,8 @@ public enum Descriptor {
           + "\" from the camel name - hyphens in the original name are lost")
     }
 
-    let version = jsonText(main.get("version")) ?? "0.0.0"
-    let target = jsonText(main.get("target")) ?? "unknown"
+    let version = textOf(main.get("version"), "0.0.0")
+    let target = textOf(main.get("target"), "unknown")
 
     var server: [Json] = []
     let variable = options.get("server").get("variable")
@@ -144,7 +144,7 @@ public enum Descriptor {
       for key in sortedKeys(svr) {
         server.append(.map([
           "name": .str(key),
-          "value": .str(jsonText(svr[key] ?? .null) ?? ""),
+          "value": .str(Attach.stringText(svr[key] ?? .null)),
         ]))
       }
     }
@@ -159,12 +159,12 @@ public enum Descriptor {
         var fields: [String: Json] = [:]
         if let fdefs = e.get("fields").asList {
           for f in fdefs {
-            guard let fname = f.get("name").asStr else { continue }
+            if f.get("name").isNull { continue }
             var field: [String: Json] = ["kind": .str(f.text("kind") ?? kindOf(f.get("type")))]
             if true == f.get("req").asBool {
               field["req"] = .bool(true)
             }
-            fields[fname] = .map(field)
+            fields[Attach.stringText(f.get("name"))] = .map(field)
           }
         }
 
@@ -174,11 +174,8 @@ public enum Descriptor {
             let op = opdefs[opname] ?? .null
             var points: [Json] = []
             if let pdefs = op.get("points").asList {
-              for p in pdefs {
-                var path = p.get("orig")
-                if path.isNull {
-                  path = p.get("path")
-                }
+              for p in pdefs where !p.isNull {
+                let orig = textOrNone(p.get("orig"))
 
                 var params: [Json] = []
                 if let parts = p.get("parts").asList {
@@ -190,8 +187,8 @@ public enum Descriptor {
                 }
 
                 var point: [String: Json] = [
-                  "method": .str(p.get("method").asStr ?? ""),
-                  "path": .str(jsonText(path) ?? ""),
+                  "method": .str(textOrNone(p.get("method"))),
+                  "path": .str(orig.isEmpty ? textOrNone(p.get("path")) : orig),
                   "params": .list(params),
                 ]
                 if p.has("select"), !p.get("select").isNull {
@@ -228,7 +225,8 @@ public enum Descriptor {
         if let strict = fdef.get("strict").asBool {
           row["strict"] = .bool(strict)
         }
-        if let transport = jsonText(fdef.get("transport")) {
+        let transport = textOf(fdef.get("transport"), "")
+        if !transport.isEmpty {
           row["transport"] = .str(transport)
         }
         features.append(.map(row))
@@ -242,7 +240,7 @@ public enum Descriptor {
       "envtoken": .str(envToken(slug)),
       "version": .str(version),
       "target": .str(target),
-      "base": .str(options.get("base").asStr ?? ""),
+      "base": .str(textOrNone(options.get("base"))),
       "server": .list(server),
       "auth": auth,
       "entities": .map(entities),
@@ -256,10 +254,10 @@ public enum Descriptor {
   // named Authorization; 5.0.0 writes `in` on the scheme alone.
   static func authOf(_ config: Json, _ slug: String) -> Json {
     let opts = config.get("options").get("auth")
-    let active = opts.isMap && false != opts.get("active").asBool
+    let active = !opts.isNull && false != opts.get("active").asBool
     var auth: [String: Json] = [
       "active": .bool(active),
-      "prefix": .str(opts.get("prefix").asStr ?? ""),
+      "prefix": .str(textOrNone(opts.get("prefix"))),
       "secretname": .str(secretnameDefault(slug)),
       "credential": .list([]),
     ]
@@ -280,7 +278,7 @@ public enum Descriptor {
 
     var options = ["apikey"]
     if let needs = config.get("needs").asList, !needs.isEmpty {
-      options = needs.prefix(2).map { $0.asStr ?? jsonText($0) ?? canonicalSerialize($0) }
+      options = needs.prefix(2).map { Attach.stringText($0) }
     } else if "basic" == kind {
       options = ["apikey", "secret"]
     }
@@ -451,16 +449,13 @@ public enum Descriptor {
     return ab.count < bb.count
   }
 
-  // A string form of a scalar (string or number), or nil - the config's
-  // version may legally be a number in a hand-written config.
-  static func jsonText(_ val: Json) -> String? {
-    if let text = val.asStr {
-      return text.isEmpty ? nil : text
-    }
-    if let num = val.asNum {
-      return numStr(num)
-    }
-    return nil
+  private static func textOf(_ val: Json, _ alt: String) -> String {
+    return val.isNull ? alt : Attach.stringText(val)
+  }
+
+  // The text of a field for which 0 and false are none.
+  private static func textOrNone(_ val: Json) -> String {
+    return val.isNull || false == val.asBool || 0 == val.asNum ? "" : Attach.stringText(val)
   }
 
   // A path parameter is written `:name`, or `{name}` as sdkgen writes it.

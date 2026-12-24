@@ -8,7 +8,7 @@ use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::error::StationError;
-use crate::jsonx::{jget, jobj, js_number, jtext, jtextof};
+use crate::jsonx::{jget, jobj, js_number, js_string, jtext};
 
 pub fn envtoken(name: &str) -> String {
     let mut out = String::new();
@@ -129,8 +129,6 @@ fn legacy_slug(name: &str) -> String {
     name.to_lowercase()
 }
 
-/// A string field the way JS `String(x || '')` reads it: strings verbatim,
-/// absent/null/empty -> ''.
 fn strdef(val: &Json, key: &str) -> String {
     match jget(val, key) {
         Some(Json::Str(text)) => text.clone(),
@@ -138,10 +136,19 @@ fn strdef(val: &Json, key: &str) -> String {
     }
 }
 
+/// The text of a field for which 0 and false are none.
+fn textor(val: &Json, key: &str) -> String {
+    match jget(val, key) {
+        Some(Json::Null) | Some(Json::Bool(false)) | None => String::new(),
+        Some(Json::Num(num)) if 0.0 == *num => String::new(),
+        Some(found) => js_string(found),
+    }
+}
+
 fn sentinel(val: &Json, key: &str, dflt: &str) -> String {
     match jget(val, key) {
         Some(Json::Null) | None => dflt.to_string(),
-        Some(found) => jtextof(found),
+        Some(found) => js_string(found),
     }
 }
 
@@ -185,8 +192,8 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
     let main = jget(config, "main").unwrap_or(&empty);
     let options = jget(config, "options").unwrap_or(&empty);
 
-    let name = strdef(main, "name");
-    let mut slug = strdef(main, "slug");
+    let name = textor(main, "name");
+    let mut slug = sentinel(main, "slug", "");
     if slug.is_empty() {
         slug = legacy_slug(&name);
         warnings.push(format!(
@@ -208,7 +215,7 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
         for (key, val) in svr.iter() {
             server.push(jobj(vec![
                 ("name", jtext(key.clone())),
-                ("value", jtext(jtextof(val))),
+                ("value", jtext(js_string(val))),
             ]));
         }
     }
@@ -221,10 +228,10 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
             let mut fields = BTreeMap::new();
             if let Some(Json::List(flist)) = jget(edef, "fields") {
                 for field in flist {
-                    let fname = strdef(field, "name");
-                    if fname.is_empty() {
-                        continue;
-                    }
+                    let fname = match jget(field, "name") {
+                        Some(Json::Null) | None => continue,
+                        Some(found) => js_string(found),
+                    };
                     let mut kind = strdef(field, "kind");
                     if kind.is_empty() {
                         kind = jget(field, "type").map(kind_of).unwrap_or_default();
@@ -246,9 +253,9 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
                             if matches!(pdef, Json::Null) {
                                 continue;
                             }
-                            let mut path = strdef(pdef, "orig");
+                            let mut path = textor(pdef, "orig");
                             if path.is_empty() {
-                                path = strdef(pdef, "path");
+                                path = textor(pdef, "path");
                             }
                             let mut params: Vec<Json> = Vec::new();
                             if let Some(Json::List(parts)) = jget(pdef, "parts") {
@@ -259,7 +266,7 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
                                 }
                             }
                             let mut point = vec![
-                                ("method", jtext(strdef(pdef, "method"))),
+                                ("method", jtext(textor(pdef, "method"))),
                                 ("path", jtext(path)),
                                 ("params", Json::List(params)),
                             ];
@@ -303,14 +310,9 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
             if let Some(strict @ Json::Bool(_)) = jget(fdef, "strict") {
                 row.push(("strict", strict.clone()));
             }
-            match jget(fdef, "transport") {
-                Some(Json::Null) | None => {}
-                Some(found) => {
-                    let text = jtextof(found);
-                    if !text.is_empty() {
-                        row.push(("transport", jtext(text)));
-                    }
-                }
+            let transport = sentinel(fdef, "transport", "");
+            if !transport.is_empty() {
+                row.push(("transport", jtext(transport)));
             }
             features.push(jobj(row));
         }
@@ -323,7 +325,7 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
         ("envtoken", jtext(envtoken(&slug))),
         ("version", jtext(version)),
         ("target", jtext(target)),
-        ("base", jtext(strdef(options, "base"))),
+        ("base", jtext(textor(options, "base"))),
         ("server", Json::List(server)),
         ("auth", auth),
         ("entities", Json::Map(entities)),
@@ -337,11 +339,11 @@ pub fn normalize_descriptor(config: &Json, active_features: &Json) -> (Json, Vec
 // header named Authorization, and its newer configs `in` on the scheme alone.
 fn auth_of(config: &Json, slug: &str) -> Json {
     let own = match jget(config, "options").and_then(|o| jget(o, "auth")) {
-        Some(found @ Json::Map(_)) => Some(found),
-        _ => None,
+        None | Some(Json::Null) => None,
+        found => found,
     };
     let active = own.is_some_and(|o| !matches!(jget(o, "active"), Some(Json::Bool(false))));
-    let prefix = own.map(|o| strdef(o, "prefix")).unwrap_or_default();
+    let prefix = own.map(|o| textor(o, "prefix")).unwrap_or_default();
     let mut entries = vec![
         ("active", Json::Bool(active)),
         ("prefix", jtext(prefix.clone())),
@@ -371,7 +373,7 @@ fn auth_of(config: &Json, slug: &str) -> Json {
 
     let kind = credential_kind(primary.and_then(|p| jget(p, "kind")), own, &prefix, at.as_ref());
     let options: Vec<String> = match jget(config, "needs") {
-        Some(Json::List(needs)) if !needs.is_empty() => needs.iter().take(2).map(jtextof).collect(),
+        Some(Json::List(needs)) if !needs.is_empty() => needs.iter().take(2).map(js_string).collect(),
         _ if "basic" == kind => vec!["apikey".to_string(), "secret".to_string()],
         _ => vec!["apikey".to_string()],
     };

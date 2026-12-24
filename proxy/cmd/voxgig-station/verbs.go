@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/voxgig/station/proxy/internal/jsjson"
 )
 
 // statusCmd pretty-prints GET /v1/status (--json for the raw body).
@@ -45,8 +47,12 @@ func statusCmd(args []string) error {
 }
 
 func printJSON(v map[string]any) error {
-	enc := jsonEncoder(stdout)
-	return enc.Encode(v)
+	text, err := jsjson.MarshalIndent(v)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, string(text))
+	return err
 }
 
 func printStatus(st map[string]any) {

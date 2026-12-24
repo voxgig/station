@@ -71,8 +71,12 @@ module VoxgigStation
   # ruby's JSON.parse skips a comment, and reads any escape.
   JSON_TEXT = %r{\A(?:[^"/]++|"(?:[^"\\]++|\\(?:["\\/bfnrt]|u\h{4}))*+")*+\z}.freeze
 
+  # An escaped pair, an escaped surrogate with no partner, or another escape.
+  ESCAPED = /\\(?:u[dD][89abAB]\h{2}\\u[dD][c-fC-F]\h{2}|(u[dD][89a-fA-F]\h{2})|.)/m.freeze
+
+  # A surrogate with no partner has no UTF-8 form and reads as U+FFFD.
   def parse_json(text)
-    parsed = JSON.parse(text)
+    parsed = JSON.parse(text.gsub(ESCAPED) { $1 ? '\ufffd' : $& })
     return parsed if JSON_TEXT.match?(text.b)
 
     raise JSON::ParserError, 'a comment, or an escape JSON does not define'

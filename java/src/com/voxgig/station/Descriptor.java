@@ -138,16 +138,16 @@ public final class Descriptor {
     Map<String, Object> main = asmap(getprop(config, "main"));
     Map<String, Object> options = asmap(getprop(config, "options"));
 
-    String name = textor(main.get("name"), "");
-    String slug = textor(main.get("slug"), "");
+    String name = textOrNone(main.get("name"));
+    String slug = textOf(main.get("slug"), "");
     if (slug.isEmpty()) {
       slug = legacySlug(name);
       warnings.add("descriptor: legacy config has no main.slug; derived \"" + slug
           + "\" from the camel name - hyphens in the original name are lost");
     }
 
-    String version = null == main.get("version") ? "0.0.0" : stringText(main.get("version"));
-    String target = null == main.get("target") ? "unknown" : stringText(main.get("target"));
+    String version = textOf(main.get("version"), "0.0.0");
+    String target = textOf(main.get("target"), "unknown");
 
     List<Object> server = new ArrayList<>();
     Object variable = getprop(options.get("server"), "variable");
@@ -155,7 +155,7 @@ public final class Descriptor {
     for (String key : new TreeMap<>(svr).keySet()) {
       Map<String, Object> entry = new LinkedHashMap<>();
       entry.put("name", key);
-      entry.put("value", stringText(svr.get(key)));
+      entry.put("value", Attach.stringText(svr.get(key)));
       server.add(entry);
     }
 
@@ -178,7 +178,7 @@ public final class Descriptor {
             if (Boolean.TRUE.equals(getprop(f, "req"))) {
               field.put("req", true);
             }
-            fields.put(String.valueOf(fname), field);
+            fields.put(Attach.stringText(fname), field);
           }
         }
       }
@@ -195,12 +195,9 @@ public final class Descriptor {
               continue;
             }
             Map<String, Object> point = new LinkedHashMap<>();
-            point.put("method", textor(getprop(p, "method"), ""));
-            Object path = getprop(p, "orig");
-            if (null == path) {
-              path = getprop(p, "path");
-            }
-            point.put("path", null == path ? "" : stringText(path));
+            point.put("method", textOrNone(getprop(p, "method")));
+            String orig = textOrNone(getprop(p, "orig"));
+            point.put("path", orig.isEmpty() ? textOrNone(getprop(p, "path")) : orig);
 
             List<Object> params = new ArrayList<>();
             Object parts = getprop(p, "parts");
@@ -263,9 +260,9 @@ public final class Descriptor {
       if (fdef.get("strict") instanceof Boolean) {
         feature.put("strict", fdef.get("strict"));
       }
-      Object transport = fdef.get("transport");
-      if (null != transport && !"".equals(stringText(transport))) {
-        feature.put("transport", stringText(transport));
+      String transport = textOf(fdef.get("transport"), "");
+      if (!transport.isEmpty()) {
+        feature.put("transport", transport);
       }
       features.add(feature);
     }
@@ -277,7 +274,7 @@ public final class Descriptor {
     descriptor.put("envtoken", envtoken(slug));
     descriptor.put("version", version);
     descriptor.put("target", target);
-    descriptor.put("base", textor(options.get("base"), ""));
+    descriptor.put("base", textOrNone(options.get("base")));
     descriptor.put("server", server);
     descriptor.put("auth", auth);
     descriptor.put("entities", entities);
@@ -290,10 +287,10 @@ public final class Descriptor {
   // header named Authorization, and its newer configs `in` on the scheme alone.
   static Map<String, Object> authOf(Object config, String slug) {
     Object opts = getprop(getprop(config, "options"), "auth");
-    boolean active = opts instanceof Map && !Boolean.FALSE.equals(getprop(opts, "active"));
+    boolean active = null != opts && !Boolean.FALSE.equals(getprop(opts, "active"));
     Map<String, Object> auth = new LinkedHashMap<>();
     auth.put("active", active);
-    auth.put("prefix", opts instanceof Map ? orEmpty(getprop(opts, "prefix")) : "");
+    auth.put("prefix", textOrNone(getprop(opts, "prefix")));
     auth.put("secretname", secretnameDefault(slug));
     auth.put("credential", new ArrayList<>());
     if (!active) {
@@ -318,7 +315,7 @@ public final class Descriptor {
     List<String> options = new ArrayList<>();
     if (needs instanceof List && !((List<Object>) needs).isEmpty()) {
       for (Object need : ((List<Object>) needs).subList(0, Math.min(2, ((List<Object>) needs).size()))) {
-        options.add(stringText(need));
+        options.add(Attach.stringText(need));
       }
     } else {
       options.add("apikey");
@@ -384,7 +381,7 @@ public final class Descriptor {
             || Double.isNaN(((Number) value).doubleValue())))) {
       return "";
     }
-    return stringText(value);
+    return Attach.stringText(value);
   }
 
   /**
@@ -455,9 +452,15 @@ public final class Descriptor {
     return Double.isFinite(value.doubleValue()) ? Attach.numberText(value) : "null";
   }
 
-  // String(value) for a number, String.valueOf for the rest.
-  static String stringText(Object value) {
-    return value instanceof Number ? Attach.numberText((Number) value) : String.valueOf(value);
+  private static String textOf(Object value, String alt) {
+    return null == value ? alt : Attach.stringText(value);
+  }
+
+  // The text of a field for which 0 and false are none.
+  private static String textOrNone(Object value) {
+    boolean none = null == value || Boolean.FALSE.equals(value)
+        || value instanceof Number && 0 == ((Number) value).doubleValue();
+    return none ? "" : Attach.stringText(value);
   }
 
   // The order of the UTF-8 bytes is the order of the code points. Node

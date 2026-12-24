@@ -14,7 +14,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-from .descriptor import number_text, parse_json
+from .descriptor import parse_json, text_of
 from .error import is_known_code
 from .secrets import encode_query_value, substitute
 
@@ -314,23 +314,10 @@ def _envelope_headers(headers):
         if value is None or 'accept-encoding' == name.lower():
             continue
         if isinstance(value, (list, tuple)):
-            out[name] = [_header_text(item) for item in value]
+            out[name] = [text_of(item) for item in value]
         else:
-            out[name] = _header_text(value)
+            out[name] = text_of(value)
     return out
-
-
-def _header_text(value):
-    # What String(value) gives in the canonical, for the values a header holds.
-    if isinstance(value, str):
-        return value
-    if isinstance(value, bool):
-        return 'true' if value else 'false'
-    if value is None:
-        return 'null'
-    if isinstance(value, (int, float)):
-        return number_text(value)
-    return str(value)
 
 
 def _project_name(file):
