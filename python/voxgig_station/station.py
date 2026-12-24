@@ -28,6 +28,7 @@ from .descriptor import (
     canonical_serialize,
     normalize_descriptor,
     secretname_default,
+    text_of,
 )
 from .error import StationError
 from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
@@ -717,7 +718,7 @@ class Station:
         features_of(name)'s answer; a cache keyed by slug but built from
         the first instance's feature map would make descriptor_of()
         construction-order-dependent."""
-        slug = str(((config or {}).get('main') or {}).get('slug') or '')
+        slug = text_of(((config or {}).get('main') or {}).get('slug') or '')
         if '' != slug:
             hit = self._descriptor_cache.get(slug)
             if hit is not None:

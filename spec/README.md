@@ -98,6 +98,13 @@ letters and digits to all of them: a credential key with a mark inside
 it, `secret` with a capital, and a URL's scheme, which may have a digit
 but starts with a letter.
 
+Six entries in `descriptor`, two in `descriptorwarnings` and one in
+`envelope` hold a port to the text of a value that is not text, which is
+JavaScript's `String(value)`: a boolean, null, a number, a list and a
+map, in each text field a config gives and in a request's headers.
+omni's perl runner compares two texts that look like numbers as numbers,
+so perl's own suite pins its digits.
+
 `event` is §6's StationEvent as one instance emits it, solo. A fake SDK
 is bound to a station as the instance `plugin` names, and either sends
 one request through its transport (`http`, which the fake answers 200)

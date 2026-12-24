@@ -73,30 +73,30 @@ public final class Descriptor {
     Map<String, Object> main = asmap(getprop(config, "main"));
     Map<String, Object> options = asmap(getprop(config, "options"));
 
-    String name = textor(main.get("name"), "");
-    String slug = textor(main.get("slug"), "");
+    String name = textOrNone(main.get("name"));
+    String slug = textOf(main.get("slug"), "");
     if (slug.isEmpty()) {
       slug = legacySlug(name);
       warnings.add("descriptor: legacy config has no main.slug; derived \"" + slug
           + "\" from the camel name - hyphens in the original name are lost");
     }
 
-    String version = null == main.get("version") ? "0.0.0" : stringText(main.get("version"));
-    String target = null == main.get("target") ? "unknown" : stringText(main.get("target"));
+    String version = textOf(main.get("version"), "0.0.0");
+    String target = textOf(main.get("target"), "unknown");
 
     List<Object> server = new ArrayList<>();
     Map<String, Object> svr = asmap(options.get("server"));
     for (String key : new TreeMap<>(svr).keySet()) {
       Map<String, Object> entry = new LinkedHashMap<>();
       entry.put("name", key);
-      entry.put("value", stringText(svr.get(key)));
+      entry.put("value", Attach.stringText(svr.get(key)));
       server.add(entry);
     }
 
     boolean authActive = null != options.get("auth");
     Map<String, Object> auth = new LinkedHashMap<>();
     auth.put("active", authActive);
-    auth.put("prefix", authActive ? textor(getprop(options.get("auth"), "prefix"), "") : "");
+    auth.put("prefix", authActive ? textOrNone(getprop(options.get("auth"), "prefix")) : "");
     auth.put("secretname", secretnameDefault(slug));
     // sdkgen writes these only where they differ from a header named Authorization.
     if (authActive) {
@@ -125,7 +125,7 @@ public final class Descriptor {
             if (Boolean.TRUE.equals(getprop(f, "req"))) {
               field.put("req", true);
             }
-            fields.put(String.valueOf(fname), field);
+            fields.put(Attach.stringText(fname), field);
           }
         }
       }
@@ -142,12 +142,9 @@ public final class Descriptor {
               continue;
             }
             Map<String, Object> point = new LinkedHashMap<>();
-            point.put("method", textor(getprop(p, "method"), ""));
-            Object path = getprop(p, "orig");
-            if (null == path) {
-              path = getprop(p, "path");
-            }
-            point.put("path", null == path ? "" : stringText(path));
+            point.put("method", textOrNone(getprop(p, "method")));
+            String orig = textOrNone(getprop(p, "orig"));
+            point.put("path", orig.isEmpty() ? textOrNone(getprop(p, "path")) : orig);
 
             List<Object> params = new ArrayList<>();
             Object parts = getprop(p, "parts");
@@ -210,9 +207,9 @@ public final class Descriptor {
       if (fdef.get("strict") instanceof Boolean) {
         feature.put("strict", fdef.get("strict"));
       }
-      Object transport = fdef.get("transport");
-      if (null != transport && !"".equals(stringText(transport))) {
-        feature.put("transport", stringText(transport));
+      String transport = textOf(fdef.get("transport"), "");
+      if (!transport.isEmpty()) {
+        feature.put("transport", transport);
       }
       features.add(feature);
     }
@@ -224,7 +221,7 @@ public final class Descriptor {
     descriptor.put("envtoken", envtoken(slug));
     descriptor.put("version", version);
     descriptor.put("target", target);
-    descriptor.put("base", textor(options.get("base"), ""));
+    descriptor.put("base", textOrNone(options.get("base")));
     descriptor.put("server", server);
     descriptor.put("auth", auth);
     descriptor.put("entities", entities);
@@ -301,9 +298,15 @@ public final class Descriptor {
     return Double.isFinite(value.doubleValue()) ? Attach.numberText(value) : "null";
   }
 
-  // String(value) for a number, String.valueOf for the rest.
-  static String stringText(Object value) {
-    return value instanceof Number ? Attach.numberText((Number) value) : String.valueOf(value);
+  private static String textOf(Object value, String alt) {
+    return null == value ? alt : Attach.stringText(value);
+  }
+
+  // The text of a field for which 0 and false are none.
+  private static String textOrNone(Object value) {
+    boolean none = null == value || Boolean.FALSE.equals(value)
+        || value instanceof Number && 0 == ((Number) value).doubleValue();
+    return none ? "" : Attach.stringText(value);
   }
 
   // The order of the UTF-8 bytes is the order of the code points. Node

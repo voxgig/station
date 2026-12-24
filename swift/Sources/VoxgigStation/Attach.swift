@@ -421,22 +421,22 @@ public enum Attach {
     var out: [String: Json] = [:]
     for (name, value) in headers where !value.isNull && "accept-encoding" != name.lowercased() {
       if let items = value.asList {
-        out[name] = .list(items.map { .str(headerText($0)) })
+        out[name] = .list(items.map { .str(stringText($0)) })
       } else {
-        out[name] = .str(headerText(value))
+        out[name] = .str(stringText(value))
       }
     }
     return out
   }
 
-  // What String(value) gives in the canonical.
-  static func headerText(_ value: Json) -> String {
+  // What String(value) gives in JavaScript.
+  static func stringText(_ value: Json) -> String {
     switch value {
     case .null: return "null"
     case .bool(let flag): return flag ? "true" : "false"
     case .num(let num): return Descriptor.numStr(num)
     case .str(let text): return text
-    case .list(let items): return items.map { $0.isNull ? "" : headerText($0) }.joined(separator: ",")
+    case .list(let items): return items.map { $0.isNull ? "" : stringText($0) }.joined(separator: ",")
     case .map: return "[object Object]"
     }
   }

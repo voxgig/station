@@ -16,7 +16,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lib/voxgig_station.dart';
-import '../lib/src/attach.dart' show jsString, jsonText;
+import '../lib/src/attach.dart' show jsonText;
+import '../lib/src/descriptor.dart' show jsString;
 
 // --- a minimal duck-typed slice of the generated SDK surface ---
 

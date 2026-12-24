@@ -27,9 +27,9 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   const main = config?.main || {}
   const options = config?.options || {}
 
-  const name = String(main.name || '')
-  let slug: string = main.slug
-  if (null == slug || '' === slug) {
+  const name = textor(main.name)
+  let slug = String(main.slug ?? '')
+  if ('' === slug) {
     slug = legacySlug(name)
     warnings.push('descriptor: legacy config has no main.slug; derived "' +
       slug + '" from the camel name - hyphens in the original name are lost')
@@ -47,7 +47,7 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   const authActive = null != options.auth
   const auth: Descriptor['auth'] = {
     active: authActive,
-    prefix: authActive ? String(options.auth.prefix || '') : '',
+    prefix: authActive ? textor(options.auth.prefix) : '',
     secretname: secretnameDefault(slug),
   }
   // sdkgen writes these only where they differ from a header named Authorization.
@@ -75,8 +75,8 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
       for (const p of op.points || []) {
         if (null == p) { continue }
         const point: DescriptorPoint = {
-          method: String(p.method || ''),
-          path: String(p.orig || p.path || ''),
+          method: textor(p.method),
+          path: textor(p.orig) || textor(p.path),
           params: (p.parts || []).map(paramOf).filter((s: string | null) => null != s),
         }
         if (null != p.select) { point.select = p.select }
@@ -93,19 +93,13 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
   for (const fname of Object.keys(fdefs).sort()) {
     const fdef = fdefs[fname] || {}
     const row: any = { name: fname, active: true === factive[fname]?.active }
-    if (null != fdef.options && 'object' === typeof fdef.options) {
-      row.options = fdef.options
-    }
-    if (null != fdef.optspec && 'object' === typeof fdef.optspec &&
-      !Array.isArray(fdef.optspec)) {
-      row.optspec = fdef.optspec
-    }
+    if (ismap(fdef.options)) { row.options = fdef.options }
+    if (ismap(fdef.optspec)) { row.optspec = fdef.optspec }
     if ('boolean' === typeof fdef.strict) {
       row.strict = fdef.strict
     }
-    if (null != fdef.transport && '' !== fdef.transport) {
-      row.transport = String(fdef.transport)
-    }
+    const transport = String(fdef.transport ?? '')
+    if ('' !== transport) { row.transport = transport }
     features.push(row)
   }
 
@@ -114,7 +108,7 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
     name, slug,
     envtoken: envtoken(slug),
     version, target,
-    base: String(options.base || ''),
+    base: textor(options.base),
     server, auth, entities, features,
   }
 
@@ -123,6 +117,15 @@ export function normalizeDescriptor(config: any, activeFeatures?: Record<string,
 
 function nonempty(v: any): v is string {
   return 'string' === typeof v && '' !== v
+}
+
+function ismap(v: any): boolean {
+  return null != v && 'object' === typeof v && !Array.isArray(v)
+}
+
+// The text of a field for which 0 and false are none.
+function textor(v: any): string {
+  return String(v || '')
 }
 
 // A path parameter is written `:name`, or `{name}` as sdkgen writes it.

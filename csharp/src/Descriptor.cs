@@ -78,8 +78,8 @@ namespace Voxgig.Station
             Dictionary<string, object> main = AsMap(GetProp(config, "main"));
             Dictionary<string, object> options = AsMap(GetProp(config, "options"));
 
-            string name = TextOr(main.GetValueOrDefault("name"), "");
-            string slug = TextOr(main.GetValueOrDefault("slug"), "");
+            string name = TextOrNone(main.GetValueOrDefault("name"));
+            string slug = TextOf(main.GetValueOrDefault("slug"), "");
             if (0 == slug.Length)
             {
                 slug = LegacySlug(name);
@@ -87,10 +87,8 @@ namespace Voxgig.Station
                     + "\" from the camel name - hyphens in the original name are lost");
             }
 
-            string version = null == main.GetValueOrDefault("version")
-                ? "0.0.0" : Convert.ToString(main["version"], CultureInfo.InvariantCulture);
-            string target = null == main.GetValueOrDefault("target")
-                ? "unknown" : Convert.ToString(main["target"], CultureInfo.InvariantCulture);
+            string version = TextOf(main.GetValueOrDefault("version"), "0.0.0");
+            string target = TextOf(main.GetValueOrDefault("target"), "unknown");
 
             var server = new List<object>();
             Dictionary<string, object> svr = AsMap(options.GetValueOrDefault("server"));
@@ -99,7 +97,7 @@ namespace Voxgig.Station
                 server.Add(new Dictionary<string, object>
                 {
                     ["name"] = key,
-                    ["value"] = Convert.ToString(svr[key], CultureInfo.InvariantCulture),
+                    ["value"] = Attach.StringText(svr[key]),
                 });
             }
 
@@ -108,7 +106,7 @@ namespace Voxgig.Station
             {
                 ["active"] = authActive,
                 ["prefix"] = authActive
-                    ? TextOr(GetProp(options["auth"], "prefix"), "") : "",
+                    ? TextOrNone(GetProp(options["auth"], "prefix")) : "",
                 ["secretname"] = SecretnameDefault(slug),
             };
             // sdkgen writes these only where they differ from a header named Authorization.
@@ -146,7 +144,7 @@ namespace Voxgig.Station
                             {
                                 field["req"] = true;
                             }
-                            fields[Convert.ToString(fname, CultureInfo.InvariantCulture)] = field;
+                            fields[Attach.StringText(fname)] = field;
                         }
                     }
                 }
@@ -165,17 +163,12 @@ namespace Voxgig.Station
                             {
                                 continue;
                             }
+                            string orig = TextOrNone(GetProp(p, "orig"));
                             var point = new Dictionary<string, object>
                             {
-                                ["method"] = TextOr(GetProp(p, "method"), ""),
+                                ["method"] = TextOrNone(GetProp(p, "method")),
+                                ["path"] = "" == orig ? TextOrNone(GetProp(p, "path")) : orig,
                             };
-                            object path = GetProp(p, "orig");
-                            if (null == path)
-                            {
-                                path = GetProp(p, "path");
-                            }
-                            point["path"] = null == path
-                                ? "" : Convert.ToString(path, CultureInfo.InvariantCulture);
 
                             var pparams = new List<object>();
                             if (GetProp(p, "parts") is IList<object> parts)
@@ -234,9 +227,8 @@ namespace Voxgig.Station
                 {
                     row["strict"] = strict;
                 }
-                string transport = Convert.ToString(
-                    fdef.GetValueOrDefault("transport"), CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(transport))
+                string transport = TextOf(fdef.GetValueOrDefault("transport"), "");
+                if ("" != transport)
                 {
                     row["transport"] = transport;
                 }
@@ -251,7 +243,7 @@ namespace Voxgig.Station
                 ["envtoken"] = EnvToken(slug),
                 ["version"] = version,
                 ["target"] = target,
-                ["base"] = TextOr(options.GetValueOrDefault("base"), ""),
+                ["base"] = TextOrNone(options.GetValueOrDefault("base")),
                 ["server"] = server,
                 ["auth"] = auth,
                 ["entities"] = entities,
@@ -424,6 +416,19 @@ namespace Voxgig.Station
                 return map.TryGetValue(key, out object found) ? found : null;
             }
             return null;
+        }
+
+        private static string TextOf(object val, string alt)
+        {
+            return null == val ? alt : Attach.StringText(val);
+        }
+
+        // The text of a field for which 0 and false are none.
+        private static string TextOrNone(object val)
+        {
+            bool none = null == val || false.Equals(val)
+                || (IsNumber(val) && 0 == Convert.ToDouble(val, CultureInfo.InvariantCulture));
+            return none ? "" : Attach.StringText(val);
         }
 
         internal static string TextOr(object val, string alt)

@@ -6,7 +6,6 @@ package station
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"math"
 	"reflect"
 	"regexp"
@@ -17,13 +16,7 @@ import (
 var envtokenRe = regexp.MustCompile(`[^A-Z0-9]+`)
 
 func Envtoken(name any) string {
-	text := ""
-	if s, is := name.(string); is {
-		text = s
-	} else if nil != name {
-		text = fmt.Sprint(name)
-	}
-	text = envtokenRe.ReplaceAllString(strings.ToUpper(text), "_")
+	text := envtokenRe.ReplaceAllString(strings.ToUpper(textOr(name)), "_")
 	return strings.Trim(text, "_")
 }
 
@@ -47,6 +40,14 @@ func asMap(val any) map[string]any {
 func asString(val any) string {
 	s, _ := val.(string)
 	return s
+}
+
+// The text of a field for which 0 and false are none.
+func textOr(val any) string {
+	if num, is := tonum(val); nil == val || false == val || (is && 0 == num) {
+		return ""
+	}
+	return stringText(val)
 }
 
 func sortedKeys(m map[string]any) []string {
@@ -113,8 +114,11 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 	main := asMap(config["main"])
 	options := asMap(config["options"])
 
-	name := asString(main["name"])
-	slug := asString(main["slug"])
+	name := textOr(main["name"])
+	slug := ""
+	if s, has := main["slug"]; has && nil != s {
+		slug = stringText(s)
+	}
 	if "" == slug {
 		slug = legacySlug(name)
 		warnings = append(warnings, "descriptor: legacy config has no main.slug; "+
@@ -140,7 +144,7 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 	authActive := nil != options["auth"]
 	authPrefix := ""
 	if authActive {
-		authPrefix = asString(asMap(options["auth"])["prefix"])
+		authPrefix = textOr(asMap(options["auth"])["prefix"])
 	}
 	auth := map[string]any{
 		"active":     authActive,
@@ -176,7 +180,7 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 				if true == fm["req"] {
 					field["req"] = true
 				}
-				fields[asString(fm["name"])] = field
+				fields[stringText(fm["name"])] = field
 			}
 		}
 
@@ -191,9 +195,9 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 					if nil == pm {
 						continue
 					}
-					path := asString(pm["orig"])
+					path := textOr(pm["orig"])
 					if "" == path {
-						path = asString(pm["path"])
+						path = textOr(pm["path"])
 					}
 					params := []any{}
 					if parts, is := pm["parts"].([]any); is {
@@ -204,7 +208,7 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 						}
 					}
 					point := map[string]any{
-						"method": asString(pm["method"]),
+						"method": textOr(pm["method"]),
 						"path":   path,
 						"params": params,
 					}
@@ -253,7 +257,7 @@ func NormalizeDescriptor(config map[string]any, activeFeatures map[string]any) (
 		"envtoken": Envtoken(slug),
 		"version":  version,
 		"target":   target,
-		"base":     asString(options["base"]),
+		"base":     textOr(options["base"]),
 		"server":   server,
 		"auth":     auth,
 		"entities": entities,

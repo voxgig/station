@@ -71,8 +71,8 @@ std::string specfile() {
 // Bridges between omni's value model and the library's Jval. Spec nulls
 // arrive as omni's NULLMARK sentinel (default runset flags); restore
 // them so a subject sees what the spec means - kept as real nulls for
-// `canonical`, dropped (absent) for config-shaped inputs, exactly as
-// the ts/lua conform tests denull.
+// `canonical` and an SDK's config, dropped (absent) for other
+// config-shaped inputs, exactly as the ts/lua conform tests denull.
 // ---------------------------------------------------------------------
 
 vs::Jval to_station(const omni::Json& val, bool keepnull) {
@@ -185,13 +185,13 @@ const omni::Subject SUBSTITUTE = [](const std::vector<omni::Json>& args) {
 };
 
 const omni::Subject DESCRIPTOR = [](const std::vector<omni::Json>& args) {
-  vs::Jval config = to_station(args[0].get("config"), false);
+  vs::Jval config = to_station(args[0].get("config"), true);
   vs::Jval feature = to_station(args[0].get("feature"), false);
   return to_omni(vs::normalize_descriptor(config, feature).descriptor);
 };
 
 const omni::Subject DESCRIPTORWARNINGS = [](const std::vector<omni::Json>& args) {
-  vs::Jval config = to_station(args[0].get("config"), false);
+  vs::Jval config = to_station(args[0].get("config"), true);
   vs::Jval feature = to_station(args[0].get("feature"), false);
   return omni::Json::num(static_cast<double>(
       vs::normalize_descriptor(config, feature).warnings.size()));

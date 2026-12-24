@@ -46,11 +46,11 @@ defmodule Voxgig.Station.Descriptor do
     main = mmap(mget(config, "main"))
     options = mmap(mget(config, "options"))
 
-    name = strv(main["name"])
+    name = text_or_none(main["name"])
 
     {slug, warnings} =
-      case main["slug"] do
-        s when is_binary(s) and s != "" ->
+      case text(main["slug"], "") do
+        s when s != "" ->
           {s, []}
 
         _ ->
@@ -63,8 +63,8 @@ defmodule Voxgig.Station.Descriptor do
            ]}
       end
 
-    version = if nil != main["version"], do: text(main["version"]), else: "0.0.0"
-    target = if nil != main["target"], do: text(main["target"]), else: "unknown"
+    version = text(main["version"], "0.0.0")
+    target = text(main["target"], "unknown")
 
     svr = mmap(options["server"])
 
@@ -73,13 +73,13 @@ defmodule Voxgig.Station.Descriptor do
       |> Map.keys()
       |> Enum.map(&to_string/1)
       |> Enum.sort()
-      |> Enum.map(fn k -> %{"name" => k, "value" => text(svr[k])} end)
+      |> Enum.map(fn k -> %{"name" => k, "value" => Attach.js_string(svr[k])} end)
 
-    auth_active = is_map(options["auth"])
+    auth_active = nil != options["auth"]
 
     auth = %{
       "active" => auth_active,
-      "prefix" => if(auth_active, do: strv(mget(options["auth"], "prefix")), else: ""),
+      "prefix" => text_or_none(mget(options["auth"], "prefix")),
       "secretname" => secretname_default(slug)
     }
 
@@ -115,7 +115,7 @@ defmodule Voxgig.Station.Descriptor do
       "envtoken" => envtoken(slug),
       "version" => version,
       "target" => target,
-      "base" => strv(options["base"]),
+      "base" => text_or_none(options["base"]),
       "server" => server,
       "auth" => auth,
       "entities" => entities,
@@ -140,15 +140,18 @@ defmodule Voxgig.Station.Descriptor do
 
     row = if is_boolean(fdef["strict"]), do: Map.put(row, "strict", fdef["strict"]), else: row
 
-    case fdef["transport"] do
-      nil -> row
+    case text(fdef["transport"], "") do
       "" -> row
-      transport -> Map.put(row, "transport", text(transport))
+      transport -> Map.put(row, "transport", transport)
     end
   end
 
-  defp text(v) when is_number(v), do: Attach.js_string(v)
-  defp text(v), do: to_string(v)
+  defp text(nil, alt), do: alt
+  defp text(v, _alt), do: Attach.js_string(v)
+
+  # The text of a field for which 0 and false are none.
+  defp text_or_none(v) when v in [nil, false] or v == 0, do: ""
+  defp text_or_none(v), do: Attach.js_string(v)
 
   defp entity_view(e) do
     fields =
@@ -160,7 +163,7 @@ defmodule Voxgig.Station.Descriptor do
           kind = if nonempty?(f["kind"]), do: f["kind"], else: kind_of(f["type"])
           field = %{"kind" => kind}
           field = if true == f["req"], do: Map.put(field, "req", true), else: field
-          Map.put(acc, to_string(f["name"]), field)
+          Map.put(acc, Attach.js_string(f["name"]), field)
         else
           acc
         end
@@ -182,9 +185,11 @@ defmodule Voxgig.Station.Descriptor do
               |> Enum.map(&param_of/1)
               |> Enum.reject(&is_nil/1)
 
+            orig = text_or_none(p["orig"])
+
             point = %{
-              "method" => strv(p["method"]),
-              "path" => strv(first_str(p["orig"], p["path"])),
+              "method" => text_or_none(p["method"]),
+              "path" => if("" == orig, do: text_or_none(p["path"]), else: orig),
               "params" => params
             }
 
@@ -276,9 +281,6 @@ defmodule Voxgig.Station.Descriptor do
   defp listv(v) when is_list(v), do: v
   defp listv(_), do: []
 
-  defp strv(v) when is_binary(v), do: v
-  defp strv(_), do: ""
-
   defp nonempty?(v), do: is_binary(v) and v != ""
 
   # A path parameter is written `:name`, or `{name}` as sdkgen writes it.
@@ -301,14 +303,6 @@ defmodule Voxgig.Station.Descriptor do
     do: Enum.map_join(members, "|", &kind_of/1)
 
   defp kind_of(_), do: ""
-
-  defp first_str(a, b) do
-    cond do
-      is_binary(a) and a != "" -> a
-      is_binary(b) and b != "" -> b
-      true -> ""
-    end
-  end
 
   # Convenience: the sekreto env key of this plugin's default secret name
   # (used by remediation messages; the mapping itself lives in Secrets).

@@ -490,10 +490,10 @@ DRIVERS = {
         vin['url'], vin['headers'], vin['placeholder'], vin['value']),
 
     'descriptor': lambda vin: normalize_descriptor(
-        vin['config'], vin['feature'])[0],
+        denull(vin['config']), vin['feature'])[0],
 
     'descriptorwarnings': lambda vin: len(normalize_descriptor(
-        vin['config'], vin['feature'])[1]),
+        denull(vin['config']), vin['feature'])[1]),
 
     'canonical': lambda vin: canonical_serialize(denull(vin)),
 

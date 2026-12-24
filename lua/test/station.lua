@@ -313,6 +313,8 @@ testcase('canonical: a number is written as the canonical writes it', function()
   checkeq(st.attach.header_text(-math.huge), '-Infinity')
   checkeq(st.attach.header_text(0 / 0), 'NaN')
   checkeq(st.attach.header_text(2 ^ 63), '9223372036854776000')
+  checkeq(st.canonical_serialize(st.attach.envelope_headers({ none = {}, map = st.map({}), list = { 'a' } })),
+    '{"list":["a"],"map":"[object Object]","none":[]}')
 end)
 
 -- The suite runs in Turkish too, whose capital of `i` is not `I`, which

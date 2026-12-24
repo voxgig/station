@@ -371,18 +371,10 @@ sub envelope_headers {
         next if !defined $value || 'accept-encoding' eq lc $name;
         $out{$name} =
           ref($value) eq 'ARRAY'
-          ? [ map { header_text($_) } @$value ]
-          : header_text($value);
+          ? [ map { Voxgig::Station::Descriptor::string_text($_) } @$value ]
+          : Voxgig::Station::Descriptor::string_text($value);
     }
     return \%out;
-}
-
-# What String(value) gives in the canonical, for the values a header holds.
-sub header_text {
-    my ($value) = @_;
-    return 'null' unless defined $value;
-    return $value ? 'true' : 'false' if JSON::PP::is_bool($value);
-    return "$value";
 }
 
 # Well-formed UTF-8 as text, else undef: noncharacters are text, and

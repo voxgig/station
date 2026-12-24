@@ -17,7 +17,7 @@ use crate::feature::{
     feature_sources, merge_features, resolve_order,
 };
 use crate::instance::{instance_ref, named_ref};
-use crate::jsonx::{jget, jobj, jstr, jtext, jtextof, now_ms};
+use crate::jsonx::{jget, jobj, js_string, jstr, jtext, now_ms};
 use crate::proxylink::ProxyLink;
 use crate::profile::{
     block_of, config_scope, instance_options, load_config, refapi, resolve_profile,
@@ -1489,7 +1489,7 @@ pub(crate) fn policy_allow(block: &Json) -> Option<Json> {
     let mut out: BTreeMap<String, Json> = BTreeMap::new();
     for key in ["op", "method"] {
         if let Some(Json::List(items)) = allow.get(key) {
-            let joined: Vec<String> = items.iter().map(jtextof).collect();
+            let joined: Vec<String> = items.iter().map(js_string).collect();
             out.insert(key.to_string(), jtext(joined.join(",")));
         }
     }

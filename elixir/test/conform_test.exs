@@ -480,12 +480,12 @@ defmodule Voxgig.Station.ConformTest do
   end
 
   defp driver("descriptor", [vin | _]) do
-    {descriptor, _warnings} = Descriptor.normalize(vin["config"], vin["feature"])
+    {descriptor, _warnings} = Descriptor.normalize(denull(vin["config"]), vin["feature"])
     descriptor
   end
 
   defp driver("descriptorwarnings", [vin | _]) do
-    {_descriptor, warnings} = Descriptor.normalize(vin["config"], vin["feature"])
+    {_descriptor, warnings} = Descriptor.normalize(denull(vin["config"]), vin["feature"])
     length(warnings)
   end
 

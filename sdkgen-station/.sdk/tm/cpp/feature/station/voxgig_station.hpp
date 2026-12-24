@@ -282,14 +282,6 @@ class Jval {
   }
 };
 
-// A truthy non-empty string, or the next candidate (ts `a || b || ''`).
-inline std::string first_truthy_str(const Jval& a, const Jval& b,
-                                    const std::string& deflt = "") {
-  if (a.isstr() && !a.sval.empty()) return a.sval;
-  if (b.isstr() && !b.sval.empty()) return b.sval;
-  return deflt;
-}
-
 // ---------------------------------------------------------------------
 // Errors (design station.md 14): <subject>_<condition> house grammar,
 // exact strings pinned by the `errors` corpus section.
@@ -994,13 +986,25 @@ struct Normalized {
   std::vector<std::string> warnings;
 };
 
-// Stringify a scalar the way ts String(v) reads in the config cases.
-inline std::string scalar_str(const Jval& v) {
+// What String(value) gives in JavaScript, "" for no value.
+inline std::string string_text(const Jval& v) {
   if (v.isstr()) return v.sval;
   if (v.isnum()) return number_text(v.nval);
   if (v.isbool()) return v.bval ? "true" : "false";
   if (v.isnull()) return "null";
-  return "";
+  if (v.ismap()) return "[object Object]";
+  std::string texts;
+  for (std::size_t i = 0; i < v.lval.size(); ++i) {
+    if (0 < i) texts += ',';
+    if (!v.lval[i].isnone()) texts += string_text(v.lval[i]);
+  }
+  return texts;
+}
+
+// The text of a field for which 0 and false are none.
+inline std::string text_or_none(const Jval& v) {
+  bool none = v.isnone() || (v.isbool() && !v.bval) || (v.isnum() && 0 == v.nval);
+  return none ? "" : string_text(v);
 }
 
 // A path parameter is written `:name`, or `{name}` as sdkgen writes it.
@@ -1045,13 +1049,11 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   Jval main = config.get("main");
   Jval options = config.get("options");
 
-  std::string name = main.get("name").str_or("");
+  std::string name = text_or_none(main.get("name"));
 
   Jval slugval = main.get("slug");
-  std::string slug;
-  if (slugval.isstr() && !slugval.sval.empty()) {
-    slug = slugval.sval;
-  } else {
+  std::string slug = slugval.isnone() ? "" : string_text(slugval);
+  if (slug.empty()) {
     slug = legacy_slug(name);
     out.warnings.push_back(
         "descriptor: legacy config has no main.slug; derived \"" + slug +
@@ -1059,9 +1061,9 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   }
 
   Jval vv = main.get("version");
-  std::string version = vv.isnone() ? "0.0.0" : scalar_str(vv);
+  std::string version = vv.isnone() ? "0.0.0" : string_text(vv);
   Jval tv = main.get("target");
-  std::string target = tv.isnone() ? "unknown" : scalar_str(tv);
+  std::string target = tv.isnone() ? "unknown" : string_text(tv);
 
   // server: sorted server-variable names.
   Jval server = Jval::list();
@@ -1073,7 +1075,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
     for (const auto& key : keys) {
       Jval item = Jval::map();
       item.set("name", Jval::str(key));
-      item.set("value", Jval::str(scalar_str(svr.get(key))));
+      item.set("value", Jval::str(string_text(svr.get(key))));
       server.push(item);
     }
   }
@@ -1082,13 +1084,12 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   bool auth_active = !options.get("auth").isnone();
   Jval auth = Jval::map();
   auth.set("active", Jval::boolean(auth_active));
-  auth.set("prefix",
-           Jval::str(auth_active ? options.get("auth").get("prefix").str_or("") : ""));
+  auth.set("prefix", Jval::str(text_or_none(options.get("auth").get("prefix"))));
   auth.set("secretname", Jval::str(secretname_default(slug)));
   // sdkgen writes these only where they differ from a header named Authorization.
   if (auth_active) {
     for (const char* key : {"name", "in"}) {
-      std::string text = first_truthy_str(options.get("auth").get(key), Jval::absent());
+      std::string text = options.get("auth").get(key).str_or("");
       if (!text.empty()) auth.set(key, Jval::str(text));
     }
   }
@@ -1115,7 +1116,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
                                                                         : kind_of(f.get("type"))));
             Jval req = f.get("req");
             if (req.isbool() && req.bval) fd.set("req", Jval::boolean(true));
-            fields.set(scalar_str(fname), fd);
+            fields.set(string_text(fname), fd);
           }
         }
       }
@@ -1135,9 +1136,9 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
                 continue;
               }
               Jval point = Jval::map();
-              point.set("method", Jval::str(p.get("method").str_or("")));
-              point.set("path",
-                        Jval::str(first_truthy_str(p.get("orig"), p.get("path"))));
+              std::string orig = text_or_none(p.get("orig"));
+              point.set("method", Jval::str(text_or_none(p.get("method"))));
+              point.set("path", Jval::str(orig.empty() ? text_or_none(p.get("path")) : orig));
               Jval params = Jval::list();
               Jval parts = p.get("parts");
               if (parts.islist()) {
@@ -1195,7 +1196,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
       }
       Jval ftransport = fdef.get("transport");
       if (!ftransport.isnone()) {
-        std::string role = scalar_str(ftransport);
+        std::string role = string_text(ftransport);
         if (!role.empty()) {
           f.set("transport", Jval::str(role));
         }
@@ -1211,7 +1212,7 @@ inline Normalized normalize_descriptor(const Jval& config, const Jval& active_fe
   d.set("envtoken", Jval::str(envtoken(slug)));
   d.set("version", Jval::str(version));
   d.set("target", Jval::str(target));
-  d.set("base", Jval::str(options.get("base").str_or("")));
+  d.set("base", Jval::str(text_or_none(options.get("base"))));
   d.set("server", server);
   d.set("auth", auth);
   d.set("entities", entities);
@@ -2606,11 +2607,11 @@ inline std::vector<std::string> listof(const Jval& v) {
   }
   if (v.islist()) {
     for (const auto& item : v.lval) {
-      out.push_back(scalar_str(item));
+      out.push_back(string_text(item));
     }
     return out;
   }
-  out.push_back(scalar_str(v));
+  out.push_back(string_text(v));
   return out;
 }
 
@@ -2981,7 +2982,7 @@ inline std::vector<FeatureFault> check_features(const Jval& merged,
   Jval features = descriptor.get("features");
   if (features.islist()) {
     for (const auto& row : features.lval) {
-      std::string name = scalar_str(row.get("name"));
+      std::string name = string_text(row.get("name"));
       if (0 == byname.count(name)) {
         declared.push_back(name);
       }
@@ -4639,11 +4640,11 @@ class Station {
   // answer; a cache keyed by slug but built from the first instance's
   // feature map would make descriptor_of() construction-order-dependent.
   Normalized describe(const Jval& config) {
-    std::string slug = config.get("main").get("slug").str_or("");
+    Jval slug = config.get("main").get("slug");
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (!slug.empty()) {
-        auto hit = descriptor_cache_.find(slug);
+      if (!slug.isnone()) {
+        auto hit = descriptor_cache_.find(string_text(slug));
         if (descriptor_cache_.end() != hit) {
           return hit->second;
         }
@@ -6421,7 +6422,7 @@ inline std::shared_ptr<FeatureBinding> feature_binding(const ::sdk::CtxPtr& ctx,
       }
       std::vector<std::string> parts;
       for (const auto& item : list.lval) {
-        parts.push_back(scalar_str(item));
+        parts.push_back(string_text(item));
       }
       ::sdk::map_put(allow, key, ::sdk::Value(join_strings(parts, ",")));
     }

@@ -72,9 +72,9 @@ module VoxgigStation
     main = config['main'].is_a?(Hash) ? config['main'] : {}
     options = config['options'].is_a?(Hash) ? config['options'] : {}
 
-    name = string_text(main['name'] || '')
-    slug = main['slug']
-    if slug.nil? || '' == slug
+    name = string_or_none(main['name'])
+    slug = main['slug'].nil? ? '' : string_text(main['slug'])
+    if '' == slug
       slug = legacy_slug(name)
       warnings << ('descriptor: legacy config has no main.slug; derived "' +
         slug + '" from the camel name - hyphens in the original name are lost')
@@ -89,17 +89,15 @@ module VoxgigStation
       server << { 'name' => k, 'value' => string_text(svr[k]) }
     end
 
-    auth_active = !options['auth'].nil?
+    optauth = options['auth'].is_a?(Hash) ? options['auth'] : {}
     auth = {
-      'active' => auth_active,
-      'prefix' => auth_active ? string_text(options['auth']['prefix'] || '') : '',
+      'active' => !options['auth'].nil?,
+      'prefix' => string_or_none(optauth['prefix']),
       'secretname' => secretname_default(slug),
     }
     # sdkgen writes these only where they differ from a header named Authorization.
-    if auth_active
-      %w[name in].each do |key|
-        auth[key] = options['auth'][key] if descriptor_nonempty(options['auth'][key])
-      end
+    %w[name in].each do |key|
+      auth[key] = optauth[key] if descriptor_nonempty(optauth[key])
     end
 
     entities = {}
@@ -113,7 +111,7 @@ module VoxgigStation
 
         field = { 'kind' => descriptor_nonempty(f['kind']) ? f['kind'] : descriptor_kind_of(f['type']) }
         field['req'] = true if true == f['req']
-        fields[f['name']] = field
+        fields[string_text(f['name'])] = field
       end
 
       ops = {}
@@ -124,9 +122,10 @@ module VoxgigStation
         (op['points'].is_a?(Array) ? op['points'] : []).each do |p|
           next unless p.is_a?(Hash)
 
+          orig = string_or_none(p['orig'])
           point = {
-            'method' => string_text(p['method'] || ''),
-            'path' => string_text(p['orig'] || p['path'] || ''),
+            'method' => string_or_none(p['method']),
+            'path' => '' == orig ? string_or_none(p['path']) : orig,
             'params' => (p['parts'].is_a?(Array) ? p['parts'] : [])
               .map { |s| descriptor_param_of(s) }.compact,
           }
@@ -166,9 +165,8 @@ module VoxgigStation
       row['options'] = fdef['options'] if fdef['options'].is_a?(Hash)
       row['optspec'] = fdef['optspec'] if fdef['optspec'].is_a?(Hash)
       row['strict'] = fdef['strict'] if true == fdef['strict'] || false == fdef['strict']
-      if !fdef['transport'].nil? && '' != fdef['transport']
-        row['transport'] = string_text(fdef['transport'])
-      end
+      transport = fdef['transport'].nil? ? '' : string_text(fdef['transport'])
+      row['transport'] = transport unless '' == transport
       features << row
     end
 
@@ -179,7 +177,7 @@ module VoxgigStation
       'envtoken' => envtoken(slug),
       'version' => version,
       'target' => target,
-      'base' => string_text(options['base'] || ''),
+      'base' => string_or_none(options['base']),
       'server' => server,
       'auth' => auth,
       'entities' => entities,
@@ -218,9 +216,20 @@ module VoxgigStation
     end
   end
 
-  # String(value) for a number, to_s for the rest.
+  # What String(value) gives in JavaScript, for a value JSON can hold.
   def string_text(value)
-    value.is_a?(Integer) || value.is_a?(Float) ? number_text(value) : value.to_s
+    case value
+    when nil then 'null'
+    when Integer, Float then number_text(value)
+    when Array then value.map { |one| one.nil? ? '' : string_text(one) }.join(',')
+    when Hash then '[object Object]'
+    else value.to_s
+    end
+  end
+
+  # The text of a field for which 0 and false are none.
+  def string_or_none(value)
+    [nil, false, 0].include?(value) ? '' : string_text(value)
   end
 
   # JSON.stringify's text of a string, a byte of no character as U+FFFD.

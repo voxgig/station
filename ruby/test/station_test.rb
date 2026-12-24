@@ -2154,7 +2154,7 @@ class TestCanonicalNumber < Minitest::Test
       [1_234_567.5, '1234567.5'], [1e21, '1e+21'], [100.0, '100'], [-10**400, '-Infinity'],
     ].each do |num, text|
       assert_equal text, VoxgigStation.number_text(num), text
-      assert_equal text, VoxgigStation::Attach.header_text(num), 'header ' + text
+      assert_equal text, VoxgigStation.string_text(num), 'string ' + text
       assert_equal text, link.send(:version_text, num), 'version ' + text
     end
 

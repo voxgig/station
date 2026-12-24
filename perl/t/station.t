@@ -1534,6 +1534,38 @@ subtest 'canonical: a number is written as the canonical writes it' => sub {
     );
 };
 
+# omni's runner takes 0.3 for 0.30000000000000004, and 5 for "5".
+subtest 'a descriptor holds String(value) of a number' => sub {
+    my ($descriptor) = Voxgig::Station::Descriptor::normalize_descriptor(
+        {
+            main    => { name => 0.1 + 0.2, slug => 1e21, version => 1e-7, target => 9007199254740993 },
+            options => {
+                auth   => { name => 5, prefix => 100.0 },
+                base   => -2.5,
+                server => { a    => 1.5e300, b => 0 },
+            },
+            entity => {
+                pet => {
+                    fields => [ { name => 10, kind => 'String' } ],
+                    op => { load => { points => [ { method => 1.5, orig => 0, path => 2.5 } ] } },
+                }
+            },
+            feature => { t => { transport => 0 } },
+        },
+        {}
+    );
+    is(
+        Voxgig::Station::Descriptor::canonical_serialize($descriptor),
+        '{"auth":{"active":true,"prefix":"100","secretname":"1e_21.apikey"},"base":"-2.5",'
+          . '"entities":{"pet":{"fields":{"10":{"kind":"String"}},'
+          . '"ops":{"load":{"points":[{"method":"1.5","params":[],"path":"2.5"}]}}}},'
+          . '"envtoken":"1E_21","features":[{"active":false,"name":"t","transport":"0"}],'
+          . '"name":"0.30000000000000004",'
+          . '"server":[{"name":"a","value":"1.5e+300"},{"name":"b","value":"0"}],'
+          . '"slug":"1e+21","station":1,"target":"9007199254740992","version":"1e-7"}'
+    );
+};
+
 subtest 'canonical: a surrogate with no partner is escaped' => sub {
     no warnings 'surrogate';
     is(

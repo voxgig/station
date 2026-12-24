@@ -318,11 +318,11 @@ final class AttachTest: XCTestCase {
   // What String(value) gives in the canonical, for a number past an
   // integer's range and for those JSON cannot hold.
   func testAHeaderNumberIsTheCanonicalsTextOfIt() {
-    XCTAssertEqual("9223372036854776000", Attach.headerText(.num(9_223_372_036_854_775_807.0)))
-    XCTAssertEqual("1e+21", Attach.headerText(.num(1e21)))
-    XCTAssertEqual("Infinity", Attach.headerText(.num(.infinity)))
-    XCTAssertEqual("-Infinity", Attach.headerText(.num(-.infinity)))
-    XCTAssertEqual("NaN", Attach.headerText(.num(.nan)))
+    XCTAssertEqual("9223372036854776000", Attach.stringText(.num(9_223_372_036_854_775_807.0)))
+    XCTAssertEqual("1e+21", Attach.stringText(.num(1e21)))
+    XCTAssertEqual("Infinity", Attach.stringText(.num(.infinity)))
+    XCTAssertEqual("-Infinity", Attach.stringText(.num(-.infinity)))
+    XCTAssertEqual("NaN", Attach.stringText(.num(.nan)))
   }
 
   func testAnEscapedSurrogateWithNoPartnerReadsAsTheReplacementCharacter() throws {

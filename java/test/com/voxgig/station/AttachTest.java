@@ -1446,7 +1446,7 @@ public final class AttachTest {
         {java.math.BigInteger.TEN.pow(400).negate(), "-Infinity"},
       };
       for (Object[] one : strings) {
-        checkeq(Attach.headerText(one[0]), one[1], "header " + one[1]);
+        checkeq(Attach.stringText(one[0]), one[1], "header " + one[1]);
         checkeq(Attach.numberText((Number) one[0]), one[1], "version " + one[1]);
       }
       checkeq(Attach.envelopeHeaders(map("x-n", 1e21, "x-list", List.of(Long.MAX_VALUE, 0.5))),
