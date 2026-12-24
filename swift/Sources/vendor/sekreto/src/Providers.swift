@@ -1,6 +1,7 @@
 // VENDORED: voxgig/sekreto (swift/src/Providers.swift)
 // Source: https://github.com/voxgig/sekreto @ 32b83acba90a8e4199be96f56d0cdd5f636c5dfb
 // License: MIT (c) voxgig - see repository LICENSE. Do not edit: run make vendor-refresh.
+// Repaired by station, in tools/vendor.py: sekreto-21, sekreto-22 in docs/plan/upstream.md.
 // What a provider is, what its declarative form looks like, how a provider
 // kind becomes a voxgig/plugin definition - and the four BUILT-IN kinds.
 //
@@ -303,15 +304,11 @@ public func readfile(_ path: String) -> Readout {
       return .absent
     }
 
-    // A path whose parent is a plain file, or is not there at all, really
-    // is "no secrets here" - the ENOTDIR case, which not every platform
-    // reports as a not-found error.
-    let parent = (path as NSString).deletingLastPathComponent
-    if !parent.isEmpty {
-      var isdir: ObjCBool = false
-      if !FileManager.default.fileExists(atPath: parent, isDirectory: &isdir) || !isdir.boolValue {
-        return .absent
-      }
+    // A path whose parent is a plain file really is "no secrets here" - the
+    // ENOTDIR case, which Foundation does not report as a not-found error.
+    var info = stat()
+    if 0 != stat(path, &info), ENOENT == errno || ENOTDIR == errno {
+      return .absent
     }
 
     return .failed(why(error))
@@ -440,8 +437,8 @@ public final class FileProvider: Provider {
     case .failed(let err):
       throw SekretoError("sekreto: file provider cannot read \(path): \(err)")
     case .text(let body):
-      if body.hasSuffix("\r\n") { return String(body.dropLast(2)) }
-      if body.hasSuffix("\n") { return String(body.dropLast()) }
+      // "\r\n" is one Character.
+      if body.hasSuffix("\r\n") || body.hasSuffix("\n") { return String(body.dropLast()) }
       return body
     }
   }

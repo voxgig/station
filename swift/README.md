@@ -62,10 +62,11 @@ has a target of each name. So the package carries a copy, whose imports
 name `VoxgigStationPlugin` and `VoxgigStationSekreto` instead:
 `Sources/vendor/sekreto/` holds sekreto's `src/` and `plugins/`, read
 out of git at the commit `tools/vendor.py` pins as
-`SEKRETO_SWIFT_COMMIT`, the one CI checks out. `make vendor-check`, at
-the repository root, compares it with its source, and `make
-vendor-refresh` rewrites it.
-[`Sources/vendor/VENDORED.md`](Sources/vendor/VENDORED.md) says the rest.
+`SEKRETO_SWIFT_COMMIT`, the one CI checks out, with four repairs of
+station's. `make vendor-check`, at the repository root, compares it with
+its source, and `make vendor-refresh` rewrites it.
+[`Sources/vendor/VENDORED.md`](Sources/vendor/VENDORED.md) names the
+repairs, and says the rest.
 
 `make beside-sdk` lays out a stand-in for such an SDK, builds it beside
 the port, and runs its plugin and sekreto and then this port's.

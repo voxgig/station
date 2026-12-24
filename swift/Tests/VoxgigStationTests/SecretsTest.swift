@@ -15,10 +15,11 @@ import XCTest
 #endif
 
 /// A vault that speaks KV v2 as sekreto's hashicorp kind reads it: fields
-/// by path. `status`, when set, answers every read, and `entering` runs
-/// before each answer, with the request's count from 1.
+/// by path. `body` or `status`, when set, answers every read, and `entering`
+/// runs before each answer, with the request's count from 1.
 final class StubVault {
   var secrets: [String: [String: String]] = [:]
+  var body: String? = nil
   var status: Int? = nil
   var entering: ((Int) -> Void)? = nil
   private(set) var port: UInt16 = 0
@@ -82,9 +83,11 @@ final class StubVault {
 
     let mark = "/v1/secret/data/"
     let fields = req.path.hasPrefix(mark) ? secrets[String(req.path.dropFirst(mark.count))] : nil
-    let code = status ?? (nil == fields ? 404 : 200)
+    let code = status ?? (nil == fields && nil == body ? 404 : 200)
     let rows = (fields ?? [:]).map { quoted($0.key) + ":" + quoted($0.value) }
-    let body = 200 == code ? #"{"data":{"data":{"# + rows.joined(separator: ",") + "}}}" : "{}"
+    let body =
+      self.body
+      ?? (200 == code ? #"{"data":{"data":{"# + rows.joined(separator: ",") + "}}}" : "{}")
     let head =
       "HTTP/1.1 \(code) Answer\r\nContent-Type: application/json\r\n"
       + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
@@ -230,6 +233,50 @@ final class SecretsTest: XCTestCase {
     XCTAssertTrue(err.message.contains("dotenv provider cannot read"), err.message)
   }
 
+  // Root enters a folder whatever its mode, but no loop of links.
+  func testAStoreBeneathAFolderThatCannotBeEnteredErrs() throws {
+    let dir = try folder()
+    let files = FileManager.default
+    try files.createSymbolicLink(atPath: dir + "/loop", withDestinationPath: dir + "/loop")
+    try files.createDirectory(atPath: dir + "/locked/deep", withIntermediateDirectories: true)
+    XCTAssertEqual(0, chmod(dir + "/locked", 0))
+    addTeardownBlock { chmod(dir + "/locked", 0o700) }
+
+    let weaker = memory(["STATIONTEST_DEEP_APIKEY": .str("weaker")])
+    func ask(_ at: String) throws -> [SecretBroker] {
+      return try [
+        broker(.map(["kind": .str("file"), "dir": .str(dir + at)]), weaker),
+        broker(.map(["kind": .str("dotenv"), "file": .str(dir + at + "/.env")]), weaker),
+      ]
+    }
+    for at in ["/loop", "/loop/deep"] + (0 == geteuid() ? [] : ["/locked", "/locked/deep"]) {
+      for broker in try ask(at) {
+        let err = try stationError { try broker.value("p", "stationtest_deep.apikey") }
+        XCTAssertEqual("station_secret_error", err.code, at)
+        XCTAssertTrue(err.message.contains("provider cannot read"), err.message)
+      }
+    }
+
+    try write(dir + "/plain", "")
+    for at in ["/absent/deep", "/plain", "/plain/deep"] {
+      for broker in try ask(at) {
+        XCTAssertEqual("weaker", try broker.value("p", "stationtest_deep.apikey"), at)
+      }
+    }
+  }
+
+  func testASecretFileLosesOneLineEnd() throws {
+    let dir = try folder()
+    for (text, want) in [
+      ("value\r\n", "value"), ("value\n", "value"), ("value", "value"), ("value\n\n", "value\n"),
+      ("value\r\n\r\n", "value\r\n"),
+    ] {
+      try write(dir + "/STATIONTEST_END_APIKEY", text)
+      let broker = try broker(.map(["kind": .str("file"), "dir": .str(dir)]))
+      XCTAssertEqual(want, try broker.value("p", "stationtest_end.apikey"), text.debugDescription)
+    }
+  }
+
   func testAnEarlierHitNeverReachesALaterStore() throws {
     env("STATIONTEST_ONE_APIKEY", "from-env")
     let vault = try vault()
@@ -279,6 +326,24 @@ final class SecretsTest: XCTestCase {
     XCTAssertEqual(
       "station_secret_no_value",
       try stationError { try broker.value("p", "stationtest_absent.apikey") }.code, "a miss")
+  }
+
+  // An accent after a quote makes one Character with it, as "\r\n" does.
+  func testAVaultsAnswerIsReadAsJavaScriptReadsIt() throws {
+    let answer = { (value: String) in
+      "{\r\n  \"data\": {\r\n    \"data\": { \"apikey\": \"\(value)\" }\r\n  }\r\n}\r\n"
+    }
+    for (sent, want) in [
+      ("k", "k"), (#"\ud83d\ude00"#, "\u{1F600}"), (#"\ud83d\u0041"#, "\u{FFFD}A"),
+      ("\u{301}k", "\u{301}k"), (#"\u0041"# + "\u{301}", "A\u{301}"), (#"\r\n"#, "\r\n"),
+    ] {
+      let broker = try broker(at(try vault { $0.body = answer(sent) }))
+      let got = try broker.value("p", "stationtest_vault.apikey")
+      XCTAssertEqual(Array(want.utf8), Array(got.utf8), sent)
+    }
+    let broken = try broker(at(try vault { $0.body = answer(#"\u+041"#) }))
+    let err = try stationError { try broken.value("p", "stationtest_vault.apikey") }
+    XCTAssertTrue(err.message.contains("malformed response"), err.message)
   }
 
   func testAVaultThatCannotAnswerErrsAndNeverFallsThrough() throws {

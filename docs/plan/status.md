@@ -676,11 +676,12 @@ wrong status file is worse than none.**
 ## How this snapshot was checked
 
 - **W7.4's swift part, run here on its branch**, with swift 6.4.1 on
-  Linux and the daemon built. The whole suite passes, 166 cases where
+  Linux and the daemon built. The whole suite passes, 169 cases where
   `main` passes 151, and so do `make -C swift build-clean` and
-  `beside-sdk`. Of eighteen deliberate breaks seventeen fail the suite,
-  and leaving out sekreto's own `redact` goes unseen, as in the
-  canonical. Two taskpad SDKs sdkgen 4.60.0 generated in swift, with
+  `beside-sdk`. Of twenty-six deliberate breaks twenty-five fail the
+  suite, and leaving out sekreto's own `redact` goes unseen, as in the
+  canonical. Of 20,000 texts the copy's reader refused 881 that node
+  reads, and since its repair none. Two taskpad SDKs sdkgen 4.60.0 generated in swift, with
   `secrets` and without, build beside the port, and the first passes its
   own 159 cases, 3 of them skipped. An application over each sends the
   credential a vault, a dotenv file and the environment hold, and sends
@@ -2008,8 +2009,8 @@ on sdkgen's side.
 ## Pick this up first
 
 The hold of D-2026-11-19-1 lifted with the checkpoint. **W2.33**, a
-small repair in dart and elixir, is next, and the rest waits on the
-owner.
+small repair in dart and elixir, and **W2.34**, one in java, are next,
+and the rest waits on the owner.
 
 1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
@@ -2473,7 +2474,7 @@ is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sekreto-13` to `sekreto-17`, `sekreto-19`, `sekreto-20`, `plugin-14`
+`sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-22`, `plugin-14`
 to `plugin-22`, and `omni-4`.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
@@ -2504,7 +2505,10 @@ git push origin --delete chore/comment-policy \
   that copy. A lookup that reached a vault, a dotenv file or any other
   store but the environment failed, and is answered now. A store that
   cannot answer still fails the lookup, which never falls through, and a
-  kind the port lacks is refused at `open()`.
+  kind the port lacks is refused at `open()`. The copy carries four
+  repairs of station's, three of them found by the review: a store
+  beneath a locked folder was passed over, and a Windows line end cost a
+  secret file its last letter and a vault its answer.
 - **W4.4: CI's struct pin is written, for the maintainer to apply**
   (2026-12-24, voxgig/station#241). `build.yml` asked for it once every port had taken Stage
   5's tranche, which was so from 2026-12-15, while the register went on

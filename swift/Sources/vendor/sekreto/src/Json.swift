@@ -1,6 +1,7 @@
 // VENDORED: voxgig/sekreto (swift/src/Json.swift)
 // Source: https://github.com/voxgig/sekreto @ 32b83acba90a8e4199be96f56d0cdd5f636c5dfb
 // License: MIT (c) voxgig - see repository LICENSE. Do not edit: run make vendor-refresh.
+// Repaired by station, in tools/vendor.py: sekreto-18, sekreto-21 in docs/plan/upstream.md.
 // Minimal JSON support for sekreto.
 //
 // sekreto adds no third-party dependencies, so it carries just enough JSON
@@ -212,7 +213,7 @@ public indirect enum Json {
   public static func parse(_ text: String?) -> Json? {
     guard let text = text, !text.isEmpty else { return nil }
 
-    var reader = Reader(Array(text))
+    var reader = Reader(Array(text.unicodeScalars))
     reader.skip()
 
     guard let value = reader.value(0) else { return nil }
@@ -233,10 +234,10 @@ public indirect enum Json {
     // with a stack overflow.
     static let MAXDEPTH = 128
 
-    let text: [Character]
+    let text: [Unicode.Scalar]
     var at: Int = 0
 
-    init(_ text: [Character]) {
+    init(_ text: [Unicode.Scalar]) {
       self.text = text
     }
 
@@ -275,7 +276,7 @@ public indirect enum Json {
 
     /// A literal is matched WHOLE: `tru` and `nullx` are not values.
     mutating func word(_ want: String) -> Bool {
-      for expect in want {
+      for expect in want.unicodeScalars {
         guard !done, text[at] == expect else { return false }
         at += 1
       }
@@ -360,7 +361,7 @@ public indirect enum Json {
         if "\"" == ch { return out }
 
         if "\\" != ch {
-          out.append(ch)
+          out.unicodeScalars.append(ch)
           continue
         }
 
@@ -378,18 +379,41 @@ public indirect enum Json {
         case "r": out.append("\r")
         case "t": out.append("\t")
         case "u":
-          guard at + 4 <= text.count else { return nil }
-          let digits = String(text[at..<(at + 4)])
-          at += 4
-          guard let code = UInt32(digits, radix: 16), let scalar = Unicode.Scalar(code) else {
-            return nil
-          }
-          out.append(Character(scalar))
+          guard let scalar = unicode() else { return nil }
+          out.unicodeScalars.append(scalar)
         default: return nil
         }
       }
 
       return nil
+    }
+
+    /// The rest of a `\u` escape as one scalar. A high surrogate joins the
+    /// low one escaped after it; a half on its own is U+FFFD.
+    mutating func unicode() -> Unicode.Scalar? {
+      guard var code = hexunit(at) else { return nil }
+      at += 4
+
+      if 0xD800 <= code, 0xDBFF >= code, at + 1 < text.count,
+        "\\" == text[at], "u" == text[at + 1],
+        let low = hexunit(at + 2), 0xDC00 <= low, 0xDFFF >= low
+      {
+        at += 6
+        code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+      }
+
+      return Unicode.Scalar(code) ?? "\u{FFFD}"
+    }
+
+    /// Four hex digits as one UTF-16 code unit.
+    func hexunit(_ from: Int) -> UInt32? {
+      guard from + 4 <= text.count else { return nil }
+      var code: UInt32 = 0
+      for ch in text[from..<(from + 4)] {
+        guard let digit = UInt32(String(ch), radix: 16) else { return nil }
+        code = code * 16 + digit
+      }
+      return code
     }
 
     mutating func num() -> Json? {
@@ -399,14 +423,14 @@ public indirect enum Json {
 
       while !done {
         let ch = text[at]
-        if ch.isNumber || "." == ch || "e" == ch || "E" == ch || "-" == ch || "+" == ch {
+        if "0"..."9" ~= ch || "." == ch || "e" == ch || "E" == ch || "-" == ch || "+" == ch {
           at += 1
         } else {
           break
         }
       }
 
-      let span = String(text[start..<at])
+      let span = String(String.UnicodeScalarView(text[start..<at]))
 
       // `1e999` parses to infinity, which JSON has no notation for and
       // which would later blow up a token-expiry computation.

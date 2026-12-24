@@ -15,12 +15,29 @@ its own. Swift source names the modules it imports, so that takes a copy.
 | `sekreto/src/` | sekreto's `swift/src/`, all of it | `VoxgigStationSekreto` | the core: the chain, redaction, and the four built-in kinds `env`, `memory`, `dotenv` and `file` |
 | `sekreto/plugins/` | sekreto's `swift/plugins/`, all of it | `VoxgigStationSekretoPlugins` | the ten plugin kinds, which the broker hands sekreto as `allplugins`, as the typescript, go and python brokers hand theirs |
 
-Every file opens with a three-line stamp. Below it, a file is sekreto's
-at `SEKRETO_SWIFT_COMMIT` in `tools/vendor.py`, the commit CI's sekreto
-checkout holds, but for its module names: `VoxgigPlugin` becomes
-`VoxgigStationPlugin`, and `import Sekreto` becomes `import
-VoxgigStationSekreto`. `tools/vendor.py` fails on any other import that
-is not Foundation's or Dispatch's, which this package could not resolve.
+Every file opens with a stamp. Below it, a file is sekreto's at
+`SEKRETO_SWIFT_COMMIT` in `tools/vendor.py`, the commit CI's sekreto
+checkout holds, but for its module names and four repairs.
+
+`VoxgigPlugin` becomes `VoxgigStationPlugin`, and `import Sekreto`
+becomes `import VoxgigStationSekreto`. `tools/vendor.py` fails on any
+other import that is not Foundation's or Dispatch's, which this package
+could not resolve.
+
+The repairs are faults of sekreto's Swift port that station does not wait
+for, each with its row in `docs/plan/upstream.md`. `SWIFT_REPAIRS` in
+`tools/vendor.py` holds them, and a repaired file's stamp names its rows:
+
+| file | what it does here | row |
+|---|---|---|
+| `src/Json.swift` | reads a vault's answer by Unicode scalar, as Swift takes `\r\n` for one `Character`, and a quote and the accent after it too | `sekreto-21` |
+| `src/Json.swift` | joins a character past U+FFFF that is written as two escapes, as sekreto's `main` does | `sekreto-18` |
+| `src/Providers.swift` | takes the line end from a secret file that ends in `\r\n`, and not the letter before it | `sekreto-21` |
+| `src/Providers.swift` | fails a lookup whose store lies beneath a folder the process may not enter, where sekreto passes it over | `sekreto-22` |
+
+The text a repair replaces has to be there once, or `tools/vendor.py`
+stops. So a newer pin says which repairs it no longer needs, and those
+leave `SWIFT_REPAIRS`.
 
 plugin is not here. Its Swift port imports no module of its own, so
 `Package.swift` builds it from a checkout, as `VoxgigStationPlugin`, and
