@@ -124,7 +124,7 @@ internal static partial class Program
     private static readonly Subject INSTANCE = args =>
     {
         Dictionary<string, object> profile = Profile.ResolveProfile(
-            Descriptor.GetProp(args[0], "config"),
+            Denull(Descriptor.GetProp(args[0], "config")),
             Convert.ToString(Descriptor.GetProp(args[0], "profile")));
         if (!(Descriptor.GetProp(args[0], "ref") is string ref_))
         {
@@ -887,6 +887,13 @@ internal static partial class Program
         return new Station(Map("config", config));
     }
 
+    // A broker over the chain as a station resolves it.
+    private static SecretBroker ChainBroker(params object[] providers)
+    {
+        return new SecretBroker(Profile.ResolveProfile(Map("station", 1, "profiles",
+            Map("default", Map("secrets", Map("providers", Vals(providers))))), "default")["providers"]);
+    }
+
     // The embedded-config shape a generated SDK carries, small.
     private static Dictionary<string, object> SdkConfig(string name, string slug)
     {
@@ -1166,6 +1173,27 @@ internal static partial class Program
             {
                 Check("station_secret_no_value" == err.Code, "miss code");
             }
+        });
+
+        TestCase("broker: a memory store's number is its text, and a null falls through", () =>
+        {
+            SecretBroker broker = ChainBroker(
+                Map("kind", "memory", "values", Map("PAD_APIKEY", 1e-7, "ODD_APIKEY", null)),
+                Map("kind", "memory", "values", new Dictionary<string, string>
+                {
+                    ["PAD_APIKEY"] = "weaker", ["ODD_APIKEY"] = "odd-key",
+                }));
+            Check("1e-7" == broker.Value("pad", "pad.apikey"), "the number");
+            Check("odd-key" == broker.Value("odd", "odd.apikey"), "the null");
+            Check("k=[redacted]" == broker.Scrub("k=1e-7"), "scrubbed as it was sent");
+        });
+
+        TestCase("broker: a memory store reads a map the application fills in after open", () =>
+        {
+            var values = Map("PAD_APIKEY", null);
+            SecretBroker broker = ChainBroker(Map("kind", "memory", "values", values));
+            values["PAD_APIKEY"] = "filled";
+            Check("filled" == broker.Value("pad", "pad.apikey"), "filled");
         });
 
         TestCase("broker: every form is matched against the original text", () =>

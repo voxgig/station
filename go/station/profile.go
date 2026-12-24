@@ -181,8 +181,8 @@ func SelectProfile(optProfile string) string {
 // ResolvedProfile is the merged view a Station runs on.
 type ResolvedProfile struct {
 	Name string
-	// Providers is the sekreto ProviderSpec chain, verbatim JSON shapes
-	// (design §5.2 - station neither extends nor validates it).
+	// Providers is the sekreto ProviderSpec chain, a memory store's values
+	// as text (design §5.2 - station neither extends nor validates it).
 	Providers []any
 	Api       map[string]map[string]any
 	Sdk       map[string]map[string]any
@@ -296,6 +296,10 @@ func ResolveProfile(config map[string]any, profileName string) (*ResolvedProfile
 	if nil == providers {
 		providers = []any{map[string]any{"kind": "env"}}
 	}
+	chain := make([]any, len(providers))
+	for i, provider := range providers {
+		chain[i] = textValues(provider)
+	}
 
 	baseApi := asMap(base["api"])
 	overApi := asMap(overlay["api"])
@@ -339,7 +343,7 @@ func ResolveProfile(config map[string]any, profileName string) (*ResolvedProfile
 	}
 
 	return &ResolvedProfile{
-		Name: profileName, Providers: providers, Api: api, Sdk: sdk,
+		Name: profileName, Providers: chain, Api: api, Sdk: sdk,
 	}, nil
 }
 
@@ -397,4 +401,24 @@ func providersOf(profile map[string]any) []any {
 		return providers
 	}
 	return nil
+}
+
+// textValues writes a memory store's values as text, the one thing
+// sekreto's store takes. A null is no value, and stays one.
+func textValues(provider any) any {
+	texts, is := mapEntries(asMap(provider)["values"])
+	if !is {
+		return provider
+	}
+	for key, value := range texts {
+		if nil != value {
+			texts[key] = stringText(value)
+		}
+	}
+	out := map[string]any{}
+	for key, value := range asMap(provider) {
+		out[key] = value
+	}
+	out["values"] = texts
+	return out
 }

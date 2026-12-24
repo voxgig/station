@@ -2256,6 +2256,45 @@ subtest 'warm answers a hoisted credential for its own instance alone' => sub {
     );
 };
 
+subtest 'a memory store: a number is its text, an undef falls through' => sub {
+    reset_env();
+    my $st = Voxgig::Station->new(
+        {
+            config => {
+                station  => 1,
+                profiles => {
+                    default => {
+                        secrets => {
+                            providers => [
+                                { kind => 'memory', values => { PAD_APIKEY => 1e-7, ODD_APIKEY => undef } },
+                                { kind => 'memory', values => { PAD_APIKEY => 'weaker', ODD_APIKEY => 'odd-key' } },
+                            ]
+                        }
+                    }
+                },
+            }
+        }
+    );
+    is( $st->{broker}->value( 'pad', 'pad.apikey' ), '1e-7',    'the number' );
+    is( $st->{broker}->value( 'odd', 'odd.apikey' ), 'odd-key', 'the undef' );
+    is( $st->{broker}->scrub('k=1e-7'),              'k=[redacted]', 'scrubbed as it was sent' );
+};
+
+subtest 'a memory store reads a map the application fills in after open' => sub {
+    reset_env();
+    my $values = { PAD_APIKEY => undef };
+    my $st     = Voxgig::Station->new(
+        {
+            config => {
+                station  => 1,
+                profiles => { default => { secrets => { providers => [ { kind => 'memory', values => $values } ] } } },
+            }
+        }
+    );
+    $values->{PAD_APIKEY} = 'filled';
+    is( $st->{broker}->value( 'pad', 'pad.apikey' ), 'filled' );
+};
+
 subtest 'the broker caches by secret name, not by instance' => sub {
     reset_env();
     my $st = Voxgig::Station->new( { config => undef } );

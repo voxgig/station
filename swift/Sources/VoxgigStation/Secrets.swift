@@ -157,9 +157,9 @@ public final class SecretBroker {
       .joined(separator: "_").uppercased()
   }
 
-  // The provider chain, in sekreto's own declarative ProviderSpec form,
-  // passed through untouched (design 5.2). An empty or absent chain is
-  // the default [{kind: 'env'}] - today's behaviour.
+  // The provider chain, in sekreto's own declarative ProviderSpec form
+  // (design 5.2). An empty or absent chain is the default
+  // [{kind: 'env'}] - today's behaviour.
   private let providers: [Json]
 
   // Values hoisted by adopt-style binding from a resident options apikey

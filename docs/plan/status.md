@@ -1,8 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.30: where a
-descriptor's text field or an envelope's header holds a value that is
-not text, every port writes what JavaScript's `String(value)` gives.
+Snapshot, **2026-12-17**. `main`'s last code change is W2.32: where a
+memory store in `station.json` holds a value that is not text, every
+port and the daemon hand on what JavaScript's `String(value)` gives, and
+a null is no value. The canonical raised on a number in a URL's query,
+go refused the chain, rust asked the next store, and for a null go,
+elixir and the daemon sent an empty credential and dart the word `null`.
+Before it came W2.30 (voxgig/station#239): where a descriptor's text
+field or an envelope's header holds a value that is not text, every port
+writes what JavaScript's `String(value)` gives.
 Seven ports left a number out of the name, the base, the prefix and the
 method, python wrote `True`, perl kept 15 digits, and lua wrote a list
 as its address. Before it came W2.28's sixth and last part
@@ -657,6 +663,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.32, run here on its branch**, with the daemon built, on the
+  toolchains of the parts before it. `make -C <port> test`, or `npm
+  test` in typescript, passes in each of the sixteen ports, and so do
+  the daemon's tests, `make e2e-test` and `make fixtures-test`. The
+  corpus's two new entries pass in every port, and on `main`'s source
+  each port fails. Of 17 values each store answers what JavaScript's
+  `String(value)` gives, but for `{}` in php; on `main`'s source each of
+  the fifteen that take sekreto misses 2 to 15. Ninety-eight deliberate
+  breaks each fail a suite, and an unbroken copy passes in each port.
+  `make comments comments-test version-check omni-isolation
+  vendor-check` pass, and every pending patch still applies.
 - **W2.30, run here on its branch**, with the daemon built, on the
   toolchains of the parts before it. `make -C <port> test`, or `npm
   test` in typescript, passes in each of the sixteen ports, and so do
@@ -1894,9 +1911,10 @@ as a list.
 refuse a path parameter of `.` or `..`, as a generated SDK does, since a
 server reads the path as another route.
 
-**W2.32 is not started**: a memory store's value that is a number or a
-boolean reaches the canonical's scrub as it is, which raises. c and cpp
-hand it out as text, and the other ports are not compared yet.
+**W2.32 is done**: a memory store's value in `station.json` that is not
+text is handed on as JavaScript's `String(value)`, in every port and the
+daemon, and a null is no value. One difference stays php's own: it reads
+`{}` as a list.
 
 **W2.26 is done**: in typescript, javascript, python, ruby, dart, cpp
 and elixir, a lookup a refresh overtakes answers its caller but caches
@@ -1947,11 +1965,10 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. W2.32 waits on
-nobody. The rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. What is left
+waits on the owner.
 
-1. **W2.32**, a memory store's value that is not text.
-2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -1959,8 +1976,8 @@ nobody. The rest waits on the owner.
    starts it, and what a write scope is (below). csharp's, elixir's
    and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W8.7, W4.2, W3.12, W4.6,
-   W6.2 and all of W6.4 but its config reload.
+   W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W8.7, W4.2,
+   W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
 
 Each lands in its own pull request, under D-2026-12-04-1.
 
@@ -2413,7 +2430,7 @@ is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sekreto-13` to `sekreto-16`, `plugin-14` to `plugin-22`, and `omni-4`.
+`sekreto-13` to `sekreto-17`, `plugin-14` to `plugin-22`, and `omni-4`.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
@@ -2436,8 +2453,15 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.32: a memory store's value is text, whatever `station.json`
+  holds** (2026-12-24). The canonical handed a number on as it was,
+  which no scrub could read; go and the daemon refused the chain; rust
+  went on to the next store; java, csharp and php wrote it in their own
+  way; and a null went out as an empty credential in go, elixir and the
+  daemon, and as the word `null` in dart. The resolver makes text of
+  each value now, before a store is built, and a null is a miss.
 - **W2.30: a descriptor's text fields hold JavaScript's text of any
-  value** (2026-12-24). The canonical writes `String(value)` in each,
+  value** (2026-12-24, voxgig/station#239). The canonical writes `String(value)` in each,
   and fourteen ports wrote some values otherwise: nothing for a number
   or a boolean in the name, the base, the prefix or the method in seven,
   `True` in python, 15 digits in perl, and a list's address in lua. An

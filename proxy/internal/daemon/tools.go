@@ -736,12 +736,8 @@ func callQuery(args map[string]any) (map[string]string, *toolError) {
 	for _, name := range sortedKeysOf(given) {
 		switch value := given[name].(type) {
 		case nil:
-		case string:
-			query[name] = value
-		case bool:
-			query[name] = strconv.FormatBool(value)
-		case float64:
-			query[name] = jsjson.Number(value)
+		case string, bool, float64:
+			query[name] = jsjson.String(value)
 		default:
 			return nil, &toolError{Code: CodeForwardInvalid,
 				Message: fmt.Sprintf("query %q must be a string, number or boolean", name)}

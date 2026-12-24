@@ -334,6 +334,13 @@ public final class Profile {
       env.put("kind", "env");
       providers = List.of(env);
     }
+    if (providers instanceof List) {
+      List<Object> chain = new ArrayList<>();
+      for (Object provider : (List<?>) providers) {
+        chain.add(textValues(provider));
+      }
+      providers = chain;
+    }
 
     // Plugin raises its own error on a key outside the ref grammar, and a
     // profile resolved without validation must still refuse it as station.
@@ -391,6 +398,22 @@ public final class Profile {
     out.put("providers", providers);
     out.put("api", api);
     out.put("sdk", sdk);
+    return out;
+  }
+
+  // sekreto's memory store hands a value on as the config holds it, and a
+  // credential is text. A null is no value, and stays one.
+  private static Object textValues(Object provider) {
+    Object held = Descriptor.getprop(provider, "values");
+    if (!(held instanceof Map) || ((Map<?, ?>) held).values().stream()
+        .allMatch(value -> null == value || value instanceof String)) {
+      return provider;
+    }
+    Map<String, Object> texts = new LinkedHashMap<>();
+    Descriptor.asmap(held).forEach((name, value) ->
+        texts.put(name, null == value ? null : Attach.stringText(value)));
+    Map<String, Object> out = new LinkedHashMap<>(Descriptor.asmap(provider));
+    out.put("values", texts);
     return out;
   }
 

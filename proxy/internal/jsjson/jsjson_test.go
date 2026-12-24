@@ -48,6 +48,21 @@ func TestNumberIsStringOfTheDouble(t *testing.T) {
 	}
 }
 
+func TestStringIsStringOfTheValue(t *testing.T) {
+	for text, want := range map[string]string{
+		`"a"`: "a", `null`: "null", `true`: "true", `1e21`: "1e+21",
+		`[1,null,"a",[2,[]],{}]`: "1,,a,2,,[object Object]", `{"a":1}`: "[object Object]",
+	} {
+		var value any
+		if err := Unmarshal([]byte(text), &value); err != nil {
+			t.Fatal(err)
+		}
+		if got := String(value); got != want {
+			t.Errorf("String(%s) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestEscapeIsTheTextBetweenTheQuotes(t *testing.T) {
 	if got, want := Escape("k\"1\\2&<\n"), `k\"1\\2&<\n`; got != want {
 		t.Errorf("Escape = %s, want %s", got, want)

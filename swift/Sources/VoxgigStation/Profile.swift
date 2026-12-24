@@ -411,10 +411,19 @@ public enum Profile {
 
     return .map([
       "name": .str(profileName),
-      "providers": providers,
+      "providers": .list((providers.asList ?? []).map(textValues)),
       "api": .map(api),
       "sdk": .map(sdk),
     ])
+  }
+
+  // sekreto's memory store takes text. A null is no value, and stays one.
+  private static func textValues(_ provider: Json) -> Json {
+    guard case .map(var spec) = provider, case .map(let held)? = spec["values"] else {
+      return provider
+    }
+    spec["values"] = .map(held.mapValues { $0.isNull ? .null : .str(Attach.stringText($0)) })
+    return .map(spec)
   }
 
   /// A configured secret name sekreto would reject is caught at profile

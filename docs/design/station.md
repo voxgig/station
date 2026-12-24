@@ -850,6 +850,16 @@ neither extends nor validates sekreto's `ProviderSpec` grammar (§19):
 every provider sekreto gains is available the day it lands, and
 sekreto's own error message is the one the developer sees.
 
+Station rewrites one thing in it. A provider's `values`, the map a
+memory store answers from, may hold any JSON, and a credential is text.
+So each value there that is not text becomes JavaScript's
+`String(value)`, `12345678` as the text `12345678`, whatever the
+provider's kind. A null stays a null: the store has no such value, and
+the next one is asked. Station does this where it resolves the profile,
+before any store is built, in every port and in the daemon. A provider
+an application passes in as an object, with a `lookup` of its own, is
+handed on as it is.
+
 Transparent resolution is the default and the reason sekreto exists:
 the first store that has it wins, and moving a secret from `.env` to a
 vault is a config change, not a code change. Station adds nothing to

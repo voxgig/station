@@ -157,7 +157,7 @@ public final class StationTest {
   static final Subject INSTANCE = args -> {
     Map<?, ?> vin = (Map<?, ?>) args[0];
     Map<String, Object> profile =
-        Profile.resolveProfile(vin.get("config"), String.valueOf(vin.get("profile")));
+        Profile.resolveProfile(denull(vin.get("config")), String.valueOf(vin.get("profile")));
     if (!(vin.get("ref") instanceof String)) {
       return profile;
     }
@@ -767,6 +767,13 @@ public final class StationTest {
   // instance and from any station.json on disk.
   static Station memoryStation(Map<String, Object> values, Map<String, Object> plugin) {
     return memoryStation(values, plugin, null);
+  }
+
+  // A broker over the chain as a station resolves it.
+  static SecretBroker chainBroker(Object... providers) {
+    Map<String, Object> config = map("station", 1, "profiles",
+        map("default", map("secrets", map("providers", List.of(providers)))));
+    return new SecretBroker(Profile.resolveProfile(config, "default").get("providers"));
   }
 
   static Map<String, Object> warmHoisted(Map<String, Object> values, List<String> names) {
@@ -1717,6 +1724,22 @@ public final class StationTest {
       } catch (StationError err) {
         check("station_secret_no_value".equals(err.code), "miss code");
       }
+    });
+
+    testcase("broker: a memory store's number is its text, and a null falls through", () -> {
+      SecretBroker broker = chainBroker(
+          map("kind", "memory", "values", map("PAD_APIKEY", 1e-7, "ODD_APIKEY", null)),
+          map("kind", "memory", "values", map("PAD_APIKEY", "weaker", "ODD_APIKEY", "odd-key")));
+      checkeq(broker.value("pad", "pad.apikey"), "1e-7", "the number");
+      checkeq(broker.value("odd", "odd.apikey"), "odd-key", "the null");
+      checkeq(broker.scrub("k=1e-7"), "k=[redacted]", "scrubbed as it was sent");
+    });
+
+    testcase("broker: a memory store reads a map the application fills in after open", () -> {
+      Map<String, Object> values = map("PAD_APIKEY", null);
+      SecretBroker broker = chainBroker(map("kind", "memory", "values", values));
+      values.put("PAD_APIKEY", "filled");
+      checkeq(broker.value("pad", "pad.apikey"), "filled", "filled");
     });
 
     testcase("broker: the resolution cache is keyed by SECRET NAME", () -> {

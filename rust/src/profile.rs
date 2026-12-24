@@ -9,7 +9,7 @@ use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::descriptor::canonical_serialize;
 use crate::error::StationError;
-use crate::jsonx::{jget, jmap, jobj, jstr, jtext};
+use crate::jsonx::{jget, jmap, jobj, js_string, jstr, jtext};
 use crate::shape::check_keys;
 
 pub fn find_config_file(from: Option<&Path>) -> Option<PathBuf> {
@@ -233,7 +233,7 @@ pub fn select_profile(opt_profile: Option<&str>) -> String {
 #[derive(Clone, Debug)]
 pub struct ResolvedProfile {
     pub name: String,
-    /// sekreto ProviderSpec forms, verbatim from station.json (§5.2).
+    /// sekreto ProviderSpec forms, a memory store's values as text (§5.2).
     pub providers: Vec<Json>,
     pub api: BTreeMap<String, Json>,
     pub sdk: BTreeMap<String, Json>,
@@ -348,7 +348,10 @@ pub fn resolve_profile(
     let providers: Vec<Json> = jget(overlay, "secrets")
         .and_then(|s| jlist_of(s, "providers"))
         .or_else(|| jget(base, "secrets").and_then(|s| jlist_of(s, "providers")))
-        .unwrap_or_else(|| vec![crate::jsonx::jobj(vec![("kind", Json::Str("env".to_string()))])]);
+        .unwrap_or_else(|| vec![crate::jsonx::jobj(vec![("kind", Json::Str("env".to_string()))])])
+        .into_iter()
+        .map(text_values)
+        .collect();
 
     let base_api = jmap(base, "api");
     let over_api = jmap(overlay, "api");
@@ -451,6 +454,19 @@ fn jlist_of(val: &Json, key: &str) -> Option<Vec<Json>> {
         Some(Json::List(items)) => Some(items.clone()),
         _ => None,
     }
+}
+
+/// A provider with a memory store's values as text, the one thing sekreto's
+/// store takes. A null is no value, and stays one.
+fn text_values(mut provider: Json) -> Json {
+    if let Json::Map(spec) = &mut provider {
+        if let Some(Json::Map(held)) = spec.get_mut("values") {
+            for value in held.values_mut().filter(|v| !matches!(v, Json::Null)) {
+                *value = Json::Str(js_string(value));
+            }
+        }
+    }
+    provider
 }
 
 /// The block that governs an instance: its own, else its api's.

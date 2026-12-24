@@ -175,6 +175,21 @@ fn broker_miss_is_no_value_error_is_error() {
 }
 
 #[test]
+fn a_memory_stores_number_is_its_text_and_a_null_falls_through() {
+    let config = parse(
+        r#"{ "station": 1, "profiles": { "default": { "secrets": { "providers": [
+          { "kind": "memory", "values": { "PAD_APIKEY": 1e-7, "ODD_APIKEY": null } },
+          { "kind": "memory", "values": { "PAD_APIKEY": "weaker", "ODD_APIKEY": "odd-key" } }
+        ] } } } }"#,
+    );
+    let profile = resolve_profile(Some(&config), "default").expect("a profile");
+    let broker = SecretBroker::new(&profile.providers).unwrap();
+    assert_eq!("1e-7", broker.value("pad", "pad.apikey").unwrap());
+    assert_eq!("odd-key", broker.value("odd", "odd.apikey").unwrap());
+    assert_eq!("k=[redacted]", broker.scrub("k=1e-7"));
+}
+
+#[test]
 fn broker_scrub_has_no_length_floor() {
     let broker = SecretBroker::new(&[parse(r#"{ "kind": "memory", "values": {} }"#)]).unwrap();
     broker.hoist("taskpad", "abc");

@@ -213,10 +213,8 @@ var (
 	// `ref` asks for the options that named instance is constructed with.
 	INSTANCE = omni.Subject(func(args ...any) (any, error) {
 		entry := entrymap(args[0])
-		// A NULLMARK config (spec null) is no config at all.
-		config := entrymap(entry["config"])
 		profileName, _ := entry["profile"].(string)
-		resolved, err := station.ResolveProfile(config, profileName)
+		resolved, err := station.ResolveProfile(denullmap(entry["config"]), profileName)
 		if nil != err {
 			return nil, err
 		}

@@ -8720,6 +8720,182 @@
       }
      },
      {
+      "id": "instance#memory-values-are-text",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "secrets": {
+           "providers": [
+            {
+             "kind": "memory",
+             "name": "held",
+             "values": {
+              "LIST": [
+               1,
+               null,
+               "a",
+               [
+                2,
+                3
+               ]
+              ],
+              "MAP": {
+               "a": 1
+              },
+              "NONE": null,
+              "NO": false,
+              "NUM_BIG": 1e21,
+              "NUM_HALF": 7.5,
+              "NUM_TINY": 1e-7,
+              "NUM_WHOLE": 12345678,
+              "NUM_WIDE": 9007199254740993,
+              "NUM_ZERO": 0,
+              "TEXT": "plain",
+              "TEXT_NONE": "",
+              "TEXT_NUM": "1.50",
+              "YES": true
+             }
+            },
+            {
+             "kind": "env"
+            }
+           ]
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [
+        {
+         "kind": "memory",
+         "name": "held",
+         "values": {
+          "LIST": "1,,a,2,3",
+          "MAP": "[object Object]",
+          "NONE": null,
+          "NO": "false",
+          "NUM_BIG": "1e+21",
+          "NUM_HALF": "7.5",
+          "NUM_TINY": "1e-7",
+          "NUM_WHOLE": "12345678",
+          "NUM_WIDE": "9007199254740992",
+          "NUM_ZERO": "0",
+          "TEXT": "plain",
+          "TEXT_NONE": "",
+          "TEXT_NUM": "1.50",
+          "YES": "true"
+         }
+        },
+        {
+         "kind": "env"
+        }
+       ],
+       "sdk": {}
+      }
+     },
+     {
+      "id": "instance#only-a-map-of-values-becomes-text",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "secrets": {
+           "providers": [
+            {
+             "kind": "memory",
+             "values": {
+              "A_KEY": 1
+             }
+            }
+           ]
+          }
+         },
+         "prod": {
+          "secrets": {
+           "providers": [
+            {
+             "kind": "memory",
+             "prefix": "P_",
+             "values": {
+              "A_KEY": 2.5
+             }
+            },
+            {
+             "addr": "https://vault.test",
+             "auth": {
+              "method": "approle"
+             },
+             "kind": "hashicorp",
+             "kv": 2
+            },
+            {
+             "kind": "own",
+             "values": {
+              "A_KEY": true
+             }
+            },
+            {
+             "kind": "memory",
+             "values": [
+              "a",
+              1
+             ]
+            },
+            "env",
+            null
+           ]
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "prod"
+      },
+      "out": {
+       "api": {},
+       "name": "prod",
+       "providers": [
+        {
+         "kind": "memory",
+         "prefix": "P_",
+         "values": {
+          "A_KEY": "2.5"
+         }
+        },
+        {
+         "addr": "https://vault.test",
+         "auth": {
+          "method": "approle"
+         },
+         "kind": "hashicorp",
+         "kv": 2
+        },
+        {
+         "kind": "own",
+         "values": {
+          "A_KEY": "true"
+         }
+        },
+        {
+         "kind": "memory",
+         "values": [
+          "a",
+          1
+         ]
+        },
+        "env",
+        null
+       ],
+       "sdk": {}
+      }
+     },
+     {
       "id": "instance#overlay-merges-per-instance",
       "in": {
        "config": {

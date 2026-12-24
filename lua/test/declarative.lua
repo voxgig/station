@@ -978,6 +978,17 @@ modecase('sekreto', 'sekreto answers a dotenv, a file and a memory store, and sa
     end
   end)
 
+modecase('sekreto', 'a memory store: a list is its text, and a null falls through', function()
+  provide()
+  local store = '{ "kind": "memory", "values": { "' .. SECRET .. '": %s } }'
+  for held, value in pairs({ ['[1, null, "a"]'] = '1,,a', ['null'] = 'v-weaker' }) do
+    local chain = '[ ' .. store:format(held) .. ', ' .. store:format('"v-weaker"') .. ' ]'
+    local _, err, sent = send_one(chain_station(chain))
+    checkeq(err, nil, held)
+    checkeq(sent.headers.authorization, value, held)
+  end
+end)
+
 vaultcase('a mini vault answers once its definition is handed in, and a key reads only its grant',
   function(mv)
     provide()
