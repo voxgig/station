@@ -229,6 +229,33 @@ testcase('a_named_instance_is_constructed_with_the_placeholder_r1', function () 
     $station->close();
 });
 
+testcase('the_generated_feature_passes_a_list_of_secret_names_through_to_station', function () use ($base) {
+    $open = fn() => Station::open(['config' => ['station' => 1, 'profiles' => ['default' => [
+        'secrets' => ['providers' => [['kind' => 'memory', 'values' => ['A_B' => APIKEY]]]],
+    ]]]]);
+    $secret = ['a.b', 'c.d'];
+
+    $st = $open();
+    $pad = $st->connect(\TaskpadSDK::class, ['base' => $base, 'feature' => ['station' => ['secret' => $secret]]]);
+    eq($secret, sdk_options($pad)['feature']['station']['secret']);
+    eq('a.b', $st->plugins()[0]['secretname']);
+    ok(0 < count($pad->Todo()->list()));
+    $st->close();
+
+    Station::reset();
+    $refused = $open();
+    $thrown = null;
+    try {
+        $refused->connect(\TaskpadSDK::class, ['base' => $base, 'feature' => ['station' => ['secret' => 3]]]);
+    } catch (\Throwable $e) {
+        $thrown = $e;
+    }
+    ok(null !== $thrown && str_starts_with($thrown->getMessage(),
+        'station_secret_name: instance "taskpad" feature "station" option "secret": '),
+        null === $thrown ? 'not refused' : $thrown->getMessage());
+    $refused->close();
+});
+
 testcase('adopt_hoists_a_resident_credential', function () use ($base) {
     $station = Station::open(['config' => null]);
     $pad = $station->adopt(\TaskpadSDK::class, ['apikey' => APIKEY, 'base' => $base]);

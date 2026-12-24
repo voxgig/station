@@ -358,45 +358,55 @@ function resolve_profile(mixed $config, string $profile_name): array
  * `stripe_test.apikey` and would silently share one credential.
  *
  * Two instances that EXPLICITLY name one secret are not a collision -
- * that is the shared-key case the api-level `secret` exists for.
+ * that is the shared-key case the api-level `secret` exists for. Both
+ * positions count, the second derived as `.secret` (§5.1).
  *
  * @param array<string, array<string, mixed>> $sdk
  */
 function checksecrets(array $sdk, string $profile_name): void
 {
-    sekreto_load();
-    $refs = array_keys($sdk);
-    sort($refs);
+    $refs = array_map('strval', array_keys($sdk));
+    sort($refs, SORT_STRING);
 
     foreach ($refs as $ref) {
-        $name = $sdk[$ref]['secret'] ?? null;
-        if (null === $name) {
-            continue;
-        }
-        if (!\Voxgig\Sekreto\Name::valid($name)) {
-            throw new StationError('station_secret_name',
-                'profile "' . $profile_name . '" sdk "' . $ref .
-                '": secret name rejected by sekreto: ' . jsonify($name));
+        $secret = $sdk[$ref]['secret'] ?? null;
+        if (null !== $secret) {
+            check_secret($secret, 'profile "' . $profile_name . '" sdk "' . $ref . '": ');
         }
     }
 
+    // Every first name before any second, so a collision of first names
+    // reads the same whatever the second names hold.
     $seen = [];
-    foreach ($refs as $ref) {
-        $written = $sdk[$ref]['secret'] ?? null;
-        $derived = null === $written || '' === $written;
-        $name = $derived ? secretname_default($ref) : $written;
+    foreach (array_keys(SECRET_ORDINALS) as $index) {
+        foreach ($refs as $ref) {
+            $written = written_secret($sdk[$ref]['secret'] ?? null, $index);
+            $derived = null === $written;
+            $name = $written ?? secretname_default($ref, $index);
 
-        if (isset($seen[$name]) && ($derived || $seen[$name][1])) {
-            throw new StationError('station_secret_collision',
-                'profile "' . $profile_name . '": instances "' . $seen[$name][0] .
-                '" and "' . $ref . '" both resolve to secret name "' . $name .
-                '", so they would share one credential; name it explicitly ' .
-                'on each, or at the api level to share it deliberately (§5.1)');
-        }
-        if (!isset($seen[$name])) {
-            $seen[$name] = [$ref, $derived];
+            $prior = $seen[$name] ?? null;
+            if (null !== $prior && ($derived || $prior['derived'])) {
+                throw new StationError('station_secret_collision', $prior['ref'] === $ref
+                    ? 'profile "' . $profile_name . '": instance "' . $ref . '" resolves ' .
+                        'both its credentials to secret name "' . $name . '", so they ' .
+                        'would be one value; name the second explicitly too, as a list (§5.1)'
+                    : 'profile "' . $profile_name . '": instances ' . credential_of($prior) .
+                        ' and ' . credential_of(['ref' => $ref, 'index' => $index]) .
+                        ' both resolve to secret name "' . $name . '", so they would share ' .
+                        'one credential; name it explicitly on each, or at the api level ' .
+                        'to share it deliberately (§5.1)');
+            }
+            if (null === $prior) {
+                $seen[$name] = ['ref' => $ref, 'index' => $index, 'derived' => $derived];
+            }
         }
     }
+}
+
+/** @param array{ref: string, index: int} $at */
+function credential_of(array $at): string
+{
+    return '"' . $at['ref'] . '"' . (0 === $at['index'] ? '' : ' (second credential)');
 }
 
 /** @return array<int, mixed>|null */

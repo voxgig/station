@@ -518,28 +518,29 @@ class Station
 
         $profile_plugin = $this->block_for($name);
         $auth = $descriptor['auth'];
-        $rung = rung_of($auth, switched_off($options),
-            is_array($profile_plugin) ? ($profile_plugin['resolve'] ?? null) : null);
 
         // Secret name precedence: the feature option (in-code, design
-        // station.md 9 config.options.secret) beats the profile, which
-        // beats the INSTANCE-derived default - and the default takes the
-        // DECLARED ref, not the assigned tag, so every per-request
-        // client of one instance shares one broker cache entry (5.3).
+        // station.md 9 config.options.secret) replaces the profile's
+        // names whole, and a position neither names takes the
+        // INSTANCE-derived default - which takes the DECLARED ref, not
+        // the assigned tag, so every per-request client of one instance
+        // shares one broker cache entry (5.3). The SDK passes the option
+        // through untyped, so it is checked here, whatever the rung.
         //
         // The descriptor's own `auth.secretname` stays the API-level
         // default and is NOT used here (7.4): one descriptor is shared
         // by every instance of an api and cannot hold two
         // instance-derived names.
         $declared = $this->declared_ref($name);
+        $option = secret_option($declared, $fopts['secret'] ?? null);
+        $rung = rung_of($auth, switched_off($options),
+            is_array($profile_plugin) ? ($profile_plugin['resolve'] ?? null) : null);
         $secretnames = [];
         if ('none' !== $rung) {
             foreach (array_keys($auth['credential']) as $i) {
-                $secretnames[] = 0 === $i
-                    ? (first_non_empty($fopts['secret'] ?? null,
-                        is_array($profile_plugin) ? ($profile_plugin['secret'] ?? null) : null)
-                        ?? secretname_default($declared))
-                    : secretname_default($declared, $i);
+                $secretnames[] = secretname_of($declared, $i,
+                    is_array($profile_plugin) ? ($profile_plugin['secret'] ?? null) : null,
+                    $option);
             }
         }
 
@@ -1592,10 +1593,8 @@ class Station
             }
             $secretname = null !== $entry && null !== $entry['secretname']
                 ? (string) $entry['secretname']
-                : (first_non_empty(
-                    is_array($this->block_for($name))
-                        ? ($this->block_for($name)['secret'] ?? null) : null)
-                    ?? secretname_default($this->declared_ref($name)));
+                : secretname_of($this->declared_ref($name), 0,
+                    is_array($block) ? ($block['secret'] ?? null) : null);
             $bysecret[$secretname][] = $name;
         }
 

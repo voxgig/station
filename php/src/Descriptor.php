@@ -15,7 +15,9 @@ declare(strict_types=1);
 
 namespace Voxgig\Station;
 
+require_once __DIR__ . '/Error.php';
 require_once __DIR__ . '/Kind.php';
+require_once __DIR__ . '/Sekreto.php';
 
 /**
  * The ONLY way to build an env-var token in station, mirroring sdkgen's
@@ -40,6 +42,63 @@ function envtoken(mixed $name): string
 function secretname_default(string $slug, ?int $index = null): string
 {
     return strtolower(envtoken($slug)) . (1 === $index ? '.secret' : '.apikey');
+}
+
+/** A block's `secret` names credentials by position; a string is a list of one. */
+function written_secret(mixed $secret, int $index): ?string
+{
+    $name = is_listv($secret) ? ($secret[$index] ?? null) : (0 === $index ? $secret : null);
+    return is_string($name) && '' !== $name ? $name : null;
+}
+
+const SECRET_ORDINALS = ['first', 'second'];
+
+/**
+ * A profile's `secret` and the station feature's option are checked alike:
+ * one name, or a list of at most two, each a name sekreto accepts.
+ */
+function check_secret(mixed $secret, string $where): void
+{
+    sekreto_load();
+    if (!is_listv($secret)) {
+        if (!\Voxgig\Sekreto\Name::valid($secret)) {
+            throw new StationError('station_secret_name',
+                $where . 'secret name rejected by sekreto: ' . jsonify($secret));
+        }
+        return;
+    }
+    if (count(SECRET_ORDINALS) < count($secret)) {
+        throw new StationError('station_config_invalid',
+            $where . 'secret lists ' . count($secret) . ' secret names, but an ' .
+            'instance has at most two credentials (§5.1)');
+    }
+    foreach ($secret as $i => $name) {
+        if (!\Voxgig\Sekreto\Name::valid($name)) {
+            throw new StationError('station_secret_name',
+                $where . SECRET_ORDINALS[$i] . ' secret name rejected by sekreto: ' .
+                jsonify($name));
+        }
+    }
+}
+
+/**
+ * The station feature's own `secret` option: unset when null or '', its
+ * default, and otherwise checked, since the SDK passes any value through.
+ */
+function secret_option(string $ref, mixed $option): mixed
+{
+    if (null === $option || '' === $option) {
+        return null;
+    }
+    check_secret($option, 'instance "' . $ref . '" feature "station" option "secret": ');
+    return $option;
+}
+
+/** The option replaces the block's whole wherever it is set. */
+function secretname_of(string $ref, int $index, mixed $secret = null, mixed $option = null): string
+{
+    return written_secret(secret_option($ref, $option) ?? $secret, $index)
+        ?? secretname_default($ref, $index);
 }
 
 /**

@@ -61,7 +61,7 @@ use function Voxgig\Station\provided;
 use function Voxgig\Station\reset_factories;
 use function Voxgig\Station\resolve_order;
 use function Voxgig\Station\resolve_profile;
-use function Voxgig\Station\secretname_default;
+use function Voxgig\Station\secretname_of;
 use function Voxgig\Station\select_profile;
 use function Voxgig\Station\substitute;
 use function Voxgig\Station\validate_config;
@@ -468,7 +468,8 @@ function order_of(array $vin): array
  */
 $DRIVERS = [
     'secretname' => function ($vin) {
-        $secretname = secretname_default($vin['slug'], $vin['index'] ?? null);
+        $secretname = secretname_of($vin['slug'], $vin['index'] ?? 0,
+            denull($vin['secret'] ?? null), denull($vin['option'] ?? null));
         return [
             'envtoken' => envtoken($vin['slug']),
             'secretname' => $secretname,
@@ -1569,6 +1570,8 @@ function byname(mixed $feature): array
 #[\AllowDynamicProperties]
 class FakeSDK
 {
+    public const CONFIG = SDKCONFIG;
+
     public FakeClient $client;
     public FakeUtility $utility;
     public FakeCtx $ctx;
@@ -1586,7 +1589,7 @@ class FakeSDK
         $this->client->options = $opts;
         $this->utility = new FakeUtility();
         $this->utility->fetcher = self::$inner ?? fn($_c, $_u, $_d) => [okres(), null];
-        $this->ctx = new FakeCtx($this->client, $this->utility, $opts, SDKCONFIG);
+        $this->ctx = new FakeCtx($this->client, $this->utility, $opts, static::CONFIG);
 
         foreach (($options['extend'] ?? []) as $f) {
             $this->client->features[] = $f;
@@ -1608,6 +1611,22 @@ const SDKCONFIG = [
         'test' => [],
     ],
     'options' => ['base' => 'http://solar:1', 'auth' => ['prefix' => 'Bearer']],
+    'entity' => [],
+];
+
+/** One scheme, HTTP Basic, whose two credentials station places as one value. */
+class LobSDK extends FakeSDK
+{
+    public const CONFIG = LOBCONFIG;
+}
+
+const LOBCONFIG = [
+    'main' => ['name' => 'Lob', 'slug' => 'lob', 'version' => '1.0.0', 'target' => 'php'],
+    'feature' => ['test' => []],
+    'options' => ['base' => 'http://lob:1', 'auth' => ['prefix' => 'Basic']],
+    'needs' => ['username', 'password'],
+    'schemes' => [['kind' => 'basic', 'name' => 'BasicAuth',
+        'needs' => ['username', 'password'], 'auth' => ['prefix' => 'Basic']]],
     'entity' => [],
 ];
 
@@ -2059,6 +2078,20 @@ testcase('warm_answers_a_hoisted_credential_for_its_own_instance_alone', functio
         $warm(['SHARED_KEY' => 'sk-shared'], ['solar$a', 'solar$b']));
 });
 
+testcase('warm_asks_for_the_first_name_a_list_of_secret_names_writes', function () {
+    provide('solar', solarfactory());
+    $st = new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => [
+            'secrets' => ['providers' => [['kind' => 'memory', 'values' => ['SHARED_KEY' => 'sk-shared']]]],
+            'api' => ['solar' => ['secret' => ['shared.key', 'shared.pass']]],
+            'sdk' => ['solar$a' => [], 'solar$b' => ['secret' => []]],
+        ]],
+    ]]);
+    eq(['warmed' => ['solar$a'], 'missed' => ['solar$b']], $st->warm());
+    $st->close();
+});
+
 testcase('construction_hoists_a_resident_credential', function () {
     provide('solar', solarfactory());
     $seen = null;
@@ -2085,6 +2118,59 @@ testcase('construction_hoists_a_resident_credential', function () {
     } finally {
         FakeSDK::$inner = null;
     }
+});
+
+testcase('basic_the_profile_names_both_credentials_by_position_and_the_option_replaces_them_whole', function () {
+    $seen = null;
+    FakeSDK::$inner = function ($_c, $_u, $d) use (&$seen) {
+        $seen = $d['headers']['authorization'] ?? null;
+        return [okres(), null];
+    };
+    $sent = function (mixed $secret, ?array $opts = null) use (&$seen): array {
+        reset_factories();
+        provide('lob', ['construct' => fn(array $o) => new LobSDK($o), 'config' => LOBCONFIG]);
+        $st = new Station(['config' => ['station' => 1, 'profiles' => ['default' => [
+            'secrets' => ['providers' => [['kind' => 'memory', 'values' => [
+                'LOB_USER' => 'alice', 'LOB_PASS' => 'open sesame',
+                'LOB_ADMIN' => 'root', 'LOB_SECRET' => 'derived',
+            ]]]],
+            'sdk' => ['lob' => ['secret' => $secret]],
+        ]]]]);
+        $sdk = null === $opts ? $st->sdk('lob') : $st->connect(LobSDK::class, $opts);
+        [$_res, $err] = ($sdk->utility->fetcher)($sdk->ctx, 'http://lob:1/x',
+            ['method' => 'GET', 'headers' => []]);
+        eq(null, $err);
+        $first = $st->plugins()[0]['secretname'];
+        $st->close();
+        return [$first, base64_decode(substr((string) $seen, strlen('Basic ')))];
+    };
+    $option = fn(mixed $secret) => ['instance' => 'lob', 'feature' => ['station' => ['secret' => $secret]]];
+    try {
+        eq(['lob.user', 'alice:open sesame'], $sent(['lob.user', 'lob.pass']));
+        eq(['lob.user', 'alice:derived'], $sent(['lob.user']));
+        eq(['lob.user', 'alice:derived'], $sent('lob.user'));
+        eq(['lob.admin', 'root:derived'], $sent(['lob.user', 'lob.pass'], $option('lob.admin')));
+        eq(['lob.user', 'alice:open sesame'], $sent(['lob.user', 'lob.pass'], $option('')));
+        eq(['lob.admin', 'root:open sesame'], $sent('lob.user', $option(['lob.admin', 'lob.pass'])));
+    } finally {
+        FakeSDK::$inner = null;
+    }
+});
+
+testcase('a_station_secret_option_that_is_not_a_name_or_a_list_of_names_fails_construction', function () {
+    provide('lob', ['construct' => fn(array $o) => new LobSDK($o), 'config' => LOBCONFIG]);
+    $st = new Station(['config' => null]);
+    $where = 'instance "lob" feature "station" option "secret": ';
+    foreach ([
+        [3, 'station_secret_name', $where . 'secret name rejected by sekreto: 3'],
+        [['lob.user', 7], 'station_secret_name', $where . 'second secret name rejected by sekreto: 7'],
+        [['a.b', 'c.d', 'e.f'], 'station_config_invalid', $where . 'secret lists 3 secret names'],
+    ] as [$secret, $code, $message]) {
+        $err = raises(fn() => $st->connect(LobSDK::class,
+            ['instance' => 'lob', 'feature' => ['station' => ['secret' => $secret]]]), $code);
+        ok(str_starts_with($err->getMessage(), $code . ': ' . $message), $err->getMessage());
+    }
+    $st->close();
 });
 
 testcase('an_unnamed_construction_strips_the_key_and_says_how_to_hold_it', function () {
