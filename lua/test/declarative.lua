@@ -851,6 +851,24 @@ testcase('warm answers a hoisted credential for its own instance alone', functio
   checkeq(joined(warm({ 'taskpad$a', 'taskpad$b' }).warmed), 'taskpad$a,taskpad$b')
 end)
 
+testcase('warm asks for the first name a list of secret names writes', function()
+  local blocks = ', "api": { "taskpad": { "secret": [ "stationtest_one.apikey", ' ..
+    '"stationtest_one.pass" ] } }, "sdk": { "taskpad$a": {}, "taskpad$b": { "secret": [] } }'
+  local function warm(env)
+    ENV = env
+    return profile_station(blocks):warm()
+  end
+
+  local report = warm({ [SECRET] = 'k', TASKPAD_B_APIKEY = 'b' })
+  checkeq(joined(report.warmed), 'taskpad$a,taskpad$b')
+  report = warm({ STATIONTEST_ONE_PASS = 'p', TASKPAD_B_APIKEY = 'b' })
+  checkeq(joined(report.warmed), 'taskpad$b')
+  checkeq(joined(report.missed), 'taskpad$a')
+  report = warm({ [SECRET] = 'k' })
+  checkeq(joined(report.warmed), 'taskpad$a')
+  checkeq(joined(report.missed), 'taskpad$b')
+end)
+
 testcase('every instance sharing a secret reads the one value', function()
   ENV[SECRET] = 'v-one'
   provide()

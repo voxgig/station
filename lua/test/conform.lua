@@ -536,7 +536,8 @@ end
 local DRIVERS = {
   { 'secretname', function(vin)
     local slug = u.get(vin, 'slug')
-    local secretname = st.secretname_default(slug, u.get(vin, 'index'))
+    local secretname = st.secretname_of(slug, tostation(u.get(vin, 'index')) or 0,
+      tostation(u.get(vin, 'secret')), tostation(u.get(vin, 'option')))
     return u.map({
       envtoken = st.envtoken(slug),
       secretname = secretname,

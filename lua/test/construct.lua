@@ -312,6 +312,74 @@ testcase('sdkgen 5.0.0 Basic: both values hoisted, placed as one composite', fun
   station:close()
 end)
 
+local LOB = {
+  needs = { 'username', 'password' },
+  options = { auth = { prefix = 'Basic' }, server = {} },
+  schemes = { { kind = 'basic', name = 'BasicAuth', needs = { 'username', 'password' },
+    auth = { prefix = 'Basic' } } },
+}
+
+local function places_nothing()
+  return {}
+end
+
+-- Each composite the case can send, by the user and password in it.
+local BASIC = {
+  ['alice:open sesame'] = 'Basic YWxpY2U6b3BlbiBzZXNhbWU=',
+  ['alice:derived'] = 'Basic YWxpY2U6ZGVyaXZlZA==',
+  ['root:derived'] = 'Basic cm9vdDpkZXJpdmVk',
+  ['root:open sesame'] = 'Basic cm9vdDpvcGVuIHNlc2FtZQ==',
+}
+
+testcase('Basic: the profile names both credentials by position, and the feature option replaces them whole',
+  function()
+    local function sent(secret, opts)
+      st.reset_factories()
+      ENV = { LOB_USER = 'alice', LOB_PASS = 'open sesame', LOB_ADMIN = 'root', LOB_SECRET = 'derived' }
+      local SDK, config, wire = table_sdk('lob', LOB, places_nothing)
+      provide('lob', SDK, config)
+      local station = st.new({ proxy = 'off', config = {
+        station = 1, profiles = { default = { sdk = { lob = { secret = secret } } } },
+      } })
+      local client = opts == nil and station:sdk('lob') or station:connect(SDK, opts)
+      client:call()
+      local first = station:plugins()[1].secretname
+      station:close()
+      return first .. ' ' .. wire[1].headers.authorization
+    end
+    checkeq(sent(st.list({ 'lob.user', 'lob.pass' })), 'lob.user ' .. BASIC['alice:open sesame'])
+    checkeq(sent(st.list({ 'lob.user' })), 'lob.user ' .. BASIC['alice:derived'])
+    checkeq(sent('lob.user'), 'lob.user ' .. BASIC['alice:derived'])
+    checkeq(sent(st.list({ 'lob.user', 'lob.pass' }),
+      { instance = 'lob', feature = { station = { secret = 'lob.admin' } } }),
+      'lob.admin ' .. BASIC['root:derived'])
+    checkeq(sent(st.list({ 'lob.user', 'lob.pass' }),
+      { instance = 'lob', feature = { station = { secret = '' } } }),
+      'lob.user ' .. BASIC['alice:open sesame'])
+    checkeq(sent('lob.user',
+      { instance = 'lob', feature = { station = { secret = st.list({ 'lob.admin', 'lob.pass' }) } } }),
+      'lob.admin ' .. BASIC['root:open sesame'])
+  end)
+
+testcase('a station secret option that is not a name or a list of names fails construction', function()
+  local SDK, config = table_sdk('lob', LOB, places_nothing)
+  provide('lob', SDK, config)
+  local station = st.new({ config = st.NULL, proxy = 'off' })
+  local where = 'instance "lob" feature "station" option "secret": '
+  for _, case in ipairs({
+    { 3, 'station_secret_name: ' .. where .. 'secret name rejected by sekreto: 3' },
+    { st.list({ 'lob.user', 7 }), 'station_secret_name: ' .. where .. 'second secret name rejected by sekreto: 7' },
+    { st.list({ 'a.b', 'c.d', 'e.f' }), 'station_config_invalid: ' .. where .. 'secret lists 3 secret names' },
+  }) do
+    local ok, err = pcall(station.connect, station, SDK,
+      { instance = 'lob', feature = { station = { secret = case[1] } } })
+    check(not ok, 'construction refuses ' .. case[2])
+    local message = tostring(err.message or err)
+    check(string.sub(message, 1, #case[2]) == case[2], message)
+  end
+  station:close()
+end)
+
 testcase("hmac is the SDK's: its key stays, and station places nothing", function()
   local SDK, config, wire = table_sdk('vault', {
     needs = { 'key.id', 'key.secret' },

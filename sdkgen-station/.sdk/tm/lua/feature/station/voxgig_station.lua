@@ -500,6 +500,15 @@ function M.canonical_serialize(value)
   error('station: cannot serialize a ' .. t, 0)
 end
 
+-- JSON.stringify's rendering, as the canonical's message has it.
+local function stringify(v)
+  if type(v) == 'function' then
+    return 'undefined'
+  end
+  local ok, text = pcall(M.canonical_serialize, v)
+  return ok and text or tostring(v)
+end
+
 -- A small strict JSON parser (station.json profiles; the library must
 -- not depend on dkjson being installed - inside a generated SDK it is,
 -- standalone it may not be). Objects come back tagged M.map, arrays
@@ -1221,43 +1230,116 @@ local function providers_of(profile)
   return nil
 end
 
+-- A block's `secret` names credentials by position; a string is a list of one.
+function M.written_secret(secret, index)
+  local name
+  if M.islist(secret) then
+    name = secret[index + 1]
+  elseif index == 0 then
+    name = secret
+  end
+  if type(name) == 'string' and name ~= '' then
+    return name
+  end
+  return nil
+end
+
+local SECRET_ORDINALS = { 'first', 'second' }
+
+-- A profile's `secret` and the station feature's option are checked alike:
+-- one name, or a list of at most two, each a name sekreto accepts.
+function M.check_secret(secret, where)
+  if not M.islist(secret) then
+    if not M.validname(secret) then
+      fail('station_secret_name',
+        where .. 'secret name rejected by sekreto: ' .. stringify(secret))
+    end
+    return
+  end
+  if #SECRET_ORDINALS < #secret then
+    fail('station_config_invalid',
+      where .. 'secret lists ' .. #secret .. ' secret names, but an ' ..
+      'instance has at most two credentials (§5.1)')
+  end
+  for i = 1, #secret do
+    if not M.validname(secret[i]) then
+      fail('station_secret_name',
+        where .. SECRET_ORDINALS[i] .. ' secret name rejected by sekreto: ' ..
+        stringify(secret[i]))
+    end
+  end
+end
+
+-- The station feature's own `secret` option: unset when nil or '', its
+-- default, and otherwise checked, since the SDK passes any value through.
+function M.secret_option(ref, option)
+  if isnil(option) or option == '' then
+    return nil
+  end
+  M.check_secret(option, 'instance "' .. ref .. '" feature "station" option "secret": ')
+  return option
+end
+
+-- The option replaces the block's whole wherever it is set.
+function M.secretname_of(ref, index, secret, option)
+  local governing = M.secret_option(ref, option)
+  if governing == nil then
+    governing = secret
+  end
+  return M.written_secret(governing, index) or M.secretname_default(ref, index)
+end
+
+local function credential_at(at)
+  return '"' .. at.ref .. '"' .. (at.index == 0 and '' or ' (second credential)')
+end
+
 -- A configured secret name sekreto would reject is caught at profile
 -- load, not first request (design station.md 14 station_secret_name) -
--- and then the DERIVED names are checked for uniqueness, because
+-- and then the RESOLVED names are checked for uniqueness, because
 -- envtoken is LOSSY: it collapses any run of non-alphanumerics to `_`,
 -- so `stripe$test` and an untagged instance of a `stripe-test` api both
 -- derive `stripe_test.apikey` and would silently share one credential.
 --
 -- Two instances that EXPLICITLY name one secret are not a collision -
--- that is the shared-key case the api-level `secret` exists for.
+-- that is the shared-key case the api-level `secret` exists for. Both
+-- positions count, the second derived as `.secret` (5.1).
 local function checksecrets(sdk, profile_name)
   local refs = sortedkeys(sdk)
 
   for _, ref in ipairs(refs) do
-    local name = getk(sdk[ref], 'secret')
-    if name ~= nil and not M.validname(name) then
-      fail('station_secret_name',
-        'profile "' .. profile_name .. '" sdk "' .. ref ..
-        '": secret name rejected by sekreto: ' .. M.canonical_serialize(tostring(name)))
+    local secret = getk(sdk[ref], 'secret')
+    if secret ~= nil then
+      M.check_secret(secret, 'profile "' .. profile_name .. '" sdk "' .. ref .. '": ')
     end
   end
 
+  -- Every first name before any second, so a collision of first names
+  -- reads the same whatever the second names hold.
   local seen = {}
-  for _, ref in ipairs(refs) do
-    local written = getk(sdk[ref], 'secret')
-    local derived = written == nil or written == ''
-    local name = derived and M.secretname_default(ref) or written
+  for index = 0, #SECRET_ORDINALS - 1 do
+    for _, ref in ipairs(refs) do
+      local written = M.written_secret(getk(sdk[ref], 'secret'), index)
+      local derived = written == nil
+      local name = written or M.secretname_default(ref, index)
 
-    local prior = seen[name]
-    if prior ~= nil and (derived or prior.derived) then
-      fail('station_secret_collision',
-        'profile "' .. profile_name .. '": instances "' .. prior.ref .. '" and "' ..
-        ref .. '" both resolve to secret name "' .. name ..
-        '", so they would share one credential; name it explicitly on ' ..
-        'each, or at the api level to share it deliberately (§5.1)')
-    end
-    if prior == nil then
-      seen[name] = { ref = ref, derived = derived }
+      local prior = seen[name]
+      if prior ~= nil and (derived or prior.derived) then
+        if prior.ref == ref then
+          fail('station_secret_collision',
+            'profile "' .. profile_name .. '": instance "' .. ref .. '" resolves ' ..
+            'both its credentials to secret name "' .. name .. '", so they ' ..
+            'would be one value; name the second explicitly too, as a list (§5.1)')
+        end
+        fail('station_secret_collision',
+          'profile "' .. profile_name .. '": instances ' .. credential_at(prior) ..
+          ' and ' .. credential_at({ ref = ref, index = index }) ..
+          ' both resolve to secret name "' .. name .. '", so they would share ' ..
+          'one credential; name it explicitly on each, or at the api level ' ..
+          'to share it deliberately (§5.1)')
+      end
+      if prior == nil then
+        seen[name] = { ref = ref, index = index, derived = derived }
+      end
     end
   end
 end
@@ -3198,11 +3280,26 @@ local function checkpolicy(policy, path, found)
   end
 end
 
--- The block's own `secret` holds a NAME, checked here for the whole
+-- One name, or one per credential position.
+local function secretnames(val, path, found)
+  if not M.islist(val) then
+    secretvalue(val, path, found)
+    return
+  end
+  if 2 < #val then
+    found.invalid[#found.invalid + 1] = path .. ' lists ' .. #val .. ' secret names, ' ..
+      'but an instance has at most two credentials (§5.1)'
+  end
+  for i = 1, #val do
+    secretvalue(val[i], path .. '.' .. (i - 1), found)
+  end
+end
+
+-- The block's own `secret` holds NAMES, checked here for the whole
 -- file at once.
 local function scan_block(bpath, block, found)
   if rawget(block, 'secret') ~= nil then
-    secretvalue(block.secret, bpath .. '.secret', found)
+    secretnames(block.secret, bpath .. '.secret', found)
   end
   if type(block.base) == 'string' then
     userinfo(block.base, bpath .. '.base', found)
@@ -3540,15 +3637,6 @@ local function speckinds(spec)
     end
   end
   return { featurekind(spec) }
-end
-
--- JSON.stringify's rendering, as the canonical's message has it.
-local function stringify(v)
-  if type(v) == 'function' then
-    return 'undefined'
-  end
-  local ok, text = pcall(M.canonical_serialize, v)
-  return ok and text or tostring(v)
 end
 
 local function option_faults(name, entry, spec, faults)
@@ -7474,16 +7562,6 @@ function Station:describe(config)
   return descriptor, warnings
 end
 
-local function first_non_empty(...)
-  for i = 1, select('#', ...) do
-    local v = select(i, ...)
-    if v ~= nil and v ~= '' then
-      return v
-    end
-  end
-  return nil
-end
-
 function Station:_register(client, config, options, _calleropts, fopts)
   fopts = type(fopts) == 'table' and fopts or {}
 
@@ -7501,20 +7579,19 @@ function Station:_register(client, config, options, _calleropts, fopts)
 
   local block = self:block_for(name)
   local auth = descriptor.auth
-  local rung = M.rung_of(auth, M.switched_off(options), getk(block, 'resolve'))
   local declared = self:declared_ref(name)
+  local option = M.secret_option(declared, fopts.secret)
+  local rung = M.rung_of(auth, M.switched_off(options), getk(block, 'resolve'))
 
   -- Secret name precedence: the feature option (in-code, design
-  -- station.md 9 config.options.secret) beats the block, which beats the
-  -- name derived from the DECLARED instance, so every client create()
-  -- makes of one instance shares its cache entry (5.3).
+  -- station.md 9 config.options.secret) replaces the block's names
+  -- whole, and a position neither names takes the name derived from the
+  -- DECLARED instance, so every client create() makes of one instance
+  -- shares its cache entry (5.3).
   local secretnames = {}
   if rung ~= 'none' then
     for i = 1, #auth.credential do
-      secretnames[i] = i == 1
-        and (first_non_empty(textual(fopts.secret), textual(getk(block, 'secret')))
-          or M.secretname_default(declared))
-        or M.secretname_default(declared, i - 1)
+      secretnames[i] = M.secretname_of(declared, i - 1, getk(block, 'secret'), option)
     end
   end
   local binding = {
@@ -8628,8 +8705,8 @@ function Station:warm(names)
     else
       local secretname = entry ~= nil and entry.secretname or nil
       if secretname == nil then
-        secretname = textual(getk(self:block_for(name), 'secret'))
-          or M.secretname_default(self:declared_ref(name))
+        secretname = M.secretname_of(self:declared_ref(name), 0,
+          getk(self:block_for(name), 'secret'))
       end
       if bysecret[secretname] == nil then
         bysecret[secretname] = {}
