@@ -49,7 +49,7 @@ station), `DECISION NEEDED`.
 | | | `rust/Cargo.toml` and `rust/corpus/Cargo.toml`, since W3.7 | a git pin of `32b83ac`, for `voxgig_sekreto` and `voxgig_sekreto_plugins` | not on crates.io |
 | | | `csharp/src/Station.csproj`, since W3.8 | no version: a private project reference to the archive of `32b83ac` that `csharp/README.md` names, whose two assemblies the package `make pack` builds carries, since its C# port declares no package id or version (`sekreto-12`) | not on NuGet |
 | | | `dart/lib/src/vendor/sekreto`, since W7.4 | `SEKRETO_DART_COMMIT`, `32b83ac`: a copy of its Dart port read out of git, as pub cannot fetch it (`sekreto-13`) | not on pub.dev |
-| **voxgig/struct** | library | `build.yml` checkout | **unpinned**, until Stage 5 is complete, and not pinned for the drift of 2026-11-16 (D-2026-11-17-1) | `main` is `358af9d` on 2026-11-25, which the checkpoint `sdk-20261125-1959-0` names: the validate changes of [struct#192] (a list spec is closed) and [struct#193] (`$REST`), on top of `publish.yml`'s go target (D-2026-11-20-1), the c and cpp fixes of [struct#184] (`struct-9`, `struct-10`), a change to its PHP CI job and the release bump `03b9f2f` (`struct-7`). On 2026-11-16 it dropped `$ONE` (`struct-3`). |
+| **voxgig/struct** | library | `build.yml` checkout | **unpinned** until `struct-ci-pin.patch` is applied, which pins `358af9d`, the checkpoint the rows below name (W4.4). It was not pinned for the drift of 2026-11-16 (D-2026-11-17-1) | `main` is `d905cb3` on 2026-12-24 (read, in CI's log). It was `358af9d` on 2026-11-25, which the checkpoint `sdk-20261125-1959-0` names: the validate changes of [struct#192] (a list spec is closed) and [struct#193] (`$REST`), on top of `publish.yml`'s go target (D-2026-11-20-1), the c and cpp fixes of [struct#184] (`struct-9`, `struct-10`), a change to its PHP CI job and the release bump `03b9f2f` (`struct-7`). On 2026-11-16 it dropped `$ONE` (`struct-3`). |
 | | | `typescript/package.json` | `^0.4.0`, locked 0.4.0, since 2026-11-20 (W4.10) | npm 0.4.0 |
 | | | `javascript/package.json` | `@voxgig/struct-js` `^0.2.0`, locked 0.2.0, since 2026-11-20 (W4.10) | npm 0.2.0 |
 | | | `go/go.mod` | `v0.2.0`, since 2026-11-21 (W4.10) | `go/v0.2.0` |
@@ -58,9 +58,9 @@ station), `DECISION NEEDED`.
 | | | `ruby/voxgig_station.gemspec`, since W3.4 | no version: an application's Gemfile takes a git pin of `358af9d`, the checkpoint | RubyGems 0.1.1, which predates `$NOF` (`struct-14`) |
 | | | `php/composer.json`, since W3.5 | no version: an application's `composer.json` declares struct as an archive of `358af9d`, the checkpoint, at 0.1.3, its `php/VERSION` | not on Packagist (`struct-4`) |
 | | | `java/pom.xml`, since W3.6 | `com.voxgig:struct-java` 0.1.1, which struct's own pom builds from an archive of `358af9d`, the checkpoint, that `java/README.md` names | Maven Central 0.1.0, which predates `$NOF` (`struct-15`) |
-| | | `swift/Package.swift`, since W4.2 | no version: a path dependency on `swift/vendor/struct`, a link `swift/Makefile` makes to a checkout (`STRUCT_HOME`, or a sibling), so the port runs the commit that checkout holds, `main` in CI | no Swift registry |
-| | | `dart/pubspec.yaml`, since W4.2 | a git pin of `358af9d`, the checkpoint `sdk-20261125-1959-0`, for an application. The suite takes a checkout (`STRUCT_HOME`, or a sibling) by a `pubspec_overrides.yaml` that `make -C dart deps` writes, so CI's lane runs `main` | pub.dev 0.2.2, which lacks `$NOF` (`struct-16`) |
-| | | `csharp/src/Station.csproj`, since W4.2 | no version: a private project reference to a checkout (`STRUCT_HOME`, or a sibling), so the suite runs the commit that checkout holds, `main` in CI. An application packs station with struct from the archive of `358af9d`, the checkpoint, that `csharp/README.md` names, and the package `make pack` builds carries struct's assembly | NuGet 0.1.0, which lacks `$NOF` (`struct-17`) |
+| | | `swift/Package.swift`, since W4.2 | no version: a path dependency on `swift/vendor/struct`, a link `swift/Makefile` makes to a checkout (`STRUCT_HOME`, or a sibling), so the port runs the commit that checkout holds, in CI the one `build.yml` checks out | no Swift registry |
+| | | `dart/pubspec.yaml`, since W4.2 | a git pin of `358af9d`, the checkpoint `sdk-20261125-1959-0`, for an application. The suite takes a checkout (`STRUCT_HOME`, or a sibling) by a `pubspec_overrides.yaml` that `make -C dart deps` writes, so CI's lane runs the one `build.yml` checks out | pub.dev 0.2.2, which lacks `$NOF` (`struct-16`) |
+| | | `csharp/src/Station.csproj`, since W4.2 | no version: a private project reference to a checkout (`STRUCT_HOME`, or a sibling), so the suite runs the commit that checkout holds, in CI the one `build.yml` checks out. An application packs station with struct from the archive of `358af9d`, the checkpoint, that `csharp/README.md` names, and the package `make pack` builds carries struct's assembly | NuGet 0.1.0, which lacks `$NOF` (`struct-17`) |
 | **voxgig/plugin** | library, in typescript, go, python, ruby, php, java, perl, rust, c, csharp, cpp, swift, dart, elixir and lua; sekreto's dependency; the C4 corpus | `build.yml` checkout | **unpinned** until `plugin-ci-pin.patch` is applied, which pins `2202a61`, the commit of `typescript/v0.3.0` (W8.2, W8.7) | `main` is `f85d93d` on 2026-12-16, two commits past its 0.3.0 release, `2202a61`, which record C4 as discharged (`plugin-1`) |
 | | | `typescript/package.json` | `^0.3.0`, locked 0.3.0, which carries `plugin-8`: extensions since W8.6, the ref grammar and feature order since W8.2, and the option ladder since W8.7 | npm 0.3.0 |
 | | | `go/go.mod`, since W8.3 | `v0.2.0`: the ref grammar, the feature order and the option ladder. sekreto's requirement rises to it | `go/v0.3.0` |
@@ -84,23 +84,34 @@ station), `DECISION NEEDED`.
 | **ncruces/go-sqlite3** | library, for the daemon's optional capture file (D-2026-12-16-1, proposed) | `proxy/go.mod`, since W6.2 | `v0.23.3`, the newest at go 1.22, which carries SQLite 3.49.1; wazero `v1.9.0`, julianday `v1.0.0` and x/sys `v0.30.0` come with it. wazero 1.9 sets the daemon's floor at go 1.22: 1.8 faults in the write-ahead log under an exclusive lock | `v0.39.0`, at go 1.26, on wazero `v1.12.0`, on 2026-12-16 |
 | **voxgig/create-sdkgen** | scaffolds the fixture SDKs | `tools/fixtures.sh`, `tools/traffic.sh` | `CREATE_SDKGEN` defaults to `0.35.0`, since 2026-12-04 (W3.16) | npm 0.35.0 on 2026-12-04, which takes sdkgen `~4.60.0`, whose go, py, rb, php and perl SDKs register themselves |
 
-Three things in that table are worth knowing. The first two are rows
+Four things in that table are worth knowing. The first two are rows
 W4.4 and W4.5 of the plan register:
 
-- **struct and plugin float in CI, and both by decision.** `build.yml`
-  leaves plugin unpinned so that drift from plugin's corpus goes red,
-  which is the C4 contract working, and leaves struct unpinned until
-  Stage 5 is complete. Since W8.2 the typescript port runs on plugin, so
-  `plugin-ci-pin.patch` pins it to the release that port installs; plugin
-  floats only until that patch is applied. So a change in either reaches every station pull
-  request. A lane that goes red on an unrelated change is upstream
-  drift until shown otherwise.
+- **struct and plugin float in CI until their patches are applied.**
+  `build.yml` left plugin unpinned so that drift from plugin's corpus
+  went red, which was the C4 contract working, and struct until Stage 5
+  was complete. Since W8.2 the typescript port runs on plugin, so
+  `plugin-ci-pin.patch` pins it to the release that port installs, and
+  since W4.2 every port has taken Stage 5, so `struct-ci-pin.patch` pins
+  struct to the checkpoint the ports name. Until then a change in either
+  reaches every station pull request, and a lane that goes red on an
+  unrelated change is upstream drift until shown otherwise.
 - **The canonical port tests a different struct from most other
   ports.** The typescript lane links no struct checkout, so it runs
   npm's 0.4.0 from its lockfile. Since W3.7 the rust lane runs
   crates.io's: 0.2.0 from its lockfile for the library's own tests, and
   the newest 0.2 for the corpus, whose lockfile git ignores. The lanes
-  that link the checkout run struct `main`.
+  that link the checkout run struct's `main`, and its checkpoint once
+  `struct-ci-pin.patch` is applied.
+- **Moving the struct pin is seven edits**, and four more once struct
+  releases the commit. The seven name it: `build.yml`, whose `fixtures`
+  and `e2e` jobs check it out too once their patches are applied,
+  `python/pyproject.toml`, `dart/pubspec.yaml`, `ruby/README.md`, and
+  the archive URLs in `php/README.md`, `java/README.md` and
+  `csharp/README.md`. php's block and `java/pom.xml` also state struct's
+  own version, which a new commit may change. The four name a release:
+  `go/go.mod`, `rust/Cargo.toml` with its lockfile, and the npm ranges
+  of typescript and javascript with theirs.
 - **Moving the sekreto pin is twelve edits**: `build.yml`, `go/go.mod`,
   `proxy/go.mod` (since W5.1), the npm ranges, `SEKRETO_C_COMMIT`
   (since W1.6) and `SEKRETO_DART_COMMIT` (since W7.4), with a `make
@@ -155,8 +166,8 @@ sections were written.
 | sdkgen-7 | A generated SDK registers itself with station at module load in every target that can express it (§6.2; §11 item 2) | [sdkgen#490] | DONE, released in 4.56.0 | Closed 2026-11-30. Filed 2026-11-12, when only `cmp/ts` and `cmp/js` had a `MainStation` fragment and `ReadmeStation` told ten targets that loading the package registers it. Since 4.56.0 go, py, rb, php and perl have one too, each registering only when the station library is installed, and the README says only what each target's station port does. W3.10, station's half, saw a generated SDK of each register on 2026-12-04, on sdkgen 4.60.0. php's fragment relies on Composer loading station first, which `sdkgen-25` stops relying on. |
 | sdkgen-8 | `PreDone` runs for every operation that ends | [sdkgen#428] | DONE, released in 4.52.0 | Closed 2026-11-28 by sdkgen#546. W2.6. It decides which stage station's `op` event can ride. |
 | sdkgen-9 | The SDK does not keep a hoisted credential in its own options | [sdkgen#491]; related: [sdkgen#274] | DONE, released in 4.51.0 | Closed 2026-11-27 by sdkgen#541. The SDK half of W2.2. [#37] found the key under `options().__derived__.clean.values`. The registry now lives on the client's root context, beside the options, and `options()` returns what the caller set. |
-| sdkgen-10 | `Package_*` consumes `collectDeps` in clojure, ocaml and scala, and in haskell and lean in the language pack (§9.2) | —; sdkgen `docs/design/feature-tags.md` | NOT FILED | W7.3. Twelve targets call it now, elixir among them, which the design still lists as missing. ts and js carry feature deps inline; c, cpp and zig vendor. |
-| sdkgen-11 | Feature tags: which features a target can take | sdkgen `docs/design/feature-tags.md`, a proposal dated 2026-08-17 | OPEN | W7.3, for the targets whose features live in one module. |
+| sdkgen-10 | `Package_*` consumes `collectDeps` in clojure, ocaml and scala, and in haskell and lean in the language pack (§9.2) | —; sdkgen `docs/design/feature-tags.md` | NOT FILED | W7.3. Twelve targets call it now, elixir among them, which the design still lists as missing. ts and js carry feature deps inline; c, cpp and zig vendor. Read again on 2026-12-24, in sdkgen 5.1.0 and language pack 0.14.1: clojure's, ocaml's, scala's, haskell's and lean's still write none. ocaml's calls `collectDeps`, but only to word a comment. |
+| sdkgen-11 | Feature tags: which features a target can take | sdkgen `docs/design/feature-tags.md`, a proposal dated 2026-08-17 | OPEN | W7.3, for the targets whose features live in one module. Read again on 2026-12-24, in 5.1.0: the tags are there. A feature lists what it `needs`, a target what it `provides`, and a target's `feature.carries` names the features it takes or leaves (`src/helpers/applicability.ts`). No target it ships sets `carries`, and zig, scala, clojure, haskell and lean still do not trim. |
 | sdkgen-12 | — | [sdkgen#430] | WATCH | It reported that a feature passed in `extend` fires its hooks whatever `active` says. Closed 2026-11-28 by sdkgen#546, released in 4.52.0: an `extend` feature is active by its option, else by its own flag. Station's `adopt()` passes the activation entry with its carried adapter, so the adapter's hooks should still fire. Not yet run: the fixture SDKs date from 4.48.1. |
 | sdkgen-13 | Two generated Ruby SDKs load in one process | [sdkgen#404] | DONE, released in 4.53.0 | Station's premise in Ruby: many SDKs, one process. Since 4.53.0 each Ruby SDK declares its entities and typed models in its own module and names its struct copy for itself. likeness's Ruby port loads three SDKs generated on 4.54.0 with no redefinition (W9.7). The issue is still open. |
 | sdkgen-14 | A TLS trust option in every transport | [sdkgen#408] | DONE, released in 4.53.0 | likeness's Obsidian source. Station passes `options.tls` through and owns none of it. The owner ruled on 2026-11-28 that likeness's Obsidian pin waits for it (D-2026-11-28-1): a `tls` option in `main.kit.optspec`, honoured by every target's transport, verification never switched off. Built as sdkgen `c6a89bd` on 2026-11-28 and first released in 4.53.0: `tls` takes `{ fingerprint, ca }`, a pinned SHA-256 or a PEM authority, and every target refuses `tls: false`. likeness's TypeScript port pins Obsidian through it since W9.7, and its Go, Python and Ruby ports still pin through `utility.fetcher`. The issue is still open. |
@@ -214,7 +225,7 @@ struct corpus where it carries one; "lanes" are sdkgen's
 | sekreto-1 | Releases beyond npm, starting where the fleet generates: PyPI and RubyGems, then the rest; and a `go/v*` tag | [sekreto#43] | OPEN | Filed 2026-11-12. W3.3 to W3.8, on the staged route. PyPI waits on `plugin-5`, since sekreto's Python metadata names plugin by URL. |
 | sekreto-2 | Its Python metadata pins voxgig/plugin | [sekreto#44] | OPEN | Filed 2026-11-12. W3.3. `python/pyproject.toml` requires `voxgig-plugin @ git+https://github.com/voxgig/plugin.git#subdirectory=python`, with no revision, so a pinned station and a pinned sekreto still resolve whatever plugin's default branch is that day ([#39]). Since W3.3 station pins sekreto, and plugin still floats through it: `8605cdc` on 2026-12-04, `f85d93d` on 2026-12-16. Station cannot pin plugin itself, since pip refuses two different URLs for one package, so since W8.4, which takes plugin directly, station names it as sekreto does. |
 | sekreto-3 | `minivault.c` declares what it calls | [sekreto#41] | DONE, closed 2026-10-15 | W1.6 compiles with `-D_DEFAULT_SOURCE` until `SEKRETO_C_COMMIT` moves past the fix. |
-| sekreto-4 | A Swift package and mini vault; AES-GCM for Dart's mini vault; a native crypto module for Lua's | — | NOT FILED | W7.4. From [#58]'s assessment of each port; not re-checked here. |
+| sekreto-4 | A Swift package and mini vault; AES-GCM for Dart's mini vault; a native crypto module for Lua's | — | NOT FILED | W7.4. From [#58]'s assessment of each port. The Swift port is there at `32b83ac`, sources with no manifest, and has no mini vault (read, 2026-12-24). Station can carry a copy of its core, so W7.4's swift part does not wait on the package. |
 | sekreto-5 | An OS-keychain provider (`station.md` §18) | — | NOT FILED | Nothing. Wanted by the design's first draft. |
 | sekreto-6 | Are the publish-time `aql` vault and the `boru` provider one vault or two? (`station.md` §18) | — | NOT FILED | Nothing. An open design question. |
 | sekreto-7 | Its TypeScript port takes `@voxgig/plugin` `^0.1.3`, and its JavaScript port `@voxgig/plugin-js` `^0.1.6` | — | NOT FILED | Found by W8.6: station's typescript takes `^0.2.0`, so an install holds 0.2.0 and sekreto's 0.1.7 (run). W8.1 found the same of javascript, where sekreto-js 0.2.1 takes `^0.1.6`, which does not admit 0.2.0, and that go's module graph keeps one copy, lifting sekreto's requirement from a pseudo-version of 2026-09-01 to `v0.2.0` once station requires it. Since W8.3 go builds sekreto on `v0.2.0`, with no workspace (run); javascript holds both copies once its half lands, as a run with it showed. Harmless while the copies never exchange a value; one copy once sekreto releases on plugin 0.2. |
