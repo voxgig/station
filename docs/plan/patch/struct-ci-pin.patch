@@ -1,0 +1,46 @@
+From 4007e833bfb38fff528e7a3dd7b9ba5351128de0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:56:52 +0000
+Subject: [PATCH] ci: pin struct to the checkpoint the ports name
+
+The `ports` job took voxgig/struct's `main`, whatever it was when a run
+started, while Stage 5's tranches landed. The last five ports have taken
+theirs, so the checkout is pinned now, as the comment beside it said it
+would be, to 358af9d. That is the checkpoint python's and dart's
+manifests name, and ruby's, php's, java's and csharp's READMEs. So a run
+tests the struct an application takes from git, and a change in struct
+reaches station when the ports adopt it, not on the next pull request.
+
+typescript installs struct from npm and rust from crates.io, as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MCLq6Q1yMNy7PTvQ4zwDJs
+---
+ .github/workflows/build.yml | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b240a16..fcdc703 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -116,13 +116,13 @@ jobs:
+       # struct is the validation dependency Stage 5's tranches take
+       # (declarative §9): each port consumes its own language's port
+       # from this checkout, the way it already finds omni and sekreto.
+-      # Unpinned while the tranches land - station's ports are being
+-      # written against struct's current behaviour, and a pin here
+-      # would hide a divergence rather than catch it. Pin it (like
+-      # omni and sekreto) once Stage 5 is complete.
++      # PINNED, now that Stage 5 is complete, to the checkpoint the
++      # ports' manifests and READMEs name: the struct an application
++      # takes from git. Move the pin with them, never apart from them.
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+         with:
+           repository: voxgig/struct
++          ref: 358af9d51c90b589a295a70b2165dbe4629eaf8e # sdk-20261125-1959-0
+           path: struct
+ 
+       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+-- 
+2.43.0
+

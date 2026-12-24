@@ -1,4 +1,4 @@
-From 956c0137ed2d7d1a347ff06a73a1a0b9e4d2685c Mon Sep 17 00:00:00 2001
+From 40bee7580c0aef5bfe9986d462b680d59333faa5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 5 Dec 2026 03:44:30 +0000
 Subject: [PATCH] ci: run the integration suites against generated SDKs
@@ -23,14 +23,14 @@ does not conflict with the patch that adds the `proxy` job.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
 ---
- .github/workflows/build.yml | 66 +++++++++++++++++++++++++++++++++++++
- 1 file changed, 66 insertions(+)
+ .github/workflows/build.yml | 67 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 67 insertions(+)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..f804101 100644
+index b240a16..941a095 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -346,3 +346,69 @@ jobs:
+@@ -346,3 +346,70 @@ jobs:
              exit 1
            fi
            echo "all $(printf '%s\n' "$OUTCOMES" | awk 'NF' | wc -l) ports green"
@@ -67,6 +67,7 @@ index b240a16..f804101 100644
 +      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 +        with:
 +          repository: voxgig/struct
++          ref: 358af9d51c90b589a295a70b2165dbe4629eaf8e # sdk-20261125-1959-0
 +          path: struct
 +      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
 +        with:
