@@ -1,16 +1,23 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-24**. `main`'s last code change is W7.4's fifth and
-last part: the swift port resolves secrets through sekreto, as every
-other port already could. sekreto's Swift port is sources with no
-manifest, which SwiftPM cannot take (`sekreto-4`), so the swift package
-carries a copy under `swift/Sources/vendor/`, read out of git at the
-commit CI checks out, as dart's does. Its modules are renamed, since a
-generated SDK with `secrets` builds targets of sekreto's own names and
-SwiftPM takes one target of a name in a build. A chain may name any
-kind sekreto has but the mini vault, which its Swift port lacks, and on
-a platform other than macOS and Linux only the four built-in kinds.
-Before, a lookup that reached any store but the environment failed.
+Snapshot, **2026-12-24**. `main`'s last code change is W2.33: every port
+asks the stores its provider chain names, in their order, and no other.
+dart and elixir read the environment for an empty chain, which names no
+store. c's build without sekreto, which an SDK generated without
+`secrets` compiles, read the environment whatever its chain named, so a
+vault that could not answer there gave way to a weaker store; a lookup
+that reaches one fails now, as in cpp, elixir and lua. Before it came
+W7.4's fifth and last part (voxgig/station#242): the swift port resolves
+secrets through sekreto, as every other port already could. sekreto's
+Swift port is sources with no manifest, which SwiftPM cannot take
+(`sekreto-4`), so the swift package carries a copy under
+`swift/Sources/vendor/`, read out of git at the commit CI checks out, as
+dart's does. Its modules are renamed, since a generated SDK with
+`secrets` builds targets of sekreto's own names and SwiftPM takes one
+target of a name in a build. A chain may name any kind sekreto has but
+the mini vault, which its Swift port lacks, and on a platform other than
+macOS and Linux only the four built-in kinds. Before, a lookup that
+reached any store but the environment failed.
 Before it came W11 (voxgig/station#235, D-2026-12-23-2): every port and
 the proxy hand an SDK that reads its options once only what its
 constructor reads, place the credential at the SDK's transport and
@@ -679,6 +686,17 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.33, run here on its branch**, with the daemon built, on the
+  toolchains of the parts before it. `make -C <port> test`, or `npm
+  test` in typescript, passes in each of the sixteen ports, and so do
+  the daemon's tests and `make -C c payload-check` and `make -C cpp
+  payload-check`. Thirty-seven deliberate breaks each fail a suite, and
+  an unbroken copy passes in each port. Taskpad SDKs that sdkgen 4.60.0
+  generated in C, with `secrets` and without, answer five chains each as
+  the row says, and the one without, built from `main`'s payload, sends
+  the environment's key for all five. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W7.4's swift part, run here on its branch**, with swift 6.4.1 on
   Linux and the daemon built. The whole suite passes, with W11 merged
   in, 173 cases where `main` passes 155, and so do `make -C swift
@@ -1970,6 +1988,10 @@ as a list.
 refuse a path parameter of `.` or `..`, as a generated SDK does, since a
 server reads the path as another route.
 
+**W2.33 is done**: a provider chain is asked as it is written. An empty
+one has no store, in every port, and c's build without sekreto fails a
+lookup that reaches a store it lacks.
+
 **W2.32 is done**: a memory store's value in `station.json` that is not
 text is handed on as JavaScript's `String(value)`, in every port and the
 daemon, and a null is no value. One difference stays php's own: it reads
@@ -2029,9 +2051,8 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. **W2.33**, a
-small repair in dart and elixir, and **W2.34**, one in java, are next,
-and the rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. **W2.34**, a
+small repair in java, is next, and the rest waits on the owner.
 
 1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
@@ -2041,7 +2062,7 @@ and the rest waits on the owner.
    starts it, and what a write scope is (below). csharp's, elixir's
    and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W8.7, W4.2,
+   W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W2.33, W8.7, W4.2,
    W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
 2. **W11.7**'s lane, which the maintainer applies from its two
    patches in [`patch/`](patch/README.md).
@@ -2498,8 +2519,8 @@ ready before attach, and attach moves to 0.7.0 (D-2026-12-23-2); `make
 release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-22`, `plugin-14`
-to `plugin-22`, and `omni-4`.
+`sdkgen-41`, `sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-22`,
+`plugin-14` to `plugin-22`, and `omni-4`.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
@@ -2522,17 +2543,23 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W2.33: a provider chain is asked as it is written** (2026-12-24).
+  dart and elixir took an empty chain for none and read the environment,
+  where the canonical asks nothing. c's build without sekreto read the
+  environment for every chain, past a vault it could not ask, and left
+  out an `env` store's prefix; it walks the chain now, and a store it
+  lacks fails the lookup.
 - **W7.4's fifth and last part: swift resolves through sekreto**
-  (2026-12-24). The package carries sekreto's Swift port, which SwiftPM
-  cannot take, with its modules renamed so that a generated SDK's own
-  copy can share a build with it, and the broker is the canonical's over
-  that copy. A lookup that reached a vault, a dotenv file or any other
-  store but the environment failed, and is answered now. A store that
-  cannot answer still fails the lookup, which never falls through, and a
-  kind the port lacks is refused at `open()`. The copy carries four
-  repairs of station's, three of them found by the review: a store
-  beneath a locked folder was passed over, and a Windows line end cost a
-  secret file its last letter and a vault its answer.
+  (2026-12-24, voxgig/station#242). The package carries sekreto's Swift
+  port, which SwiftPM cannot take, with its modules renamed so that a
+  generated SDK's own copy can share a build with it, and the broker is
+  the canonical's over that copy. A lookup that reached a vault, a
+  dotenv file or any other store but the environment failed, and is
+  answered now. A store that cannot answer still fails the lookup, which
+  never falls through, and a kind the port lacks is refused at `open()`.
+  The copy carries four repairs of station's, three of them found by the
+  review: a store beneath a locked folder was passed over, and a Windows
+  line end cost a secret file its last letter and a vault its answer.
 - **W4.4: CI's struct pin is written, for the maintainer to apply**
   (2026-12-24, voxgig/station#241). `build.yml` asked for it once every port had taken Stage
   5's tranche, which was so from 2026-12-15, while the register went on

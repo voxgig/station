@@ -1683,6 +1683,15 @@ class TestStation < Minitest::Test
     assert_equal 'k=[redacted]', broker.scrub('k=1e-7')
   end
 
+  def test_an_empty_chain_asks_no_store
+    ENV['SOLAR_APIKEY'] = 'from-env'
+    st = solar_station('secrets' => { 'providers' => [] })
+    err = assert_raises(VoxgigStation::StationError) do
+      st.instance_variable_get(:@broker).value('solar', 'solar.apikey')
+    end
+    assert_equal 'station_secret_no_value', err.code
+  end
+
   def test_a_memory_store_reads_a_map_the_application_fills_in_after_open
     values = { 'SOLAR_APIKEY' => nil }
     st = solar_station('secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => values }] })

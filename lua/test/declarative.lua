@@ -996,6 +996,13 @@ modecase('sekreto', 'sekreto answers a dotenv, a file and a memory store, and sa
     end
   end)
 
+testcase('an empty chain asks no store', function()
+  provide()
+  ENV[SECRET] = 'v-env'
+  local _, err = send_one(chain_station('[]'))
+  checkeq(type(err) == 'table' and err.code, 'station_secret_no_value')
+end)
+
 modecase('sekreto', 'a memory store: a list is its text, and a null falls through', function()
   provide()
   local store = '{ "kind": "memory", "values": { "' .. SECRET .. '": %s } }'

@@ -1715,6 +1715,18 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual('k=[redacted]', st._broker.scrub('k=1e-7'))
         st.close()
 
+    def test_an_empty_chain_asks_no_store(self):
+        os.environ['PAD_APIKEY'] = 'from-env'
+        try:
+            st = Station({'config': cfg(profiles={'default': {'secrets': {'providers': []}}}),
+                          'proxy': 'off'})
+            with self.assertRaises(StationError) as caught:
+                st._broker.value('pad', 'pad.apikey')
+            self.assertEqual('station_secret_no_value', caught.exception.code)
+            st.close()
+        finally:
+            del os.environ['PAD_APIKEY']
+
     def test_a_memory_store_reads_a_map_the_application_fills_in_after_open(self):
         values = {'PAD_APIKEY': None}
         st = Station({'config': cfg(profiles={'default': {'secrets': {'providers': [

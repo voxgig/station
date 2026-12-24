@@ -296,9 +296,9 @@ can happen proxy-side**: attached, with `resolve: proxy`, the proxy's
 Go sekreto runs the chain and the application language resolves
 nothing, so an OCaml app can reach Vault, AWS and 1Password with
 no sekreto in its own process. Their gap is precisely *solo
-mode with a non-env store*, where the library reads the environment
-directly — the one provider that needs no library — and says so
-rather than pretending.
+mode with a non-env store*: the library asks the chain's `env` stores
+itself, the one kind that needs no library, and a lookup that reaches
+any other fails, saying so, rather than pretending (§5.2).
 
 **Tier C is the exception, and it compounds.** c, cpp, zig and lean
 have no wire client in v1, so proxy-side resolution is not available to
@@ -1943,7 +1943,9 @@ The `secrets.providers` array is sekreto's own declarative
 extends nor validates it, so every provider sekreto gains is available
 here the day it lands, and sekreto's documentation is the reference.
 Omit the block entirely and the chain is `[{kind:'env'}]`, which is
-today's behavior.
+today's behavior. An empty array is a chain with no store, so every
+lookup is `station_secret_no_value` and the environment is not read, and
+a profile that gives one replaces the base's chain with it.
 
 **A profile's `secrets.providers` replaces the base array outright;
 it never concatenates or merges by position** (§3.5). Chain order

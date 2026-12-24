@@ -68,7 +68,7 @@ char* vxstn_val_to_string(const vxstn_val* v);
 void vxstn_seterr(vxstn_error** out, const char* code, const char* msg);
 
 /* The store the secret broker asks, defined in voxgig_station_secrets.c:
- * sekreto's chain, or the environment in a VXSTN_ENV_ONLY build. */
+ * sekreto's chain, or its env stores alone in a VXSTN_ENV_ONLY build. */
 typedef struct vxstn_store vxstn_store;
 
 /* NULL + *err (station_secret_error, sekreto's message intact) for a chain

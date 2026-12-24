@@ -189,6 +189,17 @@ fn a_memory_stores_number_is_its_text_and_a_null_falls_through() {
 }
 
 #[test]
+fn an_empty_chain_asks_no_store() {
+    std::env::set_var("EMPTY_CHAIN_APIKEY", "from-env");
+    let config =
+        parse(r#"{ "station": 1, "profiles": { "default": { "secrets": { "providers": [] } } } }"#);
+    let profile = resolve_profile(Some(&config), "default").expect("a profile");
+    let broker = SecretBroker::new(&profile.providers).unwrap();
+    let err = broker.value("pad", "empty_chain.apikey").unwrap_err();
+    assert_eq!("station_secret_no_value", err.code);
+}
+
+#[test]
 fn broker_scrub_has_no_length_floor() {
     let broker = SecretBroker::new(&[parse(r#"{ "kind": "memory", "values": {} }"#)]).unwrap();
     broker.hoist("taskpad", "abc");

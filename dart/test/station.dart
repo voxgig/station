@@ -557,6 +557,14 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         () => broker.value('p', 'stationtest_missing.apikey'));
   });
 
+  testcase('an empty chain asks no store', () {
+    if (!hasEnv('STATIONTEST_ONE_APIKEY')) {
+      throw Skip('STATIONTEST_ONE_APIKEY not set - use make test');
+    }
+    return expectCode('station_secret_no_value',
+        () => SecretBroker([]).value('p', 'stationtest_one.apikey'));
+  });
+
   testcase('dotenv and memory stores answer through sekreto', () async {
     final dir = Directory.systemTemp.createTempSync('station-dotenv-');
     try {

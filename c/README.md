@@ -139,16 +139,17 @@ never falls through to the store behind it. Whatever the chain says, the
 station core links no crypto; `make check-core` reads that off the built
 artifacts.
 
-`VXSTN_ENV_ONLY` builds the broker to read the process environment
-directly, with no sekreto at all. A generated C SDK compiles sekreto
-only while its own `secrets` feature is active, and the sdkgen-station
-payload follows it: where the SDK compiles sekreto, the payload's
-`kinds.mk` defines `VXSTN_SDK_SEKRETO` and station resolves through the
-SDK's copy, and anywhere else it is built env-only. That build reports
-`secrets: "env-only"` in `status()`, and a chain naming any other store
-gets a warning event at open. `make test` runs the unit suite in both
-builds, and `make payload-check` lays the payload out as an SDK does,
-with and without the `secrets` build.
+`VXSTN_ENV_ONLY` builds the broker to ask the chain's `env` stores
+itself, each under its `prefix`, with no sekreto at all. A generated C
+SDK compiles sekreto only while its own `secrets` feature is active, and
+the sdkgen-station payload follows it: where the SDK compiles sekreto,
+the payload's `kinds.mk` defines `VXSTN_SDK_SEKRETO` and station resolves
+through the SDK's copy, and anywhere else it is built env-only. That
+build reports `secrets: "env-only"` in `status()`, a chain naming any
+other store gets a warning event at open, and a lookup that reaches one
+fails with `station_secret_error` rather than falling through. `make
+test` runs the unit suite in both builds, and `make payload-check` lays
+the payload out as an SDK does, with and without the `secrets` build.
 
 The env-only build still takes voxgig/plugin, for the ref grammar, the
 feature order and the option ladder. Those are five files of plugin's C
@@ -231,7 +232,7 @@ No other dependency is added, here or anywhere else in this port.
 | `src/voxgig_station.h` | the public API and the scope statement |
 | `src/voxgig_station_int.h` | internal helpers shared by the seven sources (string builder, map reads, sorted keys), the secret store's interface, the block shape plugin's ladder is told, and the count of asks a test reads off the feature order - not public API |
 | `src/voxgig_station.c` | the core: value model + JSON, canonical serializer, identity (envtoken/secretname), descriptor normalizer, profile resolution on plugin's option ladder, event ring/taps, the secret broker, the instance registry, and the declarative front door |
-| `src/voxgig_station_secrets.c` | design §5: the store the broker asks - sekreto's chain, or the environment when built with `VXSTN_ENV_ONLY` |
+| `src/voxgig_station_secrets.c` | design §5: the store the broker asks - sekreto's chain, or its `env` stores alone when built with `VXSTN_ENV_ONLY` |
 | `src/voxgig_station_shape.c` | design §4: `vxstn_normalize_config` (the defaults materializer) and `vxstn_validate_config` (the shape run through voxgig/struct, plus the §4.4 and §5.2 scans) |
 | `src/voxgig_station_feature.c` | design §8: the three-level feature merge, the constraint-and-band order on plugin's sort, which it asks each question once, the station pin, and the descriptor-derived option checker |
 | `src/voxgig_station_factory.c` | design §6.1/§6.2: the instance ref grammar, which is plugin's, and the process-global factory table |

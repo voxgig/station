@@ -12319,6 +12319,60 @@
       }
      },
      {
+      "id": "instance#an-empty-chain-stays-empty",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "secrets": {
+           "providers": []
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "default"
+      },
+      "out": {
+       "api": {},
+       "name": "default",
+       "providers": [],
+       "sdk": {}
+      }
+     },
+     {
+      "id": "instance#an-empty-overlay-chain-replaces-the-base",
+      "in": {
+       "config": {
+        "profiles": {
+         "default": {
+          "secrets": {
+           "providers": [
+            {
+             "file": ".env",
+             "kind": "dotenv"
+            }
+           ]
+          }
+         },
+         "prod": {
+          "secrets": {
+           "providers": []
+          }
+         }
+        },
+        "station": 1
+       },
+       "profile": "prod"
+      },
+      "out": {
+       "api": {},
+       "name": "prod",
+       "providers": [],
+       "sdk": {}
+      }
+     },
+     {
       "id": "instance#memory-values-are-text",
       "in": {
        "config": {

@@ -208,6 +208,13 @@ describe('inject', () => {
     deepStrictEqual((await placed([new Held()], ['joplin'])).sent, ['joplin.apikey7'])
   })
 
+  test('an empty provider chain asks no store, the environment included', async () => {
+    const out = await placed([], ['joplin'])
+    deepStrictEqual(out.sent, [])
+    deepStrictEqual(out.events.filter((ev) => 'error' === ev.kind).map((ev) => ev.err.code),
+      ['station_secret_no_value'])
+  })
+
   test('connect keeps as and instance out of the SDK\'s own options', () => {
     let built = null
     class ClosedSDK {

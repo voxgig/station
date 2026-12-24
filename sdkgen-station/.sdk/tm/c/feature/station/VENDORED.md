@@ -57,9 +57,9 @@ SDK's definitions: `feature_plugins("secrets", &n)` as
 `vxstn_open_opts.plugins`.
 
 Without `secrets` the switch stays off: `voxgig_station_int.h` defines
-`VXSTN_ENV_ONLY`, and the broker reads the process environment under the
-envkey of the secret name instead. It says so in `status()`, and with a
-warning event at open when a profile's chain names any other store.
+`VXSTN_ENV_ONLY`, and the broker asks the chain's `env` stores itself. It
+says so in `status()`, and with a warning event at open when a profile's
+chain names any other store, and a lookup that reaches one fails.
 `tools/vendor.py` writes the switch, as the one difference from the
 canonical file. Drop it once a generated SDK compiles sekreto and the
 plugin host whenever station is active, as it compiles struct. In

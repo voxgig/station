@@ -2486,6 +2486,15 @@ subtest 'a memory store: a number is its text, an undef falls through' => sub {
     is( $st->{broker}->scrub('k=1e-7'),              'k=[redacted]', 'scrubbed as it was sent' );
 };
 
+subtest 'an empty chain asks no store' => sub {
+    reset_env();
+    local $ENV{PAD_APIKEY} = 'from-env';
+    my $st = Voxgig::Station->new(
+        { config => { station => 1, profiles => { default => { secrets => { providers => [] } } } } } );
+    ok( !eval { $st->{broker}->value( 'pad', 'pad.apikey' ); 1 }, 'refused' );
+    is( $@->code, 'station_secret_no_value', 'no store had it' );
+};
+
 subtest 'a memory store reads a map the application fills in after open' => sub {
     reset_env();
     my $values = { PAD_APIKEY => undef };

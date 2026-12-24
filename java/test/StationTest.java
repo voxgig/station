@@ -1953,6 +1953,17 @@ public final class StationTest {
       checkeq(broker.scrub("k=1e-7"), "k=[redacted]", "scrubbed as it was sent");
     });
 
+    testcase("broker: an empty chain asks no store", () -> {
+      Object none = Profile.resolveProfile(map("station", 1), "default").get("providers");
+      checkeq(new SecretBroker(none).value("p", "path"), System.getenv("PATH"), "no chain");
+      try {
+        chainBroker().value("p", "path");
+        check(false, "an empty chain should throw");
+      } catch (StationError err) {
+        checkeq(err.code, "station_secret_no_value", "an empty one");
+      }
+    });
+
     testcase("broker: a memory store reads a map the application fills in after open", () -> {
       Map<String, Object> values = map("PAD_APIKEY", null);
       SecretBroker broker = chainBroker(map("kind", "memory", "values", values));

@@ -721,6 +721,30 @@ static bool warned(vxstn_station* st, const char* part) {
   return found;
 }
 
+/* What taskpad's secret is through `providers`, or the code it fails with. */
+static void check_chain(const char* providers, const char* want) {
+  char config[512];
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_error* err = NULL;
+  const char* got;
+  int client = 0;
+
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  snprintf(config, sizeof(config),
+           "{\"station\":1,\"profiles\":{\"default\":{\"secrets\":{\"providers\":%s}}}}",
+           providers);
+  opts.config_json = config;
+  st = vxstn_station_new(&opts, &err);
+  CHECK(NULL != st && NULL == err);
+  vxstn_binding_free(vxstn_register(st, &client, TASKPAD_CONFIG, NULL, NULL, NULL));
+  got = vxstn_secret_value(st, "taskpad", &err);
+  CHECK_STR(NULL == err ? got : err->code, want);
+  vxstn_error_free(err);
+  vxstn_station_free(st);
+}
+
 /* The profile's chain is sekreto's, verbatim: order decides which store
    answers, and a kind is built in or handed in, never discovered. This
    binary links no plugin, so a chain naming one is refused at open. */
@@ -744,13 +768,24 @@ static void test_secret_chain(void) {
   CHECK(NULL != binding);
   vxstn_binding_free(binding);
 #ifdef VXSTN_ENV_ONLY
-  CHECK_STR(vxstn_secret_value(st, "taskpad", &err), "from-env");
-  CHECK(warned(st, "built env-only: provider kind(s) [memory]"));
+  CHECK(NULL == vxstn_secret_value(st, "taskpad", &err));
+  CHECK(NULL != err && 0 == strcmp(err->code, "station_secret_error"));
+  CHECK(NULL != err && NULL != strstr(err->message, "provider kind \"memory\" is unavailable"));
+  vxstn_error_free(err);
+  err = NULL;
+  CHECK(warned(st, "sekreto is not compiled in: provider kind(s) [memory]"));
 #else
   CHECK_STR(vxstn_secret_value(st, "taskpad", &err), "from-memory");
   CHECK(!warned(st, "env-only"));
 #endif
   vxstn_station_free(st);
+
+  setenv("SECOND_TASKPAD_APIKEY", "from-second", 1);
+  check_chain("[{\"kind\":\"env\",\"prefix\":\"FIRST_\"},"
+              "{\"kind\":\"env\",\"prefix\":\"SECOND_\"},"
+              "{\"kind\":\"dotenv\",\"file\":\"absent.env\"}]", "from-second");
+  unsetenv("SECOND_TASKPAD_APIKEY");
+  check_chain("[]", "station_secret_no_value");
   unsetenv("TASKPAD_APIKEY");
 
   opts.config_json =
@@ -777,20 +812,6 @@ static void test_secret_chain(void) {
   CHECK(NULL != err && NULL == strstr(err->message, "plugins option"));
   vxstn_error_free(err);
   err = NULL;
-
-  opts.config_json =
-      "{\"station\":1,\"profiles\":{\"default\":{\"secrets\":{\"providers\":[]}}}}";
-  setenv("TASKPAD_APIKEY", "from-env", 1);
-  st = vxstn_station_new(&opts, &err);
-  CHECK(NULL != st);
-  binding = vxstn_register(st, &client, TASKPAD_CONFIG, NULL, NULL, NULL);
-  vxstn_binding_free(binding);
-  CHECK(NULL == vxstn_secret_value(st, "taskpad", &err));
-  CHECK(NULL != err && 0 == strcmp(err->code, "station_secret_no_value"));
-  vxstn_error_free(err);
-  err = NULL;
-  vxstn_station_free(st);
-  unsetenv("TASKPAD_APIKEY");
 #endif
 }
 

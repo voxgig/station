@@ -1,7 +1,7 @@
 /* voxgig/station - the secret store the broker asks (C port): sekreto's
  * chain, built from the resolved profile's providers. Built with
  * VXSTN_ENV_ONLY, as the sdkgen-station payload is in an SDK that compiles
- * no sekreto, it reads the process environment under envkey(name) instead.
+ * no sekreto, it asks the chain's env stores alone.
  */
 
 #include "voxgig_station.h"
@@ -14,40 +14,64 @@
 #ifdef VXSTN_ENV_ONLY
 
 struct vxstn_store {
-  int envonly;
+  vxstn_val* chain;
 };
-
-static vxstn_store ENVIRONMENT = {1};
 
 vxstn_store* vxstn_store_new(const vxstn_val* providers, void* const* plugins,
                              size_t nplugins, vxstn_error** err) {
-  (void)providers;
+  vxstn_store* s = (vxstn_store*)calloc(1, sizeof(vxstn_store));
   (void)plugins;
   (void)nplugins;
   if (NULL != err) {
     *err = NULL;
   }
-  return &ENVIRONMENT;
+  s->chain = vxstn_clone(providers);
+  return s;
 }
 
-/* A set-but-empty variable is a present (empty) value, as sekreto's env
- * provider reads it; a malformed name is the one way this can fail. */
+/* A store of another kind ends the walk as an error, so no weaker one
+ * answers in its place. A set-but-empty variable is a present (empty)
+ * value, as sekreto's env provider reads it. */
 bool vxstn_store_get(vxstn_store* s, const char* name, const char** out,
                      vxstn_error** err) {
   char* key = vxstn_envkey(name, err);
-  (void)s;
+  size_t count = vxstn_is_list(s->chain) ? s->chain->len : 0;
+  bool answered = NULL != key;
+  size_t i;
   *out = NULL;
-  if (NULL == key) {
-    return false;
+  for (i = 0; answered && NULL == *out && i < count; i++) {
+    const vxstn_val* kind = vxstn_getk(s->chain->items[i], "kind");
+    const char* named = vxstn_is_str(kind) ? kind->str : "?";
+    vxstn_sb text;
+    vxstn_sb_init(&text);
+    if (0 == strcmp("env", named)) {
+      vxstn_sb_put(&text, vxstn_strval(vxstn_getk(s->chain->items[i], "prefix")));
+      vxstn_sb_put(&text, key);
+      *out = getenv(text.buf);
+    } else {
+      vxstn_sb_put(&text, "provider kind \"");
+      vxstn_sb_put(&text, named);
+      vxstn_sb_put(&text, "\" is unavailable: sekreto is not compiled in, so solo mode is "
+                          "env-only (§2.2); the chain stops here rather than falling through "
+                          "to a weaker store (§5.2)");
+      vxstn_seterr(err, "station_secret_error", text.buf);
+      answered = false;
+    }
+    free(text.buf);
   }
-  *out = getenv(key);
   free(key);
-  return true;
+  return answered;
 }
 
 void vxstn_store_refresh(vxstn_store* s) { (void)s; }
 
-void vxstn_store_free(vxstn_store* s) { (void)s; }
+void vxstn_store_free(vxstn_store* s) {
+  if (NULL == s) {
+    return;
+  }
+  vxstn_val_free(s->chain);
+  free(s);
+}
 
 #else
 
