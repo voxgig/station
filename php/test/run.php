@@ -2230,6 +2230,64 @@ testcase('an_empty_chain_asks_no_store', function () {
     }
 });
 
+testcase('a_store_that_cannot_be_read_fails_the_lookup_and_an_absent_one_is_a_miss', function () {
+    $dir = sys_get_temp_dir() . '/station-unread-' . getmypid();
+    $folders = ['folder/PAD_APIKEY', 'folder/.env', 'locked/deep'];
+    foreach ($folders as $at) {
+        mkdir("$dir/$at", 0777, true);
+    }
+    symlink("$dir/loop", "$dir/loop");
+    touch("$dir/plain");
+    chmod("$dir/locked", 0);
+    clearstatcache();
+    // Root enters any folder.
+    $locked = file_exists("$dir/locked/deep") ? [] : ['locked', 'locked/deep'];
+    $unread = ['loop', 'loop/deep', 'folder', ...$locked];
+    try {
+        // The second handler takes even a silenced error, so PHP records none.
+        foreach ([fn() => false, fn() => null] as $handler) {
+            foreach ([...$unread, 'absent/deep', 'plain', 'plain/deep'] as $at) {
+                foreach ([['kind' => 'file', 'dir' => "$dir/$at"],
+                    ['kind' => 'dotenv', 'file' => "$dir/$at/.env"],
+                    ['kind' => 'dotenv', 'file' => "$dir/$at"]] as $store) {
+                    $broker = new SecretBroker([$store,
+                        ['kind' => 'memory', 'values' => ['PAD_APIKEY' => 'weaker']]]);
+                    set_error_handler($handler);
+                    try {
+                        $got = $broker->value('pad', 'pad.apikey');
+                    } catch (StationError $e) {
+                        ok(str_contains($e->getMessage(), 'provider cannot read'), $e->getMessage());
+                        $got = $e->code();
+                    } finally {
+                        restore_error_handler();
+                    }
+                    eq(in_array($at, $unread, true) ? 'station_secret_error' : 'weaker', $got, json_encode($store));
+                }
+            }
+        }
+    } finally {
+        chmod("$dir/locked", 0700);
+        foreach ([...$folders, 'folder', 'locked'] as $at) {
+            rmdir("$dir/$at");
+        }
+        unlink("$dir/loop");
+        unlink("$dir/plain");
+        rmdir($dir);
+    }
+});
+
+testcase('a_dotenv_store_reads_a_stream_php_cannot_look_up', function () {
+    $file = (string) tempnam(sys_get_temp_dir(), 'station-stream-');
+    file_put_contents($file, str_rot13("PAD_APIKEY=pad-key\n"));
+    try {
+        $broker = new SecretBroker([
+            ['kind' => 'dotenv', 'file' => "php://filter/read=string.rot13/resource=$file"]]);
+        eq('pad-key', $broker->value('pad', 'pad.apikey'));
+    } finally {
+        unlink($file);
+    }
+});
+
 testcase('warm_runs_no_chain_for_an_instance_the_proxy_resolves', function () {
     putenv('SOLAR_APIKEY=v-1');
     putenv('SOLAR_EU_APIKEY=v-2');

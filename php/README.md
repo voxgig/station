@@ -220,7 +220,7 @@ byte, since an installed station has no `spec/` above it:
 | `src/Factory.php` | the process-global factory table: `provide`, `factory_for`, `provided` |
 | `src/Loader.php` | `check_package`, `factory_from_module`, `load_sync` - the 6.3 loader |
 | `src/Kind.php` | the one place php's map/list ambiguity is decided |
-| `src/Sekreto.php` | locate and load voxgig/sekreto |
+| `src/Sekreto.php` | locate and load voxgig/sekreto, and ask its `file` and `dotenv` stores so that one that cannot be read fails, in any language and under any error handler |
 | `src/Plugin.php` | take voxgig/plugin as sekreto loaded it |
 | `src/Structhome.php` | locate and load voxgig/struct |
 | `src/Installed.php` | where the application's Composer installed a dependency |

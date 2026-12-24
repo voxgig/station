@@ -199,6 +199,46 @@ fn an_empty_chain_asks_no_store() {
     assert_eq!("station_secret_no_value", err.code);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_store_that_cannot_be_read_fails_the_lookup_and_an_absent_one_is_a_miss() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let dir = std::env::temp_dir().join(format!("station-unread-{}", std::process::id()));
+    for at in ["folder/PAD_APIKEY", "folder/.env", "locked/deep"] {
+        std::fs::create_dir_all(dir.join(at)).unwrap();
+    }
+    symlink(dir.join("loop"), dir.join("loop")).unwrap();
+    std::fs::write(dir.join("plain"), "").unwrap();
+    let mode = |to| std::fs::set_permissions(dir.join("locked"), PermissionsExt::from_mode(to)).unwrap();
+    mode(0);
+
+    let mut unread = vec!["loop", "loop/deep", "folder"];
+    if !dir.join("locked/deep").exists() {
+        unread.extend(["locked", "locked/deep"]); // root enters any folder
+    }
+    for at in unread.iter().copied().chain(["absent/deep", "plain", "plain/deep"]) {
+        let path = dir.join(at).display().to_string();
+        for store in [
+            format!(r#"{{ "kind": "file", "dir": "{path}" }}"#),
+            format!(r#"{{ "kind": "dotenv", "file": "{path}/.env" }}"#),
+            format!(r#"{{ "kind": "dotenv", "file": "{path}" }}"#),
+        ] {
+            let weaker = r#"{ "kind": "memory", "values": { "PAD_APIKEY": "weaker" } }"#;
+            let broker = SecretBroker::new(&[parse(&store), parse(weaker)]).unwrap();
+            let got = broker.value("pad", "pad.apikey").unwrap_or_else(|err| {
+                assert!(err.msg.contains("provider cannot read"), "{}", err.msg);
+                err.code.to_string()
+            });
+            let want = if unread.contains(&at) { "station_secret_error" } else { "weaker" };
+            assert_eq!(want, got, "{store}");
+        }
+    }
+
+    mode(0o700);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn broker_scrub_has_no_length_floor() {
     let broker = SecretBroker::new(&[parse(r#"{ "kind": "memory", "values": {} }"#)]).unwrap();

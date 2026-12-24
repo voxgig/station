@@ -2495,6 +2495,40 @@ subtest 'an empty chain asks no store' => sub {
     is( $@->code, 'station_secret_no_value', 'no store had it' );
 };
 
+subtest 'a store that cannot be read fails the lookup, and an absent one is a miss' => sub {
+    my $tmp = File::Temp::tempdir( CLEANUP => 1 );
+    for my $at (qw(folder folder/PAD_APIKEY folder/.env locked locked/deep)) {
+        mkdir "$tmp/$at" or die $!;
+    }
+    symlink "$tmp/loop", "$tmp/loop" or die $!;
+    open( my $fh, '>', "$tmp/plain" ) or die $!;
+    close $fh;
+    chmod 0, "$tmp/locked";
+
+    # Root enters any folder.
+    my @locked = -e "$tmp/locked/deep" ? () : qw(locked locked/deep);
+    my @unread = ( qw(loop loop/deep folder), @locked );
+    for my $at ( @unread, qw(absent/deep plain plain/deep) ) {
+        my $want = ( grep { $at eq $_ } @unread ) ? 'station_secret_error' : 'weaker';
+        for my $store (
+            { kind => 'file',   dir  => "$tmp/$at" },
+            { kind => 'dotenv', file => "$tmp/$at/.env" },
+            { kind => 'dotenv', file => "$tmp/$at" }
+          )
+        {
+            my $broker = Voxgig::Station::SecretBroker->new(
+                [ $store, { kind => 'memory', values => { PAD_APIKEY => 'weaker' } } ] );
+            my $got = eval { $broker->value( 'pad', 'pad.apikey' ) };
+            if ( my $err = $@ ) {
+                like( "$err", qr/provider cannot read/, 'in the store\'s words' );
+                $got = $err->code;
+            }
+            is( $got, $want, join( ' ', %$store ) );
+        }
+    }
+    chmod 0700, "$tmp/locked";
+};
+
 subtest 'a memory store reads a map the application fills in after open' => sub {
     reset_env();
     my $values = { PAD_APIKEY => undef };

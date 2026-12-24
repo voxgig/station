@@ -1692,6 +1692,35 @@ class TestStation < Minitest::Test
     assert_equal 'station_secret_no_value', err.code
   end
 
+  def test_a_store_that_cannot_be_read_fails_the_lookup_and_an_absent_one_is_a_miss
+    Dir.mktmpdir do |tmp|
+      FileUtils.mkdir_p(%w[folder/PAD_APIKEY folder/.env locked/deep].map { |at| "#{tmp}/#{at}" })
+      File.symlink("#{tmp}/loop", "#{tmp}/loop")
+      File.write("#{tmp}/plain", '')
+      File.chmod(0, "#{tmp}/locked")
+      # Root enters any folder.
+      locked = File.exist?("#{tmp}/locked/deep") ? [] : %w[locked locked/deep]
+      unread = %w[loop loop/deep folder] + locked
+      (unread + %w[absent/deep plain plain/deep]).each do |at|
+        [{ 'kind' => 'file', 'dir' => "#{tmp}/#{at}" },
+         { 'kind' => 'dotenv', 'file' => "#{tmp}/#{at}/.env" },
+         { 'kind' => 'dotenv', 'file' => "#{tmp}/#{at}" }].each do |store|
+          broker = VoxgigStation::SecretBroker.new(
+            [store, { 'kind' => 'memory', 'values' => { 'PAD_APIKEY' => 'weaker' } }])
+          got = begin
+            broker.value('pad', 'pad.apikey')
+          rescue VoxgigStation::StationError => e
+            assert_includes e.message, 'provider cannot read'
+            e.code
+          end
+          assert_equal unread.include?(at) ? 'station_secret_error' : 'weaker', got, store.inspect
+        end
+      end
+    ensure
+      File.chmod(0o700, "#{tmp}/locked")
+    end
+  end
+
   def test_a_memory_store_reads_a_map_the_application_fills_in_after_open
     values = { 'SOLAR_APIKEY' => nil }
     st = solar_station('secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => values }] })

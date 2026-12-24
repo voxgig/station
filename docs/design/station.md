@@ -1006,7 +1006,10 @@ Two sekreto semantics station must not paper over, both load-bearing:
   falling through there would quietly reach for a weaker store.
   Station surfaces the first as `station_secret_no_value` and the
   second as `station_secret_error` with sekreto's message intact, and
-  never retries an error against a lower-trust provider.
+  never retries an error against a lower-trust provider. A `file` or
+  `dotenv` store misses where its file is not there. One that cannot be
+  read could not answer: beneath a folder the process may not enter,
+  behind a loop of links, or with a folder in the file's place.
 - **Plaintext refusal.** sekreto raises before a socket is opened if a
   token would ride `http://` to anything but loopback. Station does
   not soften that for local-dev convenience; the profile is wrong, not

@@ -386,6 +386,72 @@ static void test_file_kinds(void) {
   free(secretfile);
 }
 
+static void test_unreadable_stores(void) {
+  /* The first five cannot be read, and the last three hold no store. */
+  static const char* at[] = {"loop",        "loop/deep", "folder",    "locked", "locked/deep",
+                             "absent/deep", "plain",     "plain/deep"};
+  static const char* weaker = "{\"kind\":\"memory\",\"values\":{\"TASKPAD_APIKEY\":\"weaker\"}}";
+  static const char* folders[] = {"folder", "folder/TASKPAD_APIKEY", "folder/.env", "locked",
+                                  "locked/deep"};
+  char* loop = workpath("loop");
+  char* locked = workpath("locked");
+  char* deep = workpath("locked/deep");
+  char* plain = workpath("plain");
+  bool entered;
+  size_t i;
+
+  for (i = 0; i < sizeof(folders) / sizeof(folders[0]); i++) {
+    char* path = workpath(folders[i]);
+    CHECK(0 == mkdir(path, 0700));
+    free(path);
+  }
+  CHECK(0 == symlink(loop, loop));
+  writefile(plain, "");
+  CHECK(0 == chmod(locked, 0));
+  entered = 0 == access(deep, F_OK); /* root enters any folder */
+
+  for (i = 0; i < 3 * sizeof(at) / sizeof(at[0]); i++) {
+    const char* name = at[i / 3];
+    bool unread = i / 3 < 5;
+    char path[64];
+    char* full;
+    char* provider;
+    char* list;
+    size_t n;
+    vxstn_error* err = NULL;
+    vxstn_station* st;
+    const char* got;
+
+    if (entered && 0 == strncmp(name, "locked", 6)) {
+      continue;
+    }
+    snprintf(path, sizeof(path), "%s%s", name, 1 == i % 3 ? "/.env" : "");
+    full = workpath(path);
+    provider = 0 == i % 3 ? entry("file", "dir", full, NULL, NULL)
+                          : entry("dotenv", "file", full, NULL, NULL);
+    n = strlen(provider) + strlen(weaker) + 4;
+    list = (char*)malloc(n);
+    snprintf(list, n, "[%s,%s]", provider, weaker);
+    st = open_chain(list, false, &err);
+    CHECK(NULL != st);
+    bind_taskpad(st, NULL);
+    got = vxstn_secret_value(st, "taskpad", &err);
+    CHECK_STR(NULL == err ? got : err->code, unread ? "station_secret_error" : "weaker");
+    CHECK(!unread || (NULL != err && NULL != strstr(err->message, "provider cannot read")));
+    vxstn_error_free(err);
+    vxstn_station_free(st);
+    free(list);
+    free(provider);
+    free(full);
+  }
+
+  CHECK(0 == chmod(locked, 0700));
+  free(plain);
+  free(deep);
+  free(locked);
+  free(loop);
+}
+
 static void removetree(const char* dir) {
   DIR* d = opendir(dir);
   struct dirent* ent;
@@ -466,6 +532,7 @@ int main(void) {
   }
   test_vault_not_handed_in();
   test_file_kinds();
+  test_unreadable_stores();
   test_ambient_plugins();
 
   removetree(WORK);

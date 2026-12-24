@@ -297,7 +297,7 @@ class SecretBroker
         // dotenv/env/file/memory behind a plugin definition the caller passes
         // in, so without it a profile naming hashicorp or minivault fails at
         // open() with "unknown provider kind".
-        $plugins = sekreto_plugins();
+        $plugins = [...sekreto_plugins(), ...sekreto_stores()];
         $this->sekreto = new \Voxgig\Sekreto\Sekreto([
             'plugins' => $plugins,
             'providers' => $providers,
