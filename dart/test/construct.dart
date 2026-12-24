@@ -117,6 +117,31 @@ List<String> warns(Station st, String plugin) => [
 String basic(String user, String pass) =>
     'Basic ' + base64.encode(utf8.encode(user + ':' + pass));
 
+Map<String, dynamic> lobConfig() => tableConfig('lob', {
+      'needs': ['username', 'password'],
+      'options': {
+        'auth': {'prefix': 'Basic'},
+        'server': <String, dynamic>{},
+      },
+      'schemes': [
+        {
+          'kind': 'basic',
+          'name': 'BasicAuth',
+          'needs': ['username', 'password'],
+          'auth': {'prefix': 'Basic'},
+        }
+      ],
+    });
+
+Map<String, dynamic> placeBasic(Map<String, dynamic> table) =>
+    null == table['username']
+        ? <String, dynamic>{}
+        : <String, dynamic>{
+            'headers': {
+              'authorization': basic(table['username'], table['password'])
+            }
+          };
+
 Station allowStation(Map<String, dynamic> allow) => Station({
       'proxy': 'off',
       'config': {
@@ -304,6 +329,102 @@ void constructCases(void Function(String, FutureOr<void> Function()) testcase) {
     eq(wire[0].headers['authorization'], basic('alice', 'open sesame'),
         'one composite');
     eq(st.plugins()[0]['secretname'], 'lob.apikey', 'the first secret name');
+    await st.close();
+  });
+
+  cons('Basic: the profile names both credentials by position, and the feature option replaces them whole',
+      () async {
+    Future<String> sent(dynamic secret, [dynamic opts]) async {
+      Station.reset();
+      Station.resetFactories();
+      final wire = <Wire>[];
+      TableSDK make(Map<String, dynamic> o) =>
+          TableSDK(o, lobConfig(), placeBasic, wire);
+      Station.provide('lob', Factory(lobConfig(), make));
+      final st = Station({
+        'proxy': 'off',
+        'config': {
+          'station': 1,
+          'profiles': {
+            'default': {
+              'secrets': {
+                'providers': [
+                  {
+                    'kind': 'memory',
+                    'values': {
+                      'LOB_USER': 'alice',
+                      'LOB_PASS': 'open sesame',
+                      'LOB_ADMIN': 'root',
+                      'LOB_SECRET': 'derived',
+                    },
+                  }
+                ]
+              },
+              'sdk': {
+                'lob': {'secret': secret}
+              },
+            }
+          }
+        },
+      });
+      final client = null == opts ? st.sdk('lob') : st.connect(make, opts);
+      await client.call();
+      final first = st.plugins()[0]['secretname'];
+      await st.close();
+      return '$first ${wire[0].headers['authorization']}';
+    }
+
+    dynamic option(dynamic secret) => {
+          'instance': 'lob',
+          'feature': {
+            'station': {'secret': secret}
+          },
+        };
+    eq(await sent(['lob.user', 'lob.pass']),
+        'lob.user ' + basic('alice', 'open sesame'), 'both written');
+    eq(await sent(['lob.user']), 'lob.user ' + basic('alice', 'derived'),
+        'a list of one derives the second');
+    eq(await sent('lob.user'), 'lob.user ' + basic('alice', 'derived'),
+        'a string is a list of one');
+    eq(await sent(['lob.user', 'lob.pass'], option('lob.admin')),
+        'lob.admin ' + basic('root', 'derived'), 'the option replaces the list');
+    eq(await sent(['lob.user', 'lob.pass'], option('')),
+        'lob.user ' + basic('alice', 'open sesame'), "'' is unset");
+    eq(await sent('lob.user', option(['lob.admin', 'lob.pass'])),
+        'lob.admin ' + basic('root', 'open sesame'), 'a list given as the option');
+  });
+
+  cons('a station secret option that is not a name or a list of names fails construction',
+      () async {
+    TableSDK make(Map<String, dynamic> o) =>
+        TableSDK(o, lobConfig(), placeBasic, <Wire>[]);
+    Station.provide('lob', Factory(lobConfig(), make));
+    final st = Station({'config': null, 'proxy': 'off'});
+    const where = 'instance "lob" feature "station" option "secret": ';
+    for (final (secret, message) in [
+      (3, 'station_secret_name: ' + where + 'secret name rejected by sekreto: 3'),
+      (
+        ['lob.user', 7],
+        'station_secret_name: ' + where + 'second secret name rejected by sekreto: 7'
+      ),
+      (
+        ['a.b', 'c.d', 'e.f'],
+        'station_config_invalid: ' + where + 'secret lists 3 secret names'
+      ),
+    ]) {
+      try {
+        st.connect(make, {
+          'instance': 'lob',
+          'feature': {
+            'station': {'secret': secret}
+          },
+        });
+      } on StationError catch (e) {
+        check(e.message.startsWith(message), e.message);
+        continue;
+      }
+      throw StateError('construction took ' + jsonEncode(secret));
+    }
     await st.close();
   });
 

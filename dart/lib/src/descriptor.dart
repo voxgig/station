@@ -6,6 +6,10 @@
 
 import 'dart:convert';
 
+import 'attach.dart' show jsonText;
+import 'error.dart';
+import 'secrets.dart' show validname;
+
 // The ONLY way to build an env-var token in station, mirroring sdkgen's
 // packageMeta envToken exactly: 'gnarly-pets' -> 'GNARLY_PETS'. The
 // `secretname` corpus section pins the round-trip against sekreto's
@@ -25,6 +29,63 @@ String envtoken(dynamic name) {
 // password, takes '.secret'.
 String secretnameDefault(dynamic slug, [dynamic index]) {
   return envtoken(slug).toLowerCase() + (1 == index ? '.secret' : '.apikey');
+}
+
+// A block's `secret` names credentials by position; a string is a list of
+// one.
+String? writtenSecret(dynamic secret, int index) {
+  final name = secret is List
+      ? (index < secret.length ? secret[index] : null)
+      : (0 == index ? secret : null);
+  return name is String && '' != name ? name : null;
+}
+
+const SECRET_ORDINALS = ['first', 'second'];
+
+// A profile's `secret` and the station feature's option are checked alike:
+// one name, or a list of at most two, each a name sekreto accepts.
+void checkSecret(dynamic secret, String where) {
+  if (secret is! List) {
+    if (!validname(secret)) {
+      throw StationError('station_secret_name',
+          where + 'secret name rejected by sekreto: ' + jsonText(secret));
+    }
+    return;
+  }
+  if (SECRET_ORDINALS.length < secret.length) {
+    throw StationError(
+        'station_config_invalid',
+        where +
+            'secret lists ' +
+            secret.length.toString() +
+            ' secret names, but an instance has at most two credentials (§5.1)');
+  }
+  for (var i = 0; i < secret.length; i++) {
+    if (!validname(secret[i])) {
+      throw StationError(
+          'station_secret_name',
+          where +
+              SECRET_ORDINALS[i] +
+              ' secret name rejected by sekreto: ' +
+              jsonText(secret[i]));
+    }
+  }
+}
+
+// The station feature's own `secret` option: unset when null or '', its
+// default, and otherwise checked, since the SDK passes any value through.
+dynamic secretOption(String ref, dynamic option) {
+  if (null == option || '' == option) {
+    return null;
+  }
+  checkSecret(option, 'instance "' + ref + '" feature "station" option "secret": ');
+  return option;
+}
+
+// The option replaces the block's whole wherever it is set.
+String secretnameOf(String ref, int index, [dynamic secret, dynamic option]) {
+  return writtenSecret(secretOption(ref, option) ?? secret, index) ??
+      secretnameDefault(ref, index);
 }
 
 // Best-effort slug from a camel name, for SDKs whose embedded config

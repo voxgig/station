@@ -547,6 +547,23 @@ void declarativeCases(
     eq(strings(undeclared['missed']), r'taskpad$prodd', 'missed');
   });
 
+  front('warm asks for the first name a list of secret names writes', () async {
+    const blocks = ', "api": { "taskpad": { "secret": ["shared.key", "shared.pass"] } },'
+        ' "sdk": { "taskpad\$a": {}, "taskpad\$b": { "secret": [] } }';
+    Future<Map<String, dynamic>> warm(String values) =>
+        profileStation(blocks, '{ "kind": "memory", "values": { ' + values + ' } }')
+            .warm();
+
+    final first = await warm('"SHARED_KEY": "k"');
+    eq(strings(first['warmed']), r'taskpad$a', 'the first name the list writes');
+    eq(strings(first['missed']), r'taskpad$b',
+        "the instance's empty list replaces the api's whole");
+    eq(strings((await warm('"SHARED_PASS": "p"'))['warmed']), '',
+        'the second name answers nothing');
+    eq(strings((await warm('"SHARED_KEY": "k", "TASKPAD_B_APIKEY": "b"'))['warmed']),
+        r'taskpad$a,taskpad$b', 'both');
+  });
+
   // A hoisted credential answers for its own instance alone, so the
   // instance sharing its secret name warms only off the store.
   front('warm answers a hoisted credential for its own instance alone', () async {

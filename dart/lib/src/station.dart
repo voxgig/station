@@ -362,10 +362,7 @@ class Station {
     final auth = descriptor['auth'];
     final rung = rungOf(auth, switchedOff(options), profilePlugin?['resolve']);
     final declared = _declaredRef(name);
-
-    // Secret name precedence for the first credential: the feature option
-    // (in-code, station.md 9 config.options.secret) beats the block, which
-    // beats the default derived from the declared instance.
+    final option = secretOption(declared, fopts is Map ? fopts['secret'] : null);
     final credential = auth is Map && auth['credential'] is List
         ? auth['credential'] as List
         : const [];
@@ -373,13 +370,7 @@ class Station {
         ? <String>[]
         : <String>[
             for (var i = 0; i < credential.length; i++)
-              0 == i
-                  ? _firstNonEmpty([
-                        fopts is Map ? fopts['secret'] : null,
-                        null == profilePlugin ? null : profilePlugin['secret'],
-                      ]) ??
-                      secretnameDefault(declared)
-                  : secretnameDefault(declared, i)
+              secretnameOf(declared, i, profilePlugin?['secret'], option)
           ];
     final secretname = secretnames.isEmpty ? null : secretnames.first;
     final binding = <String, dynamic>{
@@ -1510,8 +1501,7 @@ class Station {
         continue;
       }
       final secretname = entry?.secretname ??
-          _firstNonEmpty([_mget(_blockFor(name), 'secret')]) ??
-          secretnameDefault(_declaredRef(name));
+          secretnameOf(_declaredRef(name), 0, _mget(_blockFor(name), 'secret'));
       bysecret.putIfAbsent(secretname, () => <String>[]).add(name);
     }
 
@@ -1641,15 +1631,6 @@ class Station {
   void emit(Map<String, dynamic> ev) => _buffer.emit(ev);
 
   int _now() => DateTime.now().millisecondsSinceEpoch;
-
-  String? _firstNonEmpty(List<dynamic> vals) {
-    for (final v in vals) {
-      if (v is String && '' != v) {
-        return v;
-      }
-    }
-    return null;
-  }
 }
 
 // station is never in the merge, as feature.station is reserved, but it

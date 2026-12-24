@@ -7,8 +7,9 @@ export 'src/adapter.dart'
     show FeatureBinding, StationAdapterFeature, StationTransport,
         adapterAnchor, adapterFeature, featureBinding;
 export 'src/descriptor.dart'
-    show Normalized, canonicalSerialize, envtoken, normalizeDescriptor,
-        secretnameDefault;
+    show SECRET_ORDINALS, Normalized, canonicalSerialize, checkSecret, envtoken,
+        normalizeDescriptor, secretOption, secretnameDefault, secretnameOf,
+        writtenSecret;
 export 'src/error.dart'
     show CODES, ScrubbedError, StationError, TransportError, isKnownCode;
 export 'src/events.dart' show EventBuffer, TapFn;

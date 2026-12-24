@@ -9,7 +9,6 @@ import 'dart:io';
 
 import 'descriptor.dart';
 import 'error.dart';
-import 'secrets.dart';
 import 'shape.dart' show checkkeys;
 import 'vendor/plugin/plugin.dart' as plugin;
 
@@ -371,42 +370,52 @@ void _checksecrets(Map<String, dynamic> sdk, String profileName) {
   final refs = sdk.keys.toList()..sort();
 
   for (final ref in refs) {
-    final name = _mget(sdk[ref], 'secret');
-    if (null != name && !validname(name)) {
-      throw StationError(
-          'station_secret_name',
-          'profile "' +
-              profileName +
-              '" sdk "' +
-              ref +
-              '": secret name rejected by sekreto: ' +
-              jsonEncode(name));
+    final secret = _mget(sdk[ref], 'secret');
+    if (null != secret) {
+      checkSecret(secret, 'profile "' + profileName + '" sdk "' + ref + '": ');
     }
   }
 
-  final seen = <String, (String, bool)>{};
-  for (final ref in refs) {
-    final written = _mget(sdk[ref], 'secret');
-    final derived = null == written || '' == written;
-    final name = derived ? secretnameDefault(ref) : written.toString();
+  // Every first name before any second, so a collision of first names
+  // reads the same whatever the second names hold.
+  final seen = <String, (String, int, bool)>{};
+  for (var index = 0; index < SECRET_ORDINALS.length; index++) {
+    for (final ref in refs) {
+      final written = writtenSecret(_mget(sdk[ref], 'secret'), index);
+      final derived = null == written;
+      final name = written ?? secretnameDefault(ref, index);
 
-    final prior = seen[name];
-    if (null != prior && (derived || prior.$2)) {
-      throw StationError(
-          'station_secret_collision',
-          'profile "' +
-              profileName +
-              '": instances "' +
-              prior.$1 +
-              '" and "' +
-              ref +
-              '" both resolve to secret name "' +
-              name +
-              '", so they would share one credential; name it explicitly ' +
-              'on each, or at the api level to share it deliberately (§5.1)');
-    }
-    if (null == prior) {
-      seen[name] = (ref, derived);
+      final prior = seen[name];
+      if (null != prior && (derived || prior.$3)) {
+        throw StationError(
+            'station_secret_collision',
+            prior.$1 == ref
+                ? 'profile "' +
+                    profileName +
+                    '": instance "' +
+                    ref +
+                    '" resolves both its credentials to secret name "' +
+                    name +
+                    '", so they would be one value; name the second ' +
+                    'explicitly too, as a list (§5.1)'
+                : 'profile "' +
+                    profileName +
+                    '": instances ' +
+                    _credentialOf(prior.$1, prior.$2) +
+                    ' and ' +
+                    _credentialOf(ref, index) +
+                    ' both resolve to secret name "' +
+                    name +
+                    '", so they would share one credential; name it ' +
+                    'explicitly on each, or at the api level to share it ' +
+                    'deliberately (§5.1)');
+      }
+      if (null == prior) {
+        seen[name] = (ref, index, derived);
+      }
     }
   }
 }
+
+String _credentialOf(String ref, int index) =>
+    '"' + ref + '"' + (0 == index ? '' : ' (second credential)');

@@ -76,7 +76,9 @@ dynamic denull(dynamic v) {
 
 dynamic SECRETNAME(List<dynamic> args) {
   final vin = args[0];
-  final secretname = secretnameDefault(vin['slug'], vin['index']);
+  final index = vin['index'] is num ? (vin['index'] as num).toInt() : 0;
+  final secretname = secretnameOf(
+      vin['slug'], index, denull(vin['secret']), denull(vin['option']));
   return <String, dynamic>{
     'envtoken': envtoken(vin['slug']),
     'secretname': secretname,
