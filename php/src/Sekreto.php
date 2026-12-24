@@ -75,11 +75,8 @@ function sekreto_plugins(): array
 }
 
 /**
- * sekreto's `dotenv` and `file` stores, which judge a failed read by the
- * English message PHP records for it. PHP writes that message in the
- * language an application set, and records none that an application's error
- * handler takes, so station tells an absent file itself, and has PHP
- * record the rest. A definition named for a built-in kind replaces it.
+ * sekreto's `dotenv` and `file` stores, each asked by sekreto_ask(). A
+ * definition named for a built-in kind replaces it.
  *
  * @return array<int, array<string, mixed>>
  */
@@ -91,8 +88,6 @@ function sekreto_stores(): array
             $spec['file'] ?? '.env',
             $spec['prefix'] ?? null
         ) extends \Voxgig\Sekreto\DotenvProvider {
-            private ?bool $absent = null;
-
             public function __construct(private string $path, ?string $prefix)
             {
                 parent::__construct($path, $prefix);
@@ -100,10 +95,7 @@ function sekreto_stores(): array
 
             public function lookup(string $name): ?string
             {
-                return sekreto_ask(function () use ($name) {
-                    $this->absent ??= sekreto_absent('dotenv', $this->path);
-                    return $this->absent ? null : parent::lookup($name);
-                });
+                return sekreto_ask('dotenv', $this->path, fn() => parent::lookup($name));
             }
         }),
         \Voxgig\Sekreto\providerplugin('file', fn(array $spec) => new class (
@@ -118,53 +110,70 @@ function sekreto_stores(): array
             public function lookup(string $name): ?string
             {
                 $file = $this->folder . '/' . \Voxgig\Sekreto\Name::envkey($name, $this->before);
-                return sekreto_ask(fn() => sekreto_absent('file', $file) ? null : parent::lookup($name));
+                return sekreto_ask('file', $file, fn() => parent::lookup($name));
             }
         }),
     ];
 }
 
-/** A store's answer, under PHP's own error handler, not the application's. */
-function sekreto_ask(\Closure $lookup): ?string
+/**
+ * A store's answer, null where its file is absent. sekreto knows an absent
+ * file by the English message PHP records for it. An application's error
+ * handler may take that message, so PHP's own stands in for it, and an
+ * application's language may change it. PHP also calls a file behind a loop
+ * of links absent, but that store cannot answer (design station.md 5.2).
+ */
+function sekreto_ask(string $kind, string $file, \Closure $lookup): ?string
 {
     set_error_handler(null);
     try {
-        return @$lookup();
+        try {
+            $value = @$lookup();
+        } catch (\Voxgig\Sekreto\SekretoError $err) {
+            if (!sekreto_absent($err->getMessage())) {
+                throw $err;
+            }
+            $value = null;
+        }
+        if (null === $value && @sekreto_loops($file)) {
+            throw new \Voxgig\Sekreto\SekretoError(
+                "sekreto: $kind provider cannot read $file: too many levels of links"
+            );
+        }
+        return $value;
     } finally {
         restore_error_handler();
     }
 }
 
-/**
- * Whether the file is certainly absent: the folder it would be in does not
- * list it. PHP calls one behind a loop of links absent too, but that store
- * cannot answer (design station.md 5.2).
- */
-function sekreto_absent(string $kind, string $file): bool
+/** Whether a message ends as the system words ENOENT or ENOTDIR, in the language set. */
+function sekreto_absent(string $message): bool
 {
-    clearstatcache();
-    // PHP cannot look up every stream it reads, nor a name with a NUL in it.
-    if (1 === preg_match('~^[\w+.-]{2,}:|\0~', $file)) {
+    foreach (function_exists('posix_strerror') ? [2, 20] : [] as $errno) {
+        if (str_ends_with($message, ': ' . posix_strerror($errno))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Whether a path that leads nowhere runs into a loop of links. */
+function sekreto_loops(string $file): bool
+{
+    if (str_contains($file, '://')) {
         return false;
     }
-
+    clearstatcache();
     $links = 0;
     for ($at = $file; !file_exists($at);) {
         $dir = dirname($at);
         if (is_link($at)) {
             if (40 < ++$links) {
-                throw new \Voxgig\Sekreto\SekretoError(
-                    "sekreto: $kind provider cannot read $file: too many levels of links"
-                );
+                return true;
             }
             $to = (string) readlink($at);
             $whole = '\\' === DIRECTORY_SEPARATOR || str_starts_with($to, '/');
             $at = $whole ? $to : $dir . '/' . $to;
-        } elseif (is_dir($dir)) {
-            $names = scandir($dir);
-            return false !== $names && !in_array(basename($at), $names, true);
-        } elseif (file_exists($dir)) {
-            return true;
         } elseif ($dir === $at) {
             return false;
         } else {

@@ -24,6 +24,7 @@ declare(strict_types=1);
 namespace Voxgig\Station\Test;
 
 use Voxgig\Omni\Runner;
+use Voxgig\Sekreto\SekretoError;
 use Voxgig\Station\EventBuffer;
 use Voxgig\Station\SecretBroker;
 use Voxgig\Station\Station;
@@ -62,6 +63,8 @@ use function Voxgig\Station\reset_factories;
 use function Voxgig\Station\resolve_order;
 use function Voxgig\Station\resolve_profile;
 use function Voxgig\Station\secretname_of;
+use function Voxgig\Station\sekreto_ask;
+use function Voxgig\Station\sekreto_load;
 use function Voxgig\Station\select_profile;
 use function Voxgig\Station\substitute;
 use function Voxgig\Station\validate_config;
@@ -2236,7 +2239,9 @@ testcase('a_store_that_cannot_be_read_fails_the_lookup_and_an_absent_one_is_a_mi
     foreach ($folders as $at) {
         mkdir("$dir/$at", 0777, true);
     }
-    symlink("$dir/loop", "$dir/loop");
+    // Each kind of link, as station follows them itself.
+    symlink('ring', "$dir/loop");
+    symlink("$dir/loop", "$dir/ring");
     touch("$dir/plain");
     chmod("$dir/locked", 0);
     clearstatcache();
@@ -2270,21 +2275,49 @@ testcase('a_store_that_cannot_be_read_fails_the_lookup_and_an_absent_one_is_a_mi
         foreach ([...$folders, 'folder', 'locked'] as $at) {
             rmdir("$dir/$at");
         }
-        unlink("$dir/loop");
-        unlink("$dir/plain");
+        array_map('unlink', ["$dir/loop", "$dir/ring", "$dir/plain"]);
         rmdir($dir);
     }
 });
 
-testcase('a_dotenv_store_reads_a_stream_php_cannot_look_up', function () {
-    $file = (string) tempnam(sys_get_temp_dir(), 'station-stream-');
-    file_put_contents($file, str_rot13("PAD_APIKEY=pad-key\n"));
+testcase('a_store_answers_wherever_php_can_read_it', function () {
+    $dir = sys_get_temp_dir() . '/station-read-' . getmypid();
+    mkdir($dir);
+    file_put_contents("$dir/PAD_APIKEY", 'pad-key');
+    file_put_contents("$dir/.env", "PAD_APIKEY=pad-key\n");
+    file_put_contents("$dir/turned", str_rot13("PAD_APIKEY=pad-key\n"));
     try {
-        $broker = new SecretBroker([
-            ['kind' => 'dotenv', 'file' => "php://filter/read=string.rot13/resource=$file"]]);
-        eq('pad-key', $broker->value('pad', 'pad.apikey'));
+        // PHP opens `gone/../x` as `x`, and a filter: file_exists() finds neither.
+        foreach ([['kind' => 'file', 'dir' => "$dir/gone/.."],
+            ['kind' => 'dotenv', 'file' => "$dir/gone/../.env"],
+            ['kind' => 'dotenv', 'file' => "php://filter/read=string.rot13/resource=$dir/turned"]] as $store) {
+            $broker = new SecretBroker([$store,
+                ['kind' => 'memory', 'values' => ['PAD_APIKEY' => 'weaker']]]);
+            eq('pad-key', $broker->value('pad', 'pad.apikey'), json_encode($store));
+        }
     } finally {
-        unlink($file);
+        array_map('unlink', ["$dir/PAD_APIKEY", "$dir/.env", "$dir/turned"]);
+        rmdir($dir);
+    }
+});
+
+testcase('an_absent_store_is_a_miss_in_the_language_the_application_set', function () {
+    sekreto_load();
+    // sekreto fails an absent store in any language but English. This
+    // machine may have no other, so the error is made here.
+    $ask = fn(int $errno) => sekreto_ask('file', '/gone', fn() => throw new SekretoError(
+        'sekreto: file provider cannot read /gone: ' . posix_strerror($errno)
+    ));
+    foreach (['ENOENT' => 2, 'ENOTDIR' => 20] as $name => $errno) {
+        eq(null, $ask($errno), $name);
+    }
+    foreach (['EIO' => 5, 'EACCES' => 13] as $name => $errno) {
+        try {
+            $got = $ask($errno);
+        } catch (SekretoError $e) {
+            $got = $e->getMessage();
+        }
+        ok(str_ends_with((string) $got, posix_strerror($errno)), $name);
     }
 });
 

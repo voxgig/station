@@ -26,7 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import voxgig.plugin.Definition;
 
@@ -331,37 +331,41 @@ public class SecretBroker {
     List<Definition> out = new ArrayList<>(Plugins.ALL);
     out.add(Support.providerplugin("file", spec -> {
       String dir = Support.textor(spec.get("dir"), "");
-      return new Reached("file", () -> Paths.get(dir), false,
-          new Builtins.File(dir, Support.text(spec.get("prefix"))));
+      String prefix = Support.text(spec.get("prefix"));
+      return new Reached("file", name -> Paths.get(dir, Sekreto.envkey(name, prefix)), false,
+          new Builtins.File(dir, prefix));
     }));
     out.add(Support.providerplugin("dotenv", spec -> {
       String file = Support.textor(spec.get("file"), ".env");
-      return new Reached("dotenv", () -> Paths.get(file).getParent(), true,
+      return new Reached("dotenv", name -> Paths.get(file), true,
           new Builtins.Dotenv(file, Support.text(spec.get("prefix"))));
     }));
     return out;
   }
 
-  /** A store in a folder, which fails while the folder cannot be looked at. */
+  /** A store in a file, which fails while the system cannot say whether the file is there. */
   private static final class Reached implements Provider {
     private final String kind;
-    private final Supplier<Path> folder;
+    private final Function<String, Path> file;
     private final boolean readsonce;
     private final Provider store;
     private boolean read = false;
 
-    Reached(String kind, Supplier<Path> folder, boolean readsonce, Provider store) {
+    Reached(String kind, Function<String, Path> file, boolean readsonce, Provider store) {
       this.kind = kind;
-      this.folder = folder;
+      this.file = file;
       this.readsonce = readsonce;
       this.store = store;
     }
 
     @Override
     public String lookup(String name) {
-      IOException why = read ? null : refusal(folder.get());
-      if (null != why) {
-        throw new SekretoError("sekreto: " + kind + " provider cannot read " + folder.get() + ": " + why);
+      if (!read) {
+        Path at = file.apply(name);
+        IOException why = refusal(at);
+        if (null != why) {
+          throw new SekretoError("sekreto: " + kind + " provider cannot read " + at + ": " + why);
+        }
       }
       String value = store.lookup(name);
       read = readsonce;
@@ -373,11 +377,11 @@ public class SecretBroker {
       return store.describe();
     }
 
-    // Null for a folder that is there, and for one that is absent or has a
-    // plain file in its path, as neither holds a store.
-    private static IOException refusal(Path folder) {
+    // Null for a file that is there, and for one that is absent or has a
+    // plain file in its path.
+    private static IOException refusal(Path file) {
       IOException why = null;
-      for (Path at = folder; null != at; at = at.getParent()) {
+      for (Path at = file; null != at; at = at.getParent()) {
         try {
           return Files.readAttributes(at, BasicFileAttributes.class).isDirectory() ? why : null;
         } catch (NoSuchFileException err) {

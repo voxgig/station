@@ -698,10 +698,12 @@ wrong status file is worse than none.**
   the daemon's tests, `make fixtures`, `make fixtures-test`, `make
   e2e-test`, `make java-install-check` and `make php-install-check`.
   Those ran as root, who enters any folder, so the new test ran again as
-  an ordinary user, in every port and the daemon. Fifteen deliberate
-  breaks of the three repairs each fail a suite, one of them only as an
-  ordinary user, and in each other port and the daemon the test fails
-  once its loop of links leads nowhere. `make comments comments-test
+  an ordinary user, in every port and the daemon. Twenty-two deliberate
+  breaks of the three repairs each fail a suite, and in each other port
+  and the daemon the test fails once its loop of links leads nowhere.
+  java, perl and php answered 92 shapes of a store as typescript does,
+  but those whose path or name each language reads by its own rules, and
+  php answered 77 in German as in English. `make comments comments-test
   version-check omni-isolation vendor-check` pass, and every pending
   patch still applies.
 - **W2.33, run here on its branch**, with the daemon built, on the
@@ -2008,8 +2010,9 @@ server reads the path as another route.
 
 **W2.34 is done**: a `file` or `dotenv` store that cannot be read fails
 the lookup, in every port and the daemon, and only a file that is not
-there is a miss. One difference stays php's own: where the folder may be
-entered but not listed, it goes by the wording of PHP's message.
+there is a miss. One difference stays php's own: without PHP's posix
+extension, which gives the system's words for an absent file, one fails
+the lookup in any language but English.
 
 **W2.33 is done**: a provider chain is asked as it is written. An empty
 one has no store, in every port, and c's build without sekreto fails a
