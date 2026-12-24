@@ -167,10 +167,11 @@ asks instead for the options that instance is constructed with: its block's `opt
 `base` under the entry's `opts`, one top-level key at a time, which is
 what `sdk(name)`, `create`, and a named `connect`, `adopt` or
 `options(name, extra)` all hand the SDK.
-Two entries hold what the resolved provider chain is: a memory store's
-`values` as text, each null still one, and a `values` that is no map as
-it was (`docs/design/station.md` §5.2). What a store then answers is
-sekreto's, so the suite of each port that takes sekreto asks one.
+Four entries hold what the resolved provider chain is: an empty list
+stays one, over a base's chain too, a memory store's `values` are text,
+each null still one, and a `values` that is no map is as it was
+(`docs/design/station.md` §5.2, §11). What a chain then answers is
+sekreto's, so each port's suite asks an empty chain and a memory store.
 
 `config` is the §4.2 pipeline, normalize then validate. An entry whose
 `in` is a string is a `station.json` text rather than a parsed config:

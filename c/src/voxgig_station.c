@@ -2943,8 +2943,8 @@ static void events_destroy(vxstn_events_buf* eb) {
  * Secrets: the broker holds resolved values privately - they never
  * enter options, events, or captures; the SDK sees only the
  * placeholder. What it holds comes from the store in
- * voxgig_station_secrets.c: sekreto's chain, or the environment in a
- * VXSTN_ENV_ONLY build.
+ * voxgig_station_secrets.c: sekreto's chain, or its env stores alone in
+ * a VXSTN_ENV_ONLY build.
  * =========================================================================*/
 
 typedef struct {
@@ -3452,10 +3452,11 @@ vxstn_station* vxstn_station_new(const vxstn_open_opts* opts, vxstn_error** err)
     if (any) {
       vxstn_sb warn;
       vxstn_sb_init(&warn);
-      vxstn_sb_put(&warn, "c station is built env-only: provider kind(s) [");
+      vxstn_sb_put(&warn, "sekreto is not compiled in: provider kind(s) [");
       vxstn_sb_put(&warn, missing.buf);
-      vxstn_sb_put(&warn, "] are not available; secrets are read from the process "
-                    "environment only (§2.2)");
+      vxstn_sb_put(&warn, "] are unavailable in solo mode - secrets are env-only (§2.2), "
+                    "and resolution reaching such a provider fails rather than falling "
+                    "through. A generated SDK compiles sekreto with its `secrets` feature");
       vxstn_emit_warn(st, NULL, warn.buf);
       free(warn.buf);
     }

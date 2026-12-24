@@ -1295,6 +1295,24 @@ internal static partial class Program
             Check("k=[redacted]" == broker.Scrub("k=1e-7"), "scrubbed as it was sent");
         });
 
+        TestCase("broker: an empty chain asks no store", () =>
+        {
+            Environment.SetEnvironmentVariable("PAD_APIKEY", "from-env");
+            try
+            {
+                ChainBroker().Value("pad", "pad.apikey");
+                Check(false, "an empty chain should throw");
+            }
+            catch (StationError err)
+            {
+                Check("station_secret_no_value" == err.Code, err.Code);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("PAD_APIKEY", null);
+            }
+        });
+
         TestCase("broker: a memory store reads a map the application fills in after open", () =>
         {
             var values = Map("PAD_APIKEY", null);

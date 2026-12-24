@@ -62,6 +62,34 @@ func TestAMemoryStoresValuesAreTextAndANullFallsThrough(t *testing.T) {
 	}
 }
 
+func TestAnEmptyChainAsksNoStore(t *testing.T) {
+	t.Setenv("PAD_APIKEY", "from-env")
+	path := filepath.Join(t.TempDir(), "station.json")
+	for secrets, want := range map[string]string{
+		`{}`: "", `{"providers": []}`: CodeSecretNoValue,
+	} {
+		text := `{"station": 1, "profiles": {"default": {"secrets": ` + secrets + `}}}`
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loadStationConfig(path, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		brk, err := newBroker(cfg.Providers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := ""
+		if _, err := brk.value("unit", "pad.apikey"); err != nil {
+			code = err.code
+		}
+		if code != want {
+			t.Errorf("%s gave %q, want %q", secrets, code, want)
+		}
+	}
+}
+
 func TestConfigWithAnUnpairedSurrogateEscapeIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "station.json")
 	text := `{"station": 1, "profiles": {"default": {"sdk": {` +

@@ -20,9 +20,9 @@
  * definition in vxstn_open_opts.plugins, and a chain naming one that was
  * not handed in fails open() with sekreto's refusal. Built with
  * VXSTN_ENV_ONLY, as the sdkgen-station payload is in an SDK that
- * compiles no sekreto, the broker reads the process environment under
- * the envkey of the secret name instead, and says so in status() and
- * with a warning event at open.
+ * compiles no sekreto, the broker asks the chain's env stores alone, and
+ * a lookup that reaches any other fails; it says so in status() and with
+ * a warning event at open.
  *
  * The library is C99 + POSIX (getenv/clock): it carries its own tiny
  * JSON value model (vxstn_val) because the canonical serializer needs one

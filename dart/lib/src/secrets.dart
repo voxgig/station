@@ -323,11 +323,10 @@ class SecretBroker {
   // The broker's cache is the only one, so refresh() reaches a lookup in
   // flight.
   static sekreto.Sekreto _open(List<dynamic>? providers) {
-    final chain = (null == providers || providers.isEmpty)
-        ? <dynamic>[
-            {'kind': 'env'}
-          ]
-        : providers;
+    final chain = providers ??
+        <dynamic>[
+          {'kind': 'env'}
+        ];
     try {
       return sekreto.Sekreto(
           providers: [for (final p in chain) specof(_options(p))],

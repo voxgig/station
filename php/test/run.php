@@ -2218,6 +2218,18 @@ testcase('a_memory_stores_number_is_its_text_and_a_null_falls_through', function
     eq('k=[redacted]', $broker->scrub('k=1e-7'));
 });
 
+testcase('an_empty_chain_asks_no_store', function () {
+    putenv('SOLAR_APIKEY=from-env');
+    try {
+        $profile = resolve_profile(['station' => 1, 'profiles' => [
+            'default' => ['secrets' => ['providers' => []]]]], 'default');
+        $broker = new SecretBroker($profile['providers']);
+        raises(fn() => $broker->value('solar', 'solar.apikey'), 'station_secret_no_value');
+    } finally {
+        putenv('SOLAR_APIKEY');
+    }
+});
+
 testcase('warm_runs_no_chain_for_an_instance_the_proxy_resolves', function () {
     putenv('SOLAR_APIKEY=v-1');
     putenv('SOLAR_EU_APIKEY=v-2');

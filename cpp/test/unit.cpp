@@ -799,6 +799,16 @@ int main(int argc, char** argv) {
     checkeq(st.status().get("secrets").str_or(""), "env-only", "status says env-only");
   });
 
+  testcase("an empty chain asks no store", [] {
+    setenv("UNIT_EMPTY_APIKEY", "from-env", 1);
+    vs::Jval config = vs::parse_json(
+        R"({ "station": 1, "profiles": { "default": { "secrets": { "providers": [] } } } })");
+    vs::SecretBroker broker(vs::resolve_profile(config, "default").providers);
+    checkeq(thrown_code([&broker] { broker.value("unit", "unit_empty.apikey"); }),
+            "station_secret_no_value", "no store had it");
+    unsetenv("UNIT_EMPTY_APIKEY");
+  });
+
   ENVONLY_CASE("env-only: the chain's other kinds are refused at lookup", [] {
     vs::Jval chain = vs::parse_json(R"([{ "kind": "env", "prefix": "UNIT_W_" },
       { "kind": "dotenv", "file": ".env" }, { "kind": "env" }])");

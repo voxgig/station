@@ -331,6 +331,11 @@ every language, and can ship in 0.3.x:
   store. For a null, go and elixir sent an empty credential and dart the
   word `null`. Every port and the daemon make text of each value now,
   and a null is no value (W2.32).
+- Found by W7.4's swift part, with no issue: a chain given as an empty
+  list names no store, and dart and elixir read the environment for it.
+  c's build without sekreto read the environment whatever its chain
+  named, a vault among them. Each asks what the chain names now, in its
+  order, and nothing else (W2.33).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

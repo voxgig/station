@@ -341,7 +341,7 @@ defmodule Voxgig.Station.Secrets do
     end
   end
 
-  defp chain(providers) when is_list(providers) and providers != [], do: providers
+  defp chain(providers) when is_list(providers), do: providers
   defp chain(_), do: [%{"kind" => "env"}]
 
   defp lookup(%{sekreto: nil, chain: chain}, name), do: from_env(chain, name)

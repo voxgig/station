@@ -492,6 +492,15 @@ defmodule Voxgig.StationTest do
     assert Exception.message(err) =~ "stationtest_missing.apikey"
   end
 
+  @tag :eitherbroker
+  test "an empty chain asks no store" do
+    System.put_env("STATIONTEST_ONE_APIKEY", "from-env")
+    {:error, err} = Secrets.value(Secrets.broker([]), "p", "stationtest_one.apikey")
+    assert "station_secret_no_value" == err.code
+  after
+    System.delete_env("STATIONTEST_ONE_APIKEY")
+  end
+
   @tag :envonly
   test "a store this port cannot answer from is an error, never a fall-through" do
     # env misses first, then the chain reaches dotenv - which must stop

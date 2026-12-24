@@ -25,3 +25,32 @@ func TestAMemoryStoresNumberIsItsTextAndANullFallsThrough(t *testing.T) {
 		t.Errorf("scrub gave %q", got)
 	}
 }
+
+func TestAnEmptyChainAsksNoStore(t *testing.T) {
+	t.Setenv("PAD_APIKEY", "from-env")
+	for _, one := range []struct {
+		secrets map[string]any
+		want    string
+	}{
+		{map[string]any{}, "from-env"},
+		{map[string]any{"providers": []any{}}, "station_secret_no_value"},
+	} {
+		profile, err := ResolveProfile(map[string]any{"station": 1, "profiles": map[string]any{
+			"default": map[string]any{"secrets": one.secrets},
+		}}, "default")
+		if nil != err {
+			t.Fatal(err)
+		}
+		broker, err := newSecretBroker(profile.Providers)
+		if nil != err {
+			t.Fatal(err)
+		}
+		got, err := broker.value("pad", "pad.apikey", 0)
+		if refused, is := err.(*Error); is {
+			got = refused.Code
+		}
+		if one.want != got {
+			t.Errorf("%v gave %q, want %q", one.secrets, got, one.want)
+		}
+	}
+}
