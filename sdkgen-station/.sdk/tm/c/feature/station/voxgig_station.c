@@ -1299,6 +1299,104 @@ char* vxstn_envkey(const char* name, vxstn_error** err) {
   return sb.buf;
 }
 
+/* A block's `secret` names credentials by position; a string is a list
+   of one. Borrowed, or NULL where the position keeps its derived name. */
+static const char* written_secret(const vxstn_val* secret, size_t index) {
+  const vxstn_val* name = vxstn_is_list(secret) ? vxstn_list_get(secret, index)
+                          : 0 == index          ? secret
+                                                : NULL;
+  return vxstn_is_str(name) && '\0' != name->str[0] ? name->str : NULL;
+}
+
+static const char* const SECRET_ORDINALS[] = {"first", "second"};
+#define SECRET_POSITIONS (sizeof(SECRET_ORDINALS) / sizeof(SECRET_ORDINALS[0]))
+
+static bool secret_name_ok(const vxstn_val* name, const char* where, const char* ordinal,
+                           vxstn_error** err) {
+  vxstn_sb msg;
+  char* shown;
+  if (vxstn_is_str(name) && vxstn_validname(name->str)) {
+    return true;
+  }
+  shown = vxstn_json_text(name);
+  vxstn_sb_init(&msg);
+  vxstn_sb_put(&msg, where);
+  if (NULL != ordinal) {
+    vxstn_sb_put(&msg, ordinal);
+    vxstn_sb_putc(&msg, ' ');
+  }
+  vxstn_sb_put(&msg, "secret name rejected by sekreto: ");
+  vxstn_sb_put(&msg, shown);
+  vxstn_seterr(err, "station_secret_name", msg.buf);
+  free(msg.buf);
+  free(shown);
+  return false;
+}
+
+/* A profile's `secret` and the station feature's option are checked
+   alike: one name, or a list of at most two, each a name sekreto
+   accepts. */
+static bool check_secret(const vxstn_val* secret, const char* where, vxstn_error** err) {
+  size_t i;
+  if (!vxstn_is_list(secret)) {
+    return secret_name_ok(secret, where, NULL, err);
+  }
+  if (SECRET_POSITIONS < secret->len) {
+    vxstn_sb msg;
+    vxstn_sb_init(&msg);
+    vxstn_sb_put(&msg, where);
+    vxstn_sb_putf(&msg, "secret lists %lu secret names", (unsigned long)secret->len);
+    vxstn_sb_put(&msg, ", but an instance has at most two credentials (§5.1)");
+    vxstn_seterr(err, "station_config_invalid", msg.buf);
+    free(msg.buf);
+    return false;
+  }
+  for (i = 0; i < secret->len; i++) {
+    if (!secret_name_ok(secret->items[i], where, SECRET_ORDINALS[i], err)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The station feature's own `secret` option: unset when null or '', its
+   default, and otherwise checked, since the SDK passes any value
+   through. *out is the option, or NULL while it is unset. */
+static bool secret_option(const char* ref, const vxstn_val* option, const vxstn_val** out,
+                          vxstn_error** err) {
+  vxstn_sb where;
+  bool ok;
+  *out = NULL;
+  if (vxstn_is_nil(option) || (vxstn_is_str(option) && '\0' == option->str[0])) {
+    return true;
+  }
+  vxstn_sb_init(&where);
+  vxstn_sb_put(&where, "instance \"");
+  vxstn_sb_put(&where, NULL == ref ? "" : ref);
+  vxstn_sb_put(&where, "\" feature \"station\" option \"secret\": ");
+  ok = check_secret(option, where.buf, err);
+  free(where.buf);
+  if (ok) {
+    *out = option;
+  }
+  return ok;
+}
+
+/* The option replaces the block's whole wherever it is set. */
+char* vxstn_secretname_of(const char* ref, size_t index, const vxstn_val* secret,
+                          const vxstn_val* option, vxstn_error** err) {
+  const vxstn_val* governing;
+  const char* written;
+  if (NULL != err) {
+    *err = NULL;
+  }
+  if (!secret_option(ref, option, &governing, err)) {
+    return NULL;
+  }
+  written = written_secret(NULL == governing ? secret : governing, index);
+  return NULL != written ? vxstn_sdup(written) : vxstn_secretname_default_at(ref, index);
+}
+
 char* vxstn_placeholder(const char* slug) {
   vxstn_sb sb;
   vxstn_sb_init(&sb);
@@ -2385,6 +2483,46 @@ static void free_keys(char** keys, size_t n) {
   free(keys);
 }
 
+typedef struct {
+  char* name;
+  const char* ref;
+  size_t index;
+  bool derived;
+} seen_secret;
+
+static void put_credential(vxstn_sb* sb, const seen_secret* at) {
+  vxstn_sb_putc(sb, '"');
+  vxstn_sb_put(sb, at->ref);
+  vxstn_sb_put(sb, 0 == at->index ? "\"" : "\" (second credential)");
+}
+
+static void collision(const char* profile_name, const seen_secret* prior,
+                      const seen_secret* at, vxstn_error** err) {
+  vxstn_sb msg;
+  vxstn_sb_init(&msg);
+  vxstn_sb_put(&msg, "profile \"");
+  vxstn_sb_put(&msg, profile_name);
+  if (0 == strcmp(prior->ref, at->ref)) {
+    vxstn_sb_put(&msg, "\": instance \"");
+    vxstn_sb_put(&msg, at->ref);
+    vxstn_sb_put(&msg, "\" resolves both its credentials to secret name \"");
+    vxstn_sb_put(&msg, at->name);
+    vxstn_sb_put(&msg, "\", so they would be one value; name the second explicitly "
+                       "too, as a list (§5.1)");
+  } else {
+    vxstn_sb_put(&msg, "\": instances ");
+    put_credential(&msg, prior);
+    vxstn_sb_put(&msg, " and ");
+    put_credential(&msg, at);
+    vxstn_sb_put(&msg, " both resolve to secret name \"");
+    vxstn_sb_put(&msg, at->name);
+    vxstn_sb_put(&msg, "\", so they would share one credential; name it explicitly "
+                       "on each, or at the api level to share it deliberately (§5.1)");
+  }
+  vxstn_seterr(err, "station_secret_collision", msg.buf);
+  free(msg.buf);
+}
+
 /* A configured secret name sekreto would reject is caught at profile
    load, not first request (14 station_secret_name) - and then the DERIVED
    names are checked for uniqueness, because envtoken is LOSSY: it
@@ -2396,72 +2534,65 @@ static void free_keys(char** keys, size_t n) {
    that is the shared-key case the api-level `secret` exists for. */
 static int checksecrets(const vxstn_val* sdk, const char* profile_name,
                         vxstn_error** err) {
-  size_t i, j;
-  char** names = NULL;
-  int* derivedf = NULL;
+  size_t i, index, k, nseen = 0;
+  seen_secret* seen;
+  int ok = 1;
 
   for (i = 0; i < sdk->mlen; i++) {
-    const vxstn_val* namev = vxstn_getk(sdk->vals[i], "secret");
-    if (NULL != namev) {
-      const char* name = vxstn_is_str(namev) ? namev->str : "";
-      if (!vxstn_validname(name)) {
-        vxstn_sb msg;
-        vxstn_val* asval = vxstn_str(name);
-        char* shown = vxstn_canonical(asval);
-        vxstn_val_free(asval);
-        vxstn_sb_init(&msg);
-        vxstn_sb_put(&msg, "profile \"");
-        vxstn_sb_put(&msg, profile_name);
-        vxstn_sb_put(&msg, "\" sdk \"");
-        vxstn_sb_put(&msg, sdk->keys[i]);
-        vxstn_sb_put(&msg, "\": secret name rejected by sekreto: ");
-        vxstn_sb_put(&msg, shown);
-        vxstn_seterr(err, "station_secret_name", msg.buf);
-        free(msg.buf);
-        free(shown);
+    const vxstn_val* secret = vxstn_getk(sdk->vals[i], "secret");
+    if (NULL != secret) {
+      vxstn_sb where;
+      bool fine;
+      vxstn_sb_init(&where);
+      vxstn_sb_put(&where, "profile \"");
+      vxstn_sb_put(&where, profile_name);
+      vxstn_sb_put(&where, "\" sdk \"");
+      vxstn_sb_put(&where, sdk->keys[i]);
+      vxstn_sb_put(&where, "\": ");
+      fine = check_secret(secret, where.buf, err);
+      free(where.buf);
+      if (!fine) {
         return 0;
       }
     }
   }
 
-  names = (char**)calloc(sdk->mlen ? sdk->mlen : 1, sizeof(char*));
-  derivedf = (int*)calloc(sdk->mlen ? sdk->mlen : 1, sizeof(int));
-  for (i = 0; i < sdk->mlen; i++) {
-    const vxstn_val* namev = vxstn_getk(sdk->vals[i], "secret");
-    const char* written = (NULL != namev && vxstn_is_str(namev)) ? namev->str : "";
-    derivedf[i] = ('\0' == written[0]) ? 1 : 0;
-    names[i] = derivedf[i] ? vxstn_secretname_default(sdk->keys[i])
-                           : vxstn_sdup(written);
-  }
-
-  for (i = 0; i < sdk->mlen; i++) {
-    for (j = 0; j < i; j++) {
-      if (0 == strcmp(names[i], names[j]) && (derivedf[i] || derivedf[j])) {
-        vxstn_sb msg;
-        vxstn_sb_init(&msg);
-        vxstn_sb_put(&msg, "profile \"");
-        vxstn_sb_put(&msg, profile_name);
-        vxstn_sb_put(&msg, "\": instances \"");
-        vxstn_sb_put(&msg, sdk->keys[j]);
-        vxstn_sb_put(&msg, "\" and \"");
-        vxstn_sb_put(&msg, sdk->keys[i]);
-        vxstn_sb_put(&msg, "\" both resolve to secret name \"");
-        vxstn_sb_put(&msg, names[i]);
-        vxstn_sb_put(&msg,
-               "\", so they would share one credential; name it explicitly "
-               "on each, or at the api level to share it deliberately (§5.1)");
-        vxstn_seterr(err, "station_secret_collision", msg.buf);
-        free(msg.buf);
-        free_keys(names, sdk->mlen);
-        free(derivedf);
-        return 0;
+  /* Every first name before any second, so a collision of first names
+     reads the same whatever the second names hold. */
+  seen = (seen_secret*)calloc(SECRET_POSITIONS * (sdk->mlen ? sdk->mlen : 1),
+                              sizeof(seen_secret));
+  for (index = 0; ok && index < SECRET_POSITIONS; index++) {
+    for (i = 0; ok && i < sdk->mlen; i++) {
+      const char* written = written_secret(vxstn_getk(sdk->vals[i], "secret"), index);
+      seen_secret at;
+      const seen_secret* prior = NULL;
+      at.name = NULL != written ? vxstn_sdup(written)
+                                : vxstn_secretname_default_at(sdk->keys[i], index);
+      at.ref = sdk->keys[i];
+      at.index = index;
+      at.derived = NULL == written;
+      for (k = 0; NULL == prior && k < nseen; k++) {
+        if (0 == strcmp(seen[k].name, at.name)) {
+          prior = &seen[k];
+        }
       }
+      if (NULL == prior) {
+        seen[nseen++] = at;
+        continue;
+      }
+      if (at.derived || prior->derived) {
+        collision(profile_name, prior, &at, err);
+        ok = 0;
+      }
+      free(at.name);
     }
   }
 
-  free_keys(names, sdk->mlen);
-  free(derivedf);
-  return 1;
+  for (k = 0; k < nseen; k++) {
+    free(seen[k].name);
+  }
+  free(seen);
+  return ok;
 }
 
 /* Merge the base profile ('default') with the selected overlay.
@@ -3904,6 +4035,7 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
   const vxstn_val* auth;
   const vxstn_val* block;
   const vxstn_val* credential;
+  const vxstn_val* option;
   const char* api;
   const char* rung;
   const char* declared;
@@ -3979,6 +4111,12 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
                          vxstn_is_str(resolve) ? resolve->str : NULL);
   }
   declared = vxstn_declared_ref(st, name);
+  if (!secret_option(declared, vxstn_map_get(fopts, "secret"), &option, err)) {
+    vxstn_val_free(options);
+    vxstn_val_free(fopts);
+    free(name);
+    return NULL;
+  }
 
   st->plugins = (vxstn_plugin_entry*)realloc(
       st->plugins, (st->nplugins + 1) * sizeof(vxstn_plugin_entry));
@@ -3994,18 +4132,14 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
 
   /* design 5.1: the defaults take the DECLARED instance name rather than
      an assigned tag, so every per-request client of one instance shares
-     one broker cache entry (5.3). The first credential's secret is the
-     feature option's, else the profile block's. Stored on the entry and
-     read from there at the transport seam, with no fallback. */
+     one broker cache entry (5.3). Stored on the entry and read from there
+     at the transport seam, with no fallback. */
   credential = vxstn_map_get(auth, "credential");
   for (i = 0; 0 != strcmp(rung, "none") && vxstn_is_list(credential) && i < credential->len &&
-              i < 2;
+              i < SECRET_POSITIONS;
        i++) {
-    const char* opt = vxstn_strval(vxstn_getk(fopts, "secret"));
-    const char* own = vxstn_strval(vxstn_getk(block, "secret"));
-    entry->secretname[i] = 0 == i && '\0' != opt[0]   ? vxstn_sdup(opt)
-                           : 0 == i && '\0' != own[0] ? vxstn_sdup(own)
-                                                      : vxstn_secretname_default_at(declared, i);
+    entry->secretname[i] =
+        vxstn_secretname_of(declared, i, vxstn_getk(block, "secret"), option, NULL);
   }
   entry->place = vxstn_place_of(auth, options, rung);
 
@@ -4134,10 +4268,8 @@ bool vxstn_host_allowed(vxstn_station* st, const char* name,
 /* The first credential's secret name where registration recorded none:
    the block's, else the default. Owned. */
 static char* warm_secretname(vxstn_station* st, const char* name) {
-  const vxstn_val* written = vxstn_getk(vxstn_block_for(st, name), "secret");
-  return vxstn_is_str(written) && '\0' != written->str[0]
-             ? vxstn_sdup(written->str)
-             : vxstn_secretname_default(vxstn_declared_ref(st, name));
+  return vxstn_secretname_of(vxstn_declared_ref(st, name), 0,
+                             vxstn_getk(vxstn_block_for(st, name), "secret"), NULL, NULL);
 }
 
 static bool at_rung(vxstn_station* st, const char* name, const char* want) {

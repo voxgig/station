@@ -121,14 +121,27 @@ static omni_result subject_secretname(omni_subject *self, omni_json **args, size
   const omni_json *vin = 0 < nargs ? args[0] : NULL;
   const char *slug = omni_strval(omni_map_get(vin, "slug"));
   omni_json *index = omni_map_get(vin, "index");
-  char *envtoken = vxstn_envtoken(slug);
-  char *secretname = vxstn_secretname_default_at(
-      slug, NULL != index && OMNI_NUM == index->type ? (size_t)index->numval : 0);
+  vxstn_val *secret = to_station(omni_map_get(vin, "secret"));
+  vxstn_val *option = to_station(omni_map_get(vin, "option"));
   vxstn_error *err = NULL;
-  char *envkey = vxstn_envkey(secretname, &err);
+  char *secretname = vxstn_secretname_of(
+      slug, NULL != index && OMNI_NUM == index->type ? (size_t)index->numval : 0, secret,
+      option, &err);
+  char *envtoken;
+  char *envkey;
   omni_json *res;
   (void)self;
 
+  vxstn_val_free(secret);
+  vxstn_val_free(option);
+  if (NULL == secretname) {
+    out.err = omni_pool_strdup(POOL, NULL == err ? "secretname failed" : err->message);
+    vxstn_error_free(err);
+    return out;
+  }
+
+  envtoken = vxstn_envtoken(slug);
+  envkey = vxstn_envkey(secretname, &err);
   if (NULL == envkey) {
     out.err = omni_pool_strdup(POOL, NULL == err ? "envkey failed" : err->message);
     vxstn_error_free(err);
@@ -1015,13 +1028,6 @@ static omni_result subject_solo(omni_subject *self, omni_json **args, size_t nar
   return out;
 }
 
-static omni_subject *makesubject(omni_result (*call)(omni_subject *, omni_json **, size_t)) {
-  omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
-  subject->call = call;
-  subject->data = NULL;
-  return subject;
-}
-
 /* ---- the driver table: what runs -----------------------------------
  *
  * DRIVERS is the opt-in surface: a section runs if and only if it has a
@@ -1063,6 +1069,21 @@ static const driver_row DRIVERS[] = {
 
 #define DRIVER_COUNT (sizeof(DRIVERS) / sizeof(DRIVERS[0]))
 
+/* The entries the running section has handed its subject. */
+static size_t RAN = 0;
+
+static omni_result counted(omni_subject *self, omni_json **args, size_t nargs) {
+  RAN++;
+  return ((const driver_row *)self->data)->call(self, args, nargs);
+}
+
+static omni_subject *makesubject(const driver_row *row) {
+  omni_subject *subject = (omni_subject *)omni_pool_alloc(POOL, sizeof(omni_subject));
+  subject->call = counted;
+  subject->data = (void *)row;
+  return subject;
+}
+
 /* The sections this port deliberately does NOT run, with the reason - a
  * recorded decision, not an omission. */
 typedef struct {
@@ -1086,6 +1107,9 @@ static void report(const char *name, int failed, const char *message) {
   if (failed) {
     FAILCOUNT++;
     printf("FAIL - %s\n%s\n", name, NULL == message ? "" : message);
+  } else if (0 < RAN) {
+    PASSCOUNT++;
+    printf("ok   - %s: %lu cases\n", name, (unsigned long)RAN);
   } else {
     PASSCOUNT++;
     printf("ok   - %s\n", name);
@@ -1145,8 +1169,10 @@ static void rungroup(omni_runpack *pack, const char *name, omni_subject *subject
 
   /* nonull: spec nulls arrive as real nulls, which is what the station
    * subjects mean (the ts port denulls by hand; same effect). */
+  RAN = 0;
   failed = omni_runsetflags(pack, set, omni_flags_nonull(), subject, &err);
   report(name, failed, err);
+  RAN = 0;
 }
 
 /* Section completeness (design 13). Reads spec/station.json AS RAW
@@ -1286,7 +1312,7 @@ int main(int argc, char **argv) {
   {
     size_t i;
     for (i = 0; i < DRIVER_COUNT; i++) {
-      rungroup(pack, DRIVERS[i].name, makesubject(DRIVERS[i].call));
+      rungroup(pack, DRIVERS[i].name, makesubject(&DRIVERS[i]));
     }
   }
 

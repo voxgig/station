@@ -450,6 +450,29 @@ static void secretvalue(const vxstn_val* val, const char* path, vxstn_val* secre
   }
 }
 
+/* One name, or one per credential position. */
+static void secretnames(const vxstn_val* val, const char* path, vxstn_val* secrets,
+                        vxstn_val* invalid) {
+  size_t i;
+  if (!vxstn_is_list(val)) {
+    secretvalue(val, path, secrets);
+    return;
+  }
+  if (2 < val->len) {
+    vxstn_sb sb;
+    vxstn_sb_init(&sb);
+    vxstn_sb_put(&sb, path);
+    vxstn_sb_putf(&sb, " lists %lu secret names", (unsigned long)val->len);
+    vxstn_sb_put(&sb, ", but an instance has at most two credentials (§5.1)");
+    push_str(invalid, sb.buf);
+  }
+  for (i = 0; i < val->len; i++) {
+    char* sub = joinindex(path, i);
+    secretvalue(val->items[i], sub, secrets);
+    free(sub);
+  }
+}
+
 /* One rule about VALUES rather than keys, because the `proxy` feature
  * makes it concrete: `http://user:pass@proxy.internal:8080`. A parse
  * failure is not an error - it returns silently. */
@@ -812,12 +835,12 @@ static void scanconfig(const vxstn_val* cfg, vxstn_val* secrets, vxstn_val* rese
         vxstn_sb_put(&bp, blocks->keys[r]);
         bpath = bp.buf;
 
-        /* The block's own `secret` holds a NAME. vxstn_resolve_profile
-         * checks it again per instance (station_secret_name); this
-         * catches it at open(), for the whole file at once. */
+        /* The block's own `secret` holds NAMES. vxstn_resolve_profile
+         * checks them again per instance (station_secret_name); this
+         * catches them at open(), for the whole file at once. */
         if (NULL != vxstn_map_get(block, "secret")) {
           sub = joinpath(bpath, "secret");
-          secretvalue(vxstn_map_get(block, "secret"), sub, secrets);
+          secretnames(vxstn_map_get(block, "secret"), sub, secrets, invalid);
           free(sub);
         }
 

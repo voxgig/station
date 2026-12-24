@@ -95,12 +95,13 @@ The generated feature writes nothing into the SDK's options. Its
 transport puts the placeholder where the SDK put none, in a header, the
 query or a cookie, and, for a live request that carries it, swaps in the
 value on the copy it sends: for Basic, the composite of the instance's
-two secrets, `<envtoken>.apikey` and `<envtoken>.secret`. An hmac
-instance is `none`: station holds no hmac key, and the SDK signs with
-its own. At `PrePoint` station refuses an entity operation the profile's
-allowlist does not admit, which the feature hands the SDK as the point's
-error; the transport checks every request, `direct()` and `graphql()`
-as the operation `direct`.
+two secrets, which a profile's `secret` names by position, by default
+`<envtoken>.apikey` and `<envtoken>.secret`. An hmac instance is
+`none`: station holds no hmac key, and the SDK signs with its own. At
+`PrePoint` station refuses an entity operation the profile's allowlist
+does not admit, which the feature hands the SDK as the point's error;
+the transport checks every request, `direct()` and `graphql()` as the
+operation `direct`.
 
 ## Secrets
 

@@ -590,6 +590,115 @@ static void test_secret_precedence(void) {
   vxstn_station_free(st);
 }
 
+static const char* LOB_CONFIG =
+    "{\"main\":{\"name\":\"Lob\",\"slug\":\"lob\",\"version\":\"1.0.0\",\"target\":\"c\"},"
+    "\"needs\":[\"username\",\"password\"],"
+    "\"schemes\":[{\"kind\":\"basic\",\"needs\":[\"username\",\"password\"]}],"
+    "\"options\":{\"auth\":{\"prefix\":\"Basic\"},\"server\":{}},\"entity\":{}}";
+
+static const char* OPEN_CONFIG =
+    "{\"main\":{\"name\":\"Open\",\"slug\":\"open\",\"version\":\"1.0.0\",\"target\":\"c\"},"
+    "\"options\":{},\"entity\":{}}";
+
+/* The Authorization header a live request of the instance carries. Owned. */
+static char* sent_authorization(vxstn_station* st, const char* name) {
+  vxstn_error* err = NULL;
+  vxstn_val* plan =
+      vxstn_inject(st, name, true, "https://api.example.com/v1/notes", NULL, NULL, &err);
+  char* out = NULL == plan ? NULL
+                           : vxstn_sdup(vxstn_strval(
+                                 vxstn_map_get(vxstn_map_get(plan, "headers"), "authorization")));
+  vxstn_error_free(err);
+  vxstn_val_free(plan);
+  return out;
+}
+
+/* A profile's `secret` names both credentials as a list, and the station
+   feature's own option, checked as it is, replaces it whole. */
+static void test_secret_lists(void) {
+  vxstn_open_opts opts;
+  vxstn_station* st;
+  vxstn_binding* binding;
+  vxstn_error* err = NULL;
+  vxstn_val* out;
+  char* header;
+  int client = 0;
+
+  setenv("LOB_USER", "alice", 1);
+  setenv("LOB_PASS", "open sesame", 1);
+  setenv("A_B", "bob", 1);
+  setenv("C_D", "hunter2", 1);
+  unsetenv("LOB_APIKEY");
+  unsetenv("LOB_SECRET");
+  memset(&opts, 0, sizeof(opts));
+  opts.proxy = "off";
+  opts.config_json = "{\"station\":1,\"profiles\":{\"default\":{\"sdk\":"
+                     "{\"lob\":{\"secret\":[\"lob.user\",\"lob.pass\"]}}}}}";
+
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, LOB_CONFIG, NULL, NULL, &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK_STR(NULL == binding ? NULL : binding->secretname, "lob.user");
+  vxstn_binding_free(binding);
+  header = sent_authorization(st, "lob");
+  CHECK_STR(header, "Basic YWxpY2U6b3BlbiBzZXNhbWU=");
+  free(header);
+  vxstn_station_free(st);
+
+  st = vxstn_station_new(&opts, NULL);
+  binding =
+      vxstn_register(st, &client, LOB_CONFIG, NULL, "{\"secret\":[\"a.b\",\"c.d\"]}", &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK_STR(NULL == binding ? NULL : binding->secretname, "a.b");
+  vxstn_binding_free(binding);
+  header = sent_authorization(st, "lob");
+  CHECK_STR(header, "Basic Ym9iOmh1bnRlcjI=");
+  free(header);
+  vxstn_station_free(st);
+
+  /* A refused option holds no instance, at any rung. */
+  st = vxstn_station_new(&opts, NULL);
+  binding = vxstn_register(st, &client, LOB_CONFIG, NULL, "{\"secret\":3}", &err);
+  CHECK(NULL == binding);
+  CHECK_STR(NULL == err ? NULL : err->message,
+            "station_secret_name: instance \"lob\" feature \"station\" option \"secret\": "
+            "secret name rejected by sekreto: 3");
+  vxstn_error_free(err);
+  err = NULL;
+  CHECK(!vxstn_bound(st, &client));
+  CHECK(NULL == vxstn_rung(st, "lob"));
+  binding = vxstn_register(st, &client, OPEN_CONFIG, NULL,
+                           "{\"secret\":[\"a.b\",\"c.d\",\"e.f\"]}", &err);
+  CHECK(NULL == binding);
+  CHECK_STR(NULL == err ? NULL : err->code, "station_config_invalid");
+  vxstn_error_free(err);
+  err = NULL;
+  binding = vxstn_register(st, &client, OPEN_CONFIG, NULL, "{\"secret\":\"\"}", &err);
+  CHECK(NULL != binding && NULL == err);
+  CHECK_STR(NULL == binding ? NULL : binding->rung, "none");
+  vxstn_binding_free(binding);
+  vxstn_station_free(st);
+
+  /* warm() reads the first name by the list rule. */
+  st = vxstn_station_new(&opts, NULL);
+  out = vxstn_warm(st, NULL);
+  CHECK(1 == vxstn_map_get(out, "warmed")->len);
+  vxstn_val_free(out);
+  vxstn_station_free(st);
+  unsetenv("LOB_USER");
+  setenv("LOB_APIKEY", "derived", 1);
+  st = vxstn_station_new(&opts, NULL);
+  out = vxstn_warm(st, NULL);
+  CHECK(1 == vxstn_map_get(out, "missed")->len);
+  vxstn_val_free(out);
+  vxstn_station_free(st);
+
+  unsetenv("LOB_PASS");
+  unsetenv("LOB_APIKEY");
+  unsetenv("A_B");
+  unsetenv("C_D");
+}
+
 static bool warned(vxstn_station* st, const char* part) {
   vxstn_val* events = vxstn_events(st);
   bool found = false;
@@ -3170,6 +3279,7 @@ int main(void) {
   test_register();
   test_secret_broker();
   test_secret_precedence();
+  test_secret_lists();
   test_secret_chain();
 #ifndef VXSTN_ENV_ONLY
   test_memory_values();

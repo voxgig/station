@@ -202,6 +202,15 @@ char* vxstn_secretname_default(const char* slug); /* owned */
  * first, '.secret' for the second (a Basic password, an hmac secret). */
 char* vxstn_secretname_default_at(const char* slug, size_t index); /* owned */
 
+/* The name of an instance's credential at `index`: its station feature's
+ * `secret` option where set (not null or ''), else its block's `secret`.
+ * Either is a name or a list of up to two, by position, and a position
+ * neither reaches keeps its default. A set option is checked as a
+ * profile's `secret` is: NULL + *err (station_secret_name,
+ * station_config_invalid) when refused. */
+char* vxstn_secretname_of(const char* ref, size_t index, const vxstn_val* secret,
+                          const vxstn_val* option, vxstn_error** err); /* owned */
+
 /* Is this a well-formed secret name? sekreto's grammar: dot-separated
  * segments of [a-z0-9_]+, restated so these identity functions build
  * without sekreto; the `secretname` corpus section pins the two
@@ -303,7 +312,9 @@ char* vxstn_select_profile(const char* opt_profile);
 
 /* Resolve profile `profile_name` of `config` (a station.json-shaped
  * value, or NULL/non-map for none). Returns an owned map
- * { name, providers, plugin }, or NULL + *err (station_secret_name). */
+ * { name, providers, plugin }, or NULL + *err (station_secret_name,
+ * station_config_invalid for a `secret` of three names or more,
+ * station_secret_collision). */
 vxstn_val* vxstn_resolve_profile(const vxstn_val* config,
                                  const char* profile_name,
                                  vxstn_error** err);
@@ -596,14 +607,15 @@ void vxstn_binding_free(vxstn_binding* b);
  * present, else the api plus `$` plus `as`, else the api slug (design
  * 6.1). The registry, the placeholder, the secret names and every event
  * key on it, so two clients of one api are ordinary and two bindings of
- * one instance are still station_bound_twice. Their `secret` names the
- * first credential's secret, over the profile block's; their `station`
- * names the construction vxstn_options made, whose credentials it took
- * out are hoisted or dropped here.
+ * one instance are still station_bound_twice. Their `secret`, a name or
+ * a list of two, replaces the profile block's names whole; their
+ * `station` names the construction vxstn_options made, whose credentials
+ * it took out are hoisted or dropped here.
  *
  * Emits the legacy warnings, the credential warnings and the construct
  * event. NULL + *err on station_bound_twice, station_instance_api (a bad
- * ref) or an unparseable config. */
+ * ref), station_secret_name or station_config_invalid (a `secret` option
+ * vxstn_secretname_of refuses) or an unparseable config. */
 vxstn_binding* vxstn_register(vxstn_station* st, void* client,
                               const char* config_json,
                               const char* options_json,
