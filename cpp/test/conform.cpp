@@ -142,14 +142,22 @@ omni::Json to_omni(const vs::Jval& val) {
   return omni::Json::absent();
 }
 
+// The entries the running section has handed its subject.
+size_t RAN = 0;
+
 void testcase(const std::string& name, const std::function<void()>& body) {
   if (!ONLY.empty() && name != ONLY) {
     return;
   }
+  RAN = 0;
   try {
     body();
     PASSCOUNT++;
-    std::cout << "ok   - " << name << "\n";
+    std::cout << "ok   - " << name;
+    if (0 < RAN) {
+      std::cout << ": " << RAN << " cases";
+    }
+    std::cout << "\n";
   } catch (const std::exception& err) {
     FAILCOUNT++;
     std::cout << "FAIL - " << name << "\n" << err.what() << "\n";
@@ -164,7 +172,9 @@ const omni::Subject SECRETNAME = [](const std::vector<omni::Json>& args) {
   std::string slug = args[0].get("slug").strval;
   omni::Json index = args[0].get("index");
   std::string secretname =
-      vs::secretname_default(slug, index.isnum() ? static_cast<size_t>(index.numval) : 0);
+      vs::secretname_of(slug, index.isnum() ? static_cast<size_t>(index.numval) : 0,
+                        to_station(args[0].get("secret"), false),
+                        to_station(args[0].get("option"), false));
   omni::Json out = omni::Json::map();
   out.set("envtoken", omni::Json::str(vs::envtoken(slug)));
   out.set("secretname", omni::Json::str(secretname));
@@ -786,7 +796,11 @@ int main(int argc, char** argv) {
       if (set.isnone()) {
         throw omni::OmniError("corpus section missing: " + std::string(row.name));
       }
-      R.runset(set, *row.subject);
+      const omni::Subject& subject = *row.subject;
+      R.runset(set, [&subject](const std::vector<omni::Json>& args) {
+        RAN++;
+        return subject(args);
+      });
     });
   }
 

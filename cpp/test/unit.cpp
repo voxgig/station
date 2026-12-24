@@ -1145,6 +1145,88 @@ int main(int argc, char** argv) {
             "station_secret_name", "resolve_profile keeps its own check");
   });
 
+  // A profile's `secret` names both credentials as a list, and the
+  // station feature's own option, checked as it is, replaces it whole.
+  testcase("register-secret-lists", [] {
+    vs::Jval lob = vs::parse_json(R"({
+      "main": { "name": "Lob", "slug": "lob", "version": "1.0.0", "target": "cpp" },
+      "needs": ["username", "password"],
+      "schemes": [ { "kind": "basic", "needs": ["username", "password"] } ],
+      "options": { "auth": { "prefix": "Basic" }, "server": {} }, "entity": {} })");
+    vs::Jval open = vs::parse_json(R"({
+      "main": { "name": "Open", "slug": "open", "version": "1.0.0", "target": "cpp" },
+      "options": {}, "entity": {} })");
+    auto sent = [](vs::Station& st) {
+      auto plan = st._inject("lob", true, "https://api.example.com/v1/notes", vs::Jval::map(),
+                             vs::Jval::absent());
+      return plan ? plan->headers.get("authorization").str_or("") : std::string();
+    };
+    setenv("LOB_USER", "alice", 1);
+    setenv("LOB_PASS", "open sesame", 1);
+    setenv("A_B", "bob", 1);
+    setenv("C_D", "hunter2", 1);
+    unsetenv("LOB_APIKEY");
+    unsetenv("LOB_SECRET");
+    vs::StationOptions opts;
+    opts.has_config = true;
+    opts.proxy = "off";
+    opts.config = vs::parse_json(R"({ "station": 1, "profiles": { "default": {
+      "sdk": { "lob": { "secret": ["lob.user", "lob.pass"] } } } } })");
+
+    {
+      vs::Station st(opts);
+      int client = 0;
+      auto reg = st._register(&client, lob, vs::Jval::map(), vs::Jval::map());
+      checkeq(reg.secretname, "lob.user", "the list names the first credential");
+      checkeq(sent(st), "Basic YWxpY2U6b3BlbiBzZXNhbWU=", "and the second");
+    }
+    {
+      vs::Station st(opts);
+      int client = 0;
+      auto reg = st._register(&client, lob, vs::Jval::map(),
+                              vs::parse_json(R"({ "secret": ["a.b", "c.d"] })"));
+      checkeq(reg.secretname, "a.b", "the option replaces the profile's names");
+      checkeq(sent(st), "Basic Ym9iOmh1bnRlcjI=", "both of them");
+    }
+    {
+      vs::Station st(opts);
+      int client = 0;
+      checkeq(thrown_message([&] {
+                st._register(&client, lob, vs::Jval::map(), vs::parse_json(R"({ "secret": 3 })"));
+              }),
+              "instance \"lob\" feature \"station\" option \"secret\": secret name rejected by "
+              "sekreto: 3",
+              "a number is refused");
+      checkeq(thrown_code([&] {
+                st._register(&client, open, vs::Jval::map(),
+                             vs::parse_json(R"({ "secret": ["a.b", "c.d", "e.f"] })"));
+              }),
+              "station_config_invalid", "three names are refused at any rung");
+      check(st.plugins().lval.empty(), "a refused option holds no instance");
+      auto reg = st._register(&client, open, vs::Jval::map(),
+                              vs::parse_json(R"({ "secret": "" })"));
+      checkeq(reg.rung, "none", "'' is unset");
+    }
+
+    // warm() reads the first name by the list rule.
+    {
+      vs::Station st(opts);
+      auto out = st.warm();
+      check(1 == out.warmed.size(), "the listed first name warms");
+    }
+    unsetenv("LOB_USER");
+    setenv("LOB_APIKEY", "derived", 1);
+    {
+      vs::Station st(opts);
+      auto out = st.warm();
+      check(1 == out.missed.size(), "not the derived one");
+    }
+    unsetenv("LOB_PASS");
+    unsetenv("LOB_APIKEY");
+    unsetenv("A_B");
+    unsetenv("C_D");
+  });
+
   testcase("close-warns-of-a-declared-instance-never-built", [] {
     vs::StationOptions opts;
     opts.has_config = true;

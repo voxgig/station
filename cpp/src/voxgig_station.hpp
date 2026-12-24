@@ -652,6 +652,60 @@ inline std::string canonical_serialize(const Jval& value) {
   return json_text(value, true);
 }
 
+// A block's `secret` names credentials by position; a string is a list
+// of one. Empty where the position keeps its derived name.
+inline std::string written_secret(const Jval& secret, size_t index) {
+  if (secret.islist()) {
+    return index < secret.lval.size() ? secret.lval[index].str_or() : "";
+  }
+  return 0 == index ? secret.str_or() : "";
+}
+
+inline const char* const SECRET_ORDINALS[] = {"first", "second"};
+inline constexpr size_t SECRET_POSITIONS = sizeof(SECRET_ORDINALS) / sizeof(SECRET_ORDINALS[0]);
+
+// A profile's `secret` and the station feature's option are checked
+// alike: one name, or a list of at most two, each a name sekreto accepts.
+inline void check_secret(const Jval& secret, const std::string& where) {
+  auto check = [&where](const Jval& name, const std::string& ordinal) {
+    if (!name.isstr() || !validname(name.sval)) {
+      throw StationError("station_secret_name",
+                         where + ordinal + "secret name rejected by sekreto: " + json_text(name));
+    }
+  };
+  if (!secret.islist()) {
+    check(secret, "");
+    return;
+  }
+  if (SECRET_POSITIONS < secret.lval.size()) {
+    throw StationError("station_config_invalid",
+                       where + "secret lists " + std::to_string(secret.lval.size()) +
+                           " secret names, but an instance has at most two credentials (§5.1)");
+  }
+  for (size_t i = 0; i < secret.lval.size(); i++) {
+    check(secret.lval[i], std::string(SECRET_ORDINALS[i]) + " ");
+  }
+}
+
+// The station feature's own `secret` option: unset when null or '', its
+// default, and otherwise checked, since the SDK passes any value through.
+inline Jval secret_option(const std::string& ref, const Jval& option) {
+  if (option.isnone() || (option.isstr() && option.sval.empty())) {
+    return Jval::absent();
+  }
+  check_secret(option, "instance \"" + ref + "\" feature \"station\" option \"secret\": ");
+  return option;
+}
+
+// The name of an instance's credential at `index`. The option replaces
+// the block's whole wherever it is set.
+inline std::string secretname_of(const std::string& ref, size_t index, const Jval& secret,
+                                 const Jval& option = Jval::absent()) {
+  Jval governing = secret_option(ref, option);
+  std::string written = written_secret(governing.isabsent() ? secret : governing, index);
+  return written.empty() ? secretname_default(ref, index) : written;
+}
+
 // A small strict JSON parser (station.json profiles). The library must
 // not depend on a JSON library being installed - inside a generated SDK
 // one is vendored, standalone there is none.
@@ -2212,6 +2266,22 @@ inline void secretvalue(const Jval& val, const std::string& path,
   }
 }
 
+// One name, or one per credential position.
+inline void secretnames(const Jval& val, const std::string& path,
+                        std::vector<std::string>& secrets, std::vector<std::string>& invalid) {
+  if (!val.islist()) {
+    secretvalue(val, path, secrets);
+    return;
+  }
+  if (SECRET_POSITIONS < val.lval.size()) {
+    invalid.push_back(path + " lists " + std::to_string(val.lval.size()) +
+                      " secret names, but an instance has at most two credentials (§5.1)");
+  }
+  for (size_t i = 0; i < val.lval.size(); i++) {
+    secretvalue(val.lval[i], path + "." + std::to_string(i), secrets);
+  }
+}
+
 // One rule about VALUES rather than keys, because the `proxy` feature
 // makes it concrete: `http://user:pass@proxy.internal:8080`. A parse
 // failure is not an error - it returns silently.
@@ -2415,11 +2485,11 @@ inline void scanconfig(const Jval& cfg, std::vector<std::string>& secrets,
         }
         const std::string bpath = ppath + "." + bkey + "." + bkv.first;
 
-        // The block's own `secret` holds a NAME. resolve_profile checks
-        // it again per instance (station_secret_name); this catches it
-        // at open(), for the whole file at once.
+        // The block's own `secret` holds NAMES. resolve_profile checks
+        // them again per instance (station_secret_name); this catches
+        // them at open(), for the whole file at once.
         if (block.has("secret")) {
-          secretvalue(block.get("secret"), bpath + ".secret", secrets);
+          secretnames(block.get("secret"), bpath + ".secret", secrets, invalid);
         }
 
         userinfo(block.get("base"), bpath + ".base", secrets);
@@ -3449,34 +3519,52 @@ inline std::vector<std::string> merged_keys(const Jval& a, const Jval& b) {
 // that is the shared-key case the api-level `secret` exists for.
 inline void checksecrets(const Jval& sdk, const std::string& profile_name) {
   for (const auto& entry : sdk.mval) {
-    Jval namev = entry.second.get("secret");
-    if (!namev.isnone() && !namev.isabsent()) {
-      if (!namev.isstr() || !validname(namev.sval)) {
-        throw StationError("station_secret_name",
-                           "profile \"" + profile_name + "\" sdk \"" + entry.first +
-                               "\": secret name rejected by sekreto: " +
-                               canonical_serialize(namev));
-      }
+    Jval secret = entry.second.get("secret");
+    if (!secret.isnone()) {
+      check_secret(secret, "profile \"" + profile_name + "\" sdk \"" + entry.first + "\": ");
     }
   }
 
-  std::map<std::string, std::pair<std::string, bool>> seen;
-  for (const auto& entry : sdk.mval) {
-    Jval namev = entry.second.get("secret");
-    bool derived = !namev.isstr() || namev.sval.empty();
-    std::string name = derived ? secretname_default(entry.first) : namev.sval;
+  struct Seen {
+    std::string ref;
+    size_t index;
+    bool derived;
+  };
+  auto credential = [](const Seen& at) {
+    return "\"" + at.ref + "\"" + (0 == at.index ? "" : " (second credential)");
+  };
 
-    auto found = seen.find(name);
-    if (seen.end() != found && (derived || found->second.second)) {
+  // Every first name before any second, so a collision of first names
+  // reads the same whatever the second names hold.
+  std::map<std::string, Seen> seen;
+  for (size_t index = 0; index < SECRET_POSITIONS; index++) {
+    for (const auto& entry : sdk.mval) {
+      std::string written = written_secret(entry.second.get("secret"), index);
+      Seen at{entry.first, index, written.empty()};
+      std::string name = at.derived ? secretname_default(entry.first, index) : written;
+
+      auto found = seen.find(name);
+      if (seen.end() == found) {
+        seen.emplace(name, at);
+        continue;
+      }
+      const Seen& prior = found->second;
+      if (!at.derived && !prior.derived) {
+        continue;
+      }
+      if (prior.ref == at.ref) {
+        throw StationError("station_secret_collision",
+                           "profile \"" + profile_name + "\": instance \"" + at.ref +
+                               "\" resolves both its credentials to secret name \"" + name +
+                               "\", so they would be one value; name the second explicitly "
+                               "too, as a list (§5.1)");
+      }
       throw StationError(
           "station_secret_collision",
-          "profile \"" + profile_name + "\": instances \"" + found->second.first +
-              "\" and \"" + entry.first + "\" both resolve to secret name \"" + name +
+          "profile \"" + profile_name + "\": instances " + credential(prior) + " and " +
+              credential(at) + " both resolve to secret name \"" + name +
               "\", so they would share one credential; name it explicitly on "
               "each, or at the api level to share it deliberately (§5.1)");
-    }
-    if (seen.end() == found) {
-      seen[name] = std::make_pair(entry.first, derived);
     }
   }
 }
@@ -5504,9 +5592,10 @@ class Station : public std::enable_shared_from_this<Station> {
     Jval auth = norm.descriptor.get("auth");
     std::string rung = rung_of(auth, switched_off(options), block.get("resolve").str_or(""));
 
-    // Secret name precedence: the feature option (in-code, design
-    // station.md 9 config.options.secret) beats the profile block,
-    // which beats the INSTANCE-derived default.
+    // Secret names by position: the feature option (in-code, design
+    // station.md 9 config.options.secret), where set, replaces the
+    // profile block's names whole, and a position neither names takes
+    // the INSTANCE-derived default.
     //
     // The default takes the DECLARED ref, not the assigned tag, so
     // every per-request client of one instance shares one broker cache
@@ -5515,17 +5604,12 @@ class Station : public std::enable_shared_from_this<Station> {
     // descriptor is shared by every instance of an api and cannot hold
     // two instance-derived names.
     std::string declared = declared_ref(name);
-    std::string secretname = fopts.get("secret").str_or("");
-    if (secretname.empty()) {
-      secretname = block.get("secret").str_or("");
-    }
-    if (secretname.empty()) {
-      secretname = secretname_default(declared);
-    }
+    Jval option = secret_option(declared, fopts.get("secret"));
+    std::string secretname = secretname_of(declared, 0, block.get("secret"), option);
     std::vector<std::string> secretnames;
     if ("none" != rung) {
       for (size_t i = 0; i < auth.get("credential").lval.size(); i++) {
-        secretnames.push_back(0 == i ? secretname : secretname_default(declared, i));
+        secretnames.push_back(secretname_of(declared, i, block.get("secret"), option));
       }
     }
 
@@ -6398,10 +6482,7 @@ class Station : public std::enable_shared_from_this<Station> {
         continue;
       }
       if (secretname.empty()) {
-        secretname = block_for(name).get("secret").str_or("");
-      }
-      if (secretname.empty()) {
-        secretname = secretname_default(declared_ref(name));
+        secretname = secretname_of(declared_ref(name), 0, block_for(name).get("secret"));
       }
       if (0 == bysecret.count(secretname)) {
         order.push_back(secretname);

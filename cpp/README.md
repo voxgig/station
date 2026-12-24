@@ -235,7 +235,8 @@ a context's options through `sdk_options`, the method from sdkgen 5 and
 the field before. Its transport puts the placeholder where the SDK put
 none, in a header, the query or a cookie, and, for a live request that
 carries it, swaps in the value on the copy it sends: for Basic, the
-composite of the instance's two secrets, `<envtoken>.apikey` and
+composite of the instance's two secrets, which a profile's `secret`
+names by position, by default `<envtoken>.apikey` and
 `<envtoken>.secret`. An hmac instance is `none`: station holds no hmac
 key, and the SDK signs with its own. At `PrePoint` station refuses an
 entity operation the profile's allowlist does not admit, which the
