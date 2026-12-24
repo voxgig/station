@@ -73,7 +73,6 @@ from voxgig_station import (  # noqa: E402
     placeholder_for,
     resolve_order,
     resolve_profile,
-    secretname_default,
     validate_config,
 )
 from voxgig_station.attach import (  # noqa: E402
@@ -94,6 +93,7 @@ from voxgig_station.attach import (  # noqa: E402
 )
 from voxgig_station.allow import allow_check  # noqa: E402
 from voxgig_station.construct import construct  # noqa: E402
+from voxgig_station.descriptor import secretname_of  # noqa: E402
 from voxgig_station.secrets import fill, substitute  # noqa: E402
 # omnihome lives beside the tests, NOT in voxgig_station: `[tool.setuptools]
 # packages = ["voxgig_station"]` ships that whole directory, so a PyPI
@@ -118,7 +118,8 @@ def denull(v):
 
 
 def _secretname(vin):
-    secretname = secretname_default(vin['slug'], vin.get('index'))
+    secretname = secretname_of(vin['slug'], vin.get('index') or 0,
+                               denull(vin.get('secret')), denull(vin.get('option')))
     return {
         'envtoken': envtoken(vin['slug']),
         'secretname': secretname,

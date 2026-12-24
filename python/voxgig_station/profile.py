@@ -6,9 +6,10 @@
 import os
 
 from voxgig_plugin import PluginError, resolve_options
-from voxgig_sekreto import validname
 
-from .descriptor import json_text, parse_json, secretname_default
+from .descriptor import (
+    SECRET_ORDINALS, check_secret, parse_json, secretname_default, written_secret,
+)
 from .error import StationError
 from .shape import BLOCK_DEFAULTS, checkkeys
 
@@ -276,29 +277,41 @@ def _checksecrets(sdk, profile_name):
     refs = sorted(sdk.keys())
 
     for ref in refs:
-        name = sdk[ref].get('secret')
-        if name is not None and not validname(name):
-            raise StationError(
-                'station_secret_name',
-                'profile "' + profile_name + '" sdk "' + ref +
-                '": secret name rejected by sekreto: ' + json_text(name))
+        secret = sdk[ref].get('secret')
+        if secret is not None:
+            check_secret(secret, 'profile "' + profile_name + '" sdk "' + ref + '": ')
 
+    # All first names before any second: a clash of first names reads alike.
     seen = {}
-    for ref in refs:
-        written = sdk[ref].get('secret')
-        derived = written is None or '' == written
-        name = secretname_default(ref) if derived else written
+    for index in range(len(SECRET_ORDINALS)):
+        for ref in refs:
+            written = written_secret(sdk[ref].get('secret'), index)
+            derived = written is None
+            name = secretname_default(ref, index) if derived else written
 
-        prior = seen.get(name)
-        if prior is not None and (derived or prior[1]):
-            raise StationError(
-                'station_secret_collision',
-                'profile "' + profile_name + '": instances "' + prior[0] +
-                '" and "' + ref + '" both resolve to secret name "' + name +
-                '", so they would share one credential; name it explicitly '
-                'on each, or at the api level to share it deliberately (§5.1)')
-        if prior is None:
-            seen[name] = (ref, derived)
+            prior = seen.get(name)
+            if prior is not None and (derived or prior[2]):
+                if prior[0] == ref:
+                    raise StationError(
+                        'station_secret_collision',
+                        'profile "' + profile_name + '": instance "' + ref +
+                        '" resolves both its credentials to secret name "' +
+                        name + '", so they would be one value; name the '
+                        'second explicitly too, as a list (§5.1)')
+                raise StationError(
+                    'station_secret_collision',
+                    'profile "' + profile_name + '": instances ' +
+                    _credential_label(prior[0], prior[1]) + ' and ' +
+                    _credential_label(ref, index) +
+                    ' both resolve to secret name "' + name + '", so they '
+                    'would share one credential; name it explicitly on each, '
+                    'or at the api level to share it deliberately (§5.1)')
+            if prior is None:
+                seen[name] = (ref, index, derived)
+
+
+def _credential_label(ref, index):
+    return '"' + ref + '"' + ('' if 0 == index else ' (second credential)')
 
 
 def block_of(profile, ref):

@@ -247,6 +247,29 @@ class QuickstartPy(unittest.TestCase):
 
         st.close()
 
+    def test_the_generated_feature_passes_a_list_of_secret_names_through_to_station(self):
+        def open_station():
+            return Station.open({'config': {'station': 1, 'profiles': {'default': {
+                'secrets': {'providers': [{'kind': 'memory', 'values': {'A_B': APIKEY}}]},
+            }}}})
+        secret = ['a.b', 'c.d']
+
+        st = open_station()
+        pad = st.connect(TaskpadSDK, {'base': BASE, 'feature': {'station': {'secret': secret}}})
+        self.assertEqual(secret, options_of(pad)['feature']['station']['secret'])
+        self.assertEqual('a.b', st.plugins()[0]['secretname'])
+        self.assertTrue(0 < len(pad.Todo().list()))
+        st.close()
+
+        Station.reset()
+        refused = open_station()
+        with self.assertRaises(Exception) as thrown:
+            refused.connect(TaskpadSDK, {'base': BASE, 'feature': {'station': {'secret': 3}}})
+        self.assertTrue(str(thrown.exception).startswith(
+            'station_secret_name: instance "taskpad" feature "station" option "secret": '),
+            str(thrown.exception))
+        refused.close()
+
     def test_descriptor_carries_slug_version_target_from_the_embedded_config(self):
         os.environ['TASKPAD_APIKEY'] = APIKEY
 

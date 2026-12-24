@@ -6,6 +6,10 @@ import json
 import math
 import re
 
+from voxgig_sekreto import validname
+
+from .error import StationError
+
 _ENVTOKEN_RE = re.compile(r'[^A-Z0-9]+')
 
 
@@ -24,6 +28,60 @@ def secretname_default(slug, index=None):
     gnarly_pets.apikey -> GNARLY_PETS_APIKEY. A second credential,
     Basic's password, takes '.secret'."""
     return envtoken(slug).lower() + ('.secret' if 1 == index else '.apikey')
+
+
+def written_secret(secret, index):
+    """The name a block's `secret` writes at a credential position, or
+    None: it names credentials by position, and a string is a list of
+    one."""
+    if isinstance(secret, (list, tuple)):
+        name = secret[index] if index < len(secret) else None
+    else:
+        name = secret if 0 == index else None
+    return name if isinstance(name, str) and '' != name else None
+
+
+SECRET_ORDINALS = ('first', 'second')
+
+
+def check_secret(secret, where):
+    """A profile's `secret` and the station feature's option are checked
+    alike: one name, or a list of at most two, each a name sekreto
+    accepts."""
+    if not isinstance(secret, (list, tuple)):
+        if not validname(secret):
+            raise StationError(
+                'station_secret_name',
+                where + 'secret name rejected by sekreto: ' + json_text(secret))
+        return
+    if len(SECRET_ORDINALS) < len(secret):
+        raise StationError(
+            'station_config_invalid',
+            where + 'secret lists ' + str(len(secret)) + ' secret names, but '
+            'an instance has at most two credentials (§5.1)')
+    for i, name in enumerate(secret):
+        if not validname(name):
+            raise StationError(
+                'station_secret_name',
+                where + SECRET_ORDINALS[i] + ' secret name rejected by sekreto: ' +
+                json_text(name))
+
+
+def secret_option(ref, option):
+    """The station feature's own `secret` option: unset when None or '',
+    its default, and otherwise checked, since the SDK passes any value
+    through."""
+    if option is None or '' == option:
+        return None
+    check_secret(option, 'instance "' + ref + '" feature "station" option "secret": ')
+    return option
+
+
+def secretname_of(ref, index, secret=None, option=None):
+    """The option replaces the block's `secret` whole wherever it is set."""
+    governing = secret_option(ref, option)
+    name = written_secret(secret if governing is None else governing, index)
+    return secretname_default(ref, index) if name is None else name
 
 
 def parse_json(text):

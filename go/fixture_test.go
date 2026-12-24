@@ -118,6 +118,14 @@ func TestFixture(t *testing.T) {
 		}
 	})
 
+	t.Run("a list as the station feature's secret option names the credentials", func(t *testing.T) {
+		t.Setenv("A_B", fixtureKey)
+		got := runFixture(t, app, "listsecret", false)
+		if "a.b" != got["secretname"] || count(got) < 1 {
+			t.Fatalf("the list's first name did not reach resolution: %v", got)
+		}
+	})
+
 	t.Run("the descriptor comes from the embedded config", func(t *testing.T) {
 		got := runFixture(t, app, "descriptor", true)
 		d, _ := got["descriptor"].(map[string]any)

@@ -27,6 +27,7 @@ except ImportError:
 
 from voxgig_station import (  # noqa: E402
     Station,
+    StationError,
     feature_binding,
     provide,
     reset_factories,
@@ -85,6 +86,17 @@ def table_sdk(slug, extra, auth):
                 {'method': 'GET', 'url': url, 'headers': headers})
 
     return SDK, config, wire
+
+
+def lob_basic():
+    """A Basic SDK whose own auth step places nothing."""
+    return table_sdk('lob', {
+        'needs': ['username', 'password'],
+        'options': {'auth': {'prefix': 'Basic'}, 'server': {}},
+        'schemes': [{'kind': 'basic', 'name': 'BasicAuth',
+                     'needs': ['username', 'password'],
+                     'auth': {'prefix': 'Basic'}}],
+    }, lambda table: {})
 
 
 def _station_entry(feature):
@@ -220,6 +232,59 @@ class TestConstruct(unittest.TestCase):
             'Basic ' + base64.b64encode(b'alice:open sesame').decode('ascii'),
             wire[0]['headers']['authorization'])
         self.assertEqual('lob.apikey', st.plugins()[0]['secretname'])
+        st.close()
+
+    def test_basic_profile_names_both_credentials_by_position_the_option_replaces_them(self):
+        def sent(secret, opts=None):
+            reset_factories()
+            SDK, config, wire = lob_basic()
+            provide('lob', {'construct': SDK, 'config': config})
+            st = Station({'config': {'station': 1, 'profiles': {'default': {
+                'secrets': {'providers': [{'kind': 'memory', 'values': {
+                    'LOB_USER': 'alice', 'LOB_PASS': 'open sesame',
+                    'LOB_ADMIN': 'root', 'LOB_SECRET': 'derived'}}]},
+                'sdk': {'lob': {'secret': secret}},
+            }}}})
+            client = st.sdk('lob') if opts is None else st.connect(SDK, opts)
+            client.call()
+            first = st.plugins()[0]['secretname']
+            st.close()
+            pair = wire[0]['headers']['authorization'][len('Basic '):]
+            return [first, base64.b64decode(pair).decode('utf-8')]
+
+        def option(secret):
+            return {'instance': 'lob', 'feature': {'station': {'secret': secret}}}
+
+        self.assertEqual(['lob.user', 'alice:open sesame'], sent(['lob.user', 'lob.pass']))
+        self.assertEqual(['lob.user', 'alice:derived'], sent(['lob.user']))
+        self.assertEqual(['lob.user', 'alice:derived'], sent('lob.user'))
+        self.assertEqual(['lob.admin', 'root:derived'],
+                         sent(['lob.user', 'lob.pass'], option('lob.admin')))
+        self.assertEqual(['lob.user', 'alice:open sesame'],
+                         sent(['lob.user', 'lob.pass'], option('')))
+        self.assertEqual(['lob.admin', 'root:open sesame'],
+                         sent('lob.user', option(['lob.admin', 'lob.pass'])))
+
+    def test_a_station_secret_option_not_a_name_or_a_list_of_names_fails_construction(self):
+        SDK, config, _wire = lob_basic()
+        provide('lob', {'construct': SDK, 'config': config})
+        st = Station({'config': None})
+        where = 'instance "lob" feature "station" option "secret": '
+        for secret, message in [
+            (3, 'station_secret_name: ' + where + 'secret name rejected by sekreto: 3'),
+            (['lob.user', 7],
+             'station_secret_name: ' + where + 'second secret name rejected by sekreto: 7'),
+            (['a.b', 'c.d', 'e.f'],
+             'station_config_invalid: ' + where + 'secret lists 3 secret names'),
+        ]:
+            with self.assertRaises(StationError) as raised:
+                st.connect(SDK, {'instance': 'lob', 'feature': {'station': {'secret': secret}}})
+            self.assertTrue(str(raised.exception).startswith(message), str(raised.exception))
+        # Checked before the rung is chosen, so where auth is switched off too.
+        with self.assertRaises(StationError) as raised:
+            st.connect(SDK, {'instance': 'lob', 'auth': None,
+                             'feature': {'station': {'secret': 3}}})
+        self.assertEqual('station_secret_name', raised.exception.code)
         st.close()
 
     def test_hmac_is_the_sdks_its_key_stays_and_station_places_nothing(self):

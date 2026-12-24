@@ -11,7 +11,10 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/voxgig/sekreto/go/sekreto"
 )
 
 var envtokenRe = regexp.MustCompile(`[^A-Z0-9]+`)
@@ -37,6 +40,79 @@ func SecretnameDefault(slug string, index ...int) string {
 		return strings.ToLower(Envtoken(slug)) + ".secret"
 	}
 	return strings.ToLower(Envtoken(slug)) + ".apikey"
+}
+
+// writtenSecret is the name a block's `secret` writes at a credential
+// position, or "": a string is a list of one.
+func writtenSecret(secret any, index int) string {
+	var name any
+	if list, is := listItems(secret); is {
+		if index < len(list) {
+			name = list[index]
+		}
+	} else if 0 == index {
+		name = secret
+	}
+	text, _ := name.(string)
+	return text
+}
+
+var secretOrdinals = []string{"first", "second"}
+
+// checkSecret checks a profile's `secret` and the station feature's option
+// alike: one name, or a list of at most two, each a name sekreto accepts.
+func checkSecret(secret any, where string) error {
+	list, is := listItems(secret)
+	if !is {
+		if !sekreto.ValidName(secret) {
+			return fail("station_secret_name",
+				where+"secret name rejected by sekreto: "+CanonicalSerialize(secret))
+		}
+		return nil
+	}
+	if len(secretOrdinals) < len(list) {
+		return fail("station_config_invalid",
+			where+"secret lists "+strconv.Itoa(len(list))+" secret names, but an "+
+				"instance has at most two credentials (§5.1)")
+	}
+	for i, name := range list {
+		if !sekreto.ValidName(name) {
+			return fail("station_secret_name",
+				where+secretOrdinals[i]+" secret name rejected by sekreto: "+
+					CanonicalSerialize(name))
+		}
+	}
+	return nil
+}
+
+// secretOption is the station feature's own `secret` option: unset when nil
+// or "", its default, and otherwise checked, since the SDK passes any value
+// through.
+func secretOption(ref string, option any) (any, error) {
+	if nil == option || "" == option {
+		return nil, nil
+	}
+	err := checkSecret(option, "instance \""+ref+"\" feature \"station\" option \"secret\": ")
+	if nil != err {
+		return nil, err
+	}
+	return option, nil
+}
+
+// SecretnameOf names one credential of an instance. The option replaces the
+// block's `secret` whole wherever it is set.
+func SecretnameOf(ref string, index int, secret any, option any) (string, error) {
+	set, err := secretOption(ref, option)
+	if nil != err {
+		return "", err
+	}
+	if nil != set {
+		secret = set
+	}
+	if name := writtenSecret(secret, index); "" != name {
+		return name, nil
+	}
+	return SecretnameDefault(ref, index), nil
 }
 
 func legacySlug(name string) string {

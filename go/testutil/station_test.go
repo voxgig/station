@@ -152,7 +152,12 @@ var (
 		secretname := ""
 		if text, is := slug.(string); is {
 			index, _ := entry["index"].(float64)
-			secretname = station.SecretnameDefault(text, int(index))
+			named, err := station.SecretnameOf(text, int(index),
+				denull(entry["secret"]), denull(entry["option"]))
+			if nil != err {
+				return nil, err
+			}
+			secretname = named
 		}
 		envkey, err := sekreto.EnvKey(secretname, "")
 		if nil != err {

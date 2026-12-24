@@ -1670,6 +1670,21 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual([], asked)
         st.close()
 
+    def test_warm_asks_for_the_first_name_a_list_of_secret_names_writes(self):
+        st = Station({'config': cfg(
+            api={'pad': {'secret': ['shared.key', 'shared.pass']}},
+            sdk={'pad$a': {}, 'pad$b': {'secret': []}})})
+        asked = []
+
+        def value(_instance, secretname):
+            asked.append(secretname)
+            return 'sk'
+        st._broker.value = value
+
+        self.assertEqual(['pad$a', 'pad$b'], st.warm()['warmed'])
+        self.assertEqual(['pad_b.apikey', 'shared.key'], sorted(asked))
+        st.close()
+
     def test_warm_answers_a_hoisted_credential_for_its_own_instance_alone(self):
         def warm(values, names):
             st = Station({'config': cfg(profiles={'default': {

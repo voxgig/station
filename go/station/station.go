@@ -544,21 +544,19 @@ func (st *Station) register(client any, config map[string]any,
 
 	block := st.BlockFor(name)
 	auth := asMap(descriptor["auth"])
-	rung := RungOf(auth, SwitchedOff(options), asString(block["resolve"]))
 	declared := st.DeclaredRef(name)
+	option, err := secretOption(declared, fopts["secret"])
+	if nil != err {
+		panic(err)
+	}
+	rung := RungOf(auth, SwitchedOff(options), asString(block["resolve"]))
 
 	secretnames := []string{}
 	if "none" != rung {
 		for i := range CredentialOptionsOf(auth) {
-			secretname := SecretnameDefault(declared, i)
-			if 0 == i {
-				secretname = asString(fopts["secret"])
-				if "" == secretname {
-					secretname = asString(block["secret"])
-				}
-				if "" == secretname {
-					secretname = SecretnameDefault(declared)
-				}
+			secretname, err := SecretnameOf(declared, i, block["secret"], option)
+			if nil != err {
+				panic(err)
 			}
 			secretnames = append(secretnames, secretname)
 		}
@@ -1570,10 +1568,7 @@ func (st *Station) Warm(names []string) WarmResult {
 			secretname = entry.Secretname
 		}
 		if "" == secretname {
-			secretname = asString(st.BlockFor(name)["secret"])
-		}
-		if "" == secretname {
-			secretname = SecretnameDefault(st.DeclaredRef(name))
+			secretname, _ = SecretnameOf(st.DeclaredRef(name), 0, st.BlockFor(name)["secret"], nil)
 		}
 
 		if _, has := bysecret[secretname]; !has {

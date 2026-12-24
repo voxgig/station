@@ -703,6 +703,44 @@ func TestWarmDedupesBySecretNameAndMissesTypos(t *testing.T) {
 	}
 }
 
+func TestWarmAsksForTheFirstNameAListOfSecretNamesWrites(t *testing.T) {
+	provideFake(t, "fakepad", nil)
+	st, err := station.New(&station.Options{
+		NoConfig: true,
+		Config: map[string]any{
+			"station": 1,
+			"profiles": map[string]any{
+				"default": map[string]any{
+					"secrets": map[string]any{"providers": []any{
+						map[string]any{"kind": "memory", "values": map[string]string{
+							"SHARED_KEY": "k",
+						}},
+					}},
+					"api": map[string]any{
+						"fakepad": map[string]any{"secret": []any{"shared.key", "shared.pass"}},
+					},
+					"sdk": map[string]any{
+						"fakepad$a": map[string]any{},
+						"fakepad$b": map[string]any{"secret": []any{}},
+					},
+				},
+			},
+		},
+	})
+	if nil != err {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// fakepad$b's empty list sets the api's aside, so it asks for its own
+	// derived name, which the store does not hold.
+	result := st.Warm(nil)
+	if "fakepad$a" != strings.Join(result.Warmed, ", ") ||
+		"fakepad$b" != strings.Join(result.Missed, ", ") {
+		t.Fatalf("warm: %+v", result)
+	}
+}
+
 func TestWarmAnswersAHoistedCredentialForItsOwnInstanceAlone(t *testing.T) {
 	provideFake(t, "fakepad", nil)
 	warm := func(values map[string]string, names []string) station.WarmResult {

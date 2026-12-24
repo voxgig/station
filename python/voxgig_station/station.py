@@ -39,7 +39,8 @@ from .construct import (
 from .descriptor import (
     canonical_serialize,
     normalize_descriptor,
-    secretname_default,
+    secret_option,
+    secretname_of,
 )
 from .error import StationError
 from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
@@ -654,22 +655,15 @@ class Station:
 
             profile_plugin = self.block_for(name)
             auth = descriptor['auth']
+            declared = self.declared_ref(name)
+            option = secret_option(declared, (fopts or {}).get('secret'))
             rung = rung_of(auth, switched_off(options),
                            (profile_plugin or {}).get('resolve'))
-            declared = self.declared_ref(name)
-            # Secret name precedence: the feature option (in-code, design
-            # station.md 9 config.options.secret) beats the profile, which
-            # beats the INSTANCE-derived default - and the default takes
-            # the DECLARED name, not the assigned tag, so every
-            # per-request client of one instance shares one broker cache
-            # entry (5.3). The descriptor's own `auth.secretname` stays the
-            # API-level default (7.4). A second credential takes its own
-            # default name.
+            # A position no name is written for takes the default of the
+            # DECLARED name, not the assigned tag, so every per-request
+            # client of one instance shares one broker cache entry (5.3).
             secretnames = [] if 'none' == rung else [
-                (_first_non_empty((fopts or {}).get('secret'),
-                                  (profile_plugin or {}).get('secret'))
-                 or secretname_default(declared)) if 0 == i
-                else secretname_default(declared, i)
+                secretname_of(declared, i, (profile_plugin or {}).get('secret'), option)
                 for i in range(len(auth['credential']))]
             secretname = secretnames[0] if secretnames else None
 
@@ -1806,8 +1800,8 @@ class Station:
                 continue
             secretname = (entry or {}).get('secretname')
             if secretname is None:
-                secretname = (self.block_for(name) or {}).get('secret') or \
-                    secretname_default(self.declared_ref(name))
+                secretname = secretname_of(self.declared_ref(name), 0,
+                                           (self.block_for(name) or {}).get('secret'))
             plan.append((name, secretname))
 
         # One resolution per distinct secret name; the per-instance

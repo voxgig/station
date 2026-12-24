@@ -77,6 +77,10 @@ func run(scenario, base string, args []string, out map[string]any) {
 		extra["feature"] = map[string]any{"test": map[string]any{
 			"active": true, "entity": map[string]any{"todo": map[string]any{}},
 		}}
+	case "listsecret":
+		extra["feature"] = map[string]any{"station": map[string]any{
+			"secret": []any{"a.b", "c.d"},
+		}}
 	}
 
 	// A named instance is constructed with the placeholder; an unnamed one
@@ -121,6 +125,9 @@ func run(scenario, base string, args []string, out map[string]any) {
 		list(pad, out)
 		unsub()
 		out["seen"] = seen
+	case "listsecret":
+		list(pad, out)
+		out["secretname"] = st.Plugins()[0].Secretname
 	case "descriptor":
 		d, err := st.DescriptorOf("taskpad")
 		if nil != err {

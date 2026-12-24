@@ -1,6 +1,7 @@
 package station_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -391,6 +392,127 @@ func TestHoistOfResidentCredential(t *testing.T) {
 	}
 	if "[redacted]" != st.Redact("resident-key-3") {
 		t.Fatal("hoisted value not scrubbed")
+	}
+}
+
+// A Basic SDK whose credentials are its username and password, bound with
+// the station feature's own options.
+func bindBasic(st *station.Station, sdkopts map[string]any, fopts map[string]any,
+	base station.TransportFunc) *fakeClient {
+
+	config := fakeConfig("lob", "FakeSDK", true)
+	config["options"].(map[string]any)["auth"] = map[string]any{"prefix": "Basic"}
+	config["needs"] = []any{"username", "password"}
+	config["schemes"] = []any{map[string]any{
+		"kind": "basic", "name": "BasicAuth", "needs": []any{"username", "password"},
+		"auth": map[string]any{"prefix": "Basic"},
+	}}
+	fopts["station"] = st
+	options := map[string]any{"feature": map[string]any{"station": fopts}}
+	for key, val := range sdkopts {
+		options[key] = val
+	}
+
+	client := &fakeClient{mode: "live", fetcher: base}
+	station.Bind(&station.BindSpec{
+		Client: client, Config: config,
+		SDKOptions:   options,
+		FeatureOpts:  fopts,
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return client.mode },
+		Fetch:        client.fetcher,
+		SetFetch:     func(next station.TransportFunc) { client.fetcher = next },
+	})
+	return client
+}
+
+func TestBasicProfileNamesBothCredentialsByPositionAndTheOptionReplacesThem(t *testing.T) {
+	sent := func(secret any, fopts map[string]any) string {
+		t.Helper()
+		st, err := station.New(&station.Options{
+			NoConfig: true,
+			Config: map[string]any{"station": 1, "profiles": map[string]any{
+				"default": map[string]any{
+					"secrets": map[string]any{"providers": []any{map[string]any{
+						"kind": "memory", "values": map[string]string{
+							"LOB_USER": "alice", "LOB_PASS": "open sesame",
+							"LOB_ADMIN": "root", "LOB_SECRET": "derived",
+						},
+					}}},
+					"sdk": map[string]any{"lob": map[string]any{"secret": secret}},
+				},
+			}},
+		})
+		if nil != err {
+			t.Fatal(err)
+		}
+		defer st.Close()
+
+		var seen map[string]any
+		client := bindBasic(st, nil, fopts,
+			func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+				seen = fetchdef
+				return okResponse()(opctx, fullurl, fetchdef)
+			})
+		if _, err := client.fetcher(nil, "http://localhost:8920/api/todo",
+			map[string]any{"headers": map[string]any{}}); nil != err {
+			t.Fatal(err)
+		}
+		placed, _ := seen["headers"].(map[string]any)["authorization"].(string)
+		pair, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(placed, "Basic "))
+		if nil != err {
+			t.Fatalf("not a Basic credential: %q", placed)
+		}
+		return st.Plugins()[0].Secretname + " " + string(pair)
+	}
+
+	for _, one := range []struct {
+		secret any
+		fopts  map[string]any
+		want   string
+	}{
+		{[]any{"lob.user", "lob.pass"}, map[string]any{}, "lob.user alice:open sesame"},
+		{[]any{"lob.user"}, map[string]any{}, "lob.user alice:derived"},
+		{"lob.user", map[string]any{}, "lob.user alice:derived"},
+		{[]any{"lob.user", "lob.pass"}, map[string]any{"secret": "lob.admin"}, "lob.admin root:derived"},
+		{[]any{"lob.user", "lob.pass"}, map[string]any{"secret": ""}, "lob.user alice:open sesame"},
+		{"lob.user", map[string]any{"secret": []any{"lob.admin", "lob.pass"}}, "lob.admin root:open sesame"},
+		{"lob.user", map[string]any{"secret": []string{"lob.admin", "lob.pass"}}, "lob.admin root:open sesame"},
+	} {
+		if got := sent(one.secret, one.fopts); one.want != got {
+			t.Fatalf("secret %v, options %v: want %q, got %q", one.secret, one.fopts, one.want, got)
+		}
+	}
+}
+
+func TestAStationSecretOptionThatIsNotANameOrAListOfNamesFailsConstruction(t *testing.T) {
+	st := newStation(t, map[string]string{})
+	defer st.Close()
+	where := "instance \"lob\" feature \"station\" option \"secret\": "
+	for _, one := range []struct {
+		secret any
+		want   string
+	}{
+		{3, "station_secret_name: " + where + "secret name rejected by sekreto: 3"},
+		{[]any{"lob.user", 7}, "station_secret_name: " + where + "second secret name rejected by sekreto: 7"},
+		{[]any{"a.b", "c.d", "e.f"}, "station_config_invalid: " + where + "secret lists 3 secret names"},
+	} {
+		func() {
+			defer func() {
+				err, _ := recover().(*station.Error)
+				if nil == err || !strings.HasPrefix(err.Error(), one.want) {
+					t.Fatalf("secret %v: want %q, got %v", one.secret, one.want, err)
+				}
+			}()
+			bindBasic(st, nil, map[string]any{"secret": one.secret}, okResponse())
+		}()
+	}
+	// Checked before the rung is chosen, so where auth is switched off too.
+	expectPanicCode(t, "station_secret_name", func() {
+		bindBasic(st, map[string]any{"auth": nil}, map[string]any{"secret": 3}, okResponse())
+	})
+	if 0 != len(st.Plugins()) {
+		t.Fatalf("a refused option registered an instance: %v", st.Plugins())
 	}
 }
 
