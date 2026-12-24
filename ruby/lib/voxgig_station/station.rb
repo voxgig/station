@@ -537,6 +537,12 @@ module VoxgigStation
 
       kept = found[:kept]
       kept.each { |option| @broker.hold(VoxgigStation.option_value(options, option).to_s) }
+      # The SDK sends a Basic pair it keeps as one value, which neither half matches.
+      if 'basic' == auth['kind'] && kept.include?(ids[0])
+        second = kept.include?(ids[1]) ? VoxgigStation.option_value(options, ids[1]).to_s : ''
+        @broker.hold(VoxgigStation.basic_composite(
+          VoxgigStation.option_value(options, ids[0]).to_s, second))
+      end
       said = []
       unless kept.empty?
         said << ('the SDK\'s options [' + kept.join(', ') + '] hold a credential station did ' \
@@ -597,7 +603,7 @@ module VoxgigStation
           raise unless 'station_secret_no_value' == e.code
         end
       end
-      composite = [first + ':' + second].pack('m0')
+      composite = VoxgigStation.basic_composite(first, second)
       @broker.hold(composite)
       composite
     end

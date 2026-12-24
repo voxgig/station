@@ -485,7 +485,8 @@ const omni::Subject ORDER = [](const std::vector<omni::Json>& args) {
 };
 
 // Held values over a text, or one request through a fake SDK's transport
-// with its credential resident, its failure handled as the generated SDK's
+// with its credential resident or kept in its own options, its failure,
+// which quotes a header where one is named, handled as the generated SDK's
 // half handles one: the failure as the SDK sees it, and the http and error
 // events station recorded.
 const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
@@ -503,10 +504,19 @@ const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
   }
 
   std::string plugin = vin.get("plugin").strval;
-  st._hoist(plugin, vin.get("apikey").strval);
+  vs::Jval config = bearerconfig(plugin, true);
+  vs::Jval options = vs::Jval::map();
+  if (vin.has("apikey")) {
+    st._hoist(plugin, vin.get("apikey").strval);
+  } else {
+    for (const auto& kv : to_station(vin.get("config"), false).mval) {
+      config.set(kv.first, kv.second);
+    }
+    config = sdkconfig(plugin, config);
+    options = to_station(vin.get("options"), true);
+  }
   int client = 0;
-  std::string name =
-      st._register(&client, bearerconfig(plugin, true), vs::Jval::map(), vs::Jval::map()).name;
+  std::string name = st._register(&client, config, options, vs::Jval::map()).name;
 
   omni::Json fetchdef = vin.get("fetchdef");
   std::string url = vin.get("url").strval;
@@ -521,6 +531,10 @@ const omni::Subject SCRUB = [](const std::vector<omni::Json>& args) {
   long long started = vs::now_ms();
   if (answer.get("fail").isbool() && answer.get("fail").boolval) {
     std::string msg = "failed: GET " + sendurl + " (" + senddef + ")";
+    if (answer.get("quote").isstr()) {
+      std::string quote = answer.get("quote").strval;
+      msg += " " + quote + ": " + (plan ? plan->headers : headers).get(quote).str_or("");
+    }
     st.emit_http(name, "", url, "GET", 0, started, 0);
     st.emit_err(name, "", "", msg);
     out.set("err", omni::Json::str(plan && plan->placed ? st.redact(msg) : msg));

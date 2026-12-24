@@ -297,23 +297,32 @@ kept, every other byte as uppercase `%XX`), and the union of what is
 found is replaced by `[redacted]`. Forms that overlap make one span;
 matches side by side stay two. There is no length floor, an empty value
 holds nothing, and case counts. The other entries bind one instance of
-a fake SDK, live, with `apikey` as its credential, and send one GET
-through its transport: `fetchdef` is the SDK's own request and `url`
-the one the transport is handed. The wire either fails, quoting both
-URLs as an HTTP client quotes what it was given, `failed: GET <url>
-(<fetchdef url>)`, or answers `status` and `body`. The answer is `err`,
-the message of the error the SDK gets back, only when there is one; the
-`http` and `error` events, each by its status or message; and `clean`,
-whether the events hold no form of a held value anywhere. The error
-event's message is always scrubbed, and reads as the error's own, a
-code it carries going beside it rather than in front. The error the
+a fake SDK, live, with `config` as its config's `options`, `needs` and
+`schemes`, as `inject` has it, else auth with the prefix `Bearer`, and
+`options` as the options it was constructed with, else none, and send
+one GET through its transport: `fetchdef` is the SDK's own request and
+`url` the one the transport is handed. The wire either fails, quoting
+both URLs as an HTTP client quotes what it was given, `failed: GET
+<url> (<fetchdef url>)`, and then, where `answer.quote` names a header,
+` <name>: <value>` as the transport was handed it, as a wrapper that
+logs its request may; or it answers `status` and `body`. The answer is
+`err`, the message of the error the SDK gets back, only when there is
+one; the `http` and `error` events, each by its status or message; and
+`clean`, whether the events hold no form of a held value anywhere. The
+error event's message is always scrubbed, and reads as the error's own,
+a code it carries going beside it rather than in front. The error the
 SDK gets back is scrubbed only once a value was placed in a query, of
-the URL or of the fetchdef's `url`: a header never appears in an error
-message. A value the API echoes in a body reaches no event, since a
-solo event carries no body. The bound instance's credential is
-hoisted before it binds, as the instance's first: binding hoists
-nothing, so a port whose broker a test cannot reach hands the value
-through its construction step, which hoists it.
+the URL or of the fetchdef's `url`: an HTTP client quotes no header. A
+value the API echoes in a body reaches no event, since a solo event
+carries no body. Where an entry has `apikey`, that is the bound
+instance's credential, hoisted before it binds, as the instance's
+first: binding hoists nothing, so a port whose broker a test cannot
+reach hands the value through its construction step, which hoists it.
+Without one, the SDK was constructed without station, and what
+`construct` would call `kept` is held to scrub. Where a `basic`
+instance's first credential is kept, the one value the SDK sends is
+held as well, the Base64 of the first, a colon and the second, which
+is empty where the second is not kept.
 
 `solo` is the half of `degrade` a library decides with no proxy
 attached (§2.1, §14 and §16). Each entry binds one instance of a fake

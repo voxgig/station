@@ -600,6 +600,13 @@ public final class Station {
     for option in kept {
       broker.hold(Construct.optionValue(options, option).asStr ?? "")
     }
+    // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+    if "basic" == auth.get("kind").asStr, let first = ids.first, kept.contains(first) {
+      let second = 1 < ids.count && kept.contains(ids[1])
+        ? Construct.optionValue(options, ids[1]).asStr ?? "" : ""
+      broker.hold(
+        SecretBroker.basicComposite(Construct.optionValue(options, first).asStr ?? "", second))
+    }
     var found: [String] = []
     if !kept.isEmpty {
       found.append(

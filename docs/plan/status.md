@@ -1931,7 +1931,9 @@ reached a request (`station.md` §3.6). Every port now hands an SDK only
 constructor options and places the credential at its transport (W11.2),
 enforces the allowlist itself (W11.3), and carries Basic through
 station, a profile's `secret` naming both credentials as a list, with
-hmac declared unmanaged (W11.4). The proxy reads the kind and both
+hmac declared unmanaged (W11.4); a Basic pair the SDK keeps in its own
+options is held for scrubbing as the composite it sends, as well as its
+two values (W11.8). The proxy reads the kind and both
 credentials (W11.5), and no sdkgen-station template writes into an
 SDK's options (W11.6). Every port runs `construct`, `fill`, `allow` and
 what W11.1 added to five more sections, and the suites pass against SDKs

@@ -7,7 +7,6 @@
 # returns (response, err) tuples, so the middleware does too - and so do
 # `load()` and `warm()`, which are async in ts/js (see the README).
 
-import base64
 import json
 import os
 import re
@@ -68,7 +67,9 @@ from .profile import (
 )
 from .proxylink import ProxyLink
 from .readable import Readable
-from .secrets import SecretBroker, fill, holds, placeholder_for, substitute
+from .secrets import (
+    SecretBroker, basic_composite, fill, holds, placeholder_for, substitute,
+)
 from .shape import normalize_config, validate_config
 
 
@@ -750,6 +751,14 @@ class Station:
 
         for option in kept:
             self._broker.hold(str(option_value(options, option)))
+        # The SDK sends a Basic pair it keeps as one value, which neither
+        # half matches.
+        if 'basic' == auth.get('kind') and ids and ids[0] in kept:
+            second = ''
+            if 1 < len(ids) and ids[1] in kept:
+                second = str(option_value(options, ids[1]))
+            self._broker.hold(basic_composite(
+                str(option_value(options, ids[0])), second))
         found = []
         if kept:
             found.append('the SDK\'s options [' + ', '.join(kept) + '] hold a '
@@ -810,8 +819,7 @@ class Station:
             except StationError as e:
                 if 'station_secret_no_value' != e.code:
                     raise
-        composite = base64.b64encode(
-            (first + ':' + second).encode('utf-8')).decode('ascii')
+        composite = basic_composite(first, second)
         self._broker.hold(composite)
         return composite
 

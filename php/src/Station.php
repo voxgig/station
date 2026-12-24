@@ -643,6 +643,13 @@ class Station
         foreach ($sorted['kept'] as $option) {
             $this->broker->hold(option_value($options, $option));
         }
+        // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+        if ('basic' === ($auth['kind'] ?? null) && isset($ids[0])
+            && in_array($ids[0], $sorted['kept'], true)) {
+            $second = isset($ids[1]) && in_array($ids[1], $sorted['kept'], true)
+                ? (string) option_value($options, $ids[1]) : '';
+            $this->broker->hold(basic_composite((string) option_value($options, $ids[0]), $second));
+        }
         $found = [];
         if ([] !== $sorted['kept']) {
             $found[] = 'the SDK\'s options [' . implode(', ', $sorted['kept']) . '] hold a ' .
@@ -705,7 +712,7 @@ class Station
                 }
             }
         }
-        $composite = base64_encode($first . ':' . $second);
+        $composite = basic_composite($first, $second);
         $this->broker->hold($composite);
         return $composite;
     }

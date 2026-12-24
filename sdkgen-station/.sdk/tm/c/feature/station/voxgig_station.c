@@ -1435,6 +1435,48 @@ char* vxstn_placeholder(const char* slug) {
   return sb.buf;
 }
 
+static char* base64(const char* text) {
+  static const char ALPHABET[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const unsigned char* in = (const unsigned char*)text;
+  size_t n = strlen(text);
+  char* out = (char*)malloc(4 * ((n + 2) / 3) + 1);
+  size_t i, o = 0;
+  for (i = 0; i + 2 < n; i += 3) {
+    out[o++] = ALPHABET[in[i] >> 2];
+    out[o++] = ALPHABET[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
+    out[o++] = ALPHABET[((in[i + 1] & 15) << 2) | (in[i + 2] >> 6)];
+    out[o++] = ALPHABET[in[i + 2] & 63];
+  }
+  if (i < n) {
+    out[o++] = ALPHABET[in[i] >> 2];
+    if (i + 1 < n) {
+      out[o++] = ALPHABET[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
+      out[o++] = ALPHABET[(in[i + 1] & 15) << 2];
+    } else {
+      out[o++] = ALPHABET[(in[i] & 3) << 4];
+      out[o++] = '=';
+    }
+    out[o++] = '=';
+  }
+  out[o] = '\0';
+  return out;
+}
+
+/* A Basic credential's one value: the Base64 of the first, a colon and the
+   second. Owned. */
+static char* basic_composite(const char* first, const char* second) {
+  vxstn_sb sb;
+  char* composite;
+  vxstn_sb_init(&sb);
+  vxstn_sb_put(&sb, first);
+  vxstn_sb_putc(&sb, ':');
+  vxstn_sb_put(&sb, second);
+  composite = base64(sb.buf);
+  free(sb.buf);
+  return composite;
+}
+
 static bool unreserved(unsigned char c) {
   return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') ||
          '-' == c || '.' == c || '_' == c || '~' == c;
@@ -4011,6 +4053,24 @@ static void settle_credentials(vxstn_station* st, const char* name, const vxstn_
     broker_hold(&st->broker, text);
     free(text);
   }
+  /* The SDK sends a Basic pair it keeps as one value, which neither half matches. */
+  if (0 == strcmp("basic", vxstn_strval(vxstn_map_get(auth, "kind")))) {
+    char* pair[2] = {NULL, NULL};
+    for (k = 0; k < 2 && k < ids->len; k++) {
+      for (i = 0; i < kept->len; i++) {
+        if (0 == strcmp(kept->items[i]->str, ids->items[k]->str)) {
+          pair[k] = vxstn_val_to_string(vxstn_option_at(options, ids->items[k]->str));
+        }
+      }
+    }
+    if (NULL != pair[0]) {
+      char* composite = basic_composite(pair[0], NULL == pair[1] ? "" : pair[1]);
+      broker_hold(&st->broker, composite);
+      free(composite);
+    }
+    free(pair[0]);
+    free(pair[1]);
+  }
   vxstn_sb_init(&found);
   if (0 < kept->len) {
     char* list = joined(kept);
@@ -4444,34 +4504,6 @@ void vxstn_hoist_at(vxstn_station* st, const char* name, const char* value, size
   broker_hoist(&st->broker, name, value, index);
 }
 
-static char* base64(const char* text) {
-  static const char ALPHABET[] =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const unsigned char* in = (const unsigned char*)text;
-  size_t n = strlen(text);
-  char* out = (char*)malloc(4 * ((n + 2) / 3) + 1);
-  size_t i, o = 0;
-  for (i = 0; i + 2 < n; i += 3) {
-    out[o++] = ALPHABET[in[i] >> 2];
-    out[o++] = ALPHABET[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
-    out[o++] = ALPHABET[((in[i + 1] & 15) << 2) | (in[i + 2] >> 6)];
-    out[o++] = ALPHABET[in[i + 2] & 63];
-  }
-  if (i < n) {
-    out[o++] = ALPHABET[in[i] >> 2];
-    if (i + 1 < n) {
-      out[o++] = ALPHABET[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
-      out[o++] = ALPHABET[(in[i + 1] & 15) << 2];
-    } else {
-      out[o++] = ALPHABET[(in[i] & 3) << 4];
-      out[o++] = '=';
-    }
-    out[o++] = '=';
-  }
-  out[o] = '\0';
-  return out;
-}
-
 /* The value the transport places: the first credential, or, for Basic,
    one composite of both, its second empty where no store has it (5.3).
    Owned, or NULL + *err. */
@@ -4480,7 +4512,6 @@ static char* credential_of(vxstn_station* st, vxstn_plugin_entry* entry, vxstn_e
   const char* second = "";
   char* pair;
   char* composite;
-  vxstn_sb sb;
   if (NULL == first) {
     return NULL;
   }
@@ -4505,12 +4536,7 @@ static char* credential_of(vxstn_station* st, vxstn_plugin_entry* entry, vxstn_e
     }
     vxstn_error_free(serr);
   }
-  vxstn_sb_init(&sb);
-  vxstn_sb_put(&sb, pair);
-  vxstn_sb_putc(&sb, ':');
-  vxstn_sb_put(&sb, second);
-  composite = base64(sb.buf);
-  free(sb.buf);
+  composite = basic_composite(pair, second);
   free(pair);
   broker_hold(&st->broker, composite);
   return composite;

@@ -397,8 +397,9 @@ sub order_of {
 
 # A text through the scrub, the held values hoisted; or one request through a
 # fake SDK's transport, its credential hoisted before it binds, that fails
-# quoting the URLs it was handed or answers: the error the SDK sees, the http
-# and error events, and whether every event reads clean.
+# quoting the URLs it was handed, and a header where one is named, or answers:
+# the error the SDK sees, the http and error events, and whether every event
+# reads clean.
 sub scrub_of {
     my ($vin) = @_;
     my $station = Voxgig::Station->new( { config => undef } );
@@ -410,13 +411,18 @@ sub scrub_of {
         return $out;
     }
     my $answer = $vin->{answer};
-    $station->_hoist( $vin->{plugin}, $vin->{apikey} );
-    my $options = { feature => { station => { active => 1 } } };
+    $station->_hoist( $vin->{plugin}, $vin->{apikey} ) if exists $vin->{apikey};
+    my $options =
+      exists $vin->{options} ? $vin->{options} : { feature => { station => { active => 1 } } };
     my $client  = { mode => 'live', features => [], options => $options };
     my $utility = {
         fetcher => sub {
             my ( $fctx, $url, $def ) = @_;
-            return ( undef, "failed: GET $url ($def->{url})" ) if $answer->{fail};
+            if ( $answer->{fail} ) {
+                my $quote = $answer->{quote};
+                my $quoted = defined $quote ? " $quote: $def->{headers}{$quote}" : '';
+                return ( undef, "failed: GET $url ($def->{url})$quoted" );
+            }
             return (
                 {
                     status  => $answer->{status},
@@ -428,10 +434,11 @@ sub scrub_of {
         }
     };
     my $config = {
-        main    => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
         feature => {},
         options => { server => {}, auth => { prefix => 'Bearer' } },
-        entity  => {},
+        %{ $vin->{config} // {} },
+        main   => { name => $vin->{plugin}, slug => $vin->{plugin}, version => '1.0.0' },
+        entity => {},
     };
     my $ctx =
       { client => $client, utility => $utility, options => $options, config => $config };

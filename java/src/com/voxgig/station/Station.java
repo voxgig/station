@@ -25,9 +25,7 @@ package com.voxgig.station;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -674,6 +672,14 @@ public class Station {
     for (String option : classified.kept) {
       broker.hold(Attach.stringText(Construct.optionValue(options, option)));
     }
+    // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+    if ("basic".equals(auth.get("kind")) && !ids.isEmpty()
+        && classified.kept.contains(ids.get(0))) {
+      String second = 1 < ids.size() && classified.kept.contains(ids.get(1))
+          ? Attach.stringText(Construct.optionValue(options, ids.get(1))) : "";
+      broker.hold(SecretBroker.basicComposite(
+          Attach.stringText(Construct.optionValue(options, ids.get(0))), second));
+    }
     List<String> found = new ArrayList<>();
     if (!classified.kept.isEmpty()) {
       found.add("the SDK's options [" + String.join(", ", classified.kept) + "] hold a "
@@ -737,8 +743,7 @@ public class Station {
         }
       }
     }
-    String composite = Base64.getEncoder().encodeToString(
-        (first + ":" + second).getBytes(StandardCharsets.UTF_8));
+    String composite = SecretBroker.basicComposite(first, second);
     broker.hold(composite);
     return composite;
   }

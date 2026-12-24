@@ -28,6 +28,12 @@ function placeholder_for(string $name): string
     return '[station:' . $name . ']';
 }
 
+/** A Basic credential's one value: the Base64 of the first, a colon and the second. */
+function basic_composite(string $first, string $second): string
+{
+    return base64_encode($first . ':' . $second);
+}
+
 /** Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX. */
 function encode_query_value(string $value): string
 {

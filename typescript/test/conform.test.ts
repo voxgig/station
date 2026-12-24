@@ -308,8 +308,9 @@ async function orderOf(vin: any): Promise<any> {
 
 // A text through the scrub, the held values hoisted; or one request through a
 // fake SDK's transport, its credential hoisted before it binds, that fails
-// quoting the URLs it was handed or answers: the error the SDK sees, the http
-// and error events, and whether every event reads clean.
+// quoting the URLs it was handed, and a header where one is named, or answers:
+// the error the SDK sees, the http and error events, and whether every event
+// reads clean.
 async function scrubOf(vin: any): Promise<any> {
   const st = new Station({ config: null })
   if (null != vin.text) {
@@ -323,18 +324,23 @@ async function scrubOf(vin: any): Promise<any> {
     client,
     utility: {
       fetcher: async (_fctx: any, url: string, def: any) => {
-        if (vin.answer.fail) { throw new Error('failed: GET ' + url + ' (' + def.url + ')') }
+        if (vin.answer.fail) {
+          const quote = vin.answer.quote
+          throw new Error('failed: GET ' + url + ' (' + def.url + ')' +
+            (null == quote ? '' : ' ' + quote + ': ' + def.headers[quote]))
+        }
         return { status: vin.answer.status, body: vin.answer.body }
       },
     },
-    options: { feature: {} },
+    options: vin.options ?? { feature: {} },
     config: {
-      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
       options: { server: {}, auth: { prefix: 'Bearer' } },
+      ...vin.config,
+      main: { slug: vin.plugin, name: vin.plugin, version: '1.0.0' },
       entity: {},
     },
   }
-  st._hoist(vin.plugin, vin.apikey)
+  if (null != vin.apikey) { st._hoist(vin.plugin, vin.apikey) }
   featureBinding(ctx, { station: st })
   let err: any = null
   try {

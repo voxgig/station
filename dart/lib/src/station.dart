@@ -3,7 +3,7 @@
 // proxy (D2) when one answers (station-attach.md). A port of
 // typescript/src/Station.ts, which is canonical.
 
-import 'dart:convert' show base64, utf8;
+import 'dart:convert' show utf8;
 
 import 'adapter.dart';
 import 'allow.dart';
@@ -451,6 +451,14 @@ class Station {
     for (final option in classified.kept) {
       _broker.hold('${optionValue(options, option)}');
     }
+    // The SDK sends a Basic pair it keeps as one value, which neither half
+    // matches.
+    bool kept(int index) =>
+        index < ids.length && classified.kept.contains(ids[index]);
+    if (auth is Map && 'basic' == auth['kind'] && kept(0)) {
+      _broker.hold(basicComposite('${optionValue(options, ids[0])}',
+          kept(1) ? '${optionValue(options, ids[1])}' : ''));
+    }
     final found = <String>[];
     if (classified.kept.isNotEmpty) {
       found.add('the SDK\'s options [' +
@@ -515,7 +523,7 @@ class Station {
         }
       }
     }
-    final composite = base64.encode(utf8.encode(first + ':' + second));
+    final composite = basicComposite(first, second);
     _broker.hold(composite);
     return composite;
   }

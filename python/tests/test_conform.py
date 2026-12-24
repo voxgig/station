@@ -384,9 +384,9 @@ def _order(vin):
 
 # A text through the scrub, the held values hoisted; or one request
 # through a fake SDK's transport, its credential hoisted before it binds,
-# that fails quoting the URLs it was handed or answers:
-# the error the SDK sees, the http and error events, and whether every
-# event reads clean.
+# that fails quoting the URLs it was handed, and a header where one is
+# named, or answers: the error the SDK sees, the http and error events,
+# and whether every event reads clean.
 def _scrub(vin):
     d = denull(vin)
     station = Station({'config': None})
@@ -400,20 +400,26 @@ def _scrub(vin):
 
     def inner(fctx, fullurl, fetchdef):
         if answer.get('fail'):
+            quote = answer.get('quote')
+            quoted = '' if quote is None else \
+                ' %s: %s' % (quote, fetchdef['headers'][quote])
             return None, RuntimeError(
-                'failed: GET %s (%s)' % (fullurl, fetchdef.get('url')))
+                'failed: GET %s (%s)%s' % (fullurl, fetchdef.get('url'), quoted))
         return {'status': answer['status'], 'body': answer['body'],
                 'headers': {'content-length': str(len(answer['body']))}}, None
 
     client = _Fake(mode='live', features=[])
     utility = _Fake(fetcher=inner)
-    config = {'main': {'name': d['plugin'], 'slug': d['plugin'],
+    config = {'feature': {}, 'options': {'server': {}, 'auth': {'prefix': 'Bearer'}},
+              **d.get('config', {}),
+              'main': {'name': d['plugin'], 'slug': d['plugin'],
                        'version': '1.0.0', 'target': 'py'},
-              'feature': {}, 'options': {'server': {}, 'auth': {'prefix': 'Bearer'}},
               'entity': {}}
-    ctx = _Fake(client=client, utility=utility, options={'feature': {}},
+    ctx = _Fake(client=client, utility=utility,
+                options=d.get('options', {'feature': {}}),
                 config=config, op=None, entity=None, result=None)
-    station._hoist(d['plugin'], d['apikey'])
+    if 'apikey' in d:
+        station._hoist(d['plugin'], d['apikey'])
     adapter = adapter_feature(station, None)
     client.features.append(adapter)
     adapter.init(ctx, {'active': True})

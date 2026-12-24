@@ -561,10 +561,40 @@ func bindResident(st *station.Station, slug string, apikey string,
 	return client
 }
 
+// One instance of a fake SDK, live, constructed without station: its config's
+// options, needs and schemes as given, else auth with the prefix Bearer, and
+// the credential its own options keep.
+func bindOwn(st *station.Station, slug string, given map[string]any,
+	options map[string]any, fetch station.TransportFunc) *fakeSDK {
+	client := &fakeSDK{fetcher: fetch}
+	inner := client.fetcher
+	config := map[string]any{"options": map[string]any{"server": map[string]any{},
+		"auth": map[string]any{"prefix": "Bearer"}}}
+	for k, v := range given {
+		config[k] = v
+	}
+	config["main"] = map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"}
+	config["entity"] = map[string]any{}
+	station.Bind(&station.BindSpec{
+		Client:       client,
+		Config:       config,
+		SDKOptions:   options,
+		FeatureOpts:  map[string]any{"active": true, "calleropts": map[string]any{}, "station": st},
+		FeatureNames: []string{"station"},
+		Mode:         func() string { return "live" },
+		Fetch: func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
+			return inner(opctx, fullurl, fetchdef)
+		},
+		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+	})
+	return client
+}
+
 // A text through the scrub, the held values hoisted; or one request through a
-// fake SDK's transport, its credential resident in options.apikey, that fails
-// quoting the URLs it was handed or answers: the error the SDK sees, the http
-// and error events, and whether every event reads clean.
+// fake SDK's transport, its credential resident in options.apikey or kept in
+// its own options, that fails quoting the URLs it was handed, and a header
+// where one is named, or answers: the error the SDK sees, the http and error
+// events, and whether every event reads clean.
 func scrubOf(in map[string]any) (any, error) {
 	st, err := station.New(&station.Options{NoConfig: true})
 	if nil != err {
@@ -582,16 +612,26 @@ func scrubOf(in map[string]any) (any, error) {
 	}
 
 	answer := entrymap(in["answer"])
-	client := bindResident(st, textat(in, "plugin"), textat(in, "apikey"),
-		func(_ any, fullurl string, fetchdef map[string]any) (any, error) {
-			if fail, _ := answer["fail"].(bool); fail {
-				defurl, _ := fetchdef["url"].(string)
-				return nil, errors.New("failed: GET " + fullurl + " (" + defurl + ")")
+	fetch := func(_ any, fullurl string, fetchdef map[string]any) (any, error) {
+		if fail, _ := answer["fail"].(bool); fail {
+			defurl, _ := fetchdef["url"].(string)
+			quoted := ""
+			if quote := textat(answer, "quote"); "" != quote {
+				quoted = " " + quote + ": " + textat(entrymap(fetchdef["headers"]), quote)
 			}
-			body := textat(answer, "body")
-			return map[string]any{"status": numat(answer, "status"), "body": body,
-				"headers": map[string]any{"content-length": strconv.Itoa(len(body))}}, nil
-		})
+			return nil, errors.New("failed: GET " + fullurl + " (" + defurl + ")" + quoted)
+		}
+		body := textat(answer, "body")
+		return map[string]any{"status": numat(answer, "status"), "body": body,
+			"headers": map[string]any{"content-length": strconv.Itoa(len(body))}}, nil
+	}
+	var client *fakeSDK
+	if apikey, resident := in["apikey"].(string); resident {
+		client = bindResident(st, textat(in, "plugin"), apikey, fetch)
+	} else {
+		client = bindOwn(st, textat(in, "plugin"), entrymap(in["config"]),
+			entrymap(plain(in["options"])), fetch)
+	}
 
 	out := map[string]any{}
 	if _, failure := client.fetcher(nil, textat(in, "url"), entrymap(in["fetchdef"])); nil != failure {

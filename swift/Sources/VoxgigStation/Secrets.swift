@@ -23,6 +23,11 @@ public final class SecretBroker {
     return "[station:" + slug + "]"
   }
 
+  /// A Basic credential's one value: the Base64 of the first, a colon and the second.
+  public static func basicComposite(_ first: String, _ second: String) -> String {
+    return Data((first + ":" + second).utf8).base64EncodedString()
+  }
+
   private static let hexDigits: [Character] = Array("0123456789ABCDEF")
 
   /// Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX.

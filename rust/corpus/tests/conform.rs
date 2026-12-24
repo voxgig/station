@@ -402,8 +402,9 @@ fn order_of(vin: &Json) -> Result<Json, String> {
 }
 
 // Held values over a text, or one request through a fake SDK's transport with
-// its credential resident: the failure as the generated adapter surfaces it,
-// and the http and error events station recorded.
+// its credential resident or kept in its own options, which fails quoting a
+// header where one is named: the failure as the generated adapter surfaces
+// it, and the http and error events station recorded.
 fn scrub_of(vin: &Json) -> Json {
     Station::reset();
     let station = Station::open(StationOptions {
@@ -419,7 +420,10 @@ fn scrub_of(vin: &Json) -> Json {
         return out;
     }
 
-    let binding = bind_resident(&station, &jstr(vin, "plugin"), &jstr(vin, "apikey"));
+    let binding = match text_at(vin, "apikey") {
+        Some(apikey) => bind_resident(&station, &jstr(vin, "plugin"), &apikey),
+        None => bind_own(&jstr(vin, "plugin"), jget(vin, "config"), jget(vin, "options")),
+    };
     let fetchdef = jget(vin, "fetchdef").cloned().unwrap_or(Json::Null);
     let fullurl = jstr(vin, "url");
     let headers = strings_at(&fetchdef, "headers");
@@ -440,12 +444,16 @@ fn scrub_of(vin: &Json) -> Json {
     };
     let defurl = given.map(|given| plan.place(&given)).unwrap_or_default();
     let sendurl = plan.place(&fullurl);
+    let sent = plan.headers.clone().unwrap_or_else(|| headers.clone());
 
     let answer = jget(vin, "answer").cloned().unwrap_or(Json::Null);
     let started = voxgig_station::now_ms();
     let mut out = vec![];
     if Some(true) == voxgig_station::jbool(&answer, "fail") {
         let mut msg = format!("failed: GET {} ({})", sendurl, defurl);
+        if let Some(quote) = text_at(&answer, "quote") {
+            msg = format!("{} {}: {}", msg, quote, sent.get(&quote).cloned().unwrap_or_default());
+        }
         binding.done_err(corr, "GET", &fullurl, started, "fetch_transport", &msg);
         if plan.placed() {
             msg = binding.redact(&msg);
@@ -595,6 +603,34 @@ fn bind_resident(station: &Station, name: &str, apikey: &str) -> Rc<Binding> {
         active_features: station_only(),
         feature_opts: fopts.clone(),
         options: jobj(vec![("feature", jobj(vec![("station", fopts)]))]),
+    })
+    .expect("bound")
+}
+
+// One instance of a fake SDK, live, constructed without the station: its
+// config's options, needs and schemes as given, else auth with the prefix
+// Bearer, and the credential its own options keep.
+fn bind_own(name: &str, given: Option<&Json>, options: Option<&Json>) -> Rc<Binding> {
+    let mut config = BTreeMap::new();
+    config.insert(
+        "options".to_string(),
+        jobj(vec![
+            ("server", jobj(vec![])),
+            ("auth", jobj(vec![("prefix", jtext("Bearer"))])),
+        ]),
+    );
+    if let Some(Json::Map(entries)) = given {
+        config.extend(entries.clone());
+    }
+    config.insert("main".to_string(), main_of(name));
+    config.insert("entity".to_string(), jobj(vec![]));
+    bind(BindSpec {
+        client: Rc::new(()),
+        config: Json::Map(config),
+        feature_names: vec!["station".to_string()],
+        active_features: station_only(),
+        feature_opts: jobj(vec![("active", Json::Bool(true))]),
+        options: options.cloned().unwrap_or_else(|| jobj(vec![])),
     })
     .expect("bound")
 }

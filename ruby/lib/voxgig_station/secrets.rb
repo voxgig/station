@@ -24,6 +24,11 @@ module VoxgigStation
     '[station:' + name.to_s + ']'
   end
 
+  # A Basic credential's one value: the Base64 of the first, a colon and the second.
+  def basic_composite(first, second)
+    [first + ':' + second].pack('m0')
+  end
+
   # Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX.
   def encode_query_value(value)
     value.to_s.b.gsub(/[^A-Za-z0-9\-._~]/n) { |c| format('%%%02X', c.ord) }

@@ -15,6 +15,9 @@ defmodule Voxgig.Station.Secrets do
 
   def placeholder_for(slug), do: "[station:" <> to_string(slug || "") <> "]"
 
+  # A Basic credential's one value: the Base64 of the first, a colon and the second.
+  def basic_composite(first, second), do: Base.encode64(first <> ":" <> second)
+
   # Every UTF-8 byte outside RFC 3986's unreserved set becomes upper-case %XX.
   def encode_query_value(value), do: URI.encode(value, &URI.char_unreserved?/1)
 

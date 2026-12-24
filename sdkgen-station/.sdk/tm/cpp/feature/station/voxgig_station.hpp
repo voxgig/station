@@ -4630,6 +4630,11 @@ inline std::string base64(const std::string& text) {
 
 }  // namespace detail
 
+// A Basic credential's one value: the Base64 of the first, a colon and the second.
+inline std::string basic_composite(const std::string& first, const std::string& second) {
+  return detail::base64(first + ":" + second);
+}
+
 struct Substituted {
   std::string url;
   Jval headers;
@@ -7322,6 +7327,15 @@ class Station : public std::enable_shared_from_this<Station> {
     for (const auto& option : classed.kept) {
       broker_.hold(option_value(options, option).str_or(""));
     }
+    // The SDK sends a Basic pair it keeps as one value, which neither half matches.
+    auto kept = [&](size_t index) {
+      return index < ids.size() &&
+             classed.kept.end() != std::find(classed.kept.begin(), classed.kept.end(), ids[index]);
+    };
+    if (detail::kind_is(auth, "basic") && kept(0)) {
+      broker_.hold(basic_composite(option_value(options, ids[0]).str_or(""),
+                                   kept(1) ? option_value(options, ids[1]).str_or("") : ""));
+    }
     std::vector<std::string> found;
     if (!classed.kept.empty()) {
       found.push_back("the SDK's options [" + join_strings(classed.kept, ", ") +
@@ -7363,7 +7377,7 @@ class Station : public std::enable_shared_from_this<Station> {
         }
       }
     }
-    std::string composite = detail::base64(first + ":" + second);
+    std::string composite = basic_composite(first, second);
     broker_.hold(composite);
     return composite;
   }

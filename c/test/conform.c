@@ -757,7 +757,8 @@ static omni_result subject_order(omni_subject *self, omni_json **args, size_t na
 }
 
 /* Held values over a text, or one request through a fake SDK's transport
-   with its credential resident, its failure handled as the generated
+   with its credential resident or kept in its own options, its failure,
+   which quotes a header where one is named, handled as the generated
    adapter handles one: the failure as the SDK sees it, and the http and
    error events station recorded. */
 static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t nargs) {
@@ -768,6 +769,9 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   omni_json *fetchdef = omni_map_get(vin, "fetchdef");
   omni_json *fail = omni_map_get(answer, "fail");
   omni_json *status = omni_map_get(answer, "status");
+  omni_json *quote = omni_map_get(answer, "quote");
+  omni_json *apikey = omni_map_get(vin, "apikey");
+  omni_json *sdkopts = omni_map_get(vin, "options");
   const char *url = omni_strval(omni_map_get(vin, "url"));
   const char *defurl = omni_strval(omni_map_get(fetchdef, "url"));
   const char *sendurl = url;
@@ -785,6 +789,7 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   vxstn_error *err = NULL;
   omni_json *shown;
   char *config_json;
+  char *options_json = NULL;
   char *every;
   char *scrubbed;
   bool placed = false;
@@ -811,25 +816,37 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
     return out;
   }
 
-  config = vxstn_map();
+  config = to_station(omni_map_get(vin, "config"));
+  if (!vxstn_is_map(config)) {
+    vxstn_val_free(config);
+    config = vxstn_map();
+  }
+  if (NULL == vxstn_map_get(config, "options")) {
+    options = vxstn_map();
+    auth = vxstn_map();
+    vxstn_map_set(auth, "prefix", vxstn_str("Bearer"));
+    vxstn_map_set(options, "server", vxstn_map());
+    vxstn_map_set(options, "auth", auth);
+    vxstn_map_set(config, "options", options);
+  }
   main_ = vxstn_map();
-  options = vxstn_map();
-  auth = vxstn_map();
   vxstn_map_set(main_, "name", vxstn_str(omni_strval(omni_map_get(vin, "plugin"))));
   vxstn_map_set(main_, "slug", vxstn_str(omni_strval(omni_map_get(vin, "plugin"))));
   vxstn_map_set(main_, "version", vxstn_str("1.0.0"));
   vxstn_map_set(config, "main", main_);
-  vxstn_map_set(auth, "prefix", vxstn_str("Bearer"));
-  vxstn_map_set(options, "server", vxstn_map());
-  vxstn_map_set(options, "auth", auth);
-  vxstn_map_set(config, "options", options);
   vxstn_map_set(config, "entity", vxstn_map());
   config_json = vxstn_canonical(config);
   headers = to_station(omni_map_get(fetchdef, "headers"));
+  if (NULL != sdkopts) {
+    options = to_station(sdkopts);
+    options_json = vxstn_canonical(options);
+    vxstn_val_free(options);
+  }
 
-  vxstn_hoist(st, omni_strval(omni_map_get(vin, "plugin")),
-              omni_strval(omni_map_get(vin, "apikey")));
-  binding = vxstn_register(st, &client, config_json, NULL, NULL, &err);
+  if (NULL != apikey) {
+    vxstn_hoist(st, omni_strval(omni_map_get(vin, "plugin")), omni_strval(apikey));
+  }
+  binding = vxstn_register(st, &client, config_json, options_json, NULL, &err);
   plan = vxstn_inject(st, binding->plugin, true, url, headers, defurl, &err);
   if (NULL != plan) {
     const vxstn_val *placedv = vxstn_map_get(plan, "placed");
@@ -851,6 +868,13 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
     vxstn_sb_put(&sb, " (");
     vxstn_sb_put(&sb, senddef);
     vxstn_sb_put(&sb, ")");
+    if (NULL != quote && OMNI_STR == quote->type) {
+      const vxstn_val *sent = NULL == plan ? headers : vxstn_map_get(plan, "headers");
+      vxstn_sb_put(&sb, " ");
+      vxstn_sb_put(&sb, omni_strval(quote));
+      vxstn_sb_put(&sb, ": ");
+      vxstn_sb_put(&sb, vxstn_strval(vxstn_map_get(sent, omni_strval(quote))));
+    }
     msg = sb.buf;
     vxstn_emit_http(st, binding->plugin, NULL, "GET", url, 0, started, 0);
     vxstn_emit_err(st, binding->plugin, NULL, NULL, msg);
@@ -897,6 +921,7 @@ static omni_result subject_scrub(omni_subject *self, omni_json **args, size_t na
   vxstn_binding_free(binding);
   vxstn_station_free(st);
   free(config_json);
+  free(options_json);
   vxstn_val_free(config);
   vxstn_val_free(headers);
   return out;

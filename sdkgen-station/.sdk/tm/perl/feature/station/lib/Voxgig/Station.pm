@@ -34,7 +34,6 @@ use File::Basename ();
 use File::Spec ();
 use Hash::Util::FieldHash ();
 use JSON::PP ();
-use MIME::Base64 ();
 use Scalar::Util qw(blessed refaddr reftype weaken);
 use Time::HiRes ();
 
@@ -174,7 +173,7 @@ use Voxgig::Station::Profile qw(
   block_of config_scope instance_options load_config refapi resolve_profile
   select_profile
 );
-use Voxgig::Station::Secrets qw(fill holds placeholder_for substitute);
+use Voxgig::Station::Secrets qw(basic_composite fill holds placeholder_for substitute);
 use Voxgig::Station::Shape qw(normalize_config validate_config);
 use Voxgig::Station::Struct qw(mapkeys ordered_map);
 use Voxgig::Station::Adapter ();
@@ -868,6 +867,13 @@ sub _settle_credentials {
 
     my @kept = @{ $sorted->{kept} };
     $self->{broker}->hold( '' . option_value( $options, $_ ) ) for @kept;
+    # The SDK sends a Basic pair it keeps as one value, which neither half matches.
+    my %kept = map { $_ => 1 } @kept;
+    if ( 'basic' eq ( $auth->{kind} // '' ) && defined $ids[0] && $kept{ $ids[0] } ) {
+        my $second =
+          defined $ids[1] && $kept{ $ids[1] } ? '' . option_value( $options, $ids[1] ) : '';
+        $self->{broker}->hold( basic_composite( '' . option_value( $options, $ids[0] ), $second ) );
+    }
     my @found;
     push @found,
         'the SDK\'s options ['
@@ -927,9 +933,7 @@ sub _credential_of {
             $second = $got;
         }
     }
-    my $pair = $first . ':' . $second;
-    utf8::encode($pair) if utf8::is_utf8($pair);
-    my $composite = MIME::Base64::encode_base64( $pair, '' );
+    my $composite = basic_composite( $first, $second );
     $self->{broker}->hold($composite);
     return $composite;
 }

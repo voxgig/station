@@ -576,8 +576,9 @@ public final class StationTest {
   }
 
   // Held values over a text, or one request through a fake SDK's transport
-  // with its credential resident: the failure as the SDK sees it, and the
-  // http and error events station recorded.
+  // with its credential resident or kept in its own options, which fails
+  // quoting a header where one is named: the failure as the SDK sees it,
+  // and the http and error events station recorded.
   static Object scrubOf(Map<String, Object> vin) {
     Station st = memoryStation(map(), null);
     if (vin.containsKey("text")) {
@@ -592,13 +593,20 @@ public final class StationTest {
 
     String plugin = textat(vin, "plugin");
     Map<String, Object> answer = mapat(vin, "answer");
-    bindResident(st, plugin, textat(vin, "apikey"));
+    if (vin.containsKey("apikey")) {
+      bindResident(st, plugin, textat(vin, "apikey"));
+    } else {
+      bindOwn(st, plugin, mapat(vin, "config"), mapat(vin, "options"));
+    }
     String err = null;
     try {
       st.transport(plugin, textat(vin, "url"), mapat(vin, "fetchdef"), true, null,
           (url, def) -> {
             if (flagat(answer, "fail")) {
-              throw new RuntimeException("failed: GET " + url + " (" + def.get("url") + ")");
+              String quote = textat(answer, "quote");
+              throw new RuntimeException("failed: GET " + url + " (" + def.get("url") + ")"
+                  + (quote.isEmpty() ? ""
+                      : " " + quote + ": " + Descriptor.asmap(def.get("headers")).get(quote)));
             }
             String body = textat(answer, "body");
             return map("status", numat(answer, "status"), "body", body,
@@ -683,6 +691,22 @@ public final class StationTest {
     Descriptor.asmap(config.get("options")).put("auth", map("prefix", "Bearer"));
     st.featureBinding(new Object(), List.of("station"), null, config,
         options, Descriptor.asmap(Descriptor.getprop(options.get("feature"), "station")));
+  }
+
+  // One instance of a fake SDK constructed without station: its config's
+  // options, needs and schemes as given, else auth with the prefix Bearer,
+  // and the credential its own options keep.
+  static void bindOwn(Station st, String name, Map<String, Object> given,
+      Map<String, Object> options) {
+    Map<String, Object> config = new LinkedHashMap<>();
+    config.put("options", map("server", map(), "auth", map("prefix", "Bearer")));
+    if (null != given) {
+      config.putAll(given);
+    }
+    config.put("main", map("name", name, "slug", name, "version", "0.0.1", "target", "java"));
+    config.put("entity", map());
+    st.featureBinding(new Object(), List.of("station"), null, config,
+        null == options ? map() : options, map());
   }
 
   static byte[] unhex(String coded) {

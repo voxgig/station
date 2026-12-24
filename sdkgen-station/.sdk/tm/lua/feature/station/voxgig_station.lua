@@ -4923,6 +4923,11 @@ local function base64(bytes)
   return table.concat(out)
 end
 
+-- A Basic credential's one value: the Base64 of the first, a colon and the second.
+local function basic_composite(first, second)
+  return base64(first .. ':' .. second)
+end
+
 -- Well-formed UTF-8 as text, else nil: Lua 5.4's strict decoder refuses
 -- surrogates and code points past U+10FFFF, and takes noncharacters.
 function A.text_of(bytes)
@@ -7700,6 +7705,18 @@ function Station:_settle_credentials(name, api, auth, options, rung, fopts)
   for _, option in ipairs(found.kept) do
     self.broker:hold(tostring(M.option_value(options, option)))
   end
+  -- The SDK sends a Basic pair it keeps as one value, which neither half matches.
+  local function kept_at(index)
+    for _, option in ipairs(found.kept) do
+      if option == ids[index] then
+        return tostring(M.option_value(options, option))
+      end
+    end
+    return nil
+  end
+  if auth.kind == 'basic' and kept_at(1) ~= nil then
+    self.broker:hold(basic_composite(kept_at(1), kept_at(2) or ''))
+  end
   local said = {}
   if #found.kept > 0 then
     said[#said + 1] = 'the SDK\'s options [' .. table.concat(found.kept, ', ') .. '] hold a ' ..
@@ -7757,7 +7774,7 @@ function Station:_credential_of(name, entry)
       error(got, 0)
     end
   end
-  local composite = base64(first .. ':' .. second)
+  local composite = basic_composite(first, second)
   self.broker:hold(composite)
   return composite
 end

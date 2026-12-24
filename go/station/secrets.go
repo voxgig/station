@@ -6,6 +6,7 @@
 package station
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,11 @@ import (
 
 func PlaceholderFor(name string) string {
 	return "[station:" + name + "]"
+}
+
+// A Basic credential's one value: the Base64 of the first, a colon and the second.
+func basicComposite(first string, second string) string {
+	return base64.StdEncoding.EncodeToString([]byte(first + ":" + second))
 }
 
 const upperhex = "0123456789ABCDEF"
