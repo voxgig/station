@@ -420,8 +420,9 @@ module VoxgigStation
         profile_plugin = block_for(name)
 
         # Secret name precedence: the feature option (in-code, design
-        # station.md 9 config.options.secret) beats the profile, which
-        # beats the INSTANCE-derived default.
+        # station.md 9 config.options.secret) replaces the profile's names
+        # whole, and a position neither names takes the INSTANCE-derived
+        # default.
         #
         # 5.1: secretname_default takes the INSTANCE name, not the api
         # slug. For an untagged instance the two are the same string, so
@@ -435,16 +436,15 @@ module VoxgigStation
         # every instance of an api and cannot hold two instance-derived
         # names.
         declared = declared_ref(name)
+        option = VoxgigStation.secret_option(declared, fopts['secret'])
         rung = VoxgigStation.rung_of(auth, VoxgigStation.switched_off(options),
           profile_plugin.is_a?(Hash) ? profile_plugin['resolve'] : nil)
-        # 5.1: one secret name per credential; the profile names the first.
+        # 5.1: one secret name per credential, by position.
         secretnames = []
         unless 'none' == rung
+          secret = profile_plugin.is_a?(Hash) ? profile_plugin['secret'] : nil
           secretnames = auth['credential'].each_index.map do |i|
-            next VoxgigStation.secretname_default(declared, i) unless i.zero?
-
-            first_non_empty(fopts['secret'], profile_plugin.is_a?(Hash) ? profile_plugin['secret'] : nil) ||
-              VoxgigStation.secretname_default(declared)
+            VoxgigStation.secretname_of(declared, i, secret, option)
           end
         end
         binding = {
@@ -1179,8 +1179,8 @@ module VoxgigStation
 
         secretname = entry.nil? ? nil : entry[:secretname]
         if secretname.nil?
-          secretname = first_non_empty(block.is_a?(Hash) ? block['secret'] : nil) ||
-            VoxgigStation.secretname_default(declared_ref(name))
+          secretname = VoxgigStation.secretname_of(declared_ref(name), 0,
+            block.is_a?(Hash) ? block['secret'] : nil)
         end
         plan << [name, secretname]
       end

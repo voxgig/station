@@ -1653,6 +1653,25 @@ class TestStation < Minitest::Test
       warm.call({ 'SHARED_KEY' => 'sk-shared' }, ['solar$a', 'solar$b']))
   end
 
+  def test_warm_asks_for_the_first_name_a_list_of_secret_names_writes
+    warm = lambda do |values|
+      st = solar_station(
+        'secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => values }] },
+        'api' => { 'solar' => { 'secret' => %w[shared.key shared.pass] } },
+        'sdk' => { 'solar$a' => {}, 'solar$b' => { 'secret' => [] } })
+      out = st.warm
+      st.close
+      out
+    end
+
+    assert_equal({ 'warmed' => ['solar$a', 'solar$b'], 'missed' => [] },
+      warm.call('SHARED_KEY' => 'k', 'SOLAR_B_APIKEY' => 'b'))
+    assert_equal({ 'warmed' => ['solar$b'], 'missed' => ['solar$a'] },
+      warm.call('SHARED_PASS' => 'p', 'SOLAR_B_APIKEY' => 'b'))
+    assert_equal({ 'warmed' => ['solar$a'], 'missed' => ['solar$b'] },
+      warm.call('SHARED_KEY' => 'k'))
+  end
+
   def test_warm_skips_inactive_instances_unless_named
     ENV['SOLAR_APIKEY'] = 'w-2'
     st = solar_station('sdk' => { 'solar' => {}, 'solar$off' => { 'active' => false } })

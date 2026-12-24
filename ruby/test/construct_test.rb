@@ -197,6 +197,61 @@ class ConstructTest < Minitest::Test
     st.close
   end
 
+  LOB = {
+    'needs' => %w[username password],
+    'options' => { 'auth' => { 'prefix' => 'Basic' }, 'server' => {} },
+    'schemes' => [{ 'kind' => 'basic', 'name' => 'BasicAuth', 'needs' => %w[username password],
+                    'auth' => { 'prefix' => 'Basic' } }],
+  }.freeze
+
+  def test_basic_the_profile_names_both_credentials_by_position_and_the_option_replaces_them_whole
+    sent = lambda do |secret, opts = nil|
+      VoxgigStation.reset_factories
+      sdk, config, wire = ConstructKit.table_sdk('lob', LOB, ->(_t) { {} })
+      provide('lob', sdk, config)
+      st = VoxgigStation::Station.new('config' => {
+        'station' => 1, 'profiles' => { 'default' => {
+          'secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => {
+            'LOB_USER' => 'alice', 'LOB_PASS' => 'open sesame', 'LOB_ADMIN' => 'root', 'LOB_SECRET' => 'derived',
+          } }] },
+          'sdk' => { 'lob' => { 'secret' => secret } },
+        } },
+      })
+      client = opts.nil? ? st.sdk('lob') : st.connect(sdk, opts)
+      client.call
+      first = st.plugins[0]['secretname']
+      st.close
+      [first, Base64.strict_decode64(wire[0]['headers']['authorization'][6..])]
+    end
+    assert_equal ['lob.user', 'alice:open sesame'], sent.call(%w[lob.user lob.pass])
+    assert_equal ['lob.user', 'alice:derived'], sent.call(%w[lob.user])
+    assert_equal ['lob.user', 'alice:derived'], sent.call('lob.user')
+    assert_equal ['lob.admin', 'root:derived'], sent.call(%w[lob.user lob.pass],
+      'instance' => 'lob', 'feature' => { 'station' => { 'secret' => 'lob.admin' } })
+    assert_equal ['lob.user', 'alice:open sesame'], sent.call(%w[lob.user lob.pass],
+      'instance' => 'lob', 'feature' => { 'station' => { 'secret' => '' } })
+    assert_equal ['lob.admin', 'root:open sesame'], sent.call('lob.user',
+      'instance' => 'lob', 'feature' => { 'station' => { 'secret' => %w[lob.admin lob.pass] } })
+  end
+
+  def test_a_station_secret_option_that_is_not_a_name_or_a_list_of_names_fails_construction
+    sdk, config, _wire = ConstructKit.table_sdk('lob', LOB, ->(_t) { {} })
+    provide('lob', sdk, config)
+    st = VoxgigStation::Station.new('config' => nil)
+    where = 'instance "lob" feature "station" option "secret": '
+    [
+      [3, 'station_secret_name: ' + where + 'secret name rejected by sekreto: 3'],
+      [['lob.user', 7], 'station_secret_name: ' + where + 'second secret name rejected by sekreto: 7'],
+      [%w[a.b c.d e.f], 'station_config_invalid: ' + where + 'secret lists 3 secret names'],
+    ].each do |secret, message|
+      err = assert_raises(VoxgigStation::StationError) do
+        st.connect(sdk, 'instance' => 'lob', 'feature' => { 'station' => { 'secret' => secret } })
+      end
+      assert err.message.start_with?(message), err.message
+    end
+    st.close
+  end
+
   def test_hmac_is_the_sdks_its_key_stays_and_station_places_nothing
     sdk, config, wire = ConstructKit.table_sdk('vault', {
       'needs' => ['key.id', 'key.secret'],

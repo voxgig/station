@@ -156,7 +156,7 @@ drifts.
 | `lib/voxgig_station/adapter.rb` | feature_binding + the carried adapter (adopt/connect retrofit) |
 | `lib/voxgig_station/construct.rb` | what construction hands an SDK's constructor: the credentials taken out, the placeholder put in, and where the transport places it (design station.md 3.6) |
 | `lib/voxgig_station/allow.rb` | the allowlist station enforces at `PrePoint` and in its transport (design station.md 16) |
-| `lib/voxgig_station/descriptor.rb` | envtoken, secretname default, normalizer, canonical serializer |
+| `lib/voxgig_station/descriptor.rb` | envtoken, a credential's secret name by its position, normalizer, canonical serializer |
 | `lib/voxgig_station/shape.rb` | normalize_config, validate_config, the defaults tables |
 | `lib/voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as data; `make sync-shape` writes it |
 | `lib/voxgig_station/feature.rb` | the feature merge, the order resolver, the descriptor-derived checker |

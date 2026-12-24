@@ -7,7 +7,6 @@
 require 'json'
 
 require 'voxgig_plugin'
-require 'voxgig_sekreto'
 
 require_relative 'error'
 require_relative 'descriptor'
@@ -275,42 +274,53 @@ module VoxgigStation
 
   # A configured secret name sekreto would reject is caught at profile
   # load, not first request (14 station_secret_name) - and then the
-  # DERIVED names are checked for uniqueness, because envtoken is lossy:
+  # RESOLVED names are checked for uniqueness, because envtoken is lossy:
   # it collapses any run of non-alphanumerics to `_`, so `stripe$test`
   # and an untagged instance of a `stripe-test` api both derive
   # `stripe_test.apikey` and would silently share one credential.
   #
   # Two instances that EXPLICITLY name one secret are not a collision -
-  # that is the shared-key case the api-level `secret` exists for.
+  # that is the shared-key case the api-level `secret` exists for. Both
+  # positions count, the second derived as `.secret` (5.1).
   def checksecrets(sdk, profile_name)
     refs = sdk.keys.sort
 
     refs.each do |ref|
-      name = sdk[ref]['secret']
-      next if name.nil?
-      next if VoxgigSekreto.validname(name)
-
-      raise StationError.new('station_secret_name',
-        'profile "' + profile_name + '" sdk "' + ref +
-        '": secret name rejected by sekreto: ' + json_text(name))
+      secret = sdk[ref]['secret']
+      check_secret(secret, 'profile "' + profile_name + '" sdk "' + ref + '": ') unless secret.nil?
     end
 
+    # Every first name before any second, so a collision of first names
+    # reads the same whatever the second names hold.
     seen = {}
-    refs.each do |ref|
-      written = sdk[ref]['secret']
-      derived = written.nil? || '' == written
-      name = derived ? secretname_default(ref) : written
+    SECRET_ORDINALS.each_index do |index|
+      refs.each do |ref|
+        written = written_secret(sdk[ref]['secret'], index)
+        derived = written.nil?
+        name = written || secretname_default(ref, index)
 
-      prior = seen[name]
-      if !prior.nil? && (derived || prior[1])
-        raise StationError.new('station_secret_collision',
-          'profile "' + profile_name + '": instances "' + prior[0] + '" and "' +
-          ref + '" both resolve to secret name "' + name +
-          '", so they would share one credential; name it explicitly on ' +
-          'each, or at the api level to share it deliberately (§5.1)')
+        prior = seen[name]
+        if !prior.nil? && (derived || prior[:derived])
+          message = if prior[:ref] == ref
+                      'profile "' + profile_name + '": instance "' + ref + '" resolves ' \
+                        'both its credentials to secret name "' + name + '", so they ' \
+                        'would be one value; name the second explicitly too, as a list (§5.1)'
+                    else
+                      'profile "' + profile_name + '": instances ' + credential_at(prior) +
+                        ' and ' + credential_at(ref: ref, index: index) +
+                        ' both resolve to secret name "' + name + '", so they would share ' \
+                        'one credential; name it explicitly on each, or at the api level ' \
+                        'to share it deliberately (§5.1)'
+                    end
+          raise StationError.new('station_secret_collision', message)
+        end
+        seen[name] = { ref: ref, index: index, derived: derived } if prior.nil?
       end
-      seen[name] = [ref, derived] if prior.nil?
     end
+  end
+
+  def credential_at(at)
+    '"' + at[:ref] + '"' + (at[:index].zero? ? '' : ' (second credential)')
   end
 
   def providers_of(profile)

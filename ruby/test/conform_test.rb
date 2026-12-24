@@ -338,7 +338,8 @@ end
 # other direction.
 DRIVERS = {
   'secretname' => lambda { |vin|
-    secretname = VoxgigStation.secretname_default(vin['slug'], vin['index'])
+    secretname = VoxgigStation.secretname_of(vin['slug'], vin['index'] || 0,
+                                             denull(vin['secret']), denull(vin['option']))
     {
       'envtoken' => VoxgigStation.envtoken(vin['slug']),
       'secretname' => secretname,

@@ -206,6 +206,34 @@ class QuickstartRb < Minitest::Test
     station.close
   end
 
+  def test_the_generated_feature_passes_a_list_of_secret_names_through_to_station
+    open = lambda do
+      VoxgigStation::Station.open('config' => {
+        'station' => 1,
+        'profiles' => { 'default' => {
+          'secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => { 'A_B' => APIKEY } }] },
+        } },
+      })
+    end
+    secret = %w[a.b c.d]
+
+    st = open.call
+    pad = st.connect(TaskpadSDK, 'base' => BASE, 'feature' => { 'station' => { 'secret' => secret } })
+    assert_equal secret, options_of(pad)['feature']['station']['secret']
+    assert_equal 'a.b', st.plugins[0]['secretname']
+    assert pad.Todo.list.length.positive?
+    st.close
+
+    VoxgigStation::Station.reset
+    refused = open.call
+    err = assert_raises(VoxgigStation::StationError) do
+      refused.connect(TaskpadSDK, 'base' => BASE, 'feature' => { 'station' => { 'secret' => 3 } })
+    end
+    assert err.message.start_with?(
+      'station_secret_name: instance "taskpad" feature "station" option "secret": '), err.message
+    refused.close
+  end
+
   def test_missing_secret_is_station_secret_no_value_on_the_op_path
     station = VoxgigStation::Station.open('config' => nil)
     pad = station.connect(TaskpadSDK, 'base' => BASE)

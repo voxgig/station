@@ -11,6 +11,10 @@
 
 require 'json'
 
+require 'voxgig_sekreto'
+
+require_relative 'error'
+
 module VoxgigStation
   module_function
 
@@ -29,6 +33,55 @@ module VoxgigStation
   # password, takes '.secret'.
   def secretname_default(slug, index = nil)
     envtoken(slug).downcase + (1 == index ? '.secret' : '.apikey')
+  end
+
+  # A block's `secret` names credentials by position; a string is a list of one.
+  def written_secret(secret, index)
+    name = if secret.is_a?(Array)
+             secret[index]
+           elsif index.zero?
+             secret
+           end
+    name.is_a?(String) && '' != name ? name : nil
+  end
+
+  SECRET_ORDINALS = %w[first second].freeze
+
+  # A profile's `secret` and the station feature's option are checked alike:
+  # one name, or a list of at most two, each a name sekreto accepts.
+  def check_secret(secret, where)
+    unless secret.is_a?(Array)
+      return if VoxgigSekreto.validname(secret)
+
+      raise StationError.new('station_secret_name',
+        where + 'secret name rejected by sekreto: ' + json_text(secret))
+    end
+    if SECRET_ORDINALS.length < secret.length
+      raise StationError.new('station_config_invalid',
+        where + 'secret lists ' + secret.length.to_s + ' secret names, but an ' \
+        'instance has at most two credentials (§5.1)')
+    end
+    secret.each_with_index do |name, i|
+      next if VoxgigSekreto.validname(name)
+
+      raise StationError.new('station_secret_name',
+        where + SECRET_ORDINALS[i] + ' secret name rejected by sekreto: ' + json_text(name))
+    end
+  end
+
+  # The station feature's own `secret` option: unset when nil or '', its
+  # default, and otherwise checked, since the SDK passes any value through.
+  def secret_option(ref, option)
+    return nil if option.nil? || '' == option
+
+    check_secret(option, 'instance "' + ref + '" feature "station" option "secret": ')
+    option
+  end
+
+  # The option replaces the block's whole wherever it is set.
+  def secretname_of(ref, index, secret = nil, option = nil)
+    governing = secret_option(ref, option)
+    written_secret(governing.nil? ? secret : governing, index) || secretname_default(ref, index)
   end
 
   # Best-effort slug from a camel name, for SDKs whose embedded config
