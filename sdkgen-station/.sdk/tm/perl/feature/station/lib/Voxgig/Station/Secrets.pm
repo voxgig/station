@@ -12,6 +12,7 @@ package Voxgig::Station::Secrets;
 use strict;
 use warnings;
 
+use File::Spec ();
 use MIME::Base64 ();
 use Scalar::Util qw(blessed);
 
@@ -240,6 +241,60 @@ sub _redact_values {
     return $out;
 }
 
+# The text of a store's file, undef where it is absent.
+sub slurp {
+    my ( $kind, $file ) = @_;
+    if ( open( my $handle, '<', $file ) ) {
+        local $/ = undef;
+        my $text = <$handle>;
+        return $text // '' if close($handle);
+    }
+    elsif ( $!{ENOENT} || $!{ENOTDIR} ) {
+        return undef;
+    }
+    return Voxgig::Sekreto::fail("sekreto: $kind provider cannot read $file: $!");
+}
+
+# sekreto's `dotenv` and `file` stores, with the read checked: its Perl
+# port opens a folder as a file, and takes any read that fails for an empty
+# one. A definition named for a built-in kind replaces it.
+sub stores {
+    return (
+        Voxgig::Sekreto::Providers::providerplugin( 'dotenv',
+            sub { Voxgig::Station::Secrets::Dotenv->new( $_[0]{file} || '.env', $_[0]{prefix} ) } ),
+        Voxgig::Sekreto::Providers::providerplugin( 'file',
+            sub { Voxgig::Station::Secrets::File->new( $_[0]{dir} || '', $_[0]{prefix} ) } ),
+    );
+}
+
+{
+
+    package Voxgig::Station::Secrets::Dotenv;
+
+    our @ISA = ('Voxgig::Sekreto::Providers::Dotenv');
+
+    sub load {
+        my ($self) = @_;
+        return $self->{values} //= Voxgig::Sekreto::parsedotenv(
+            Voxgig::Station::Secrets::slurp( 'dotenv', $self->{file} ) );
+    }
+}
+
+{
+
+    package Voxgig::Station::Secrets::File;
+
+    our @ISA = ('Voxgig::Sekreto::Providers::File');
+
+    sub lookup {
+        my ( $self, $name ) = @_;
+        my $key  = Voxgig::Sekreto::envkey( $name, $self->{prefix} );
+        my $text = Voxgig::Station::Secrets::slurp( 'file', File::Spec->catfile( $self->{dir}, $key ) );
+        $text =~ s/\r?\n\z// if defined $text;
+        return $text;
+    }
+}
+
 package Voxgig::Station::SecretBroker;
 
 use Hash::Util::FieldHash ();
@@ -259,7 +314,7 @@ sub new {
         # hashicorp or minivault fails at open() with "unknown provider kind".
         sekreto => Voxgig::Sekreto->new(
             {
-                plugins   => Voxgig::Sekreto::Plugins::allplugins(),
+                plugins   => [ @{ Voxgig::Sekreto::Plugins::allplugins() }, Voxgig::Station::Secrets::stores() ],
                 providers => $providers,
             }
         ),

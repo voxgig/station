@@ -220,7 +220,7 @@ byte, since an installed station has no `spec/` above it:
 | `src/Factory.php` | the process-global factory table: `provide`, `factory_for`, `provided` |
 | `src/Loader.php` | `check_package`, `factory_from_module`, `load_sync` - the 6.3 loader |
 | `src/Kind.php` | the one place php's map/list ambiguity is decided |
-| `src/Sekreto.php` | locate and load voxgig/sekreto |
+| `src/Sekreto.php` | locate and load voxgig/sekreto, and ask its `file` and `dotenv` stores so that one that cannot be read fails, whatever error handler the application sets |
 | `src/Plugin.php` | take voxgig/plugin as sekreto loaded it |
 | `src/Structhome.php` | locate and load voxgig/struct |
 | `src/Installed.php` | where the application's Composer installed a dependency |
@@ -318,6 +318,11 @@ W5.8 gives this port its wire client.
   deduplication is the half that matters: the broker's resolution cache
   is keyed by secret name, so several instances sharing one api-level
   `secret` cost one round-trip either way.
+- **An absent `file` or `dotenv` store is a miss in any language** the
+  application sets with `setlocale()`: PHP's posix extension gives the
+  system's words for it. Without that extension such a store fails the
+  lookup in any language but English, since nothing else tells it from
+  one that cannot be read.
 - `options()` takes an OPTIONAL LEADING instance name -
   `options($extra)` and `options($name, $extra)` are the same method, so
   every existing call is unchanged.

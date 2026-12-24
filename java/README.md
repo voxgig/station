@@ -248,7 +248,7 @@ needs the network, and so is not part of `make test`.
 | `src/com/voxgig/station/Construct.java` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design §3.6) |
 | `src/com/voxgig/station/Allow.java` | the allowlist station enforces itself, at `PrePoint` and in its transport (design §16) |
 | `src/com/voxgig/station/Descriptor.java` | `envtoken`, `secretnameDefault`, the descriptor normalizer + legacy sentinels, the canonical serializer |
-| `src/com/voxgig/station/SecretBroker.java` | sekreto chain, hoisting by credential position, the placeholder filled in where the SDK put none, miss-vs-error, the floor-less exact-value scrub |
+| `src/com/voxgig/station/SecretBroker.java` | sekreto chain, its `file` and `dotenv` stores failing where their folder cannot be reached, hoisting by credential position, the placeholder filled in where the SDK put none, miss-vs-error, the floor-less exact-value scrub |
 | `src/com/voxgig/station/Profile.java` | `station.json` lookup, `configScope`, profile selection and merge, on plugin's option ladder (wholesale `secrets.providers` replacement) |
 | `src/com/voxgig/station/EventBuffer.java` | the bounded ring, tap, drop counts |
 | `src/com/voxgig/station/StationError.java` | the §14 error-code catalog |

@@ -889,6 +889,44 @@ int main(int argc, char** argv) {
     unsetenv("UNIT_BROKEN_APIKEY");
   });
 
+  SEKRETO_CASE("a store that cannot be read fails the lookup, and an absent one is a miss", [] {
+    namespace fs = std::filesystem;
+    fs::path dir = scratchdir("unread");
+    for (const char* at : {"folder/UNIT_DEEP_APIKEY", "folder/.env", "locked/deep"}) {
+      fs::create_directories(dir / at);
+    }
+    fs::create_symlink(dir / "loop", dir / "loop");
+    writefile(dir / "plain", "");
+    fs::permissions(dir / "locked", fs::perms::none);
+
+    std::vector<std::string> unread = {"loop", "loop/deep", "folder"};
+    std::error_code hidden;
+    if (!fs::exists(dir / "locked/deep", hidden)) {  // root enters any folder
+      unread.insert(unread.end(), {"locked", "locked/deep"});
+    }
+    std::vector<std::string> places = unread;
+    places.insert(places.end(), {"absent/deep", "plain", "plain/deep"});
+    for (std::size_t i = 0; i < places.size(); i++) {
+      std::string path = (dir / places[i]).string();
+      for (const std::string& store : {R"({ "kind": "file", "dir": ")" + path + R"(" })",
+                                       R"({ "kind": "dotenv", "file": ")" + path + R"(/.env" })",
+                                       R"({ "kind": "dotenv", "file": ")" + path + R"(" })"}) {
+        vs::SecretBroker broker(vs::parse_json(
+            "[" + store + R"(, { "kind": "memory", "values": { "UNIT_DEEP_APIKEY": "weaker" } }])"));
+        std::string got;
+        try {
+          got = broker.value("unit", "unit_deep.apikey");
+        } catch (const vs::StationError& e) {
+          check(has(e.message(), "provider cannot read"), e.message());
+          got = e.code();
+        }
+        checkeq(got, i < unread.size() ? "station_secret_error" : "weaker", store);
+      }
+    }
+    fs::permissions(dir / "locked", fs::perms::owner_all);
+    fs::remove_all(dir);
+  });
+
   SEKRETO_CASE("a mini vault answers once its definition is handed in, and a key reads only its grant", [] {
     auto dir = scratchdir("vault");
     std::string file = (dir / "app.skmv").string();

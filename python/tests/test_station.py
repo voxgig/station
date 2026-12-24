@@ -1727,6 +1727,33 @@ class TestDeclarative(unittest.TestCase):
         finally:
             del os.environ['PAD_APIKEY']
 
+    def test_a_store_that_cannot_be_read_fails_the_lookup_and_an_absent_one_is_a_miss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for at in ('/folder/PAD_APIKEY', '/folder/.env', '/locked/deep'):
+                os.makedirs(tmp + at)
+            os.symlink(tmp + '/loop', tmp + '/loop')
+            open(tmp + '/plain', 'w').close()
+            os.chmod(tmp + '/locked', 0)
+            # Root enters any folder.
+            locked = [] if os.path.exists(tmp + '/locked/deep') else ['/locked', '/locked/deep']
+            unread = ['/loop', '/loop/deep', '/folder'] + locked
+            try:
+                for at in unread + ['/absent/deep', '/plain', '/plain/deep']:
+                    for store in ({'kind': 'file', 'dir': tmp + at},
+                                  {'kind': 'dotenv', 'file': tmp + at + '/.env'},
+                                  {'kind': 'dotenv', 'file': tmp + at}):
+                        broker = SecretBroker([
+                            store, {'kind': 'memory', 'values': {'PAD_APIKEY': 'weaker'}}])
+                        try:
+                            got = broker.value('pad', 'pad.apikey')
+                        except StationError as err:
+                            self.assertIn('provider cannot read', str(err))
+                            got = err.code
+                        want = 'station_secret_error' if at in unread else 'weaker'
+                        self.assertEqual(want, got, store)
+            finally:
+                os.chmod(tmp + '/locked', 0o700)
+
     def test_a_memory_store_reads_a_map_the_application_fills_in_after_open(self):
         values = {'PAD_APIKEY': None}
         st = Station({'config': cfg(profiles={'default': {'secrets': {'providers': [

@@ -40,6 +40,7 @@ import com.voxgig.station.StationError;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1986,6 +1987,67 @@ public final class StationTest {
       } catch (StationError err) {
         checkeq(err.code, "station_secret_no_value", "an empty one");
       }
+    });
+
+    testcase("broker: a store that cannot be read fails the lookup, and an absent one is a miss", () -> {
+      Path dir = Files.createTempDirectory("station-unread-");
+      List<String> folders = List.of("folder/PAD_APIKEY", "folder/.env", "folder", "locked/deep", "locked");
+      for (String at : folders) {
+        Files.createDirectories(dir.resolve(at));
+      }
+      Files.createSymbolicLink(dir.resolve("loop"), dir.resolve("loop"));
+      Files.createFile(dir.resolve("plain"));
+      File locked = dir.resolve("locked").toFile();
+      locked.setExecutable(false, false);
+      locked.setReadable(false, false);
+      try {
+        List<String> unread = new ArrayList<>(List.of("loop", "loop/deep", "folder"));
+        if (!Files.exists(dir.resolve("locked/deep"))) { // root enters any folder
+          unread.addAll(List.of("locked", "locked/deep"));
+        }
+        List<String> places = new ArrayList<>(unread);
+        places.addAll(List.of("absent/deep", "plain", "plain/deep"));
+        for (String at : places) {
+          for (Map<String, Object> store : List.of(
+              map("kind", "file", "dir", dir.resolve(at).toString()),
+              map("kind", "dotenv", "file", dir.resolve(at + "/.env").toString()),
+              map("kind", "dotenv", "file", dir.resolve(at).toString()))) {
+            SecretBroker broker = chainBroker(store,
+                map("kind", "memory", "values", map("PAD_APIKEY", "weaker")));
+            String got;
+            try {
+              got = broker.value("pad", "pad.apikey");
+            } catch (StationError err) {
+              check(err.getMessage().contains("provider cannot read"), err.getMessage());
+              got = err.code;
+            }
+            checkeq(got, unread.contains(at) ? "station_secret_error" : "weaker", store.toString());
+          }
+        }
+      } finally {
+        locked.setExecutable(true, true);
+        locked.setReadable(true, true);
+        for (String at : folders) {
+          Files.delete(dir.resolve(at));
+        }
+        Files.delete(dir.resolve("loop"));
+        Files.delete(dir.resolve("plain"));
+        Files.delete(dir);
+      }
+    });
+
+    testcase("broker: a dotenv store read once answers after its folder is locked", () -> {
+      Path dir = Files.createTempDirectory("station-once-").resolve("held");
+      Files.createDirectory(dir);
+      Files.writeString(dir.resolve(".env"), "PAD_APIKEY=pad-key\nODD_APIKEY=odd-key\n");
+      SecretBroker broker = chainBroker(map("kind", "dotenv", "file", dir.resolve(".env").toString()));
+      checkeq(broker.value("pad", "pad.apikey"), "pad-key", "read");
+      Files.delete(dir.resolve(".env"));
+      Files.delete(dir);
+      Files.createSymbolicLink(dir, dir);
+      checkeq(broker.value("odd", "odd.apikey"), "odd-key", "answered from what was read");
+      Files.delete(dir);
+      Files.delete(dir.getParent());
     });
 
     testcase("broker: a memory store reads a map the application fills in after open", () -> {
