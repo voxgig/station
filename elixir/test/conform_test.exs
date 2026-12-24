@@ -479,8 +479,12 @@ defmodule Voxgig.Station.ConformTest do
     %{"sent" => Agent.get(state, & &1["sent"]), "events" => events}
   end
 
+  # omni reads every number as a float, and a list takes an integer index.
   defp driver("secretname", [vin | _]) do
-    secretname = Descriptor.secretname_default(vin["slug"], vin["index"])
+    index = if is_number(vin["index"]), do: trunc(vin["index"]), else: 0
+
+    secretname =
+      Descriptor.secretname_of(vin["slug"], index, denull(vin["secret"]), denull(vin["option"]))
 
     %{
       "envtoken" => Descriptor.envtoken(vin["slug"]),

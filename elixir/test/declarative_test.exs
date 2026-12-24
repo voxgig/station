@@ -668,6 +668,18 @@ defmodule Voxgig.Station.DeclarativeTest do
              warm.(["taskpad$a", "taskpad$b"], ~S({ "kind": "env" }))
   end
 
+  test "warm asks for the first name a list of secret names writes" do
+    System.put_env(@secret, "v-one")
+
+    st =
+      profile_station(
+        ~S(, "api": { "taskpad": { "secret": ["stationtest_one.apikey", "stationtest_one.pass"] } },) <>
+          ~S( "sdk": { "taskpad$a": {}, "taskpad$b": { "secret": [] } })
+      )
+
+    assert %{"warmed" => ["taskpad$a"], "missed" => ["taskpad$b"]} == Station.warm(st)
+  end
+
   test "every instance sharing a secret reads the one value" do
     System.put_env(@secret, "v-one")
     provide()

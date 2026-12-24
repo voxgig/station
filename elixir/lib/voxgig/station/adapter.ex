@@ -231,9 +231,12 @@ defmodule Voxgig.Station.Adapter do
 
       guard_position(client)
 
+      # `secret` is a name or a list of names, which registration checks.
       ident =
         if S.ismap(fopts),
-          do: Map.new(["as", "instance", "secret", "station"], &{&1, S.getprop(fopts, &1)}),
+          do:
+            Map.new(["as", "instance", "station"], &{&1, S.getprop(fopts, &1)})
+            |> Map.put("secret", plain(S.getprop(fopts, "secret"))),
           else: %{}
 
       # Registration reads the SDK's options and writes nothing into them:

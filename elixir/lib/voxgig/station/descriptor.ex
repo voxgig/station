@@ -10,7 +10,7 @@
 # about the SDKs' struct nodes (Voxgig.Station.Adapter converts).
 
 defmodule Voxgig.Station.Descriptor do
-  alias Voxgig.Station.{Attach, Secrets}
+  alias Voxgig.Station.{Attach, Error, Secrets}
 
   # The ONLY way to build an env-var token in station, mirroring sdkgen's
   # packageMeta envToken exactly: 'gnarly-pets' -> 'GNARLY_PETS'. The
@@ -30,6 +30,79 @@ defmodule Voxgig.Station.Descriptor do
   # every number as a float, so the index compares by value.
   def secretname_default(slug, index \\ nil) do
     String.downcase(envtoken(slug)) <> if(1 == index, do: ".secret", else: ".apikey")
+  end
+
+  # A block's `secret` names credentials by position; a string is a list of one.
+  def written_secret(secret, index) do
+    name =
+      cond do
+        is_list(secret) -> Enum.at(secret, index)
+        0 == index -> secret
+        true -> nil
+      end
+
+    if is_binary(name) and "" != name, do: name, else: nil
+  end
+
+  @secret_ordinals ["first", "second"]
+
+  def secret_ordinals, do: @secret_ordinals
+
+  # A profile's `secret` and the station feature's option are checked alike:
+  # one name, or a list of at most two, each a name sekreto accepts.
+  def check_secret(secret, where) when is_list(secret) do
+    if length(@secret_ordinals) < length(secret) do
+      Error.fail(
+        "station_config_invalid",
+        where <>
+          "secret lists " <>
+          Integer.to_string(length(secret)) <>
+          " secret names, but an instance has at most two credentials (§5.1)"
+      )
+    end
+
+    secret
+    |> Enum.zip(@secret_ordinals)
+    |> Enum.each(fn {name, ordinal} ->
+      if not Secrets.validname(name) do
+        Error.fail(
+          "station_secret_name",
+          where <> ordinal <> " secret name rejected by sekreto: " <> canonical_serialize(name)
+        )
+      end
+    end)
+  end
+
+  def check_secret(secret, where) do
+    if not Secrets.validname(secret) do
+      Error.fail(
+        "station_secret_name",
+        where <> "secret name rejected by sekreto: " <> canonical_serialize(secret)
+      )
+    end
+  end
+
+  # The station feature's own `secret` option: unset when nil or '', its
+  # default, and otherwise checked, since the SDK passes any value through.
+  def secret_option(_ref, option) when option in [nil, ""], do: nil
+
+  def secret_option(ref, option) do
+    check_secret(
+      option,
+      "instance \"" <> to_string(ref) <> "\" feature \"station\" option \"secret\": "
+    )
+    option
+  end
+
+  # The option replaces the block's whole wherever it is set.
+  def secretname_of(ref, index, secret \\ nil, option \\ nil) do
+    governing =
+      case secret_option(ref, option) do
+        nil -> secret
+        set -> set
+      end
+
+    written_secret(governing, index) || secretname_default(ref, index)
   end
 
   # Best-effort slug from a camel name, for SDKs whose embedded config

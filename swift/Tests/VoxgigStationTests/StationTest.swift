@@ -522,6 +522,95 @@ final class StationTest: XCTestCase {
     XCTAssertEqual("x [redacted] y", st.redact("x kept-key y"), "held to scrub")
   }
 
+  // A Basic SDK's embedded config, which names both its credentials.
+  static let basicConfig: SJson = .map([
+    "main": .map([
+      "name": .str("lob"), "slug": .str("lob"), "version": .str("1.0.0"), "target": .str("swift"),
+    ]),
+    "needs": .list([.str("username"), .str("password")]),
+    "options": .map(["auth": .map(["prefix": .str("Basic")]), "server": .map([:])]),
+    "schemes": .list([
+      .map([
+        "kind": .str("basic"), "name": .str("BasicAuth"),
+        "needs": .list([.str("username"), .str("password")]),
+        "auth": .map(["prefix": .str("Basic")]),
+      ])
+    ]),
+    "entity": .map([:]),
+  ])
+
+  func testBasicNamesBothCredentialsByPositionAndTheOptionReplacesThemWhole() throws {
+    let values = [
+      "LOB_USER": "alice", "LOB_PASS": "open sesame", "LOB_ADMIN": "root", "LOB_SECRET": "derived",
+    ]
+    for (key, value) in values {
+      setenv(key, value, 1)
+    }
+    defer {
+      for key in values.keys {
+        unsetenv(key)
+      }
+    }
+
+    func sent(_ secret: SJson, _ option: SJson? = nil) throws -> [String] {
+      let st = try memStation(.map(["lob": .map(["secret": secret])]))
+      var fopts: [String: SJson] = ["instance": .str("lob")]
+      if let option = option {
+        fopts["secret"] = option
+      }
+      let binding = try XCTUnwrap(
+        try st.featureBinding(NSObject(), ["station"], StationTest.basicConfig, .map([:]), .map(fopts)))
+      var authorization = ""
+      let _: Bool = try binding.transport(
+        nil, true, "https://api.example.com/v1/notes", "GET", [:],
+        { _, injected, _ in
+          authorization = injected?["authorization"] ?? ""
+          return true
+        }, { _ in (200, 0) })
+      let first = st.plugins().first?.get("secretname").asStr ?? ""
+      st.close()
+      let composite = Data(base64Encoded: String(authorization.dropFirst("Basic ".count))) ?? Data()
+      return [first, String(decoding: composite, as: UTF8.self)]
+    }
+
+    let pair: SJson = .list([.str("lob.user"), .str("lob.pass")])
+    XCTAssertEqual(["lob.user", "alice:open sesame"], try sent(pair))
+    XCTAssertEqual(["lob.user", "alice:derived"], try sent(.list([.str("lob.user")])))
+    XCTAssertEqual(["lob.user", "alice:derived"], try sent(.str("lob.user")))
+    XCTAssertEqual(["lob.admin", "root:derived"], try sent(pair, .str("lob.admin")))
+    XCTAssertEqual(["lob.user", "alice:open sesame"], try sent(pair, .str("")))
+    XCTAssertEqual(
+      ["lob.admin", "root:open sesame"],
+      try sent(.str("lob.user"), .list([.str("lob.admin"), .str("lob.pass")])))
+  }
+
+  func testAStationSecretOptionThatIsNotANameOrAListOfNamesFailsConstruction() throws {
+    let st = try memStation()
+    let prefix = #"instance "lob" feature "station" option "secret": "#
+    let cases: [(SJson, String)] = [
+      (.num(3), "station_secret_name: " + prefix + "secret name rejected by sekreto: 3"),
+      (
+        .list([.str("lob.user"), .num(7)]),
+        "station_secret_name: " + prefix + "second secret name rejected by sekreto: 7"
+      ),
+      (
+        .list([.str("a.b"), .str("c.d"), .str("e.f")]),
+        "station_config_invalid: " + prefix + "secret lists 3 secret names"
+      ),
+    ]
+    for (secret, message) in cases {
+      XCTAssertThrowsError(
+        try st.featureBinding(
+          NSObject(), ["station"], StationTest.basicConfig, .map([:]),
+          .map(["instance": .str("lob"), "secret": secret]))
+      ) { err in
+        let text = (err as? StationError)?.message ?? "\(err)"
+        XCTAssertTrue(text.hasPrefix(message), text)
+      }
+    }
+    XCTAssertTrue(st.plugins().isEmpty, "nothing was registered")
+  }
+
   func testBindingInertBaseEntriesAreSkippedByGuard() throws {
     // The generated makeFeature's default case absorbs an unknown
     // activation name as an inert BaseFeature (name "base") - it

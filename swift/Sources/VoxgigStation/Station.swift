@@ -559,22 +559,15 @@ public final class Station {
     }
 
     let block = blockFor(slug)
+    let declared = declaredRef(slug)
+    let option = try Descriptor.secretOption(declared, featureOpts.get("secret"))
     let auth = descriptor.get("auth")
     let rung = Construct.rungOf(auth, Construct.switchedOff(options), block.get("resolve").asStr)
 
-    // Secret name precedence: the feature option (in-code, design 9
-    // config.options.secret) beats the profile, which beats the
-    // instance-derived default (an untagged instance's is the
-    // descriptor's own). A second credential's name is derived alone.
-    let declared = declaredRef(slug)
     var secretnames: [String] = []
     if "none" != rung {
       for at in Construct.ids(auth).indices {
-        secretnames.append(
-          0 == at
-            ? featureOpts.text("secret") ?? block.text("secret")
-              ?? Descriptor.secretnameDefault(declared)
-            : Descriptor.secretnameDefault(declared, at))
+        secretnames.append(Descriptor.secretnameOf(declared, at, option ?? block.get("secret")))
       }
     }
 
@@ -690,10 +683,7 @@ public final class Station {
     if let named = registry[name]?.secretnames.first {
       return named
     }
-    if let named = blockFor(name).text("secret") {
-      return named
-    }
-    return Descriptor.secretnameDefault(declaredRef(name))
+    return Descriptor.secretnameOf(declaredRef(name), 0, blockFor(name).get("secret"))
   }
 
   // --- the query/observe surface (design 3.2, 6) ---

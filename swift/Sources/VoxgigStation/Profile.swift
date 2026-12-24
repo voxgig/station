@@ -419,47 +419,56 @@ public enum Profile {
 
   /// A configured secret name sekreto would reject is caught at profile
   /// load, not first request (design 14 station_secret_name) - and then
-  /// the DERIVED names are checked for uniqueness, because envToken is
+  /// the RESOLVED names are checked for uniqueness, because envToken is
   /// LOSSY: it collapses any run of non-alphanumerics to `_`, so
   /// `stripe$test` and an untagged instance of a `stripe-test` api both
   /// derive `stripe_test.apikey` and would silently share one
   /// credential.
   ///
   /// Two instances that EXPLICITLY name one secret are not a collision -
-  /// that is the shared-key case the api-level `secret` exists for.
+  /// that is the shared-key case the api-level `secret` exists for. Both
+  /// positions count, the second derived as `.secret` (design 5.1).
   private static func checksecrets(_ sdk: [String: Json], _ profileName: String) throws {
     let refs = sdk.keys.sorted(by: Descriptor.utf8Less)
 
     for ref in refs {
-      let name = sdk[ref]?.get("secret") ?? .null
-      if !name.isNull, !SecretBroker.validname(name.asStr) {
-        throw StationError(
-          "station_secret_name",
-          "profile \"" + profileName + "\" sdk \"" + ref
-            + "\": secret name rejected by sekreto: "
-            + Descriptor.canonicalSerialize(name))
+      let secret = sdk[ref]?.get("secret") ?? .null
+      if !secret.isNull {
+        try Descriptor.checkSecret(secret, "profile \"" + profileName + "\" sdk \"" + ref + "\": ")
       }
     }
 
-    var seen: [String: (ref: String, derived: Bool)] = [:]
-    for ref in refs {
-      let written = (sdk[ref]?.get("secret") ?? .null).asStr ?? ""
-      let derived = written.isEmpty
-      let name = derived ? Descriptor.secretnameDefault(ref) : written
+    // Every first name before any second, so a collision of first names
+    // reads the same whatever the second names hold.
+    var seen: [String: (ref: String, index: Int, derived: Bool)] = [:]
+    for index in Descriptor.secretOrdinals.indices {
+      for ref in refs {
+        let written = Descriptor.writtenSecret(sdk[ref]?.get("secret") ?? .null, index)
+        let derived = nil == written
+        let name = written ?? Descriptor.secretnameDefault(ref, index)
 
-      if let prior = seen[name] {
+        guard let prior = seen[name] else {
+          seen[name] = (ref: ref, index: index, derived: derived)
+          continue
+        }
         if derived || prior.derived {
           throw StationError(
             "station_secret_collision",
-            "profile \"" + profileName + "\": instances \"" + prior.ref
-              + "\" and \"" + ref + "\" both resolve to secret name \""
-              + name + "\", so they would share one credential; name it "
-              + "explicitly on each, or at the api level to share it "
-              + "deliberately (§5.1)")
+            prior.ref == ref
+              ? "profile \"" + profileName + "\": instance \"" + ref + "\" resolves "
+                + "both its credentials to secret name \"" + name + "\", so they "
+                + "would be one value; name the second explicitly too, as a list (§5.1)"
+              : "profile \"" + profileName + "\": instances "
+                + credentialOf(prior.ref, prior.index) + " and " + credentialOf(ref, index)
+                + " both resolve to secret name \"" + name + "\", so they would share "
+                + "one credential; name it explicitly on each, or at the api level to "
+                + "share it deliberately (§5.1)")
         }
-      } else {
-        seen[name] = (ref: ref, derived: derived)
       }
     }
+  }
+
+  private static func credentialOf(_ ref: String, _ index: Int) -> String {
+    return "\"" + ref + "\"" + (0 == index ? "" : " (second credential)")
   }
 }

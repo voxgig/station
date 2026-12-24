@@ -274,12 +274,12 @@ defmodule Voxgig.Station.Shape do
     end)
   end
 
-  # The block's own `secret` holds a NAME, checked here for the whole file
+  # The block's own `secret` holds NAMES, checked here for the whole file
   # at once.
   defp scan_block(bpath, block, found) do
     found =
       if Map.has_key?(block, "secret"),
-        do: secretvalue(block["secret"], bpath <> ".secret", found),
+        do: secretnames(block["secret"], bpath <> ".secret", found),
         else: found
 
     found =
@@ -393,6 +393,30 @@ defmodule Voxgig.Station.Shape do
     tok = Descriptor.envtoken(key)
     low in @credential_keys or Enum.any?(@credential_suffix, &String.ends_with?(tok, &1))
   end
+
+  # One name, or one per credential position.
+  defp secretnames(val, path, found) when is_list(val) do
+    found =
+      if 2 < length(val),
+        do:
+          add(
+            found,
+            :invalid,
+            path <>
+              " lists " <>
+              Integer.to_string(length(val)) <>
+              " secret names, but an instance has at most two credentials (§5.1)"
+          ),
+        else: found
+
+    val
+    |> Enum.with_index()
+    |> Enum.reduce(found, fn {name, i}, found ->
+      secretvalue(name, path <> "." <> Integer.to_string(i), found)
+    end)
+  end
+
+  defp secretnames(val, path, found), do: secretvalue(val, path, found)
 
   defp secretvalue(val, path, found) do
     cond do

@@ -511,6 +511,16 @@ final class DeclarativeTest: XCTestCase {
     XCTAssertEqual(["taskpad$a", "taskpad$b"], strings(both.get("warmed")))
   }
 
+  func testWarmAsksForTheFirstNameAListOfSecretNamesWrites() throws {
+    setenv("SHARED_APIKEY", "sk-shared", 1)
+    let st = try profileStation(
+      #", "api": { "taskpad": { "secret": ["shared.apikey", "shared.pass"] } },"#
+        + #" "sdk": { "taskpad$a": {}, "taskpad$b": { "secret": [] } }"#)
+    let warm = st.warm()
+    XCTAssertEqual(["taskpad$a"], strings(warm.get("warmed")))
+    XCTAssertEqual(["taskpad$b"], strings(warm.get("missed")))
+  }
+
   // Warm resolves one secret once, for every instance that reads it.
   func testWarmFillsTheValueEveryInstanceSharingTheSecretReads() throws {
     let blocks =

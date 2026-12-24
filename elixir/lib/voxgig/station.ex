@@ -409,26 +409,19 @@ defmodule Voxgig.Station do
 
     declared = declared_ref(state, name)
     block = Profile.block_of(state.profile, declared)
+    option = Descriptor.secret_option(declared, mapof(ident)["secret"])
     auth = descriptor["auth"]
     options = mapof(options)
     rung = Construct.rung_of(auth, Construct.switched_off(options), mapof(block)["resolve"])
 
-    # Secret name precedence: the feature option (in-code, design
-    # station.md 9 config.options.secret) beats the block, which beats the
-    # default derived from the declared instance.
     secretnames =
       if "none" == rung,
         do: [],
         else:
           auth["credential"]
           |> Enum.with_index()
-          |> Enum.map(fn
-            {_, 0} ->
-              first_non_empty([mapof(ident)["secret"], mapof(block)["secret"]]) ||
-                Descriptor.secretname_default(declared)
-
-            {_, i} ->
-              Descriptor.secretname_default(declared, i)
+          |> Enum.map(fn {_, i} ->
+            Descriptor.secretname_of(declared, i, mapof(block)["secret"], option)
           end)
 
     binding = %{
@@ -651,12 +644,9 @@ defmodule Voxgig.Station do
     declared = declared_ref(state, name)
 
     case entry && Enum.at(entry.secretnames, index) do
-      nil when 0 == index ->
-        first_non_empty([mapof(Profile.block_of(state.profile, declared))["secret"]]) ||
-          Descriptor.secretname_default(declared)
-
       nil ->
-        Descriptor.secretname_default(declared, index)
+        block = Profile.block_of(state.profile, declared)
+        Descriptor.secretname_of(declared, index, mapof(block)["secret"])
 
       secretname ->
         secretname
@@ -1412,10 +1402,6 @@ defmodule Voxgig.Station do
     do: if(Keyword.keyword?(v), do: strmap(Map.new(v)), else: %{})
 
   defp strmap(_), do: %{}
-
-  defp first_non_empty(vals) do
-    Enum.find(vals, fn v -> is_binary(v) and v != "" end)
-  end
 
   @doc false
   def now_ms, do: System.system_time(:millisecond)

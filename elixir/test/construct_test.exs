@@ -244,6 +244,68 @@ defmodule Voxgig.Station.ConstructTest do
     assert "lob.apikey" == hd(Station.plugins(st))["secretname"]
   end
 
+  @basic %{
+    "needs" => ["username", "password"],
+    "options" => %{"auth" => %{"prefix" => "Basic"}, "server" => %{}},
+    "schemes" => [
+      %{"kind" => "basic", "name" => "BasicAuth", "needs" => ["username", "password"], "auth" => %{"prefix" => "Basic"}}
+    ]
+  }
+
+  test "Basic: the profile names both credentials by position, and the feature option replaces them whole" do
+    values = %{"LOB_USER" => "alice", "LOB_PASS" => "open sesame", "LOB_ADMIN" => "root", "LOB_SECRET" => "derived"}
+    Enum.each(values, fn {k, v} -> System.put_env(k, v) end)
+    on_exit(fn -> Enum.each(Map.keys(values), &System.delete_env/1) end)
+
+    sent = fn secret, opts ->
+      Station.reset_factories()
+      {config, wire} = scenario("lob", @basic, fn _table -> %{} end)
+      Station.provide("lob", config, &TableSDK.new/1)
+
+      st =
+        Station.new(%{
+          "proxy" => "off",
+          "config" => %{"station" => 1, "profiles" => %{"default" => %{"sdk" => %{"lob" => %{"secret" => secret}}}}}
+        })
+
+      client = if nil == opts, do: Station.sdk(st, "lob"), else: Station.connect(st, TableSDK, opts)
+      call(client)
+      first = hd(Station.plugins(st))["secretname"]
+      Station.close(st)
+      [%{"headers" => %{"authorization" => "Basic " <> composite}}] = wire(wire)
+      [first, Base.decode64!(composite)]
+    end
+
+    station = fn secret -> %{"instance" => "lob", "feature" => %{"station" => %{"secret" => secret}}} end
+
+    assert ["lob.user", "alice:open sesame"] == sent.(["lob.user", "lob.pass"], nil)
+    assert ["lob.user", "alice:derived"] == sent.(["lob.user"], nil)
+    assert ["lob.user", "alice:derived"] == sent.("lob.user", nil)
+    assert ["lob.admin", "root:derived"] == sent.(["lob.user", "lob.pass"], station.("lob.admin"))
+    assert ["lob.user", "alice:open sesame"] == sent.(["lob.user", "lob.pass"], station.(""))
+    assert ["lob.admin", "root:open sesame"] == sent.("lob.user", station.(["lob.admin", "lob.pass"]))
+  end
+
+  test "a station secret option that is not a name or a list of names fails construction" do
+    {config, _wire} = scenario("lob", @basic, fn _table -> %{} end)
+    Station.provide("lob", config, &TableSDK.new/1)
+    st = Station.new(%{"config" => nil, "proxy" => "off"})
+    where = ~s(instance "lob" feature "station" option "secret": )
+
+    for {secret, message} <- [
+          {3, "station_secret_name: " <> where <> "secret name rejected by sekreto: 3"},
+          {["lob.user", 7], "station_secret_name: " <> where <> "second secret name rejected by sekreto: 7"},
+          {["a.b", "c.d", "e.f"], "station_config_invalid: " <> where <> "secret lists 3 secret names"}
+        ] do
+      err =
+        assert_raise Error, fn ->
+          Station.connect(st, TableSDK, %{"instance" => "lob", "feature" => %{"station" => %{"secret" => secret}}})
+        end
+
+      assert String.starts_with?(Exception.message(err), message), Exception.message(err)
+    end
+  end
+
   test "hmac is the SDK's: its key stays and station places nothing" do
     {config, wire} =
       scenario(

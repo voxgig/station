@@ -40,6 +40,70 @@ public enum Descriptor {
     return envToken(slug).lowercased() + (1 == index ? ".secret" : ".apikey")
   }
 
+  /// A block's `secret` names credentials by position; a string is a
+  /// list of one.
+  public static func writtenSecret(_ secret: Json, _ index: Int) -> String? {
+    var name = 0 == index ? secret : .null
+    if let items = secret.asList {
+      name = index < items.count ? items[index] : .null
+    }
+    guard let text = name.asStr, !text.isEmpty else { return nil }
+    return text
+  }
+
+  public static let secretOrdinals = ["first", "second"]
+
+  /// A profile's `secret` and the station feature's option are checked
+  /// alike: one name, or a list of at most two, each a name sekreto
+  /// accepts.
+  public static func checkSecret(_ secret: Json, _ prefix: String) throws {
+    guard let items = secret.asList else {
+      if !SecretBroker.validname(secret.asStr) {
+        throw StationError(
+          "station_secret_name",
+          prefix + "secret name rejected by sekreto: " + canonicalSerialize(secret))
+      }
+      return
+    }
+    if secretOrdinals.count < items.count {
+      throw StationError(
+        "station_config_invalid",
+        prefix + "secret lists " + String(items.count) + " secret names, but an "
+          + "instance has at most two credentials (§5.1)")
+    }
+    for (index, name) in items.enumerated() where !SecretBroker.validname(name.asStr) {
+      throw StationError(
+        "station_secret_name",
+        prefix + secretOrdinals[index] + " secret name rejected by sekreto: "
+          + canonicalSerialize(name))
+    }
+  }
+
+  /// The station feature's own `secret` option: unset when null or '', its
+  /// default, and otherwise checked, since the SDK passes any value
+  /// through.
+  public static func secretOption(_ ref: String, _ option: Json) throws -> Json? {
+    if option.isNull || "" == option.asStr {
+      return nil
+    }
+    try checkSecret(option, "instance \"" + ref + "\" feature \"station\" option \"secret\": ")
+    return option
+  }
+
+  /// The name of an instance's credential at a position: the one its
+  /// block's `secret` writes there, else the one derived from its ref.
+  public static func secretnameOf(_ ref: String, _ index: Int, _ secret: Json) -> String {
+    return writtenSecret(secret, index) ?? secretnameDefault(ref, index)
+  }
+
+  /// The option replaces the block's whole wherever it is set.
+  public static func secretnameOf(
+    _ ref: String, _ index: Int, _ secret: Json, _ option: Json
+  ) throws -> String {
+    let governing = try secretOption(ref, option) ?? secret
+    return secretnameOf(ref, index, governing)
+  }
+
   /// The kinds of credential station knows how to place.
   static let kinds: Set<String> = ["apikey", "bearer", "basic", "hmac"]
 

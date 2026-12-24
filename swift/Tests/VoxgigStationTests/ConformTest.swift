@@ -634,7 +634,9 @@ func opRef(_ op: OJson) -> OpRef? {
 func drivers() -> [(String, Subject)] {
   let secretname: Subject = { args in
     let slug = args[0].get("slug").asstr ?? ""
-    let secretname = Descriptor.secretnameDefault(slug, whole(args[0].get("index")))
+    let secretname = try Descriptor.secretnameOf(
+      slug, whole(args[0].get("index")), given(args[0].get("secret")) ?? .null,
+      given(args[0].get("option")) ?? .null)
     return OJson.mapOf([
       ("envtoken", .str(Descriptor.envToken(slug))),
       ("secretname", .str(secretname)),
