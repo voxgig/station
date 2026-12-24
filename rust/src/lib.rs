@@ -27,7 +27,8 @@ pub use crate::construct::{
     Stripped, CREDENTIAL_OPTIONS,
 };
 pub use crate::descriptor::{
-    canonical_serialize, envtoken, normalize_descriptor, secretname_at, secretname_default,
+    canonical_serialize, check_secret, envtoken, normalize_descriptor, secret_option,
+    secretname_at, secretname_default, secretname_of, written_secret, SECRET_ORDINALS,
 };
 pub use crate::error::{is_known_code, StationError};
 pub use crate::events::{ErrEvent, EventBuffer, HttpEvent, OpEvent, StationEvent, TapFn};

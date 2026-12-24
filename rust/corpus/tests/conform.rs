@@ -16,9 +16,9 @@ use voxgig_station::{
     allow_check, bind, block_of, canonical_serialize, check_features, check_pin, credential_options,
     envtoken, feature_names, feature_sources, instance_options, instance_ref, is_known_code, jget,
     jlist, jmap, jobj, jstr, jtext, merge_features, normalize_config, normalize_descriptor,
-    parse_config, placeholder_for, resolve_order, resolve_profile, secretname_at, validate_config,
-    BindSpec, Binding, Body, Call, ConfigSource, Failure, Json, OpRef, Place, Station,
-    StationOptions, Way,
+    parse_config, placeholder_for, resolve_order, resolve_profile, secret_option, secretname_of,
+    validate_config, BindSpec, Binding, Body, Call, ConfigSource, Failure, Json, OpRef, Place,
+    Station, StationOptions, Way,
 };
 
 // Find the shared spec by walking up from this crate (the station repo
@@ -696,7 +696,10 @@ fn drivers() -> Vec<(&'static str, Subject)> {
     let secretname: Subject = Rc::new(|args: &[OJson]| {
         let slug = args[0].get("slug").asstr().unwrap_or("").to_string();
         let index = args[0].get("index").asnum().unwrap_or(0.0) as usize;
-        let name = secretname_at(&slug, index);
+        let option = secret_option(&slug, o2sopt(&args[0].get("option")).as_ref())
+            .map_err(|err| err.to_string())?;
+        let secret = o2sopt(&args[0].get("secret"));
+        let name = secretname_of(&slug, index, secret.as_ref(), option.as_ref());
         let envkey = voxgig_sekreto_envkey(&name);
         Ok(OJson::map(vec![
             ("envtoken", OJson::Str(envtoken(&slug))),

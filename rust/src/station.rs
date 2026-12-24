@@ -12,7 +12,7 @@ use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 use crate::allow::{allow_check, allow_refusal, OpRef};
 use crate::attach::{app_name, base64, route, ATTACH_WAIT};
 use crate::construct::{classify, credential_options, option_value, place_of, rung_of, strip, switched_off, Place};
-use crate::descriptor::{canonical_serialize, normalize_descriptor, secretname_at, secretname_default};
+use crate::descriptor::{canonical_serialize, normalize_descriptor, secret_option, secretname_of};
 use crate::error::{is_known_code, StationError};
 use crate::events::{ErrEvent, EventBuffer, StationEvent, TapFn};
 use crate::factory::{factory_for, provide, Factory, FactoryEntry};
@@ -518,18 +518,17 @@ impl Station {
 
         let block = self.block_for(&name);
         let auth = jget(&descriptor, "auth").cloned();
-        let rung = rung_of(auth.as_ref(), switched_off(options), &jstr(&block, "resolve"));
         let declared = self.declared_ref(&name);
+        let option = match secret_option(&declared, jget(fopts, "secret")) {
+            Ok(option) => option,
+            Err(err) => panic!("{}", err),
+        };
+        let rung = rung_of(auth.as_ref(), switched_off(options), &jstr(&block, "resolve"));
         let secretnames: Vec<String> = if "none" == rung {
             Vec::new()
         } else {
             (0..credential_options(auth.as_ref()).len())
-                .map(|i| {
-                    let own = [jstr(fopts, "secret"), jstr(&block, "secret")]
-                        .into_iter()
-                        .find(|given| 0 == i && !given.is_empty());
-                    own.unwrap_or_else(|| secretname_at(&declared, i))
-                })
+                .map(|i| secretname_of(&declared, i, jget(&block, "secret"), option.as_ref()))
                 .collect()
         };
 
@@ -1215,10 +1214,8 @@ impl Station {
 
             let mut secretname = live.map(|entry| entry.secretname.clone()).unwrap_or_default();
             if secretname.is_empty() {
-                secretname = jstr(&self.block_for(&name), "secret");
-            }
-            if secretname.is_empty() {
-                secretname = secretname_default(&self.declared_ref(&name));
+                let secret = jget(&self.block_for(&name), "secret").cloned();
+                secretname = secretname_of(&self.declared_ref(&name), 0, secret.as_ref(), None);
             }
 
             bysecret.entry(secretname).or_default().push(name);

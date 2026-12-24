@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Once;
 
+use voxgig_station::attach::base64;
 use voxgig_station::{
     bind, block_shape, camelify, canonical_serialize, check_features, check_package, config_scope,
     config_shape, config_shape_json, encode_query_value, find_config_file, jget, jobj, jstr,
@@ -646,6 +647,103 @@ fn feature_secret_option_beats_profile_beats_default() {
     );
     station.close();
     Station::reset();
+}
+
+// A Basic API, whose credentials are placed as one composite.
+fn lob_config() -> Json {
+    parse(
+        r#"{
+          "main": { "name": "Lob", "slug": "lob", "version": "0.0.1", "target": "rust" },
+          "feature": { "test": {} },
+          "needs": ["username", "password"],
+          "schemes": [ { "kind": "basic", "name": "BasicAuth", "needs": ["username", "password"],
+            "auth": { "prefix": "Basic" } } ],
+          "options": { "base": "http://api.test", "auth": { "prefix": "Basic" }, "entity": { "todo": {} } },
+          "entity": { "todo": { "fields": [ { "name": "title", "kind": "String" } ],
+            "op": { "list": { "points": [ { "method": "GET", "orig": "/api/todo", "parts": ["api", "todo"] } ] } } } }
+        }"#,
+    )
+}
+
+fn lob_spec(option: Option<Json>) -> BindSpec {
+    let mut lob = spec(Rc::new(()), &["test", "station"]);
+    lob.config = lob_config();
+    if let Some(option) = option {
+        lob.feature_opts = jobj(vec![("active", Json::Bool(true)), ("secret", option)]);
+    }
+    lob
+}
+
+#[test]
+fn basic_names_both_credentials_by_position_and_the_option_replaces_them_whole() {
+    let sent = |secret: &str, option: Option<Json>| {
+        Station::reset();
+        let station = open_station(parse(&format!(
+            r#"{{ "station": 1, "profiles": {{ "default": {{
+                 "secrets": {{ "providers": [ {{ "kind": "memory", "values": {{
+                   "LOB_USER": "alice", "LOB_PASS": "open sesame", "LOB_ADMIN": "root",
+                   "LOB_SECRET": "derived" }} }} ] }},
+                 "sdk": {{ "lob": {{ "secret": {} }} }} }} }} }}"#,
+            secret
+        )));
+        let bound = bind(lob_spec(option)).expect("bound");
+        let headers = BTreeMap::from([(
+            "authorization".to_string(),
+            format!("Basic {}", placeholder_for("lob")),
+        )]);
+        let plan = bound
+            .prepare(None, true, "http://api.test/api/todo", &headers)
+            .expect("plan");
+        let first = station.plugins()[0].secretname.clone();
+        station.close();
+        Station::reset();
+        (first, plan.headers.and_then(|h| h.get("authorization").cloned()))
+    };
+    let basic = |first: &str, pair: &str| {
+        (first.to_string(), Some(format!("Basic {}", base64(pair.as_bytes()))))
+    };
+    let names = |given: &[&str]| Json::List(given.iter().map(|name| jtext(*name)).collect());
+
+    assert_eq!(basic("lob.user", "alice:open sesame"), sent(r#"["lob.user", "lob.pass"]"#, None));
+    assert_eq!(basic("lob.user", "alice:derived"), sent(r#"["lob.user"]"#, None));
+    assert_eq!(basic("lob.user", "alice:derived"), sent(r#""lob.user""#, None));
+    assert_eq!(
+        basic("lob.admin", "root:derived"),
+        sent(r#"["lob.user", "lob.pass"]"#, Some(jtext("lob.admin")))
+    );
+    assert_eq!(
+        basic("lob.user", "alice:open sesame"),
+        sent(r#"["lob.user", "lob.pass"]"#, Some(jtext("")))
+    );
+    assert_eq!(
+        basic("lob.admin", "root:open sesame"),
+        sent(r#""lob.user""#, Some(names(&["lob.admin", "lob.pass"])))
+    );
+}
+
+#[test]
+fn a_station_secret_option_that_is_not_a_name_or_a_list_of_names_fails_construction() {
+    let place = "instance \"lob\" feature \"station\" option \"secret\": ";
+    for (option, message) in [
+        (Json::Num(3.0), format!("station_secret_name: {}secret name rejected by sekreto: 3", place)),
+        (
+            Json::List(vec![jtext("lob.user"), Json::Num(7.0)]),
+            format!("station_secret_name: {}second secret name rejected by sekreto: 7", place),
+        ),
+        (
+            Json::List(vec![jtext("a.b"), jtext("c.d"), jtext("e.f")]),
+            format!("station_config_invalid: {}secret lists 3 secret names", place),
+        ),
+    ] {
+        Station::reset();
+        let station = open_station(parse(r#"{ "station": 1 }"#));
+        let panicked = catch_unwind(AssertUnwindSafe(|| bind(lob_spec(Some(option))).map(|_| ())))
+            .expect_err("refused");
+        let text = panic_text(&panicked);
+        assert!(text.starts_with(&message), "{}", text);
+        station.close();
+        Station::reset();
+    }
 }
 
 // --- ambient / lifecycle ----------------------------------------------------
@@ -1650,6 +1748,36 @@ fn warm_resolves_declared_names_and_misses_the_rest() {
     Station::reset();
 }
 
+
+#[test]
+fn warm_asks_for_the_first_name_a_list_of_secret_names_writes() {
+    let warm = |values: &str| {
+        Station::reset();
+        let station = open_station(parse(&format!(
+            r#"{{ "station": 1, "profiles": {{ "default": {{
+                 "secrets": {{ "providers": [ {{ "kind": "memory", "values": {{ {} }} }} ] }},
+                 "api": {{ "taskpad": {{ "secret": ["shared.key", "shared.pass"] }} }},
+                 "sdk": {{ "taskpad$a": {{}}, "taskpad$b": {{ "secret": [] }} }} }} }} }}"#,
+            values
+        )));
+        let out = station.warm(None);
+        station.close();
+        Station::reset();
+        (out.warmed, out.missed)
+    };
+    let a = vec!["taskpad$a".to_string()];
+    let b = vec!["taskpad$b".to_string()];
+
+    assert_eq!((a.clone(), b.clone()), warm(r#""SHARED_KEY": "k""#));
+    assert_eq!(
+        (vec![], vec!["taskpad$a".to_string(), "taskpad$b".to_string()]),
+        warm(r#""SHARED_PASS": "p""#)
+    );
+    assert_eq!(
+        (vec!["taskpad$a".to_string(), "taskpad$b".to_string()], vec![]),
+        warm(r#""SHARED_KEY": "k", "TASKPAD_B_APIKEY": "b""#)
+    );
+}
 
 #[test]
 fn warm_answers_a_hoisted_credential_for_its_own_instance_alone() {

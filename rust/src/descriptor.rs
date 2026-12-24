@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
+use crate::error::StationError;
 use crate::jsonx::{jget, jobj, js_number, jtext, jtextof};
 
 pub fn envtoken(name: &str) -> String {
@@ -38,6 +40,89 @@ pub fn secretname_default(slug: &str) -> String {
 pub fn secretname_at(slug: &str, index: usize) -> String {
     let suffix = if 1 == index { ".secret" } else { ".apikey" };
     format!("{}{}", envtoken(slug).to_lowercase(), suffix)
+}
+
+/// A block's `secret` names credentials by position; a string is a list of
+/// one.
+pub fn written_secret(secret: Option<&Json>, index: usize) -> Option<String> {
+    let name = match secret {
+        Some(Json::List(items)) => items.get(index),
+        Some(one) if 0 == index => Some(one),
+        _ => None,
+    };
+    match name {
+        Some(Json::Str(text)) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
+pub const SECRET_ORDINALS: [&str; 2] = ["first", "second"];
+
+/// A profile's `secret` and the station feature's option are checked alike:
+/// one name, or a list of at most two, each a name sekreto accepts.
+pub fn check_secret(secret: &Json, place: &str) -> Result<(), StationError> {
+    let rejected = |ordinal: &str, name: &Json| {
+        StationError::new(
+            "station_secret_name",
+            format!(
+                "{}{}secret name rejected by sekreto: {}",
+                place,
+                ordinal,
+                canonical_serialize(name)
+            ),
+        )
+    };
+    let named = |name: &Json| matches!(name, Json::Str(text) if validname(text));
+    let names = match secret {
+        Json::List(names) => names,
+        one if named(one) => return Ok(()),
+        one => return Err(rejected("", one)),
+    };
+    if SECRET_ORDINALS.len() < names.len() {
+        return Err(StationError::new(
+            "station_config_invalid",
+            format!(
+                "{}secret lists {} secret names, but an instance has at most two \
+                 credentials (§5.1)",
+                place,
+                names.len()
+            ),
+        ));
+    }
+    match names.iter().position(|name| !named(name)) {
+        Some(at) => Err(rejected(&format!("{} ", SECRET_ORDINALS[at]), &names[at])),
+        None => Ok(()),
+    }
+}
+
+/// The station feature's own `secret` option: unset when null or '', its
+/// default, and otherwise checked, since the SDK passes any value through.
+pub fn secret_option(
+    reference: &str,
+    option: Option<&Json>,
+) -> Result<Option<Json>, StationError> {
+    match option {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(text)) if text.is_empty() => Ok(None),
+        Some(set) => {
+            let place = format!(
+                "instance \"{}\" feature \"station\" option \"secret\": ",
+                reference
+            );
+            check_secret(set, &place).map(|_| Some(set.clone()))
+        }
+    }
+}
+
+/// The option, as `secret_option` returns it, replaces the block's whole
+/// wherever it is set.
+pub fn secretname_of(
+    reference: &str,
+    index: usize,
+    secret: Option<&Json>,
+    option: Option<&Json>,
+) -> String {
+    written_secret(option.or(secret), index).unwrap_or_else(|| secretname_at(reference, index))
 }
 
 fn legacy_slug(name: &str) -> String {
