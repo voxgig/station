@@ -194,6 +194,37 @@ subtest 'a named instance is constructed with the placeholder (R1)' => sub {
     $station->close;
 };
 
+subtest 'the generated feature passes a list of secret names through to station' => sub {
+    reset_env();
+    my $open = sub {
+        return Voxgig::Station->open( { config => { station => 1, profiles => { default => {
+            secrets => { providers => [ { kind => 'memory', values => { A_B => $APIKEY } } ] },
+        } } } } );
+    };
+    my $secret = [ 'a.b', 'c.d' ];
+
+    my $station = $open->();
+    my $pad = $station->connect( 'TaskpadSDK', { base => $BASE, feature => { station => { secret => $secret } } } );
+    is_deeply( sdk_options($pad)->{feature}{station}{secret}, $secret, 'the SDK keeps the list' );
+    is( $station->plugins->[0]{secretname}, 'a.b', 'station names the first credential from it' );
+    ok( 0 < scalar @{ $pad->Todo->list }, 'and the call carries its value' );
+    $station->close;
+
+    reset_env();
+    my $refused = $open->();
+    my $err = do {
+        local $@;
+        eval { $refused->connect( 'TaskpadSDK', { base => $BASE, feature => { station => { secret => 3 } } } ); 1 }
+          ? undef
+          : $@;
+    };
+    ok( defined $err
+          && 0 == index( "$err", 'station_secret_name: instance "taskpad" feature "station" option "secret": ' ),
+        'a number is refused at construction' )
+      or diag( defined $err ? "$err" : 'not refused' );
+    $refused->close;
+};
+
 subtest 'adopt hoists a resident credential' => sub {
     reset_env();
 

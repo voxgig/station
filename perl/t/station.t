@@ -16,6 +16,7 @@ use File::Basename qw(dirname);
 use File::Spec;
 use File::Temp ();
 use JSON::PP ();
+use MIME::Base64 ();
 use Scalar::Util qw(blessed refaddr reftype);
 use Test::More;
 
@@ -216,6 +217,29 @@ sub reset_env {
     sub config { return $CONFIG }
 }
 
+# One scheme, HTTP Basic, whose two credentials station places as one value.
+{
+
+    package LobSDK;
+    our @ISA    = ('StubSDK');
+    our $CONFIG = {
+        main    => { name => 'Lob', slug => 'lob', version => '1.0.0', target => 'perl' },
+        feature => { test => {} },
+        options => { base => 'http://lob:1', auth => { prefix => 'Basic' } },
+        needs   => [ 'username', 'password' ],
+        schemes => [
+            {
+                kind  => 'basic',
+                name  => 'BasicAuth',
+                needs => [ 'username', 'password' ],
+                auth  => { prefix => 'Basic' }
+            }
+        ],
+        entity => {},
+    };
+    sub config { return $CONFIG }
+}
+
 sub stub_factory {
     return {
         construct => sub { return StubSDK->new( $_[0] ) },
@@ -374,6 +398,88 @@ subtest 'construction hoists a resident credential' => sub {
     is( $res->{status}, 200, 'ok' );
     is( $seen, 'Bearer resident-1', 'the hoisted value goes in its place' );
     is( $st->redact('resident-1'), '[redacted]', 'held for the scrub' );
+};
+
+subtest 'Basic: the profile names both credentials by position, and the feature option replaces them whole' => sub {
+    my $seen;
+    local $StubSDK::INNER = sub { $seen = $_[2]{headers}{authorization}; return ( okres(), undef ) };
+    my $sent = sub {
+        my ( $secret, $opts ) = @_;
+        reset_env();
+        provide( 'lob', { construct => sub { return LobSDK->new( $_[0] ) }, config => $LobSDK::CONFIG } );
+        my $st = Voxgig::Station->new(
+            {
+                config => {
+                    station  => 1,
+                    profiles => {
+                        default => {
+                            secrets => {
+                                providers => [
+                                    {
+                                        kind   => 'memory',
+                                        values => {
+                                            LOB_USER   => 'alice',
+                                            LOB_PASS   => 'open sesame',
+                                            LOB_ADMIN  => 'root',
+                                            LOB_SECRET => 'derived',
+                                        }
+                                    }
+                                ]
+                            },
+                            sdk => { lob => { secret => $secret } },
+                        }
+                    },
+                }
+            }
+        );
+        my $sdk = defined $opts ? $st->connect( 'LobSDK', $opts ) : $st->sdk('lob');
+        my ( undef, $err ) =
+          $sdk->{utility}{fetcher}->( $sdk->{ctx}, 'http://lob:1/x', { method => 'GET', headers => {} } );
+        my $first = $st->plugins->[0]{secretname};
+        $st->close;
+        return [ $first,
+            defined $err ? "$err" : MIME::Base64::decode_base64( substr( $seen // '', length 'Basic ' ) ) ];
+    };
+    my $option = sub { return { instance => 'lob', feature => { station => { secret => $_[0] } } } };
+
+    is_deeply( $sent->( [ 'lob.user', 'lob.pass' ] ), [ 'lob.user', 'alice:open sesame' ], 'both named' );
+    is_deeply( $sent->( ['lob.user'] ), [ 'lob.user', 'alice:derived' ], 'a list of one' );
+    is_deeply( $sent->('lob.user'), [ 'lob.user', 'alice:derived' ], 'a string is a list of one' );
+    is_deeply( $sent->( [ 'lob.user', 'lob.pass' ], $option->('lob.admin') ),
+        [ 'lob.admin', 'root:derived' ], 'the option replaces the list whole' );
+    is_deeply( $sent->( [ 'lob.user', 'lob.pass' ], $option->('') ),
+        [ 'lob.user', 'alice:open sesame' ], 'an empty option is unset' );
+    is_deeply( $sent->( 'lob.user', $option->( [ 'lob.admin', 'lob.pass' ] ) ),
+        [ 'lob.admin', 'root:open sesame' ], 'a list option names both' );
+};
+
+subtest 'a station secret option that is not a name or a list of names fails construction' => sub {
+    reset_env();
+    provide( 'lob', { construct => sub { return LobSDK->new( $_[0] ) }, config => $LobSDK::CONFIG } );
+    my $st    = Voxgig::Station->new( { config => undef } );
+    my $where = 'instance "lob" feature "station" option "secret": ';
+    for my $case (
+        [ 3,                     'station_secret_name: ' . $where . 'secret name rejected by sekreto: 3' ],
+        [ [ 'lob.user', 7 ],     'station_secret_name: ' . $where . 'second secret name rejected by sekreto: 7' ],
+        [ [ 'a.b', 'c.d', 'e.f' ], 'station_config_invalid: ' . $where . 'secret lists 3 secret names' ],
+      )
+    {
+        my ( $secret, $message ) = @$case;
+        my $err = do {
+            local $@;
+            eval { $st->connect( 'LobSDK', { instance => 'lob', feature => { station => { secret => $secret } } } ); 1 }
+              ? undef
+              : $@;
+        };
+        ok( defined $err && 0 == index( "$err", $message ), $message ) or diag( defined $err ? "$err" : 'no error' );
+    }
+    $st->close;
+
+    # Perl's scalars are untyped: the number is refused, the string "3" is a name.
+    my $named = Voxgig::Station->new( { config => undef } );
+    $named->connect( 'LobSDK', { instance => 'lob', feature => { station => { secret => '3' } } } );
+    is( $named->plugins->[0]{secretname}, '3', 'the string "3" is a name sekreto accepts' );
+    $named->close;
 };
 
 subtest 'an unnamed construction strips the key and says how to hold it' => sub {
@@ -2269,6 +2375,30 @@ subtest 'warm answers a hoisted credential for its own instance alone' => sub {
         { warmed => [ 'gnarly-pets$a', 'gnarly-pets$b' ], missed => [] },
         'the shared secret warms the other'
     );
+};
+
+subtest 'warm asks for the first name a list of secret names writes' => sub {
+    reset_env();
+    provide( 'gnarly-pets', stub_factory() );
+    my $st = Voxgig::Station->new(
+        {
+            config => {
+                station  => 1,
+                profiles => {
+                    default => {
+                        secrets => {
+                            providers => [ { kind => 'memory', values => { SHARED_KEY => 'sk-shared' } } ]
+                        },
+                        api => { 'gnarly-pets' => { secret => [ 'shared.key', 'shared.pass' ] } },
+                        sdk => { 'gnarly-pets$a' => {}, 'gnarly-pets$b' => { secret => [] } },
+                    }
+                },
+            }
+        }
+    );
+    is_deeply( $st->warm, { warmed => ['gnarly-pets$a'], missed => ['gnarly-pets$b'] },
+        'the list\'s first name warms; an empty list derives its own' );
+    $st->close;
 };
 
 subtest 'the broker caches by secret name, not by instance' => sub {

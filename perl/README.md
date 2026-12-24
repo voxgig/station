@@ -137,7 +137,7 @@ Vendoring.
 | `lib/Voxgig/Station/Adapter.pm` | `feature_binding` (both entry paths), the carried adapter, the `PrePoint` refusal |
 | `lib/Voxgig/Station/Construct.pm` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design 3.6) |
 | `lib/Voxgig/Station/Allow.pm` | the allowlist station enforces itself, at `PrePoint` and in its transport (design 16) |
-| `lib/Voxgig/Station/Descriptor.pm` | normalizer + canonical serializer + `envtoken`/`secretname_default` |
+| `lib/Voxgig/Station/Descriptor.pm` | normalizer + canonical serializer + `envtoken` and the secret-name rules (`secretname_of`, `check_secret`) |
 | `lib/Voxgig/Station/Shape.pm` | `normalize_config`, `validate_config`, the defaults tables, and each `api` and `sdk` key held to what its map is keyed by |
 | `lib/Voxgig/Station/Feature.pm` | the feature merge, the feature order, on plugin's sort, the descriptor-derived checker |
 | `lib/Voxgig/Station/Factory.pm` | the process-global factory table and `provide` |

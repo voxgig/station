@@ -15,15 +15,19 @@ package Voxgig::Station::Descriptor;
 
 use strict;
 use warnings;
+use utf8;
 
 use B ();
 use JSON::PP ();
 use POSIX ();
 use Scalar::Util qw(blessed);
 
+use Voxgig::Station::Error ();
+
 use Exporter 'import';
 our @EXPORT_OK = qw(
-  canonical_serialize envtoken normalize_descriptor secretname_default
+  SECRET_ORDINALS canonical_serialize check_secret envtoken normalize_descriptor
+  secret_option secretname_default secretname_of written_secret
 );
 
 # The ONLY way to build an env-var token in station, mirroring sdkgen's
@@ -47,6 +51,71 @@ sub secretname_default {
     my ( $slug, $index ) = @_;
     return lc( envtoken($slug) )
       . ( defined $index && !ref $index && 1 == $index ? '.secret' : '.apikey' );
+}
+
+# A string, as JSON reads one: a number that looks like a name is not.
+sub _isstring {
+    my ($val) = @_;
+    return defined $val && !ref $val && !created_as_number($val) ? 1 : 0;
+}
+
+# A block's `secret` names credentials by position; a string is a list of one.
+sub written_secret {
+    my ( $secret, $index ) = @_;
+    my $name =
+        _islist($secret) ? $secret->[$index]
+      : 0 == $index      ? $secret
+      :                    undef;
+    return _isstring($name) && '' ne $name ? "$name" : undef;
+}
+
+use constant SECRET_ORDINALS => [qw(first second)];
+
+# A profile's `secret` and the station feature's option are checked alike:
+# one name, or a list of at most two, each a name sekreto accepts.
+# Voxgig::Station's bootstrap has loaded Voxgig::Sekreto by the first call.
+sub check_secret {
+    my ( $secret, $where ) = @_;
+    my $valid = sub { _isstring( $_[0] ) && Voxgig::Sekreto::validname( $_[0] ) };
+
+    if ( !_islist($secret) ) {
+        return if $valid->($secret);
+        Voxgig::Station::Error::fail( 'station_secret_name',
+            $where . 'secret name rejected by sekreto: ' . canonical_serialize($secret) );
+    }
+    if ( @{ SECRET_ORDINALS() } < @$secret ) {
+        Voxgig::Station::Error::fail( 'station_config_invalid',
+                $where
+              . 'secret lists '
+              . scalar(@$secret)
+              . ' secret names, but an instance has at most two credentials (§5.1)' );
+    }
+    for my $i ( 0 .. $#$secret ) {
+        next if $valid->( $secret->[$i] );
+        Voxgig::Station::Error::fail( 'station_secret_name',
+                $where
+              . SECRET_ORDINALS->[$i]
+              . ' secret name rejected by sekreto: '
+              . canonical_serialize( $secret->[$i] ) );
+    }
+    return;
+}
+
+# The station feature's own `secret` option: unset when undef or '', its
+# default, and otherwise checked, since the SDK passes any value through.
+sub secret_option {
+    my ( $ref, $option ) = @_;
+    return undef if !defined $option || ( !ref $option && '' eq $option );
+    check_secret( $option, 'instance "' . $ref . '" feature "station" option "secret": ' );
+    return $option;
+}
+
+# The option replaces the block's whole wherever it is set.
+sub secretname_of {
+    my ( $ref, $index, $secret, $option ) = @_;
+    my $given = secret_option( $ref, $option );
+    my $name = written_secret( defined $given ? $given : $secret, $index );
+    return defined $name ? $name : secretname_default( $ref, $index );
 }
 
 # Best-effort slug from a camel name, for SDKs whose embedded config

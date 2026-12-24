@@ -161,7 +161,7 @@ use Voxgig::Station::Construct qw(
 use Voxgig::Station::Error ();
 use Voxgig::Station::Events ();
 use Voxgig::Station::Descriptor qw(
-  canonical_serialize normalize_descriptor secretname_default
+  canonical_serialize normalize_descriptor secret_option secretname_of
 );
 use Voxgig::Station::Factory qw(factory_for);
 use Voxgig::Station::Feature qw(
@@ -740,11 +740,12 @@ sub _register {
     my $profile_plugin = $self->block_for($name);
     my $block = ref($profile_plugin) eq 'HASH' ? $profile_plugin : {};
     my $auth  = $descriptor->{auth};
-    my $rung  = rung_of( $auth, switched_off($options), $block->{resolve} );
 
     # Secret name precedence: the feature option (in-code, design
-    # station.md 9 config.options.secret) beats the profile block, which
-    # beats the INSTANCE-derived default.
+    # station.md 9 config.options.secret) replaces the profile block's
+    # names whole, and a position neither names takes the
+    # INSTANCE-derived default. The SDK passes the option through
+    # untyped, so it is checked here, whatever the rung.
     #
     # 5.1: secretname_default takes the instance name, not the api slug.
     # For an untagged instance the two are the same string, so the
@@ -758,15 +759,13 @@ sub _register {
     # and is NOT used here (7.4): one descriptor is shared by every
     # instance of an api and cannot hold two instance-derived names.
     my $declared = $self->declared_ref($name);
+    my $option   = secret_option( $declared, $fopts->{secret} );
+    my $rung     = rung_of( $auth, switched_off($options), $block->{resolve} );
     my @secretnames =
       'none' eq $rung
       ? ()
-      : map {
-        0 == $_
-          ? _first_non_empty( $fopts->{secret}, $block->{secret} )
-          // secretname_default($declared)
-          : secretname_default( $declared, $_ )
-      } 0 .. $#{ $auth->{credential} };
+      : map { secretname_of( $declared, $_, $block->{secret}, $option ) }
+      0 .. $#{ $auth->{credential} };
 
     my $binding = {
         plugin => $name,
@@ -2004,12 +2003,9 @@ sub warm {
         }
 
         my $secretname = defined $entry ? $entry->{secretname} : undef;
-        if ( !defined $secretname ) {
-            $secretname =
-              _first_non_empty( ref($block) eq 'HASH' ? $block->{secret} : undef );
-            $secretname = secretname_default( $self->declared_ref($name) )
-              unless defined $secretname;
-        }
+        $secretname = secretname_of( $self->declared_ref($name), 0,
+            ref($block) eq 'HASH' ? $block->{secret} : undef )
+          unless defined $secretname;
         push @plan, [ $name, $secretname ];
     }
 

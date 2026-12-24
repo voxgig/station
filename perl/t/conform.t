@@ -80,7 +80,7 @@ use Voxgig::Station::Adapter qw(adapter_feature);
 use Voxgig::Station::Allow qw(allow_check);
 use Voxgig::Station::Construct qw(construct);
 use Voxgig::Station::Descriptor qw(
-  canonical_serialize envtoken normalize_descriptor secretname_default
+  canonical_serialize envtoken normalize_descriptor secretname_of
 );
 use Voxgig::Station::Attach ();
 use Voxgig::Station::Error qw(is_known_code);
@@ -519,7 +519,8 @@ my @DRIVERS = (
     [
         secretname => sub {
             my ($vin) = @_;
-            my $secretname = secretname_default( $vin->{slug}, $vin->{index} );
+            my $secretname = secretname_of( $vin->{slug}, $vin->{index} // 0,
+                denull( $vin->{secret} ), denull( $vin->{option} ) );
             return {
                 envtoken   => envtoken( $vin->{slug} ),
                 secretname => $secretname,
