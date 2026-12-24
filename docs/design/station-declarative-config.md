@@ -768,7 +768,8 @@ rather than by omission. `station.md` §5.2 and §19 say station neither
 extends nor validates sekreto's `ProviderSpec` grammar, so every
 provider sekreto gains is available the day it lands and sekreto's own
 error message is the one the developer sees. Station checks that the
-chain is a list; sekreto checks what is in it.
+chain is a list; sekreto checks what is in it. A memory store's
+`values` are made text on the way, as `station.md` §5.2 says.
 
 ### 4.4 One honest limit, and one closed
 

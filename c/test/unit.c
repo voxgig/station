@@ -689,14 +689,18 @@ static void test_secret_chain(void) {
    miss, so the next store answers. */
 static void test_memory_values(void) {
   static const char* const want[][2] = {
-    {"unit.half", "7.5"}, {"unit.tenth", "0.1"}, {"unit.yes", "true"}, {"unit.none", "from-env"},
+    {"unit.half", "7.5"}, {"unit.tenth", "0.1"}, {"unit.yes", "true"},
+    {"unit.list", "1,,a"}, {"unit.none", "from-env"},
   };
   vxstn_error* err = NULL;
-  vxstn_val* chain = vxstn_parse_json(
-      "[{\"kind\":\"memory\",\"values\":{\"UNIT_HALF\":7.5,\"UNIT_TENTH\":0.1,"
-      "\"UNIT_YES\":true,\"UNIT_NONE\":null}},{\"kind\":\"env\"}]",
+  vxstn_val* config = vxstn_parse_json(
+      "{\"station\":1,\"profiles\":{\"default\":{\"secrets\":{\"providers\":["
+      "{\"kind\":\"memory\",\"values\":{\"UNIT_HALF\":7.5,\"UNIT_TENTH\":0.1,"
+      "\"UNIT_YES\":true,\"UNIT_LIST\":[1,null,\"a\"],\"UNIT_NONE\":null}},"
+      "{\"kind\":\"env\"}]}}}}",
       NULL);
-  vxstn_store* store = vxstn_store_new(chain, NULL, 0, &err);
+  vxstn_val* profile = vxstn_resolve_profile(config, "default", &err);
+  vxstn_store* store = vxstn_store_new(vxstn_map_get(profile, "providers"), NULL, 0, &err);
   size_t i;
   CHECK(NULL != store && NULL == err);
   setenv("UNIT_NONE", "from-env", 1);
@@ -707,7 +711,8 @@ static void test_memory_values(void) {
   }
   unsetenv("UNIT_NONE");
   vxstn_store_free(store);
-  vxstn_val_free(chain);
+  vxstn_val_free(profile);
+  vxstn_val_free(config);
 }
 #endif
 

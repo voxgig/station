@@ -132,8 +132,14 @@ String envkey(dynamic name, [String prefix = '']) {
 String _message(Object err) =>
     err is sekreto.SekretoError ? err.message : err.toString();
 
+// sekreto writes a null among a store's values as the text `null`.
 Map<String, dynamic> _options(dynamic provider) => provider is Map
-    ? {for (final entry in provider.entries) '${entry.key}': entry.value}
+    ? {
+        for (final entry in provider.entries)
+          '${entry.key}': 'values' == entry.key && entry.value is Map
+              ? ({...entry.value as Map}..removeWhere((_, held) => null == held))
+              : entry.value
+      }
     : <String, dynamic>{};
 
 class SecretBroker {

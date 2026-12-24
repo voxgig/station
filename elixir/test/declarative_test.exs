@@ -762,6 +762,20 @@ defmodule Voxgig.Station.DeclarativeTest do
     end
   end
 
+  test "a memory store: a number is its text, and a nil falls through" do
+    provide()
+    weaker = %{"kind" => "memory", "values" => %{@secret => "v-weaker"}}
+
+    for {store, value} <- [
+          {%{"kind" => "memory", "values" => %{@secret => 1.0e-7}}, "1e-7"},
+          {%{kind: "memory", values: %{@secret => 5.0}}, "5"},
+          {%{"kind" => "memory", "values" => %{@secret => nil}}, "v-weaker"}
+        ] do
+      assert {_res, nil} = send_one(chain_station([store, weaker]))
+      assert_received {:sent, %{"headers" => %{"authorization" => ^value}}}, inspect(store)
+    end
+  end
+
   test "a mini vault answers once its definition is handed in, and a key reads only its grant" do
     provide()
     {file, handle} = vault(scratch())

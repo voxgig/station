@@ -45,6 +45,17 @@ export const BLOCK_SHAPE = {
 const ismap = (v: any): boolean =>
   null != v && 'object' === typeof v && !Array.isArray(v)
 
+// sekreto's memory store hands a value on as the config holds it, and a
+// credential is text. A null is no value, and stays one.
+function textvalues(provider: any): any {
+  const held = provider?.values
+  const kept = (v: any) => null == v || 'string' === typeof v
+  if (!ismap(held) || 'function' === typeof provider.lookup ||
+    Object.values(held).every(kept)) { return provider }
+  const texts = Object.entries(held).map(([k, v]) => [k, kept(v) ? v : String(v)])
+  return { ...provider, values: Object.fromEntries(texts) }
+}
+
 function blocks(map: any): any {
   if (!ismap(map)) { return undefined }
   const out: any = {}
@@ -62,8 +73,9 @@ export function resolveProfile(
   const overlay: any = 'default' === profileName
     ? {} : (profiles[profileName] || {})
 
-  const providers = overlay.secrets?.providers ?? base.secrets?.providers ??
+  const chain = overlay.secrets?.providers ?? base.secrets?.providers ??
     [{ kind: 'env' }]
+  const providers = Array.isArray(chain) ? chain.map(textvalues) : chain
 
   // Plugin raises its own error on a key outside the ref grammar, and a
   // profile resolved without validation must still refuse it as station.

@@ -9,9 +9,11 @@
 // A port of typescript/src/profile.ts, which is canonical.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 
@@ -465,6 +467,10 @@ namespace Voxgig.Station
                     new Dictionary<string, object> { ["kind"] = "env" },
                 };
             }
+            if (providers is IList chain)
+            {
+                providers = chain.Cast<object>().Select(TextValues).ToList();
+            }
 
             Dictionary<string, object> baseApi =
                 Descriptor.AsMap(baseProfile.GetValueOrDefault("api"));
@@ -527,6 +533,24 @@ namespace Voxgig.Station
                 ["api"] = api,
                 ["sdk"] = sdk,
             };
+        }
+
+        // sekreto's memory store reads a Dictionary<string, object> alone, and
+        // hands a value on in .NET's spelling. A null is no value, and stays one.
+        private static object TextValues(object provider)
+        {
+            if (!(Descriptor.GetProp(provider, "values") is IDictionary held)
+                || (held is Dictionary<string, object> map
+                    && map.Values.All(value => null == value || value is string)))
+            {
+                return provider;
+            }
+            Dictionary<string, object> texts = new Dictionary<string, object>();
+            foreach (DictionaryEntry entry in held)
+            {
+                texts[entry.Key.ToString()] = null == entry.Value ? null : Attach.StringText(entry.Value);
+            }
+            return new Dictionary<string, object>(Descriptor.AsMap(provider)) { ["values"] = texts };
         }
 
         // A configured secret name sekreto would reject is caught at

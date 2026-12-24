@@ -323,9 +323,12 @@ every language, and can ship in 0.3.x:
   daemon sent a path parameter of `.` or `..`, which a generated SDK
   refuses, so that a server read the path as another route. It refuses
   one now (W2.31).
-- Found while W2.30 was prepared, with no issue: a memory store's value
-  that is a number or a boolean reaches the canonical's scrub as it is,
-  which raises (W2.32).
+- Found while W2.30 was prepared, with no issue: a memory store in
+  `station.json` may hold a number, and the canonical raised where one
+  goes in a URL's query, go refused the chain and rust asked the next
+  store. For a null, go and elixir sent an empty credential and dart the
+  word `null`. Every port and the daemon make text of each value now,
+  and a null is no value (W2.32).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

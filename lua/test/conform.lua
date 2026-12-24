@@ -579,7 +579,7 @@ local DRIVERS = {
   -- The 3.3 merge. A `ref` asks for the options that named instance is
   -- constructed with.
   { 'instance', function(vin)
-    local config = tostation(u.get(vin, 'config'), false)
+    local config = tostation(u.get(vin, 'config'), true)
     local profile = st.resolve_profile(config, u.get(vin, 'profile'))
     local ref = u.get(vin, 'ref')
     if type(ref) ~= 'string' then

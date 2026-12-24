@@ -1945,6 +1945,17 @@ testcase('warm_answers_a_hoisted_credential_for_its_own_instance_alone', functio
         $warm(['SHARED_KEY' => 'sk-shared'], ['solar$a', 'solar$b']));
 });
 
+testcase('a_memory_stores_number_is_its_text_and_a_null_falls_through', function () {
+    $profile = resolve_profile(['station' => 1, 'profiles' => ['default' => ['secrets' => ['providers' => [
+        ['kind' => 'memory', 'values' => ['SOLAR_APIKEY' => 1e-7, 'ODD_APIKEY' => null]],
+        ['kind' => 'memory', 'values' => ['SOLAR_APIKEY' => 'weaker', 'ODD_APIKEY' => 'odd-key']],
+    ]]]]], 'default');
+    $broker = new SecretBroker($profile['providers']);
+    eq('1e-7', $broker->value('solar', 'solar.apikey'));
+    eq('odd-key', $broker->value('odd', 'odd.apikey'));
+    eq('k=[redacted]', $broker->scrub('k=1e-7'));
+});
+
 testcase('warm_runs_no_chain_for_an_instance_the_proxy_resolves', function () {
     putenv('SOLAR_APIKEY=v-1');
     putenv('SOLAR_EU_APIKEY=v-2');

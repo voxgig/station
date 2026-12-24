@@ -37,6 +37,31 @@ func stationJSONFor(t *testing.T, hosts string, resolve string, capture string) 
 	return path
 }
 
+func TestAMemoryStoresValuesAreTextAndANullFallsThrough(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "station.json")
+	text := `{"station": 1, "profiles": {"default": {"secrets": {"providers": [
+		{"kind": "memory", "values": {"N_KEY": 1e21, "B_KEY": true, "L_KEY": [1, null, "a"], "T_KEY": "t", "GONE_KEY": null}},
+		{"kind": "memory", "values": {"N_KEY": "weaker", "GONE_KEY": "weaker"}}]}}}}`
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadStationConfig(path, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	brk, err := newBroker(cfg.Providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"n.key": "1e+21", "b.key": "true", "l.key": "1,,a", "t.key": "t", "gone.key": "weaker",
+	} {
+		if got, err := brk.value("unit", name); err != nil || got != want {
+			t.Errorf("%s = %q (%v), want %q", name, got, err, want)
+		}
+	}
+}
+
 func TestConfigWithAnUnpairedSurrogateEscapeIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "station.json")
 	text := `{"station": 1, "profiles": {"default": {"sdk": {` +
