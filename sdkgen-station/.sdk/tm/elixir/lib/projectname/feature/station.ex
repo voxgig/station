@@ -1,7 +1,7 @@
 # ProjectName SDK station feature
 #
 # Binds this SDK to a voxgig/station control surface: registration,
-# wire-truth http events, and placeholder credential injection. Thin by
+# wire-truth http events, and credential placement at the transport. Thin by
 # design - all logic it calls lives in the station library (station
 # design §2, which the application installs beside the SDK);
 # Voxgig.Station.Adapter.feature_binding resolves the station from
@@ -39,10 +39,18 @@ defmodule ProjectName.Feature.Station do
 
   # Hook bridge (station design §3 item 3): operation semantics
   # correlated with the HTTP events via the per-op id on the SDK's own
-  # ctx. Hook dispatch ignores return values.
+  # ctx. An allowlist refusal at PrePoint becomes this SDK's own error at
+  # ctx.out.point, which ends the operation before its request (station
+  # design §16).
   defp run_hook(f, name, ctx) do
     binding = S.getprop(f, "_binding")
-    if binding != nil, do: apply(adapter(), :hook, [binding, name, ctx])
+    refused = if binding != nil, do: apply(adapter(), :hook, [binding, name, ctx])
+    out = if is_exception(refused), do: S.getprop(ctx, "out")
+
+    if S.ismap(out) do
+      S.setprop(out, "point", ProjectName.Context.make_error(ctx, refused.code, Exception.message(refused)))
+    end
+
     nil
   end
 

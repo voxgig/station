@@ -10,7 +10,7 @@
 # about the SDKs' struct nodes (Voxgig.Station.Adapter converts).
 
 defmodule Voxgig.Station.Descriptor do
-  alias Voxgig.Station.{Attach, Secrets}
+  alias Voxgig.Station.{Attach, Error, Secrets}
 
   # The ONLY way to build an env-var token in station, mirroring sdkgen's
   # packageMeta envToken exactly: 'gnarly-pets' -> 'GNARLY_PETS'. The
@@ -24,11 +24,85 @@ defmodule Voxgig.Station.Descriptor do
   end
 
   # The default sekreto name for a plugin (design station.md 5.1):
-  # envtoken(slug) lowercased, plus '.apikey'. sekreto's envkey() then
-  # yields exactly the env var the SDK's README documents:
-  # gnarly_pets.apikey -> GNARLY_PETS_APIKEY.
-  def secretname_default(slug) do
-    String.downcase(envtoken(slug)) <> ".apikey"
+  # envtoken(slug) lowercased, plus '.apikey', or '.secret' for a second
+  # credential. sekreto's envkey() then yields exactly the env var the SDK's
+  # README documents: gnarly_pets.apikey -> GNARLY_PETS_APIKEY. omni reads
+  # every number as a float, so the index compares by value.
+  def secretname_default(slug, index \\ nil) do
+    String.downcase(envtoken(slug)) <> if(1 == index, do: ".secret", else: ".apikey")
+  end
+
+  # A block's `secret` names credentials by position; a string is a list of one.
+  def written_secret(secret, index) do
+    name =
+      cond do
+        is_list(secret) -> Enum.at(secret, index)
+        0 == index -> secret
+        true -> nil
+      end
+
+    if is_binary(name) and "" != name, do: name, else: nil
+  end
+
+  @secret_ordinals ["first", "second"]
+
+  def secret_ordinals, do: @secret_ordinals
+
+  # A profile's `secret` and the station feature's option are checked alike:
+  # one name, or a list of at most two, each a name sekreto accepts.
+  def check_secret(secret, where) when is_list(secret) do
+    if length(@secret_ordinals) < length(secret) do
+      Error.fail(
+        "station_config_invalid",
+        where <>
+          "secret lists " <>
+          Integer.to_string(length(secret)) <>
+          " secret names, but an instance has at most two credentials (§5.1)"
+      )
+    end
+
+    secret
+    |> Enum.zip(@secret_ordinals)
+    |> Enum.each(fn {name, ordinal} ->
+      if not Secrets.validname(name) do
+        Error.fail(
+          "station_secret_name",
+          where <> ordinal <> " secret name rejected by sekreto: " <> canonical_serialize(name)
+        )
+      end
+    end)
+  end
+
+  def check_secret(secret, where) do
+    if not Secrets.validname(secret) do
+      Error.fail(
+        "station_secret_name",
+        where <> "secret name rejected by sekreto: " <> canonical_serialize(secret)
+      )
+    end
+  end
+
+  # The station feature's own `secret` option: unset when nil or '', its
+  # default, and otherwise checked, since the SDK passes any value through.
+  def secret_option(_ref, option) when option in [nil, ""], do: nil
+
+  def secret_option(ref, option) do
+    check_secret(
+      option,
+      "instance \"" <> to_string(ref) <> "\" feature \"station\" option \"secret\": "
+    )
+    option
+  end
+
+  # The option replaces the block's whole wherever it is set.
+  def secretname_of(ref, index, secret \\ nil, option \\ nil) do
+    governing =
+      case secret_option(ref, option) do
+        nil -> secret
+        set -> set
+      end
+
+    written_secret(governing, index) || secretname_default(ref, index)
   end
 
   # Best-effort slug from a camel name, for SDKs whose embedded config
@@ -66,7 +140,11 @@ defmodule Voxgig.Station.Descriptor do
     version = text(main["version"], "0.0.0")
     target = text(main["target"], "unknown")
 
-    svr = mmap(options["server"])
+    svr =
+      case mmap(options["server"]) do
+        %{"variable" => variable} when is_map(variable) and not is_struct(variable) -> variable
+        server -> server
+      end
 
     server =
       svr
@@ -75,24 +153,7 @@ defmodule Voxgig.Station.Descriptor do
       |> Enum.sort()
       |> Enum.map(fn k -> %{"name" => k, "value" => Attach.js_string(svr[k])} end)
 
-    auth_active = nil != options["auth"]
-
-    auth = %{
-      "active" => auth_active,
-      "prefix" => text_or_none(mget(options["auth"], "prefix")),
-      "secretname" => secretname_default(slug)
-    }
-
-    # sdkgen writes these only where they differ from a header named Authorization.
-    auth =
-      if auth_active do
-        Enum.reduce(["name", "in"], auth, fn key, acc ->
-          value = mget(options["auth"], key)
-          if nonempty?(value), do: Map.put(acc, key, value), else: acc
-        end)
-      else
-        auth
-      end
+    auth = auth_of(config, options["auth"], slug)
 
     entities =
       mmap(mget(config, "entity"))
@@ -124,6 +185,69 @@ defmodule Voxgig.Station.Descriptor do
 
     {descriptor, warnings}
   end
+
+  # sdkgen writes `auth.name` and `auth.in` only where they differ from a
+  # header named Authorization, and its newer configs `in` on the scheme alone.
+  defp auth_of(config, given, slug) do
+    opts = mmap(given)
+    active = nil != given and false != opts["active"]
+
+    auth = %{
+      "active" => active,
+      "prefix" => text_or_none(opts["prefix"]),
+      "secretname" => secretname_default(slug),
+      "credential" => []
+    }
+
+    if active do
+      primary = primary_scheme(config)
+      where = if nonempty?(opts["in"]), do: opts["in"], else: mget(mget(primary, "auth"), "in")
+      kind = credential_kind(mget(primary, "kind"), opts, where)
+      needs = mget(config, "needs")
+
+      options =
+        cond do
+          is_list(needs) and [] != needs -> needs |> Enum.take(2) |> Enum.map(&Attach.js_string/1)
+          "basic" == kind -> ["apikey", "secret"]
+          true -> ["apikey"]
+        end
+
+      credential =
+        options
+        |> Enum.with_index()
+        |> Enum.map(fn {option, i} ->
+          %{"option" => option, "secretname" => secretname_default(slug, i)}
+        end)
+
+      auth
+      |> put_nonempty("name", opts["name"])
+      |> put_nonempty("in", where)
+      |> Map.merge(%{"kind" => kind, "credential" => credential})
+    else
+      auth
+    end
+  end
+
+  # The scheme whose `needs` are the config's, else the first.
+  defp primary_scheme(config) do
+    schemes = for s <- listv(mget(config, "schemes")), is_map(s) and not is_struct(s), do: s
+    needs = mget(config, "needs")
+    Enum.find(schemes, &(is_list(&1["needs"]) and &1["needs"] == needs)) || List.first(schemes)
+  end
+
+  defp credential_kind(declared, _opts, _where) when declared in ["apikey", "bearer", "basic", "hmac"],
+    do: declared
+
+  defp credential_kind(_declared, opts, where) do
+    cond do
+      true == opts["basic"] -> "basic"
+      "bearer" == String.downcase(text_or_none(opts["prefix"])) and where in [nil, "header"] -> "bearer"
+      true -> "apikey"
+    end
+  end
+
+  defp put_nonempty(map, key, value),
+    do: if(nonempty?(value), do: Map.put(map, key, value), else: map)
 
   # station.md 7.4: each row carries the feature's declared schema and
   # its transport role.

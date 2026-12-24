@@ -2,7 +2,8 @@
 # RUN-SOME: mix test test/exposure_test.exs
 #
 # A port of the activation-entry half of typescript/test/exposure.test.ts,
-# which is canonical: what connect() and the inverted binding hand the SDK.
+# which is canonical: what connect() and the inverted binding hand the SDK
+# (design station.md 3.6).
 # The options are Voxgig.Struct nodes; test_helper.exs loads them.
 
 defmodule Voxgig.Station.ExposureTest do
@@ -26,22 +27,30 @@ defmodule Voxgig.Station.ExposureTest do
   defp entry(options),
     do: Voxgig.Struct.getprop(Voxgig.Struct.getprop(options, "feature"), "station")
 
-  test "connect: the activation entry keeps no caller key" do
-    st = Station.new(%{"config" => nil, "proxy" => "off"})
-    options = Adapter.construct_options(st, %{"apikey" => @secret})
+  defmodule CaptureSDK do
+    def new(options) do
+      send(self(), {:captured, options})
+      :client
+    end
+  end
 
-    assert @secret == Voxgig.Struct.getprop(options, "apikey"), "the SDK still gets its key"
-    refute inspect(Adapter.plain(entry(options))) =~ @secret
+  test "connect: the SDK's options hold no caller key" do
+    st = Station.new(%{"config" => nil, "proxy" => "off"})
+    Station.connect(st, CaptureSDK, %{"apikey" => @secret})
+    assert_received {:captured, options}
+
+    assert nil == Voxgig.Struct.getprop(options, "apikey"), "construction takes the key out"
+    refute inspect(Adapter.plain(options)) =~ @secret
     [adapter] = Adapter.plain(Voxgig.Struct.getprop(options, "extend"))
     refute inspect(adapter) =~ @secret
   end
 
-  test "inverted binding: the activation entry keeps no caller key" do
+  test "inverted binding: the options hold no caller key" do
     st = Station.new(%{"config" => nil, "proxy" => "off"})
-    options = Adapter.binding_options(st, %{"apikey" => @secret})
+    options = Station.options(st, %{"apikey" => @secret})
 
-    assert @secret == Voxgig.Struct.getprop(options, "apikey"), "the SDK still gets its key"
-    refute inspect(Adapter.plain(entry(options))) =~ @secret
-    assert is_function(Voxgig.Struct.getprop(entry(options), "station"), 0)
+    assert nil == Voxgig.Struct.getprop(options, "apikey")
+    refute inspect(Adapter.plain(options)) =~ @secret
+    assert is_function(Voxgig.Struct.getprop(entry(options), "station"), 1)
   end
 end

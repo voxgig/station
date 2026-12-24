@@ -57,25 +57,43 @@ traffic. The authoritative design is
   address's local names and any unexpected `Origin` is rejected, on
   every request including health.
 - **Everything a client registers is untrusted input** (§8.3). The
-  proxy loads its *own* `station.json` and derives hosts allowlists
-  and instance→secret-name mappings from it alone. No first-seen
-  shortcut: instances park in `pending` — capture and
-  library-resolved traffic working — until an explicit
+  proxy loads its *own* `station.json` and derives hosts allowlists,
+  §16's `allow` lists and instance→secret-name mappings from it
+  alone. A profile's `secret` names an instance's first credential,
+  or, as a list, its first and second; a name it does not give is
+  derived by position, `<envtoken>.apikey` and `<envtoken>.secret`
+  (§5.1). No first-seen shortcut: instances park in `pending` —
+  capture and library-resolved traffic working — until an explicit
   `voxgig-station approve <ref>` blesses the base/hosts/name triple.
-  A changed triple re-enters pending. A descriptor can only *narrow*
-  approved policy, never widen it, and never selects a secret.
+  The approval also records the credential's kind, as the
+  registration live at that moment declares it, and `approve` prints
+  it; no later registration changes it. A changed triple re-enters
+  pending. A descriptor can only *narrow* approved policy, never
+  widen it, and never selects a secret: one that switches auth off or
+  names `hmac` has the proxy place nothing. An operation or method
+  the instance's `allow` lists do not admit is `station_op_allow` or
+  `station_method_allow`, checked first, approved or not.
   Off-allowlist egress is `station_host_allow`, and egress for an
   instance in policy mode `block`, the kill switch, is
-  `station_blocked`, whatever its allowlist says.
+  `station_blocked`, whatever its hosts allowlist says.
 - **R2 grants are per instance** (D-2026-08-24-1): issued at
   registration for approved `resolve: proxy` instances, session-bound,
   15m TTL, renewed only by re-registration, revoked per instance. The
   proxy resolves through its own sekreto and injects on the outbound
-  hop; the application process never holds the value. A grant goes
-  once the session it was issued to ends or expires, and is refused,
-  `station_grant_expired`, once its instance's policy has changed
-  since it was issued, by an approval or a revocation: the library
-  registers again, as when a grant expires, under the policy in force.
+  hop; the application process never holds the value. It places the
+  first credential, or, for an instance approved as `basic`, the
+  Base64 of the first, a colon and the second, which reads as empty
+  where no store has it; a store that cannot answer fails the request
+  (§5.3). An instance approved as `hmac` is the SDK's, which signs
+  each request itself: its rung is `none`, and the proxy swaps and
+  places nothing for it. An approval that records no kind, given
+  before any registration or by an older daemon, places the first
+  credential alone; approving again while the instance is registered
+  records it. A grant goes once the session it was issued to ends or
+  expires, and is refused, `station_grant_expired`, once its
+  instance's policy has changed since it was issued, by an approval
+  or a revocation: the library registers again, as when a grant
+  expires, under the policy in force.
 - **The upstream client never follows redirects** (§8.2): a 3xx rides
   back as metadata, so a `Location` off the allowlist cannot pull an
   automatic credentialed follow-up. No MITM, ever — the envelope keeps
@@ -117,7 +135,9 @@ while a daemon answers on it, else `http://127.0.0.1:8299` — and reads the
 bearer token from `--token`, else the token file. A flag may follow the
 instance it names. `approve` talks only
 to the running daemon: the daemon owns approval state, and when it is
-down the verb says how to start it rather than forking the state.
+down the verb says how to start it rather than forking the state. It
+prints what it blessed: the hosts, the secret's name, the kind, and
+for `basic` the second credential's name.
 `revoke` ends every grant an instance holds, through the same daemon.
 Its approval stays, so each library that held one registers again and
 is granted again: revoking rotates the grants, and ends any that has
@@ -195,14 +215,28 @@ All endpoints except `/v1/health` require `Station-Protocol: 1`
 | `DELETE /v1/session` | clean shutdown, idempotent (§3.4); `Station-Session` header |
 | `POST /v1/events` | NDJSON batch into the bounded ring; carries session liveness; never fails an operation (§6) |
 | `GET /v1/tap[?plugin=ref]` | live NDJSON stream, quiet when idle; slow consumers drop, never stall ingest; the daemon's stop ends it |
-| `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe; cut short if it fails upstream) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each placeholder in the URL query, and in headers |
-| `POST /v1/approve/{ref}` | bless the triple (the HTTP surface under the CLI verb) |
+| `POST /v1/forward` | the §8.2 data plane: JSON envelope `{url, method, headers, body}` in, the body a string or `{"base64": …}`; raw upstream body out (chunked, binary-safe; cut short if it fails upstream) with `Station-Status` and per-header `Station-Up-<name>` (repeats preserved); honors `Station-Session`/`Station-Plugin`/`Station-Corr`/`Station-Grant`/`Station-Redact`/`Station-Credential`, placing a grant's value or `Station-Credential`'s at each of the instance's placeholders in the URL query, and in headers, as below. A grant's value, where the request holds none of them, goes where the descriptor's `auth` says, by the `fill` section's rules: a header under its name, with its prefix, unless a value is there; a query parameter, strictly encoded, before the fragment, unless the query has one of that name; a cookie, unless one of that name is there; nothing where `auth` is off. The envelope names no operation, so of §16's `allow` lists only `method` holds a forward |
+| `POST /v1/approve/{ref}` | bless the triple, recording both secret names and the kind the live registration declares (the HTTP surface under the CLI verb) |
 | `DELETE /v1/grants/{ref}` | revoke one instance's grants (`voxgig-station revoke`), answering `{revoked}`, their count; a revoked grant is `station_grant_expired` |
 | `GET /v1/policy/{ref}[?version=N]` | effective policy view; with `version` a long-poll, answered on a change, after 25s, or at once as the daemon stops. An approval or a revocation moves the instance's version, and an attached library holds the poll from its binding's `version` |
 | `GET /v1/status` | sessions, and plugins with live state, mode and isolation rung; per-instance secret resolution (`secretResolution`, by placement probe, never a read); ring fill, capture fill, grants, policy coverage, every bound, uptime, the TCP address and the unix socket it listens on; under `testkit`, the testkit's state |
 | `GET /v1/testkit` | testkit mode only: `{clock, exchanges: [{name, used}], unmatched}` |
 | `POST /v1/testkit/clock` | testkit mode only: `{"advance": "<duration>"}` moves the clock forward |
 | `PUT /v1/testkit/transcript` | testkit mode only: replace the transcript; every exchange unused again, the clock unmoved |
+
+A placeholder takes the instance's value when its ref is the
+instance's own, the one its session registered, or a `create()`
+clone's: the same API, a tag of digits alone, and no instance of that
+ref declared in the proxy-side profile or holding an approval. A clone
+registers as the instance it was made from, and runs as `<api>$<n>`, a
+ref no instance the library declares has. Every other placeholder goes
+upstream byte for byte as sent: a sibling instance's, a tag that is
+not all digits, another API's. One case is read as a clone when it is
+not: an instance the library declares with a tag of digits alone,
+which the proxy-side profile does not declare and no approval names.
+A request through another instance of the same API that carries that
+instance's placeholder gets the value of the instance it goes through,
+where the library would have left the placeholder.
 
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or body
@@ -215,7 +249,8 @@ answer to the client was cut short; replay re-issues the request, so
 proxy placed the instance's credential, which the captured request
 holds only as a placeholder or redacted, so that a replay places it
 again. A capture at depth `meta`, which keeps no request headers,
-names in `credentialHeaders` the ones that carried a credential.
+names in `credentialHeaders` the ones that carried a credential, which
+another instance's placeholder is not.
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
 filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`
@@ -256,16 +291,21 @@ or a boolean, written as the SDK writes it, so `1234567` stays
 refused, as the SDK refuses it, since a server reads such a path as
 another route. `data` goes out as it was given. The canonical point is
 the op's first point that is not an action route (`select.$action`),
-else its first. Under
+else its first. §16's `allow` lists hold it as a library holds an
+entity operation: the operation, admitted by `entity.op:action` (the
+canonical point's `$action`), `entity.op`, `op` or `*`, then the
+method, ahead of the kill switch and the write gates. Under
 `resolve: proxy` the credential goes where the descriptor's `auth`
 says, as the SDK places it: raw in the query parameter or cookie that
 `auth.in` and `auth.name` name, or in the header `auth.name` names
 (`Authorization` when it names none) as `auth.prefix`, a space and the
-value, or the value alone when the prefix is empty. The result's
-`credential` says whether one went, and if not, why: an R1 instance's
-key is the application's, so the proxy holds none for it and an
-upstream 401 says nothing about the key, and an instance not yet
-approved gets none. `station_traffic` returns the newest captures
+value, or the value alone when the prefix is empty; for an instance
+approved as `basic` the value is the composite above, and for `hmac`
+there is none. The result's `credential` says whether one went, and if
+not, why: an R1 instance's key is the application's, so the proxy
+holds none for it and an upstream 401 says nothing about the key, an
+instance not yet approved gets none, and an `hmac` instance signs its
+own. `station_traffic` returns the newest captures
 first, and pages back with `before`; given `cursor`, it reads forward
 instead, oldest first, to follow new traffic. Its `grep` finds text as it
 was sent, `?a=1&b=2` or `{"name":"Mars"}`.
@@ -285,24 +325,25 @@ and results carrying upstream-controlled content are labeled
 instructions.
 
 `station_replay` re-issues one capture through the same policy,
-credential and capture path (§6): `block` refuses it, the hosts policy
-and the envelope's `Host` rule hold, and a mutating capture needs
+credential and capture path (§6): `allow.method` holds it, as a
+capture names no operation, `block` refuses it, the hosts policy and
+the envelope's `Host` rule hold, and a mutating capture needs
 `mutate` and both write gates. Each class of header comes back its own
 way. The credential is placed again by the proxy, at the descriptor's
 place, wherever the captured request held it redacted or as a
-placeholder, or where `injected` says the proxy put it.
+placeholder that takes it, or where `injected` says the proxy put it.
 `Idempotency-Key` is minted afresh, and the result's `dedup` says the
 API sees a new request, not a retry. Anything else the capture lost
 refuses the replay with `station_replay_lossy`: a redacted URL, any
 other redacted header (`Cookie` among them, as it holds more than a
 credential), or a credential the proxy cannot place, an R1 instance's,
-an unapproved one's, or one with no live registration to say where it
-goes. A capture at depth `meta` keeps no request headers, so its replay
-sends none but the credential, and its `notes` say so; a header its
-`credentialHeaders` names is the credential's own place, placed again
-as a redacted one is, or the replay is refused as one would be. A
-body that fails is reported with what the proxy holds and what the
-replay minted scrubbed from its error. `set` changes
+an unapproved one's, an `hmac` one's, or one with no live registration
+to say where it goes. A capture at depth `meta` keeps no request
+headers, so its replay sends none but the credential, and its `notes`
+say so; a header its `credentialHeaders` names is the credential's own
+place, placed again as a redacted one is, or the replay is refused as
+one would be. A body that fails is reported with what the proxy holds
+and what the replay minted scrubbed from its error. `set` changes
 `query.<name>`, `params.<name>`, the path segment that the descriptor's
 point templates place it in, or `body.<path>`, a dotted path into a
 JSON body whose keys keep their order. It never changes the method,
@@ -316,7 +357,8 @@ Every error is `{"error":{"code","message"}}`, codes in §14's house
 grammar. Where the shared catalog (`station/typescript/src/error.ts`,
 pinned by the `errors` corpus section) covers the condition the
 catalog string is used: `station_protocol`, `station_body_limit`,
-`station_host_allow`, `station_blocked`, `station_grant_expired`,
+`station_host_allow`, `station_op_allow`, `station_method_allow`,
+`station_blocked`, `station_grant_expired`,
 `station_secret_no_value`, `station_secret_error`,
 `station_config_invalid`.
 
@@ -347,8 +389,14 @@ read to a library exactly like proxy absence.
 
 - encryption at rest for the capture file (§18)
 - the `record`, `replay` and `mock` policy modes, and `mock --record`
-  and `--replay` (§16: the data plane enforces `block` alone)
+  and `--replay` (§16: of the modes, the data plane enforces `block`
+  alone)
+- `allow.op` on `/v1/forward` and on replay, which needs the operation
+  a request belongs to: neither the envelope nor a capture names it
 - a configured list of one-time headers beside `Idempotency-Key`
+- an exact placeholder match, once each library sends the ref it runs
+  under beside `instance` at `/v1/register`: the proxy then swaps that
+  ref's placeholder alone, a clone's included
 - streaming uploads through the envelope (§18; v1 buffers at 32MB)
 - OTLP export
 - remote/TLS mode (§8.4, gated on the multi-tenancy answer)

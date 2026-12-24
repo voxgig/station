@@ -4,12 +4,13 @@
  * because a library vendored into a generated SDK must not export bare
  * names like `sdup` into that SDK's link.
  *
- * The library is five translation units - the core (voxgig_station.c),
+ * The library is seven translation units - the core (voxgig_station.c),
  * the config shape (voxgig_station_shape.c), feature management
  * (voxgig_station_feature.c), the factory table plus the ref grammar
- * (voxgig_station_factory.c) and the secret store the broker asks
- * (voxgig_station_secrets.c). They share the small string/value helpers
- * below rather than each carrying a copy.
+ * (voxgig_station_factory.c), the secret store the broker asks
+ * (voxgig_station_secrets.c), construction (voxgig_station_construct.c)
+ * and the allowlist (voxgig_station_allow.c). They share the small
+ * string/value helpers below rather than each carrying a copy.
  *
  * The helpers are defined in voxgig_station.c, which is the file every
  * other one already links beside.
@@ -40,6 +41,14 @@ void vxstn_sb_putf(vxstn_sb* sb, const char* fmt, ...);
 /* Map read treating a present null as absent (the ts `null == v`
  * config-surface reads). Borrowed. */
 vxstn_val* vxstn_getk(const vxstn_val* map, const char* key);
+
+/* Removes `key` from the map and returns its value, owned; NULL when
+ * the key is absent. */
+vxstn_val* vxstn_map_take(vxstn_val* map, const char* key);
+
+/* ASCII lower and upper case, in place. */
+void vxstn_lower(char* s);
+void vxstn_upper(char* s);
 
 /* Sorted (byte order) copy of a map's key pointers; caller frees the
  * array, not the strings. */
@@ -85,6 +94,43 @@ size_t vxstn_order_asks(void);
 
 /* Drops every answer kept, so each question is asked again. */
 void vxstn_order_forget(void);
+
+/* Construction (voxgig_station_construct.c, design 3.6). */
+
+/* The credential option ids an active auth names. An owned list. */
+vxstn_val* vxstn_credential_ids(const vxstn_val* auth);
+
+/* Auth is switched off where the options' `auth` is null or not active. */
+bool vxstn_switched_off(const vxstn_val* opts);
+
+/* The options without the credential options and, for a known API key or
+ * bearer token, the placeholder at each id. *calleropts is the options
+ * without `key` too, and *taken every option taken out, whatever its
+ * value. All three owned. */
+vxstn_val* vxstn_strip(const vxstn_val* auth, bool known, const vxstn_val* opts,
+                       const char* placeholder, vxstn_val** calleropts,
+                       vxstn_val** taken);
+
+/* "none", "R1" or "R2". Static. */
+const char* vxstn_rung_of(const vxstn_val* auth, bool switched, const char* resolve);
+
+/* What became of the values construction took out, once the instance's
+ * auth is known: { hoisted, dropped, kept }. Owned. */
+vxstn_val* vxstn_classify(const vxstn_val* auth, const vxstn_val* taken,
+                          const vxstn_val* options, const char* placeholder,
+                          const char* rung);
+
+/* Where the transport puts the placeholder the SDK did not:
+ * { in, name, prefix }, or NULL. Owned. */
+vxstn_val* vxstn_place_of(const vxstn_val* auth, const vxstn_val* opts, const char* rung);
+
+/* The value at a dotted option id, or NULL. Borrowed. */
+const vxstn_val* vxstn_option_at(const vxstn_val* options, const char* id);
+
+/* The allowlist (voxgig_station_allow.c, design 16): the error an
+ * allow_check code is refused with. Owned. */
+vxstn_error* vxstn_allow_refusal(const char* code, const char* plugin,
+                                 const vxstn_val* op, const char* method);
 
 /* The joint ref grammar's rules, as every refusal words them (6.1). */
 #define VXSTN_NAME_RULE \

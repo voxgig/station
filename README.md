@@ -35,28 +35,28 @@ orientation; that directory is the authority.
 
 | port | dir | secrets | tested in CI | declarative config |
 |---|---|---|---|---|
-| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (19 sections), plugin conformance | full declarative front door |
-| JavaScript | `javascript/` | sekreto-js | unit, corpus (19 sections) | full declarative front door |
-| Go | `go/` | sekreto go | unit, corpus (19 sections) | full declarative front door |
-| Python | `python/` | sekreto py | unit, corpus (19 sections) | full declarative front door |
-| Ruby | `ruby/` | sekreto rb | unit, corpus (19 sections) | full declarative front door |
-| PHP | `php/` | sekreto php | unit, corpus (16) | full declarative front door |
-| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (19 sections) | full declarative front door |
-| Java | `java/` | sekreto java | unit, corpus (19 sections) | full declarative front door |
+| TypeScript (canonical) | `typescript/` | sekreto | unit, corpus (22 sections), plugin conformance | full declarative front door |
+| JavaScript | `javascript/` | sekreto-js | unit, corpus (22 sections) | full declarative front door |
+| Go | `go/` | sekreto go | unit, corpus (22 sections) | full declarative front door |
+| Python | `python/` | sekreto py | unit, corpus (22 sections) | full declarative front door |
+| Ruby | `ruby/` | sekreto rb | unit, corpus (22 sections) | full declarative front door |
+| PHP | `php/` | sekreto php | unit, corpus (19 of 22 sections) | full declarative front door |
+| Perl | `perl/` | sekreto perl (vendored into SDKs) | unit, corpus (22 sections) | full declarative front door |
+| Java | `java/` | sekreto java | unit, corpus (22 sections) | full declarative front door |
 | Kotlin | (rides the java library, JVM interop) | — | generation-validated | rides java |
-| C# | `csharp/` | sekreto csharp | unit, corpus (19 sections) | full declarative front door |
-| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
-| Dart | `dart/` | sekreto dart, vendored with the plugin library it imports, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
-| Elixir | `elixir/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached | unit, corpus (19 sections) | full declarative front door |
-| Lua | `lua/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached (vendored into SDKs) | unit, corpus (19 sections) | full declarative front door |
-| Rust | `rust/` | sekreto rust | unit, corpus (19 sections) | full declarative front door |
-| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (16), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
-| C++ (tier C) | `cpp/` | the sekreto a generated SDK compiles with its `secrets` feature; env-only without it (vendored) | unit, corpus (16) | full declarative front door |
+| C# | `csharp/` | sekreto csharp | unit, corpus (22 sections) | full declarative front door |
+| Swift | `swift/` | env-only, or the proxy's when attached | unit, corpus (22 sections) | full declarative front door |
+| Dart | `dart/` | sekreto dart, vendored with the plugin library it imports, or the proxy's when attached | unit, corpus (22 sections) | full declarative front door |
+| Elixir | `elixir/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached | unit, corpus (22 sections) | full declarative front door |
+| Lua | `lua/` | the sekreto a generated SDK carries with its `secrets` feature; env-only without it, or the proxy's when attached (vendored into SDKs) | unit, corpus (22 sections) | full declarative front door |
+| Rust | `rust/` | sekreto rust | unit, corpus (22 sections) | full declarative front door |
+| C (tier C) | `c/` | sekreto c, vendored (the SDK payload takes the SDK's own sekreto where its `secrets` feature is on, and is env-only without) | unit, corpus (19 of 22 sections), secret store | full declarative front door; config arrives in code (`vxstn_open` takes the JSON), so a consumer that reads `station.json` itself is fine |
+| C++ (tier C) | `cpp/` | the sekreto a generated SDK compiles with its `secrets` feature; env-only without it (vendored) | unit, corpus (19 of 22 sections) | full declarative front door |
 
 The declarative-config column is the status the design's §12 promises
 this table. All sixteen ports carry the full front door
 (`station.sdk()`/`create()`/`check()`, struct-validated config,
-feature management) and run the sixteen sections of the conformance
+feature management) and run the nineteen sections of the conformance
 corpus that need no wire client. TypeScript, JavaScript, Go, Python,
 Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua, which attach
 to the proxy, also run the wire's three; the other three pin them as
@@ -68,7 +68,14 @@ against real generated SDKs: `make fixtures` generates them into
 failing rather than skipping when one is missing. `make e2e-test` runs
 TypeScript end to end through the proxy daemon, the quickstarts and the
 agent transcript among them, against the same SDKs. CI's ports job
-generates neither, so there both skip.
+generates neither, so there both skip. Those SDKs come from sdkgen
+4.60, whose SDKs do not yet read their options once, at construction.
+`make fixtures-4.80` and `make fixtures-5.0` generate the TypeScript
+ones with sdkgen 4.80.1 and 5.0.0, under `test/sdk/sdkgen-<generation>/`,
+and `make fixtures-test-4.80` and `make fixtures-test-5.0` run the
+TypeScript suites against them. `make fixtures-5.0
+SDKGEN_HOME=<sdkgen>/ts` links an sdkgen checkout in place of the
+published 5.0.0.
 
 Deferred per the design's §9.1/§17: scala, clojure, haskell, ocaml,
 zig, lean adapters (monolithic feature modules or static reference

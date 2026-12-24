@@ -17,10 +17,14 @@
 // regeneration with this feature is the only retrofit), so binding is
 // the INVERTED form only: the app opens a station (vxstn_open) and
 // constructs the SDK with options.feature.station.active = true; this
-// feature binds to the ambient instance - or to an isolated one handed
-// through the options as a station_handle_value() entry - during
-// construction. No station open -> inert no-op that emits nothing and
-// fails nothing (station design 3.1).
+// feature binds to the ambient instance - or to an isolated one, named
+// by the token vxstn_options() puts in the entry or handed through the
+// options as a station_handle_value() entry - during construction. No
+// station open -> inert no-op that emits nothing and fails nothing
+// (station design 3.1).
+//
+// Registration reads the SDK's options and writes nothing into them
+// (station design 3.6): the credential is placed at the transport.
 //
 // C also cannot throw from init, so guard trips (station_wrap_order,
 // station_bound_twice) fail LOUDLY on the operation path instead: the
@@ -78,6 +82,12 @@ voxgig_value* station_handle_value(vxstn_station* st) {
 
 static vxstn_station* station_resolve(voxgig_value* fopts) {
   voxgig_value* handle = getp(fopts, "station");
+  if (voxgig_is_string(handle)) {
+    vxstn_station* named = vxstn_token_station(voxgig_as_string(handle));
+    if (NULL != named) {
+      return named;
+    }
+  }
   if (voxgig_is_func(handle)) {
     voxgig_value* got = call_vfn(handle, voxgig_new_undef());
     if (voxgig_is_number(got)) {
@@ -105,34 +115,57 @@ static voxgig_value* shallow_copy_map(voxgig_value* m) {
   return out;
 }
 
-// The string headers, as vxstn_inject reads them.
-static vxstn_val* string_headers(voxgig_value* headers) {
-  vxstn_val* strings = vxstn_map();
+// The headers as vxstn_inject reads them: each string, and every other
+// value as a null that keeps its key.
+static vxstn_val* header_view(voxgig_value* headers) {
+  vxstn_val* view = vxstn_map();
   if (voxgig_is_map(headers)) {
     voxgig_map* hm = voxgig_as_map(headers);
     for (size_t i = 0; i < hm->len; i++) {
       voxgig_value* hv = hm->entries[i].value;
-      if (voxgig_is_string(hv)) {
-        vxstn_map_set(strings, hm->entries[i].key, vxstn_str(voxgig_as_string(hv)));
-      }
+      vxstn_map_set(view, hm->entries[i].key,
+                    voxgig_is_string(hv) ? vxstn_str(voxgig_as_string(hv)) : vxstn_null());
     }
   }
-  return strings;
+  return view;
 }
 
-// vxstn_inject's plan written into `senddef`, already a copy: the swapped
-// header values and fetchdef url. Returns the URL to send, malloc'd.
+static bool has_key(voxgig_value* m, const char* key) {
+  if (voxgig_is_map(m)) {
+    voxgig_map* mm = voxgig_as_map(m);
+    for (size_t i = 0; i < mm->len; i++) {
+      if (0 == strcmp(mm->entries[i].key, key)) return true;
+    }
+  }
+  return false;
+}
+
+// vxstn_inject's plan written into `senddef`, already a copy: the headers
+// to send, a key the plan dropped gone and every other value not a string
+// kept as it was, and the fetchdef url. Returns the URL to send, malloc'd.
 static char* station_apply(voxgig_value* senddef, const vxstn_val* plan, bool* placed) {
-  voxgig_value* headers = shallow_copy_map(getp(senddef, "headers"));
-  const vxstn_val* swapped = vxstn_map_get(plan, "headers");
+  voxgig_value* old = getp(senddef, "headers");
+  voxgig_value* headers = voxgig_new_map();
+  const vxstn_val* sent = vxstn_map_get(plan, "headers");
   const vxstn_val* defurl = vxstn_map_get(plan, "defurl");
   const vxstn_val* placedv = vxstn_map_get(plan, "placed");
 
-  for (size_t i = 0; i < swapped->mlen; i++) {
-    voxgig_value* hv = getp(headers, swapped->keys[i]);
-    const char* sv = vxstn_strval(swapped->vals[i]);
-    if (!voxgig_is_string(hv) || 0 != strcmp(sv, voxgig_as_string(hv))) {
-      setp(headers, swapped->keys[i], v_str(sv));
+  if (voxgig_is_map(old)) {
+    voxgig_map* om = voxgig_as_map(old);
+    for (size_t i = 0; i < om->len; i++) {
+      const vxstn_val* pv = vxstn_map_get(sent, om->entries[i].key);
+      voxgig_value* ov = om->entries[i].value;
+      if (NULL == pv) continue;
+      if (vxstn_is_str(pv) && !(voxgig_is_string(ov) && 0 == strcmp(pv->str, voxgig_as_string(ov)))) {
+        setp(headers, om->entries[i].key, v_str(pv->str));
+      } else {
+        setp(headers, om->entries[i].key, voxgig_retain(ov));
+      }
+    }
+  }
+  for (size_t i = 0; NULL != sent && i < sent->mlen; i++) {
+    if (!has_key(old, sent->keys[i]) && vxstn_is_str(sent->vals[i])) {
+      setp(headers, sent->keys[i], v_str(sent->vals[i]->str));
     }
   }
   setp(senddef, "headers", headers);
@@ -143,23 +176,31 @@ static char* station_apply(voxgig_value* senddef, const vxstn_val* plan, bool* p
   return strdup(vxstn_strval(vxstn_map_get(plan, "url")));
 }
 
-// The client's options.feature reduced to {name: {active}} JSON - the
-// only part registration reads - so FUNC handles and mock fixtures
-// never need serializing.
-static char* features_json(Context* ctx) {
-  voxgig_value* reduced = voxgig_new_map();
-  voxgig_value* fmap = to_map(getp(ctx->options, "feature"));
+// The SDK's options as registration reads them, as JSON: features and
+// `system` hold functions and fixtures registration never reads.
+static char* options_json(Context* ctx) {
+  voxgig_value* view = voxgig_new_map();
   char* out;
-  if (voxgig_is_map(fmap)) {
-    voxgig_map* mm = voxgig_as_map(fmap);
+  if (voxgig_is_map(ctx->options)) {
+    voxgig_map* mm = voxgig_as_map(ctx->options);
     for (size_t i = 0; i < mm->len; i++) {
-      bool active = false;
-      get_bool(mm->entries[i].value, "active", &active);
-      setp(reduced, mm->entries[i].key, cmap(1, "active", v_bool(active)));
+      const char* key = mm->entries[i].key;
+      if (0 != strcmp(key, "feature") && 0 != strcmp(key, "system")) {
+        setp(view, key, voxgig_retain(mm->entries[i].value));
+      }
     }
   }
-  out = voxgig_jsonify(reduced, NULL);
+  out = voxgig_jsonify(view, NULL);
   return out ? out : strdup("{}");
+}
+
+// The operation a context names, as the allowlist reads it (station
+// design 16): an action rides the request as `$action`.
+static vxstn_val* op_of(Context* ctx) {
+  const char* input = ctx->op && ctx->op->input ? ctx->op->input : "";
+  voxgig_value* req = 0 == strcmp(input, "data") ? ctx->reqdata : ctx->reqmatch;
+  return vxstn_op_ref(ctx->op ? ctx->op->entity : NULL, ctx->op ? ctx->op->name : NULL,
+                      get_str(req, "$action"));
 }
 
 // The per-op correlation state PrePoint stashed on the SDK's own ctx
@@ -204,11 +245,15 @@ static voxgig_value* station_fetch(Fetcher* self, Context* ctx, const char* url,
   live = ctx->client && ctx->client->mode && 0 == strcmp(ctx->client->mode, "live");
 
   // Every solo refusal is the library's (station design 2.1, 14, 16):
-  // `require` fails the operation path, never the constructor, and a
-  // live request meets the policy mode, the hosts allowlist and a
-  // `resolve: proxy` instance, none of which solo can serve.
+  // the allowlist in any mode, `require` on the operation path, never the
+  // constructor, and for a live request the policy mode, the hosts
+  // allowlist and a `resolve: proxy` instance, none of which solo can
+  // serve. direct() and graphql() name the operation `direct`.
   {
-    vxstn_error* refusal = vxstn_solo_refusal(st, sf->slug, live, url, &has_policy);
+    vxstn_val* op = op_of(ctx);
+    vxstn_error* refusal = vxstn_solo_refusal(st, sf->slug, live, url, op,
+                                              get_str(fetchdef, "method"), &has_policy);
+    vxstn_val_free(op);
     if (NULL != refusal) {
       vxstn_emit_err(st, sf->slug, corr, refusal->code, refusal->message);
       *err = context_make_error(ctx, refusal->code, refusal->message);
@@ -228,18 +273,20 @@ static voxgig_value* station_fetch(Fetcher* self, Context* ctx, const char* url,
     setp(senddef, "redirect", v_str("manual"));
   }
 
-  // Injection: at the last boundary, below every recording feature, and
-  // never into mock transports (station design 3.3) - in test/mock
-  // modes the placeholder rides through untouched, so real credentials
-  // never enter in-memory mock stores. Copy-on-inject (design 5.3).
+  // Placement: the placeholder where the SDK placed no credential, in
+  // any mode, then injection at the last boundary, below every recording
+  // feature, and never into mock transports (station design 3.3, 5.1) -
+  // in test/mock modes the placeholder rides through untouched, so real
+  // credentials never enter in-memory mock stores. Copy-on-inject
+  // (design 5.3).
   {
     vxstn_error* serr = NULL;
-    vxstn_val* strings = string_headers(getp(senddef, "headers"));
+    vxstn_val* view = header_view(getp(senddef, "headers"));
     voxgig_value* defurl = getp(senddef, "url");
-    vxstn_val* plan = vxstn_inject(st, sf->slug, live, url, strings,
+    vxstn_val* plan = vxstn_inject(st, sf->slug, live, url, view,
                                    voxgig_is_string(defurl) ? voxgig_as_string(defurl) : NULL,
                                    &serr);
-    vxstn_val_free(strings);
+    vxstn_val_free(view);
     if (NULL != serr) {
       vxstn_emit_err(st, sf->slug, corr, serr->code, serr->message);
       *err = context_make_error(ctx, serr->code, serr->message);
@@ -340,7 +387,8 @@ static void station_init(Feature* f, Context* ctx, voxgig_value* options) {
   vxstn_binding* binding;
   vxstn_error* err = NULL;
   char* config_json;
-  char* feats_json;
+  char* sdk_json;
+  char* own_json;
 
   sf->options = options;
   sf->active = fopt_bool(options, "active", false);
@@ -394,34 +442,23 @@ static void station_init(Feature* f, Context* ctx, voxgig_value* options) {
   }
 
   // Registration (station design 3 item 1): the descriptor is a view
-  // over the embedded config, serialized across the value-model
+  // over the embedded config, and registration reads the SDK's options
+  // and this feature's own, each serialized across the value-model
   // boundary as JSON.
   config_json = voxgig_jsonify(ctx->config, NULL);
-  feats_json = features_json(ctx);
+  sdk_json = options_json(ctx);
+  own_json = voxgig_jsonify(options, NULL);
   binding = vxstn_register(st, ctx->client ? (void*)ctx->client : (void*)sf,
-                           config_json ? config_json : "{}", feats_json,
-                           fopt_str(options, "secret", ""), &err);
+                           config_json ? config_json : "{}", sdk_json, own_json, &err);
   free(config_json);
-  free(feats_json);
+  free(sdk_json);
+  free(own_json);
   if (NULL == binding) {
     station_bind_fail(sf, ctx, err ? err : vxstn_error_new("station_protocol", "register failed"));
     station_wrap(sf, ctx);
     return;
   }
   sf->slug = strdup(binding->plugin);
-
-  // Credential placement (station design 5.3): from here on the options
-  // and prepare() output hold only the placeholder.
-  {
-    voxgig_value* resident = getp(ctx->options, "apikey");
-    char* planted = vxstn_plant(st, sf->slug,
-                                voxgig_is_string(resident) ? voxgig_as_string(resident) : NULL);
-    if (NULL != planted) {
-      setp(ctx->options, "apikey", v_str(planted));
-      free(planted);
-    }
-  }
-
   vxstn_binding_free(binding);
 
   // Wrap the transport (station design 3 item 2). The wrap covers
@@ -438,9 +475,19 @@ static void station_hook(Feature* f, const char* name, Context* ctx) {
     // The per-operation correlation id, carried on the SDK's own ctx
     // (ctx.out_extra) so the op and http events correlate (design 3).
     char* corr = vxstn_next_corr(sf->st);
+    vxstn_val* op = op_of(ctx);
+    vxstn_error* refused;
     ctx_out_extra_set(ctx, "station$",
                       cmap(2, "corr", v_str(corr), "start",
                            v_num((double)vxstn_now_ms())));
+    // An entity operation the allowlist does not admit fails before its
+    // request, through the SDK's own PrePoint short-circuit (design 16).
+    refused = vxstn_refused(sf->st, sf->slug, corr, op);
+    if (NULL != refused) {
+      ctx_out_set_point_err(ctx, context_make_error(ctx, refused->code, refused->message));
+      vxstn_error_free(refused);
+    }
+    vxstn_val_free(op);
     free(corr);
   } else if (0 == strcmp(name, "PreDone")) {
     station_op_event(sf, ctx, NULL);

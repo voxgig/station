@@ -37,6 +37,8 @@ require_once __DIR__ . '/Events.php';
 require_once __DIR__ . '/Shape.php';
 require_once __DIR__ . '/Profile.php';
 require_once __DIR__ . '/Secrets.php';
+require_once __DIR__ . '/Construct.php';
+require_once __DIR__ . '/Allow.php';
 require_once __DIR__ . '/Feature.php';
 require_once __DIR__ . '/Factory.php';
 require_once __DIR__ . '/Loader.php';
@@ -177,6 +179,13 @@ class Station
     private array $descriptor_cache = [];
     private bool $require_proxy;
     private bool $closed = false;
+    /**
+     * What each construction took out of the options it built, by the
+     * closure its activation entry carries, until registration (3.6).
+     *
+     * @var \WeakMap<\Closure, Taken>
+     */
+    private \WeakMap $pending;
 
     /**
      * Design 6.2's second path, and the front door the docs name.
@@ -310,6 +319,7 @@ class Station
                 ? $this->opts['profile'] : null));
         $this->broker = new SecretBroker($this->profile['providers']);
         $this->buffer = new EventBuffer();
+        $this->pending = new \WeakMap();
 
         $proxy = $this->opts['proxy'] ?? 'auto';
         $this->require_proxy = 'require' === $proxy;
@@ -357,8 +367,7 @@ class Station
     /**
      * Inverted binding (design station.md 3.1): build the plain options
      * array a generated constructor already accepts - the handle and the
-     * activation entry; the profile's per-instance base is applied by
-     * the adapter at init (caller opts still win).
+     * activation entry, with the credential options taken out (3.6).
      *
      * Design 6.1: `options(instanceName?, extra?)`. THE NAME IS OPTIONAL
      * AND LEADING, so every existing `options([...])` call is unchanged
@@ -370,30 +379,54 @@ class Station
     public function options(mixed $a = null, mixed $b = null): array
     {
         $named = is_string($a);
-        $extra = $named ? $b : $a;
-        $extra = is_array($extra) ? $extra : [];
+        $given = $named ? $b : $a;
+        $given = is_array($given) ? $given : [];
         $names = [];
         foreach (['as', 'instance'] as $k) {
-            if (null !== ($extra[$k] ?? null)) {
-                $names[$k] = $extra[$k];
+            if (null !== ($given[$k] ?? null)) {
+                $names[$k] = $given[$k];
             }
         }
         if ($named) {
             $names['instance'] = $a;
         }
-        $ref = named_ref(array_merge(station_entry_of($extra['feature'] ?? null), $names));
-        if (null !== $ref) {
-            $extra = instance_options($this->block_for($ref), $extra);
-        }
+        $ref = named_ref(array_merge(station_entry_of($given['feature'] ?? null), $names));
+        return $this->assemble($ref, $names, $given, false);
+    }
 
-        $own = array_merge([
-            'active' => true,
-            'station' => $this->handle(),
-            'calleropts' => keyless($extra),
-        ], $names);
-        $options = $extra;
-        unset($options['as'], $options['instance']);
-        $options['feature'] = with_station($extra['feature'] ?? null, $own);
+    /**
+     * Design 3.6: what a construction path hands the SDK's constructor.
+     * The values it takes out wait for the registration that names them.
+     *
+     * @param array<string, mixed> $names
+     * @param array<string, mixed> $given
+     * @return array<string, mixed>
+     */
+    private function assemble(?string $ref, array $names, array $given, bool $carry): array
+    {
+        $merged = null === $ref ? $given : instance_options($this->block_for($ref), $given);
+        unset($merged['as'], $merged['instance']);
+        $auth = null === $ref ? null : (factory_for(refapi($ref))['descriptor']['auth'] ?? null);
+        $stripped = strip(is_array($auth) ? $auth : null, is_array($auth), $merged,
+            null === $ref ? '' : placeholder_for($ref));
+        $options = $stripped['options'];
+        $calleropts = $stripped['calleropts'];
+
+        $handle = $this->handle();
+        $this->pending[$handle] = new Taken($stripped['taken'], null !== $ref);
+
+        // Design 6.1: `as` is a TAG, resolved against the api in _register.
+        $options['feature'] = with_station($options['feature'] ?? null, array_merge(
+            ['active' => true, 'station' => $handle, 'calleropts' => $calleropts], $names));
+
+        // The carried adapter rides extend for SDKs generated WITHOUT the
+        // station feature; when the generated class exists the constructor
+        // uses it, and the extend copy's bind is made inert by _bound_entry.
+        if ($carry) {
+            $extend = is_array($options['extend'] ?? null) ? $options['extend'] : [];
+            $extend[] = adapter_feature($handle, $calleropts);
+            $options['extend'] = $extend;
+        }
         return $options;
     }
 
@@ -484,46 +517,56 @@ class Station
         }
 
         $profile_plugin = $this->block_for($name);
+        $auth = $descriptor['auth'];
 
         // Secret name precedence: the feature option (in-code, design
-        // station.md 9 config.options.secret) beats the profile, which
-        // beats the INSTANCE-derived default - and the default takes the
-        // DECLARED ref, not the assigned tag, so every per-request
-        // client of one instance shares one broker cache entry (5.3).
+        // station.md 9 config.options.secret) replaces the profile's
+        // names whole, and a position neither names takes the
+        // INSTANCE-derived default - which takes the DECLARED ref, not
+        // the assigned tag, so every per-request client of one instance
+        // shares one broker cache entry (5.3). The SDK passes the option
+        // through untyped, so it is checked here, whatever the rung.
         //
         // The descriptor's own `auth.secretname` stays the API-level
         // default and is NOT used here (7.4): one descriptor is shared
         // by every instance of an api and cannot hold two
         // instance-derived names.
-        $secretname = first_non_empty(
-            $fopts['secret'] ?? null,
-            is_array($profile_plugin) ? ($profile_plugin['secret'] ?? null) : null)
-            ?? secretname_default($this->declared_ref($name));
+        $declared = $this->declared_ref($name);
+        $option = secret_option($declared, $fopts['secret'] ?? null);
+        $rung = rung_of($auth, switched_off($options),
+            is_array($profile_plugin) ? ($profile_plugin['resolve'] ?? null) : null);
+        $secretnames = [];
+        if ('none' !== $rung) {
+            foreach (array_keys($auth['credential']) as $i) {
+                $secretnames[] = secretname_of($declared, $i,
+                    is_array($profile_plugin) ? ($profile_plugin['secret'] ?? null) : null,
+                    $option);
+            }
+        }
 
-        $auth_active = true === $descriptor['auth']['active'];
-        $via_proxy = is_array($profile_plugin) && 'proxy' === ($profile_plugin['resolve'] ?? null);
-        $rung = $auth_active ? ($via_proxy ? 'R2' : 'R1') : 'none';
         $binding = [
             'plugin' => $name,
             'api' => $api,
             // Design 7.2: two live instances of one api MUST have
             // distinct placeholders or the injection seam cannot tell
             // which credential a header wants.
-            'placeholder' => $auth_active ? placeholder_for($name) : null,
-            'secretname' => $auth_active ? $secretname : null,
+            'placeholder' => 'none' === $rung ? null : placeholder_for($name),
+            'secretname' => $secretnames[0] ?? null,
             'rung' => $rung,
         ];
 
         $this->registry[$name] = [
             'name' => $name, 'api' => $api, 'descriptor' => $descriptor,
             'rung' => $rung, 'client' => $client, 'warnings' => $warnings,
-            'secretname' => $auth_active ? $secretname : null,
+            'secretname' => $secretnames[0] ?? null, 'secretnames' => $secretnames,
+            'place' => place_of($auth, $options, $rung),
         ];
 
         foreach ($warnings as $w) {
             $this->emit(['t' => now_ms(), 'kind' => 'station',
                 'plugin' => $name, 'api' => $api, 'meta' => ['warn' => $w]]);
         }
+        $this->settle_credentials($name, $api, $auth, $options, $rung, $fopts);
         $this->emit([
             't' => now_ms(), 'kind' => 'construct', 'plugin' => $name, 'api' => $api,
             'meta' => [
@@ -565,18 +608,135 @@ class Station
         return $out;
     }
 
-    public function _hoist(string $name, string $value): void
+    public function _hoist(string $name, string $value, int $index = 0): void
     {
-        $this->broker->hoist($name, $value);
-        $this->emit([
-            't' => now_ms(), 'kind' => 'station',
-            'plugin' => $name, 'api' => refapi($name),
-            'meta' => [
-                'warn' => 'a resident credential was hoisted into the broker ' .
-                    'and replaced by the placeholder; prefer configuring the ' .
-                    'secret name and letting sekreto resolve it',
-            ],
-        ]);
+        $this->broker->hoist($name, $value, $index);
+    }
+
+    /**
+     * What construction took out, now that the instance is known, and what
+     * the SDK's options still hold: one warning for each (3.6).
+     *
+     * @param array<string, mixed> $auth
+     * @param array<string, mixed> $fopts
+     */
+    private function settle_credentials(string $name, string $api, array $auth, mixed $options,
+        string $rung, array $fopts): void
+    {
+        $handle = $fopts['station'] ?? null;
+        $pending = $handle instanceof \Closure ? ($this->pending[$handle] ?? null) : null;
+        $sorted = classify($auth, $pending?->values ?? [], $options, placeholder_for($name), $rung);
+        $ids = credential_options($auth);
+        $warn = fn(string $text) => $this->emit(['t' => now_ms(), 'kind' => 'station',
+            'plugin' => $name, 'api' => $api, 'meta' => ['warn' => $text]]);
+
+        $took = array_map('strval', array_keys($sorted['hoisted']));
+        foreach ($sorted['hoisted'] as $option => $value) {
+            $this->broker->hoist($name, $value, (int) array_search((string) $option, $ids, true));
+        }
+        if ([] !== $took) {
+            $warn('a resident credential [' . implode(', ', $took) . '] was hoisted out of ' .
+                'the SDK\'s options into the broker, for instance "' . $name . '", which places ' .
+                'it on each request; prefer configuring the secret name and letting sekreto resolve it');
+        }
+
+        foreach ($sorted['kept'] as $option) {
+            $this->broker->hold(option_value($options, $option));
+        }
+        $found = [];
+        if ([] !== $sorted['kept']) {
+            $found[] = 'the SDK\'s options [' . implode(', ', $sorted['kept']) . '] hold a ' .
+                'credential station did not put there, which the SDK places itself and station ' .
+                'holds only to scrub' .
+                ('hmac' === ($auth['kind'] ?? null) ? ', since station does not hold an hmac key' : '');
+        }
+        if ([] !== $sorted['dropped']) {
+            $found[] = 'construction took [' . implode(', ', $sorted['dropped']) . '] out of the ' .
+                'SDK\'s options, and instance "' . $name . '" does not use them';
+        }
+        if ([] === $found) {
+            return;
+        }
+        $fix = null === $pending
+            ? '; construct the SDK through station to have it hold the credential'
+            : ($pending->named ? ''
+                : '; pass { instance: "' . $name . '" } to name the instance before construction');
+        $warn(implode('; ', $found) . $fix);
+    }
+
+    /** 16: an entity operation the allowlist does not admit, refused before its request. */
+    public function _refused(string $name, mixed $opctx): ?StationError
+    {
+        $block = $this->block_for($name);
+        $policy = is_array($block) && is_array($block['policy'] ?? null)
+            ? ($block['policy']['allow'] ?? null) : null;
+        $op = op_of($opctx);
+        if (null === $policy || null === ($op['entity'] ?? null)) {
+            return null;
+        }
+        $code = allow_check($policy, $op, null);
+        if ('ok' === $code) {
+            return null;
+        }
+        $err = allow_refusal($code, $name, $op, null);
+        $this->emit_err($name, $opctx, $err);
+        return $err;
+    }
+
+    /**
+     * A Basic credential is placed as one value, its second empty where no
+     * store has it (5.3).
+     *
+     * @param array<string, mixed> $entry
+     */
+    private function credential_of(string $name, array $entry): string
+    {
+        $first = $this->broker->value($name, (string) $entry['secretnames'][0], 0);
+        if ('basic' !== ($entry['descriptor']['auth']['kind'] ?? null)) {
+            return $first;
+        }
+        $second = '';
+        if (isset($entry['secretnames'][1])) {
+            try {
+                $second = $this->broker->value($name, (string) $entry['secretnames'][1], 1);
+            } catch (StationError $e) {
+                if ('station_secret_no_value' !== $e->code()) {
+                    throw $e;
+                }
+            }
+        }
+        $composite = base64_encode($first . ':' . $second);
+        $this->broker->hold($composite);
+        return $composite;
+    }
+
+    /** A request whose SDK placed its own credential needs no value (3.6). */
+    private function carries(string $placeholder, string $url, array $def): bool
+    {
+        return holds($url, is_array($def['headers'] ?? null) ? $def['headers'] : null, $placeholder) ||
+            (is_string($def['url'] ?? null) && holds($def['url'], null, $placeholder));
+    }
+
+    /**
+     * 5.3: the placeholder where the SDK placed no credential, in the copy.
+     *
+     * @param array<string, mixed>|null $entry
+     * @param array<string, mixed> $def
+     * @return array{0: string, 1: array<string, mixed>}
+     */
+    private function filled(string $name, ?array $entry, string $url, array $def): array
+    {
+        if (null === $entry || 'none' === $entry['rung'] || false === $entry['place']) {
+            return [$url, $def];
+        }
+        $defurl = is_string($def['url'] ?? null) ? $def['url'] : null;
+        $out = fill($entry['place'], placeholder_for($name), $url, $defurl,
+            is_array($def['headers'] ?? null) ? $def['headers'] : null);
+        $def['headers'] = $out['headers'];
+        if (null !== $defurl) {
+            $def['url'] = $out['defurl'];
+        }
+        return [$out['url'], $def];
     }
 
     // --- the transport middleware (design station.md 3.3, 5.3) ---
@@ -591,6 +751,26 @@ class Station
     public function _transport(string $name, mixed $inner, mixed $fctx,
         string $fullurl, array $fetchdef): array
     {
+        $entry = $this->registry[$name] ?? null;
+        $placeholder = placeholder_for($name);
+        $live = 'live' === ($fctx->client->mode ?? null);
+        $profile_plugin = $this->block_for($name);
+        $policy = is_array($profile_plugin) && is_array($profile_plugin['policy'] ?? null)
+            ? $profile_plugin['policy'] : [];
+
+        // 16: the allowlist, in every mode, before every other check.
+        if (null !== ($policy['allow'] ?? null)) {
+            $op = op_of($fctx);
+            $method = is_string($fetchdef['method'] ?? null) && '' !== $fetchdef['method']
+                ? $fetchdef['method'] : 'GET';
+            $code = allow_check($policy['allow'], $op, $method);
+            if ('ok' !== $code) {
+                $err = allow_refusal($code, $name, $op, $method);
+                $this->emit_err($name, $fctx, $err);
+                return [null, $err];
+            }
+        }
+
         // Fail-closed means traffic (2.1): with the proxy deferred,
         // `require` can never attach, so every operation fails here -
         // the operation path, never the constructor.
@@ -600,13 +780,6 @@ class Station
             $this->emit_err($name, $fctx, $err);
             return [null, $err];
         }
-
-        $entry = $this->registry[$name] ?? null;
-        $placeholder = placeholder_for($name);
-        $live = 'live' === ($fctx->client->mode ?? null);
-        $profile_plugin = $this->block_for($name);
-        $policy = is_array($profile_plugin) && is_array($profile_plugin['policy'] ?? null)
-            ? $profile_plugin['policy'] : [];
 
         // Policy mode (design station.md 16): `block` is the kill switch,
         // and record, replay and mock need the proxy solo mode lacks, so
@@ -632,8 +805,7 @@ class Station
         // unapproved host (8.2's rule, applied at the library seam; the
         // generated fetcher's curl branch never follows, and its stream
         // branch honours the annotation).
-        $hosts = is_array($profile_plugin) && is_array($profile_plugin['policy'] ?? null)
-            ? ($profile_plugin['policy']['hosts'] ?? null) : null;
+        $hosts = $policy['hosts'] ?? null;
         if (is_array($hosts) && $live) {
             $hostname = parse_url($fullurl, PHP_URL_HOST);
             $hostname = is_string($hostname) ? strtolower($hostname) : '';
@@ -657,44 +829,34 @@ class Station
         }
 
         $senddef = $fetchdef;
-        $sendurl = $fullurl;
-        $placed = false;
         if (is_array($hosts) && $live) {
             $senddef['redirect'] = 'manual';
         }
+        [$sendurl, $senddef] = $this->filled($name, $entry, $fullurl, $senddef);
+        $placed = false;
 
         // Injection: at the last boundary, below every recording
         // feature, and never into mock transports (3.3) - in test/mock
         // modes the placeholder rides through untouched, so real
         // credentials never enter in-memory mock stores. Copy-on-inject
         // (5.3): $senddef is this function's own copy (value semantics),
-        // so the fetchdef reachable from ctx/spec/ctrl keeps the
-        // placeholder, ever.
-        if ($live && null !== $entry && 'R1' === $entry['rung']) {
-            // Design 7.4: THE EFFECTIVE NAME, resolved once at
-            // registration and stored on the entry. Re-deriving it here
-            // gets the precedence right and the FALLBACK wrong:
-            // `descriptor.auth.secretname` is the API-level default, and
-            // one descriptor is shared by every instance of an api - so
-            // a tagged instance with no explicit `secret` would read
-            // `stripe.apikey` where registration recorded
-            // `stripe_test.apikey`. No fallback: this branch is guarded
-            // by the same condition that populates the field.
-            $secretname = (string) $entry['secretname'];
-
+        // so the fetchdef reachable from ctx/spec/ctrl keeps what the
+        // SDK put there.
+        if ($live && null !== $entry && 'R1' === $entry['rung'] &&
+            $this->carries($placeholder, $sendurl, $senddef)) {
             try {
-                $value = $this->broker->value($name, $secretname);
+                $value = $this->credential_of($name, $entry);
             } catch (\Throwable $e) {
                 $this->emit_err($name, $fctx, $e);
                 return [null, $e];
             }
 
-            $sent = substitute($fullurl,
+            $sent = substitute($sendurl,
                 is_array($senddef['headers'] ?? null) ? $senddef['headers'] : [],
                 $placeholder, $value);
-            $sendurl = $sent['url'];
             $senddef['headers'] = $sent['headers'];
-            $placed = $sendurl !== $fullurl;
+            $placed = $sent['url'] !== $sendurl;
+            $sendurl = $sent['url'];
             $defurl = $senddef['url'] ?? null;
             if (is_string($defurl)) {
                 $senddef['url'] = substitute($defurl, null, $placeholder, $value)['url'];
@@ -990,11 +1152,11 @@ class Station
         //
         // Station's own entry is composed AFTER the user merge and
         // always wins (8.4), which is why `station` is dropped here and
-        // added by options(): a config file that can switch off the
+        // added by assemble(): a config file that can switch off the
         // component reading it is not a surface, it is a trap.
         // `feature.station` is already station_feature_reserved at
         // validation, so this is the second half of one rule. A caller's
-        // own per-call entry rides through to options(), as on connect().
+        // own per-call entry rides through to assemble(), as on connect().
         $fororder = $merged;
         $fororder['station'] = ['active' => true];
         $ordered = resolve_order($fororder);
@@ -1026,31 +1188,21 @@ class Station
             $this->alias_of[$as] = $name;
         }
 
-        // ...AND THE CARRIED ADAPTER RIDES EXTEND, exactly as on
-        // connect. The 3.1 retrofit case - an SDK generated before the
-        // station feature, which factory_from_module explicitly supports
-        // - has no generated feature to consume the `feature.station`
-        // activation this path sets, so a declarative sdk() without this
-        // either fails on an unknown feature or returns an unregistered,
-        // unwrapped client with no credential injection and no events.
-        // Safe on a regenerated SDK too: the constructor uses its own
-        // station feature and skips the extend copy by name, and both
-        // delegate to feature_binding, whose already-bound check no-ops
-        // a second arrival for the same client.
-        $extend = is_array($opts['extend'] ?? null) ? $opts['extend'] : [];
-        $extend[] = adapter_feature($this, keyless($opts));
-        $with_adapter = $opts;
-        $with_adapter['extend'] = $extend;
-
         // The instance name reaches the adapter the same way it does on
-        // the imperative path, so registration has one spelling (7.5).
+        // the imperative path, so registration has one spelling (7.5). The
+        // carried adapter rides extend, exactly as on connect: an SDK
+        // generated before the station feature has no generated feature to
+        // consume the activation, and on a regenerated SDK the second
+        // arrival at feature_binding is inert.
         if (!is_callable($entry['construct'] ?? null)) {
             throw new StationError('station_no_factory',
                 'the factory registered for api "' . $api . '" has no ' .
                 '`construct`; a factory is a constructor PLUS the SDK\'s ' .
                 'static config (§6.2)');
         }
-        $client = ($entry['construct'])($this->options($as ?? $name, $with_adapter));
+        $names = ['instance' => $as ?? $name];
+        $ref = named_ref(array_merge(station_entry_of($feature), $names));
+        $client = ($entry['construct'])($this->assemble($ref, $names, $opts, true));
         if (!is_object($client)) {
             throw new StationError('station_no_factory',
                 'the factory for api "' . $api . '" returned no client');
@@ -1441,10 +1593,8 @@ class Station
             }
             $secretname = null !== $entry && null !== $entry['secretname']
                 ? (string) $entry['secretname']
-                : (first_non_empty(
-                    is_array($this->block_for($name))
-                        ? ($this->block_for($name)['secret'] ?? null) : null)
-                    ?? secretname_default($this->declared_ref($name)));
+                : secretname_of($this->declared_ref($name), 0,
+                    is_array($block) ? ($block['secret'] ?? null) : null);
             $bysecret[$secretname][] = $name;
         }
 
@@ -1662,70 +1812,39 @@ class Station
             throw new StationError('station_no_plugin', 'station is closed');
         }
         $opts = $opts ?? [];
-        $named = station_entry_of($opts['feature'] ?? null);
+        $names = [];
         foreach (['as', 'instance'] as $k) {
             if (null !== ($opts[$k] ?? null)) {
-                $named[$k] = $opts[$k];
+                $names[$k] = $opts[$k];
             }
         }
-        $ref = named_ref($named);
-        if (null !== $ref) {
-            $opts = instance_options($this->block_for($ref), $opts);
-        }
-
-        $own = [
-            'active' => true,
-            'station' => $this->handle(),
-            'calleropts' => keyless($opts),
-        ];
-        // Design 6.1: `as` is a TAG, resolved against the api in
-        // _register - the api comes from the SDK being passed and is not
-        // knowable here until that SDK's config has been normalized.
-        if (null !== ($opts['as'] ?? null)) {
-            $own['as'] = $opts['as'];
-        }
-        if (null !== ($opts['instance'] ?? null)) {
-            $own['instance'] = $opts['instance'];
-        }
-
-        $extend = is_array($opts['extend'] ?? null) ? $opts['extend'] : [];
-
-        // The carried adapter rides extend for SDKs generated WITHOUT
-        // the station feature; when the generated class exists the
-        // constructor uses it and the extend copy's bind is made inert
-        // by _bound_entry (both delegate to feature_binding, so behavior
-        // is identical).
-        $extend[] = adapter_feature($this, keyless($opts));
-
-        $options = $opts;
-        unset($options['as'], $options['instance']);
-        $options['feature'] = with_station($opts['feature'] ?? null, $own);
-        $options['extend'] = $extend;
-
-        $client = new $sdk_class($options);
+        $ref = named_ref(array_merge(station_entry_of($opts['feature'] ?? null), $names));
+        $client = new $sdk_class($this->assemble($ref, $names, $opts, true));
         if (null === $ref) {
-            $this->warn_unapplied($client, $options);
+            $this->warn_unapplied($client, $opts);
         }
         return $client;
     }
 
     /**
      * An unnamed connect learns its api from the SDK's config during
-     * construction: too late for the block's options to reach the SDK.
+     * construction: too late for the block's options or base to reach the SDK.
      *
      * @param array<string, mixed> $options
      */
     private function warn_unapplied(object $client, array $options): void
     {
         $entry = $this->_bound_entry($client);
-        if (null === $entry) {
+        $block = null === $entry ? null : $this->block_for($entry['name']);
+        if (null === $block) {
             return;
         }
-        $declared = ($this->block_for($entry['name']) ?? [])['options'] ?? null;
-        if (!is_array($declared)) {
-            return;
+        $declared = is_array($block['options'] ?? null)
+            ? array_map('strval', array_keys($block['options'])) : [];
+        if (null !== ($block['base'] ?? null)) {
+            $declared[] = 'base';
         }
-        $missed = array_values(array_filter(array_map('strval', array_keys($declared)),
+        $missed = array_values(array_filter($declared,
             fn($k) => !array_key_exists($k, $options)));
         if ([] === $missed) {
             return;

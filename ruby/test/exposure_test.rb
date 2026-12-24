@@ -102,6 +102,7 @@ class ExposureTest < Minitest::Test
     refute_includes shows(client.options), SECRET
     refute_includes st.inspect + PP.pp(st, +''), SECRET
     refute reaches_station(client.options['feature']), 'the options reach no Station'
+    assert_kind_of Proc, client.options['feature']['station']['station']
     st.close
   end
 
@@ -111,17 +112,18 @@ class ExposureTest < Minitest::Test
     client = st.adopt(ExposureSDK::SDK, 'apikey' => SECRET)
     client.call
 
-    refute_includes client.options.inspect, SECRET
-    refute_includes st.inspect, SECRET
+    refute_includes shows(client.options), SECRET
+    refute_includes st.inspect + PP.pp(st, +''), SECRET
     st.close
   end
 
-  def test_inverted_binding_the_activation_entry_holds_neither
+  def test_inverted_binding_the_options_hold_neither
     st = VoxgigStation::Station.open('config' => nil)
     options = st.options('apikey' => SECRET)
 
-    assert_equal SECRET, options['apikey'], 'the SDK still gets the key it is given'
-    refute_includes options['feature']['station'].inspect, SECRET
+    assert_nil options['apikey'], 'construction takes the key out'
+    refute_includes shows(options), SECRET
+    refute_includes st.inspect + PP.pp(st, +''), SECRET
     refute reaches_station(options), 'the options reach no Station'
     st.close
   end

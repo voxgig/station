@@ -179,11 +179,14 @@ ocaml, lean); cpp belongs on that list. Binding forms here:
   extra?)` does, so the name gets its own overload and every existing
   `options({...})` call is unchanged. The declarative path's Jval
   spelling of the same map is `st->options_for(instance, extra)`.
-- **Ambient-only handle** - a C++ options map cannot carry an instance
-  pointer through the generated clone/merge/validate pipeline, so the
-  generated `StationFeature` binds to `Station::current()` (the ambient
-  instance `Station::open()` created). Isolated `Station` instances
-  (plain construction) never bind SDKs; they exist for tests.
+- **A string token for a handle** - a C++ options map cannot carry an
+  instance pointer through the generated clone/merge/validate pipeline,
+  so the station entry carries a token instead. The generated
+  `StationFeature` binds to the station the token names while that
+  station lives, else to `Station::current()` (the ambient instance
+  `Station::open()` created). What construction took waits on the
+  station under the token until the first registration that reads it,
+  so one options map constructs one client.
 
 ### `package` is in the grammar and is not honoured here (§6.2/§6.3)
 
@@ -213,6 +216,35 @@ SDK's own registrar - before the first `sdk()`.
 - `resolve_factory` therefore has TWO paths - the registered factory,
   then the error - and the `station_no_factory` message names only the
   remedies this port actually offers.
+
+### What an SDK is constructed with (design §3.6)
+
+An SDK reads its options once, when it is constructed, so what station
+gives it goes into those options and nowhere later. `options()` takes
+the credential options out of what the SDK is built with: a named
+instance whose api is provided has its own credential options taken out
+and, for an API key or bearer scheme, the placeholder put in their
+place; otherwise the five fixed names (`apikey`, `token`, `username`,
+`password`, `secret`) are taken out. `sdk()` and `create()` construct
+through it. Registration hoists into the broker what construction took
+and the instance uses, with a warning naming the fix, and drops the
+rest.
+
+The generated feature writes nothing into the SDK's options, and reads
+a context's options through `sdk_options`, the method from sdkgen 5 and
+the field before. Its transport puts the placeholder where the SDK put
+none, in a header, the query or a cookie, and, for a live request that
+carries it, swaps in the value on the copy it sends: for Basic, the
+composite of the instance's two secrets, which a profile's `secret`
+names by position, by default `<envtoken>.apikey` and
+`<envtoken>.secret`. An hmac instance is `none`: station holds no hmac
+key, and the SDK signs with its own. At `PrePoint` station refuses an
+entity operation the profile's allowlist does not admit, which the
+feature hands the SDK in `ctx->out.pointError`; the transport checks
+every request, `direct()` and `graphql()` as the operation `direct`.
+The allowlist uppercases and trims its entries, and the cookie fill
+trims a cookie's name, in ASCII alone, so a name outside ASCII is
+matched byte for byte.
 
 ## Use (inside a generated SDK with the station feature)
 
@@ -290,7 +322,7 @@ it never resolved) and asserts that the sections the corpus carries are
 not picked up here fails loudly instead of never running; a section
 renamed or deleted while this port still lists it fails too.
 
-Sixteen sections run. The wire's three, `degrade`, `envelope` and
+Nineteen sections run. The wire's three, `degrade`, `envelope` and
 `redact`, are pinned pending: they pin what a library decides when it
 attaches to the proxy, and tier C has no wire client in v1 (design
 §8).
@@ -301,7 +333,7 @@ attaches to the proxy, and tier C has no wire client in v1 (design
 make test            # the payload check, and both builds of each suite, twice: the second time in Turkish
 ./build/unit         # unit suite, env-only
 ./build/unit-sekreto # unit suite, through sekreto
-./build/conform      # corpus only (16 sections + the guard)
+./build/conform      # corpus only (19 sections + the guard)
 make payload-check   # the payload in four SDK layouts: the sekreto switch, and one plugin in each
 OMNI_HOME=/path/to/omni STRUCT_HOME=/path/to/struct PLUGIN_HOME=/path/to/plugin make test
 make sync-shape      # after editing spec/config-shape.json

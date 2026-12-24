@@ -433,11 +433,11 @@ function scan_config(mixed $cfg): array
                 }
                 $bpath = $ppath . '.' . $bkey . '.' . $ref;
 
-                // The block's own `secret` holds a NAME. resolve_profile
-                // checks it again per instance (station_secret_name);
-                // this catches it at open(), for the whole file at once.
+                // The block's own `secret` holds NAMES. resolve_profile
+                // checks them again per instance (station_secret_name);
+                // this catches them at open(), for the whole file at once.
                 if (mhas($block, 'secret')) {
-                    secretvalue(mval($block, 'secret'), $bpath . '.secret', $secrets);
+                    secretnames(mval($block, 'secret'), $bpath . '.secret', $secrets, $invalid);
                 }
 
                 $base = mval($block, 'base');
@@ -589,6 +589,27 @@ function credentialkey(string $key): bool
         }
     }
     return false;
+}
+
+/**
+ * One name, or one per credential position.
+ *
+ * @param string[] $secrets
+ * @param string[] $invalid
+ */
+function secretnames(mixed $val, string $path, array &$secrets, array &$invalid): void
+{
+    if (!is_listv($val)) {
+        secretvalue($val, $path, $secrets);
+        return;
+    }
+    if (2 < count($val)) {
+        $invalid[] = $path . ' lists ' . count($val) . ' secret names, but an ' .
+            'instance has at most two credentials (§5.1)';
+    }
+    foreach ($val as $i => $name) {
+        secretvalue($name, $path . '.' . $i, $secrets);
+    }
 }
 
 /**

@@ -182,7 +182,7 @@ public enum Shape {
           let bpath = ppath + "." + bkey + "." + ref
 
           if block.has("secret") {
-            secretValue(block.get("secret"), bpath + ".secret", &out.secrets)
+            secretNames(block.get("secret"), bpath + ".secret", &out)
           }
           if let base = block.get("base").asStr {
             userinfo(base, bpath + ".base", &out.secrets)
@@ -263,6 +263,22 @@ public enum Shape {
     if credentialKeys.contains(low) { return true }
     let token = Descriptor.envToken(key)
     return credentialSuffix.contains { token.hasSuffix($0) }
+  }
+
+  /// One name, or one per credential position.
+  static func secretNames(_ val: Json, _ path: String, _ out: inout Scanned) {
+    guard let items = val.asList else {
+      secretValue(val, path, &out.secrets)
+      return
+    }
+    if 2 < items.count {
+      out.invalid.append(
+        path + " lists " + String(items.count) + " secret names, but an instance has "
+          + "at most two credentials (§5.1)")
+    }
+    for (index, item) in items.enumerated() {
+      secretValue(item, path + "." + String(index), &out.secrets)
+    }
   }
 
   static func secretValue(_ val: Json, _ path: String, _ secrets: inout [String]) {

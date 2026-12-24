@@ -322,11 +322,11 @@ func scanConfig(cfg any) (secrets []string, reserved []string, invalid []string)
 				}
 				bpath := ppath + "." + bkey + "." + ref
 
-				// The block's own `secret` holds a NAME. ResolveProfile
-				// checks it again per instance (station_secret_name);
-				// this catches it at Open(), for the whole file at once.
+				// The block's own `secret` holds NAMES. ResolveProfile
+				// checks them again per instance (station_secret_name);
+				// this catches them at Open(), for the whole file at once.
 				if val, has := block["secret"]; has {
-					secretvalue(val, bpath+".secret", &secrets)
+					secretnames(val, bpath+".secret", &secrets, &invalid)
 				}
 
 				if base, ok := block["base"].(string); ok {
@@ -454,6 +454,22 @@ func credentialkey(key string) bool {
 		}
 	}
 	return false
+}
+
+// One name, or one per credential position.
+func secretnames(val any, path string, secrets *[]string, invalid *[]string) {
+	list, is := val.([]any)
+	if !is {
+		secretvalue(val, path, secrets)
+		return
+	}
+	if len(secretOrdinals) < len(list) {
+		*invalid = append(*invalid, path+" lists "+strconv.Itoa(len(list))+
+			" secret names, but an instance has at most two credentials (§5.1)")
+	}
+	for i, name := range list {
+		secretvalue(name, path+"."+strconv.Itoa(i), secrets)
+	}
 }
 
 func secretvalue(val any, path string, secrets *[]string) {

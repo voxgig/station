@@ -98,6 +98,128 @@ function substitute(string $url, ?array $headers, string $placeholder, string $v
     return ['url' => substr($url, 0, $q + 1) . $query . substr($url, $end), 'headers' => $out];
 }
 
+/** Whether the placeholder is where substitute() would find it. */
+function holds(string $url, ?array $headers, string $placeholder): bool
+{
+    if ('' === $placeholder) {
+        return false;
+    }
+    foreach ($headers ?? [] as $v) {
+        if (is_string($v) && str_contains($v, $placeholder)) {
+            return true;
+        }
+    }
+    $q = strpos($url, '?');
+    $hash = strpos($url, '#');
+    if (false === $q || (false !== $hash && $hash < $q)) {
+        return false;
+    }
+    $end = false === $hash ? strlen($url) : $hash;
+    for ($i = $q + 1; $i < $end; $i++) {
+        if (0 < placeholder_match_at($url, $i, $end, $placeholder)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The placeholder where the SDK placed no credential, by the proxy's
+ * rules (fillCredential): a request that holds one keeps what it holds.
+ * The headers are a copy.
+ *
+ * @param array{in: string, name: string, prefix: string}|false|null $place
+ * @param array<string, mixed>|null $headers
+ * @return array{url: string, defurl?: string, headers: array<string, mixed>}
+ */
+function fill(mixed $place, string $placeholder, string $url, ?string $defurl, ?array $headers): array
+{
+    $out = $headers ?? [];
+    $filled = ['url' => $url, 'headers' => $out];
+    if (null !== $defurl) {
+        $filled['defurl'] = $defurl;
+    }
+    if (!is_array($place) || holds($url, $out, $placeholder) ||
+        (null !== $defurl && holds($defurl, null, $placeholder))) {
+        return $filled;
+    }
+
+    if ('query' === $place['in']) {
+        $filled['url'] = fill_query($url, $place['name'], $placeholder);
+        if (null !== $defurl) {
+            $filled['defurl'] = fill_query($defurl, $place['name'], $placeholder);
+        }
+        return $filled;
+    }
+
+    if ('cookie' === $place['in']) {
+        $pair = $place['name'] . '=' . $placeholder;
+        $at = null;
+        foreach (array_keys($out) as $h) {
+            if (null === $at && 'cookie' === strtolower((string) $h)) {
+                $at = $h;
+            }
+        }
+        if (null === $at) {
+            $out['cookie'] = $pair;
+            $filled['headers'] = $out;
+            return $filled;
+        }
+        $jar = is_string($out[$at]) ? $out[$at] : '';
+        foreach (explode(';', $jar) as $c) {
+            if (explode('=', trim($c))[0] === $place['name']) {
+                return $filled;
+            }
+        }
+        $out[$at] = '' === $jar ? $pair : $jar . '; ' . $pair;
+        $filled['headers'] = $out;
+        return $filled;
+    }
+
+    $name = strtolower($place['name']);
+    $same = array_values(array_filter(array_keys($out),
+        fn($h) => $name === strtolower((string) $h)));
+    foreach ($same as $h) {
+        if (is_string($out[$h]) && '' !== $out[$h]) {
+            return $filled;
+        }
+    }
+    foreach ($same as $h) {
+        unset($out[$h]);
+    }
+    $out[$name] = '' === $place['prefix'] ? $placeholder : $place['prefix'] . ' ' . $placeholder;
+    $filled['headers'] = $out;
+    return $filled;
+}
+
+/** A URL holding a parameter of that name, as a form decoder reads it, keeps it. */
+function fill_query(string $url, string $name, string $placeholder): string
+{
+    $hash = strpos($url, '#');
+    $end = false === $hash ? strlen($url) : $hash;
+    $q = strpos(substr($url, 0, $end), '?');
+    if (false !== $q) {
+        foreach (explode('&', substr($url, $q + 1, $end - $q - 1)) as $pair) {
+            $cut = strpos($pair, '=');
+            if ($name === form_decode(false === $cut ? $pair : substr($pair, 0, $cut))) {
+                return $url;
+            }
+        }
+    }
+    $sep = false === $q ? '?' : ($q === $end - 1 ? '' : '&');
+    return substr($url, 0, $end) . $sep . encode_query_value($name) . '=' .
+        encode_query_value($placeholder) . substr($url, $end);
+}
+
+/** A key with a malformed escape names no parameter, as Go's ParseQuery skips it. */
+function form_decode(string $text): ?string
+{
+    if (1 === preg_match('/%(?![0-9A-Fa-f]{2})/', $text)) {
+        return null;
+    }
+    return urldecode($text);
+}
+
 /**
  * Every form of every value is matched against the original text and the
  * union of the matches redacted, so no replacement can hide another form.
@@ -146,10 +268,10 @@ class SecretBroker
 {
     private \Voxgig\Sekreto\Sekreto $sekreto;
     /**
-     * Values hoisted by adopt() from a resident options apikey
-     * (design station.md 3.1), keyed by INSTANCE.
+     * Resident credentials construction took out, by INSTANCE and
+     * position (design station.md 3.6).
      *
-     * @var array<string, string>
+     * @var array<string, array<int, string>>
      */
     private array $overrides = [];
     /** @var array<string, string> */
@@ -182,15 +304,23 @@ class SecretBroker
         ]);
     }
 
-    public function hoist(string $instance, string $value): void
+    public function hoist(string $instance, string $value, int $index = 0): void
     {
-        $this->overrides[$instance] = $value;
-        $this->held[] = $value;
+        $this->overrides[$instance][$index] = $value;
+        $this->hold($value);
     }
 
-    public function hoisted(string $instance): bool
+    public function hoisted(string $instance, int $index = 0): bool
     {
-        return array_key_exists($instance, $this->overrides);
+        return isset($this->overrides[$instance][$index]);
+    }
+
+    /** A value the scrub keeps out of events and errors, never placed. */
+    public function hold(mixed $value): void
+    {
+        if (is_string($value) && '' !== $value && !in_array($value, $this->held, true)) {
+            $this->held[] = $value;
+        }
     }
 
     /**
@@ -210,10 +340,10 @@ class SecretBroker
      * cache by instance instead is the defect this replaces: at 26
      * instances over 20 apis it turns one store round-trip into 26.
      */
-    public function value(string $instance, string $name): string
+    public function value(string $instance, string $name, int $index = 0): string
     {
-        if (isset($this->overrides[$instance])) {
-            return $this->overrides[$instance];
+        if (isset($this->overrides[$instance][$index])) {
+            return $this->overrides[$instance][$index];
         }
         if (isset($this->cache[$name])) {
             return $this->cache[$name];
@@ -231,7 +361,7 @@ class SecretBroker
         }
 
         $this->cache[$name] = $value;
-        $this->held[] = $value;
+        $this->hold($value);
         return $value;
     }
 

@@ -2,14 +2,17 @@
 // with station.json and node_modules beside it, and run from there.
 //
 //   node app.js declarative <ref> <Entity>
-//   node app.js imperative <package> <export> <Entity>
+//   node app.js imperative <package> <export> <Entity> [<instance>]
+//
+// The instance is named so that its profile's base reaches the SDK when
+// it is constructed, as an unnamed connect() cannot (station.md §3.6).
 //
 // Prints one JSON line per step. After `ready` it serves live until its
 // stdin ends, then closes the station.
 
 const { Station } = require('@voxgig/station')
 
-const [mode, name, a, b] = process.argv.slice(2)
+const [mode, name, a, b, instance] = process.argv.slice(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 
 async function list(sdk, entity) {
@@ -26,7 +29,7 @@ async function main() {
   const station = Station.open()
   const sdk = 'declarative' === mode
     ? station.sdk(name)
-    : station.connect(require(name)[a])
+    : station.connect(require(name)[a], null == instance ? {} : { instance })
   const entity = 'declarative' === mode ? a : b
 
   const first = await list(sdk, entity)

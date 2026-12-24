@@ -5,7 +5,7 @@ use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 use voxgig_struct::{clone as structclone, validate, InjectDef, Value};
 
-use crate::descriptor::{canonical_serialize, envtoken};
+use crate::descriptor::{canonical_serialize, envtoken, SECRET_ORDINALS};
 use crate::error::StationError;
 use crate::instance::{check_instance_name, check_instance_tag, cutref, NAME_RULE, TAG_RULE};
 use crate::jsonx::{jget, jmap};
@@ -366,7 +366,7 @@ fn scan_config(cfg: &Json) -> Scanned {
                 let bpath = format!("{}.{}.{}", ppath, bkey, reference);
 
                 if let Some(secret) = jget(block, "secret") {
-                    secretvalue(secret, &format!("{}.secret", bpath), &mut out.secrets);
+                    secretnames(secret, &format!("{}.secret", bpath), &mut out);
                 }
 
                 if let Some(Json::Str(base)) = jget(block, "base") {
@@ -505,6 +505,24 @@ fn credentialkey(key: &str) -> bool {
     CREDENTIAL_SUFFIX
         .iter()
         .any(|suffix| token.ends_with(suffix))
+}
+
+/// A block's `secret`: one name, or one per credential position.
+fn secretnames(val: &Json, path: &str, out: &mut Scanned) {
+    let names = match val {
+        Json::List(names) => names,
+        one => return secretvalue(one, path, &mut out.secrets),
+    };
+    if SECRET_ORDINALS.len() < names.len() {
+        out.invalid.push(format!(
+            "{} lists {} secret names, but an instance has at most two credentials (§5.1)",
+            path,
+            names.len()
+        ));
+    }
+    for (at, name) in names.iter().enumerate() {
+        secretvalue(name, &format!("{}.{}", path, at), &mut out.secrets);
+    }
 }
 
 /// A `secret`-named key holds a NAME, and that exemption is not a

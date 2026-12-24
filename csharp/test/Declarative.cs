@@ -88,11 +88,11 @@ internal static partial class Program
             var client = new FrontClient(options);
             Dictionary<string, object> entry =
                 FeatureEntryOf(options.GetValueOrDefault("feature"), "station");
-            if (!(entry?.GetValueOrDefault("station") is Station st))
+            if (!(entry?.GetValueOrDefault("station") is Station.Handle))
             {
                 throw new StationError("station_no_plugin", "the options carry no station");
             }
-            st.FeatureBinding(client, client.FeatureNames, null, cfg, options, entry);
+            Station.From(entry).FeatureBinding(client, client.FeatureNames, null, cfg, options, entry);
             return client;
         });
     }
@@ -270,7 +270,8 @@ internal static partial class Program
             Dictionary<string, object> own = built.FeatureOf("station");
             Check(true.Equals(own["trace"]), "the per-call field is kept");
             Check(true.Equals(own["active"]), "no per-call entry switches station off");
-            Check(ReferenceEquals(st, own["station"]), "station's own fields are set");
+            Check(own["station"] is Station.Handle && ReferenceEquals(st, Station.From(own)),
+                "station's own fields are set");
             Check("taskpad$1".Equals(own["instance"]), "the instance is the tag");
             Check("test,station,retry" == string.Join(",", built.FeatureNames),
                 "station keeps its pinned place: " + string.Join(",", built.FeatureNames));
@@ -664,6 +665,18 @@ internal static partial class Program
             Dictionary<string, object> undeclared = st.Warm(new List<string> { "taskpad$prodd" });
             Check("" == Strings(undeclared["warmed"]), "not warmed");
             Check("taskpad$prodd" == Strings(undeclared["missed"]), "missed");
+        });
+
+        Front("warm asks for the first name a list of secret names writes", () =>
+        {
+            const string blocks = ", \"api\": { \"stripe\": { \"secret\": [\"shared.key\", \"shared.pass\"] } },"
+                + " \"sdk\": { \"stripe$a\": {}, \"stripe$b\": { \"secret\": [] } }";
+            Station first = ProfileStation(blocks, "{ \"kind\": \"memory\", \"values\": "
+                + "{ \"SHARED_KEY\": \"k\", \"STRIPE_B_APIKEY\": \"b\" } }");
+            Check("stripe$a,stripe$b" == Strings(first.Warm()["warmed"]), "the first names warm both");
+            Station second = ProfileStation(blocks, "{ \"kind\": \"memory\", \"values\": "
+                + "{ \"SHARED_PASS\": \"p\", \"STRIPE_B_SECRET\": \"s\" } }");
+            Check("stripe$a,stripe$b" == Strings(second.Warm()["missed"]), "the second names warm neither");
         });
 
         Front("warm reports its names in code-unit order", () =>

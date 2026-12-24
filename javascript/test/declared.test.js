@@ -168,7 +168,7 @@ describe('declared-options-and-feature-schema', () => {
       .filter((e) => 'notes' === e.plugin && null != e.meta?.warn)
       .map((e) => e.meta.warn)
     equal(warns.length, 1)
-    ok(warns[0].includes('[headers]'), warns[0])
+    ok(warns[0].includes('[base, headers]'), warns[0])
     ok(warns[0].includes('{ instance: "notes" }'), warns[0])
     st.close()
   })
@@ -300,6 +300,24 @@ describe('declarative-front-door', () => {
       { warmed: ['stripe$a'], missed: ['stripe$b'] })
     deepStrictEqual(await warm({ SHARED_KEY: 'sk-shared' }, ['stripe$a', 'stripe$b']),
       { warmed: ['stripe$a', 'stripe$b'], missed: [] })
+  })
+
+  test('warm() asks for the first name a list of secret names writes', async () => {
+    const st = new Station({
+      config: {
+        station: 1,
+        profiles: {
+          default: {
+            secrets: { providers: [{ kind: 'memory', values: { SHARED_KEY: 'sk-shared' } }] },
+            api: { stripe: { secret: ['shared.key', 'shared.pass'] } },
+            sdk: { 'stripe$a': {}, 'stripe$b': { secret: [] } },
+          },
+        },
+      },
+      proxy: 'off', load: false,
+    })
+    deepStrictEqual(await st.warm(), { warmed: ['stripe$a'], missed: ['stripe$b'] })
+    st.close()
   })
 
   test("create() holds the call's own order against station's pin", () => {

@@ -9,7 +9,6 @@
 package com.voxgig.station;
 
 import com.voxgig.sekreto.Json;
-import com.voxgig.sekreto.Sekreto;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -430,32 +429,55 @@ public final class Profile {
     List<String> refs = new ArrayList<>(new TreeSet<>(sdk.keySet()));
 
     for (String ref : refs) {
-      Object name = Descriptor.getprop(sdk.get(ref), "secret");
-      if (null != name && !Sekreto.validname(name)) {
-        throw new StationError("station_secret_name",
-            "profile \"" + profileName + "\" sdk \"" + ref
-                + "\": secret name rejected by sekreto: " + Attach.json(name));
+      Object secret = Descriptor.getprop(sdk.get(ref), "secret");
+      if (null != secret) {
+        Descriptor.checkSecret(secret,
+            "profile \"" + profileName + "\" sdk \"" + ref + "\": ");
       }
     }
 
-    Map<String, String[]> seen = new LinkedHashMap<>();
-    for (String ref : refs) {
-      Object written = Descriptor.getprop(sdk.get(ref), "secret");
-      boolean derived = null == written || "".equals(written);
-      String name = derived
-          ? Descriptor.secretnameDefault(ref) : String.valueOf(written);
+    // Every first name before any second, so a collision of first names
+    // reads the same whatever the second names hold.
+    Map<String, Credential> seen = new LinkedHashMap<>();
+    for (int index = 0; index < Descriptor.SECRET_ORDINALS.size(); index++) {
+      for (String ref : refs) {
+        String written =
+            Descriptor.writtenSecret(Descriptor.getprop(sdk.get(ref), "secret"), index);
+        boolean derived = null == written;
+        String name = derived ? Descriptor.secretnameDefault(ref, index) : written;
 
-      String[] prior = seen.get(name);
-      if (null != prior && (derived || "1".equals(prior[1]))) {
-        throw new StationError("station_secret_collision",
-            "profile \"" + profileName + "\": instances \"" + prior[0]
-                + "\" and \"" + ref + "\" both resolve to secret name \"" + name
-                + "\", so they would share one credential; name it explicitly "
-                + "on each, or at the api level to share it deliberately (§5.1)");
+        Credential prior = seen.get(name);
+        if (null != prior && (derived || prior.derived)) {
+          throw new StationError("station_secret_collision", prior.ref.equals(ref)
+              ? "profile \"" + profileName + "\": instance \"" + ref + "\" resolves "
+                  + "both its credentials to secret name \"" + name + "\", so they "
+                  + "would be one value; name the second explicitly too, as a list (§5.1)"
+              : "profile \"" + profileName + "\": instances " + prior.label()
+                  + " and " + new Credential(ref, index, derived).label()
+                  + " both resolve to secret name \"" + name + "\", so they would "
+                  + "share one credential; name it explicitly on each, or at the "
+                  + "api level to share it deliberately (§5.1)");
+        }
+        if (null == prior) {
+          seen.put(name, new Credential(ref, index, derived));
+        }
       }
-      if (null == prior) {
-        seen.put(name, new String[] { ref, derived ? "1" : "0" });
-      }
+    }
+  }
+
+  private static final class Credential {
+    final String ref;
+    final int index;
+    final boolean derived;
+
+    Credential(String ref, int index, boolean derived) {
+      this.ref = ref;
+      this.index = index;
+      this.derived = derived;
+    }
+
+    String label() {
+      return "\"" + ref + "\"" + (0 == index ? "" : " (second credential)");
     }
   }
 

@@ -10,7 +10,6 @@ defmodule Voxgig.Station.Profile do
   alias Voxgig.Station.Error
   alias Voxgig.Station.Json
   alias Voxgig.Station.Plugin
-  alias Voxgig.Station.Secrets
   alias Voxgig.Station.Shape
 
   # station.json lookup: cwd upward to the repo root, then
@@ -309,54 +308,65 @@ defmodule Voxgig.Station.Profile do
 
   # A configured secret name sekreto would reject is caught at profile
   # load, not first request (14 station_secret_name) - and then the
-  # DERIVED names are checked for uniqueness, because envtoken is lossy:
+  # RESOLVED names are checked for uniqueness, because envtoken is lossy:
   # it collapses any run of non-alphanumerics to `_`, so `stripe$test`
   # and an untagged instance of a `stripe-test` api both derive
   # `stripe_test.apikey` and would silently share one credential.
   #
   # Two instances that EXPLICITLY name one secret are not a collision -
-  # that is the shared-key case the api-level `secret` exists for.
+  # that is the shared-key case the api-level `secret` exists for. Both
+  # positions count, the second derived as `.secret` (§5.1).
   defp checksecrets(sdk, profile_name) do
     refs = sdk |> Map.keys() |> Enum.sort()
 
     Enum.each(refs, fn ref ->
-      name = mget(sdk[ref], "secret")
+      secret = mget(sdk[ref], "secret")
 
-      if nil != name and not Secrets.validname(name) do
-        Error.fail(
-          "station_secret_name",
-          "profile \"" <>
-            profile_name <>
-            "\" sdk \"" <>
-            ref <>
-            "\": secret name rejected by sekreto: " <> Descriptor.canonical_serialize(name)
-        )
+      if nil != secret do
+        where = "profile \"" <> profile_name <> "\" sdk \"" <> ref <> "\": "
+        Descriptor.check_secret(secret, where)
       end
     end)
 
-    Enum.reduce(refs, %{}, fn ref, seen ->
-      written = mget(sdk[ref], "secret")
-      derived = nil == written or "" == written
-      name = if derived, do: Descriptor.secretname_default(ref), else: written
+    # Every first name before any second, so a collision of first names
+    # reads the same whatever the second names hold.
+    positions = 0..(length(Descriptor.secret_ordinals()) - 1)
+    order = for index <- positions, ref <- refs, do: {ref, index}
+
+    Enum.reduce(order, %{}, fn {ref, index}, seen ->
+      written = Descriptor.written_secret(mget(sdk[ref], "secret"), index)
+      derived = nil == written
+      name = written || Descriptor.secretname_default(ref, index)
 
       case seen[name] do
-        {prior_ref, prior_derived} when derived or prior_derived ->
+        {prior_ref, prior_index, prior_derived} when derived or prior_derived ->
           Error.fail(
             "station_secret_collision",
-            "profile \"" <>
-              profile_name <>
-              "\": instances \"" <>
-              prior_ref <>
-              "\" and \"" <>
-              ref <>
-              "\" both resolve to secret name \"" <>
-              to_string(name) <>
-              "\", so they would share one credential; name it explicitly on " <>
-              "each, or at the api level to share it deliberately (§5.1)"
+            if prior_ref == ref do
+              "profile \"" <>
+                profile_name <>
+                "\": instance \"" <>
+                ref <>
+                "\" resolves both its credentials to secret name \"" <>
+                name <>
+                "\", so they would be one value; name the second explicitly too, " <>
+                "as a list (§5.1)"
+            else
+              "profile \"" <>
+                profile_name <>
+                "\": instances " <>
+                credential_of(prior_ref, prior_index) <>
+                " and " <>
+                credential_of(ref, index) <>
+                " both resolve to secret name \"" <>
+                name <>
+                "\", so they would share one credential; name it explicitly on " <>
+                "each, or at the api level to share it deliberately (§5.1)"
+            end
           )
 
         nil ->
-          Map.put(seen, name, {ref, derived})
+          Map.put(seen, name, {ref, index, derived})
 
         _prior ->
           seen
@@ -365,6 +375,9 @@ defmodule Voxgig.Station.Profile do
 
     nil
   end
+
+  defp credential_of(ref, 0), do: "\"" <> ref <> "\""
+  defp credential_of(ref, _index), do: "\"" <> ref <> "\" (second credential)"
 
   # The block that governs an instance: its own, else its api's.
   def block_of(profile, ref) do

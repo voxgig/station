@@ -398,11 +398,12 @@ sub _scan_config {
                 next unless _ismap($block);
                 my $bpath = $ppath . '.' . $bkey . '.' . $ref;
 
-                # The block's own `secret` holds a NAME. resolve_profile
-                # checks it again per instance (station_secret_name);
-                # this catches it at open(), for the whole file at once.
+                # The block's own `secret` holds NAMES. resolve_profile
+                # checks them again per instance (station_secret_name);
+                # this catches them at open(), for the whole file at once.
                 if ( exists $block->{secret} ) {
-                    _secretvalue( $block->{secret}, $bpath . '.secret', \@secrets );
+                    _secretnames( $block->{secret}, $bpath . '.secret', \@secrets,
+                        \@invalid );
                 }
 
                 _userinfo( $block->{base}, $bpath . '.base', \@secrets )
@@ -530,6 +531,25 @@ sub _credentialkey {
           && $suffix eq substr( $token, -length($suffix) );
     }
     return 0;
+}
+
+# One name, or one per credential position.
+sub _secretnames {
+    my ( $val, $path, $secrets, $invalid ) = @_;
+
+    if ( !_islist($val) ) {
+        _secretvalue( $val, $path, $secrets );
+        return;
+    }
+    if ( 2 < @$val ) {
+        push @$invalid,
+            $path
+          . ' lists '
+          . scalar(@$val)
+          . ' secret names, but an instance has at most two credentials (§5.1)';
+    }
+    _secretvalue( $val->[$_], $path . '.' . $_, $secrets ) for 0 .. $#$val;
+    return;
 }
 
 # A `secret`-named key holds a NAME, and that exemption is not a

@@ -52,59 +52,14 @@ function featureBinding(ctx, fopts) {
   // §7.5: registration is driven by station now. `fopts.instance` is
   // where station puts the instance name it knew before construction
   // began; `_register` reads it and falls back to the descriptor slug,
-  // which is today's behaviour for a bare connect(SDK).
-  const reg = station._register(client, ctx.config, options, calleropts, fopts)
-  const { binding, profilePlugin } = reg
+  // which is today's behaviour for a bare connect(SDK). Registration
+  // reads the SDK's options and writes nothing into them: an SDK reads
+  // its options once, before any feature inits (§3.6).
+  const { binding } = station._register(client, ctx.config, options, calleropts, fopts)
   // The INSTANCE name, not the api slug. Everything below keys on it -
   // the placeholder, the transport seam, the op events - because two
   // live instances of one api must be distinguishable at each.
   const name = binding.plugin
-
-  // Base URL precedence (design §3.5): caller opts (7) beat the
-  // profile (4), which beats the SDK's config default (1) already in
-  // options.base. Applied only on the connect/adopt path, where the
-  // caller opts are knowable; station.options() applies the profile
-  // base at options-build time instead.
-  if (null != calleropts && null == calleropts.base && null != profilePlugin?.base) {
-    options.base = profilePlugin.base
-  }
-
-  // Policy allowlists (design §16): `allow.op` / `allow.method` are
-  // "the same vocabulary the SDKs already enforce (`options.allow`, and
-  // the raw-access gate every target implements); station sets these
-  // SDK options from policy so enforcement is in the SDK's own
-  // pipeline" - the point_op_allow / spec_method_allow gates. The SDK's
-  // own option form is a comma-separated string, so the policy's list
-  // joins into it. Applied at binding time, which is inside the
-  // constructor, and on BOTH entry paths - connect/adopt and the
-  // declarative build both delegate here. Unlike `base` above, which is
-  // a default the caller may override, an allowlist is ENFORCEMENT:
-  // policy wins over whatever the options carry, on exactly the keys it
-  // sets.
-  const pallow = profilePlugin?.policy?.allow
-  if (null != pallow && 'object' === typeof pallow) {
-    const allow = {
-      ...(null != options.allow && 'object' === typeof options.allow
-        ? options.allow : {}),
-    }
-    if (Array.isArray(pallow.op)) { allow.op = pallow.op.join(',') }
-    if (Array.isArray(pallow.method)) { allow.method = pallow.method.join(',') }
-    options.allow = allow
-  }
-
-  if ('none' !== binding.rung) {
-    const placeholder = binding.placeholder
-
-    // A real credential already resident in the options is hoisted
-    // into the broker and replaced by the placeholder before
-    // construction completes (design §3.1 adopt) - options() and
-    // prepare() output become placeholder-safe from here on.
-    const resident = options.apikey
-    if ('string' === typeof resident && '' !== resident && placeholder !== resident) {
-      station._hoist(name, resident)
-    }
-    options.apikey = placeholder
-  }
 
   // Wrap the transport. Copy-on-inject (design §5.3) happens inside
   // station._transport; auth-inactive plugins skip credential
@@ -130,6 +85,10 @@ function featureBinding(ctx, fopts) {
     // with the HTTP events via a per-operation id on the SDK's own ctx.
     PrePoint(opctx) {
       opctx.station$ = { corr: 'c' + (++corrSeq), start: Date.now() }
+      const refused = station._refused(name, opctx)
+      if (null != refused && null != opctx.out && 'object' === typeof opctx.out) {
+        opctx.out.point = refused
+      }
     },
     PreDone(opctx) {
       station._opEvent(name, opctx, resultOutcome(opctx))
@@ -140,7 +99,7 @@ function featureBinding(ctx, fopts) {
   }
 }
 
-// The activation entry carries a closure; the carried adapter, the Station.
+// A construction path passes its closure; a caller may pass the Station.
 function stationOf(handle) {
   const got = 'function' === typeof handle ? handle() : handle
   return got instanceof Station ? got : null

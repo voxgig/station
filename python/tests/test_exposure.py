@@ -69,7 +69,7 @@ class SDK:
 
     def call(self):
         return self.utility.fetcher(self.ctx, 'http://api.test/todo', {
-            'method': 'GET', 'headers': {'authorization': self.options['apikey']}})
+            'method': 'GET', 'headers': {'authorization': self.options.get('apikey')}})
 
 
 def shows(value):
@@ -108,7 +108,9 @@ class TestExposure(unittest.TestCase):
         self.assertEqual(200, res['status'])
 
         self.assertNotIn(SECRET, shows(client.options))
+        self.assertNotIn(SECRET, shows(st))
         self.assertFalse(reaches_station(client.options), 'the options reach no Station')
+        self.assertTrue(callable(client.options['feature']['station']['station']))
         st.close()
 
     def test_the_callers_own_key_does_not_ride_the_activation_entry(self):
@@ -118,14 +120,16 @@ class TestExposure(unittest.TestCase):
         client.call()
 
         self.assertNotIn(SECRET, shows(client.options))
+        self.assertNotIn(SECRET, shows(st))
         st.close()
 
-    def test_inverted_binding_the_activation_entry_holds_neither(self):
+    def test_inverted_binding_the_options_hold_neither(self):
         st = Station.open({'config': None})
         options = st.options({'apikey': SECRET})
 
-        self.assertEqual(SECRET, options['apikey'], 'the SDK still gets the key it is given')
-        self.assertNotIn(SECRET, shows(options['feature']['station']))
+        self.assertNotIn('apikey', options, 'construction takes the key out')
+        self.assertNotIn(SECRET, shows(options))
+        self.assertNotIn(SECRET, shows(st))
         self.assertFalse(reaches_station(options), 'the options reach no Station')
         st.close()
 

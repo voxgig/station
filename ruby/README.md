@@ -74,9 +74,12 @@ pad = TaskpadSDK.new(station.options)
 The secret comes from sekreto's default `env` chain: for an instance
 named `taskpad`, the name `taskpad.apikey` resolves from the
 `TASKPAD_APIKEY` environment variable - exactly the variable the
-generated SDK's README already documents. `options_map`/`prepare` output
-carries only the `[station:taskpad]` placeholder; the middleware swaps
-in the real value at send time (design station.md 5).
+generated SDK's README already documents. The SDK's options never hold
+the value: construction takes any credential out of them, and an
+instance named before construction is built with the `[station:taskpad]`
+placeholder in its place, so its options and `prepare` output carry only
+that. The middleware places the placeholder where the SDK put none, and
+swaps in the real value at send time (design station.md 3.6, 5).
 
 ## The declarative front door
 
@@ -151,19 +154,22 @@ drifts.
 | `lib/voxgig_station/attach.rb` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, the envelope's headers and body, and the `app` a registration names |
 | `lib/voxgig_station/proxylink.rb` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, and the body read as it goes |
 | `lib/voxgig_station/adapter.rb` | feature_binding + the carried adapter (adopt/connect retrofit) |
-| `lib/voxgig_station/descriptor.rb` | envtoken, secretname default, normalizer, canonical serializer |
+| `lib/voxgig_station/construct.rb` | what construction hands an SDK's constructor: the credentials taken out, the placeholder put in, and where the transport places it (design station.md 3.6) |
+| `lib/voxgig_station/allow.rb` | the allowlist station enforces at `PrePoint` and in its transport (design station.md 16) |
+| `lib/voxgig_station/descriptor.rb` | envtoken, a credential's secret name by its position, normalizer, canonical serializer |
 | `lib/voxgig_station/shape.rb` | normalize_config, validate_config, the defaults tables |
 | `lib/voxgig_station/config-shape.json` | `spec/config-shape.json`, carried as data; `make sync-shape` writes it |
 | `lib/voxgig_station/feature.rb` | the feature merge, the order resolver, the descriptor-derived checker |
 | `lib/voxgig_station/factory.rb` | the process-global factory table and `provide` |
 | `lib/voxgig_station/loader.rb` | `package` checking and the require-by-name loader |
 | `lib/voxgig_station/structhome.rb` | voxgig/struct: the installed gem, else a sibling checkout |
-| `lib/voxgig_station/secrets.rb` | placeholder + SecretBroker over voxgig_sekreto |
+| `lib/voxgig_station/secrets.rb` | placeholder, its fill, + SecretBroker over voxgig_sekreto |
 | `lib/voxgig_station/profile.rb` | station.json lookup, config scope, profile resolution |
 | `lib/voxgig_station/events.rb` | bounded ring buffer + tap |
 | `lib/voxgig_station/error.rb` | the error-code catalog (design station.md 14) |
 | `voxgig_station.gemspec` | the gem: its files, and the two dependencies it declares |
-| `test/conform_test.rb` | the shared spec/station.json corpus, all nineteen sections, via voxgig/omni |
+| `test/conform_test.rb` | the shared spec/station.json corpus, all twenty-two sections, via voxgig/omni |
+| `test/construct_test.rb` | construction against an SDK that reads its options once, as sdkgen 4.67.0 and later build it |
 | `test/station_test.rb` | binding/middleware/event and declarative-surface unit tests |
 | `test/attach_test.rb` | attaching, against a fake proxy that speaks the wire (`test/attachkit.rb`) |
 | `test/attach_daemon_test.rb` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
@@ -172,7 +178,7 @@ drifts.
 
 ## Conformance
 
-The suite runs the corpus's nineteen sections. Which ones is not a
+The suite runs the corpus's twenty-two sections. Which ones is not a
 matter of what happens to be written out by hand:
 `test/conform_test.rb` declares a `DRIVERS` table (section name ->
 subject) and a `PENDING` table (section name -> the reason it is not
@@ -186,7 +192,7 @@ instead of silently not running, and a section dropped from `DRIVERS` to
 make a red test go away must be moved to `PENDING` with a written
 reason.
 
-All nineteen sections run, the wire's three, `degrade`, `envelope` and
+All twenty-two sections run, the wire's three, `degrade`, `envelope` and
 `redact`, among them, since this port attaches to the proxy, so
 `PENDING` is empty.
 

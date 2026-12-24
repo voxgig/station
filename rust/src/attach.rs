@@ -348,6 +348,7 @@ pub fn placed(
 }
 
 /// A request body as the envelope sees it.
+#[derive(Clone, Copy)]
 pub enum Body<'a> {
     None,
     Text(&'a str),

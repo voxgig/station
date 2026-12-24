@@ -55,8 +55,25 @@ func TestFixture(t *testing.T) {
 		}
 	})
 
-	t.Run("options and prepare are placeholder-safe", func(t *testing.T) {
+	t.Run("options and prepare never hold the key", func(t *testing.T) {
 		got := runFixture(t, app, "prepare", true)
+		if strings.Contains(jsonOf(got["apikey"]), fixtureKey) {
+			t.Fatalf("apikey option: %v", got["apikey"])
+		}
+		if strings.Contains(got["fetchdef"].(string), fixtureKey) {
+			t.Fatalf("the prepared request holds the key: %v", got["fetchdef"])
+		}
+		// And the wire still gets the real value, which the transport places.
+		if count(got) < 1 {
+			t.Fatalf("no todos: %v", got)
+		}
+		if raw, _ := json.Marshal(got["events"]); bytes.Contains(raw, []byte(fixtureKey)) {
+			t.Fatalf("an event holds the key: %s", raw)
+		}
+	})
+
+	t.Run("a named instance is constructed with the placeholder", func(t *testing.T) {
+		got := runFixture(t, app, "named", true)
 		if fixturePlaceholder != got["apikey"] {
 			t.Fatalf("apikey option: %v", got["apikey"])
 		}
@@ -69,15 +86,12 @@ func TestFixture(t *testing.T) {
 		if count(got) < 1 {
 			t.Fatalf("no todos: %v", got)
 		}
-		if raw, _ := json.Marshal(got["events"]); bytes.Contains(raw, []byte(fixtureKey)) {
-			t.Fatalf("an event holds the key: %s", raw)
-		}
 	})
 
 	t.Run("a resident credential is hoisted", func(t *testing.T) {
 		got := runFixture(t, app, "hoist", false, fixtureKey)
-		if fixturePlaceholder != got["apikey"] {
-			t.Fatalf("apikey option: %v", got["apikey"])
+		if strings.Contains(jsonOf(got["apikey"]), fixtureKey) {
+			t.Fatalf("the SDK holds the key: %v", got["apikey"])
 		}
 		if count(got) < 1 {
 			t.Fatalf("no todos: %v", got)
@@ -101,6 +115,14 @@ func TestFixture(t *testing.T) {
 		errs := kinds(got, "error")
 		if 1 != len(errs) || "station_secret_no_value" != at(errs[0], "err", "code") {
 			t.Fatalf("want one station_secret_no_value event: %v", got["events"])
+		}
+	})
+
+	t.Run("a list as the station feature's secret option names the credentials", func(t *testing.T) {
+		t.Setenv("A_B", fixtureKey)
+		got := runFixture(t, app, "listsecret", false)
+		if "a.b" != got["secretname"] || count(got) < 1 {
+			t.Fatalf("the list's first name did not reach resolution: %v", got)
 		}
 	})
 
@@ -185,6 +207,22 @@ func TestFixture(t *testing.T) {
 		}
 		if `[200]` != jsonOf(statuses(got)) {
 			t.Fatalf("http statuses: %v", statuses(got))
+		}
+	})
+
+	t.Run("an operation the allowlist does not admit is refused before its request", func(t *testing.T) {
+		got := runFixture(t, app, "refused", true)
+		if !strings.Contains(fmt.Sprint(got["err"]), "station_op_allow") {
+			t.Fatalf("err: %v", got["err"])
+		}
+		if 0 != len(kinds(got, "http")) {
+			t.Fatalf("the refused operation reached the wire: %v", got["events"])
+		}
+		// One refusal: the operation ends at PrePoint, so the transport,
+		// which would refuse it again, never sees it.
+		errs := kinds(got, "error")
+		if 1 != len(errs) || "station_op_allow" != at(errs[0], "err", "code") {
+			t.Fatalf("want one station_op_allow event: %v", got["events"])
 		}
 	})
 

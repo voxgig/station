@@ -330,10 +330,10 @@ module VoxgigStation
 
           bpath = ppath + '.' + bkey + '.' + ref.to_s
 
-          # The block's own `secret` holds a NAME. resolve_profile checks
-          # it again per instance (station_secret_name); this catches it
-          # at open(), for the whole file at once.
-          secret_value(block['secret'], bpath + '.secret', secrets) if block.key?('secret')
+          # The block's own `secret` holds NAMES. resolve_profile checks
+          # them again per instance (station_secret_name); this catches
+          # them at open(), for the whole file at once.
+          secret_names(block['secret'], bpath + '.secret', secrets, invalid) if block.key?('secret')
 
           userinfo(block['base'], bpath + '.base', secrets) if block['base'].is_a?(String)
 
@@ -441,6 +441,17 @@ module VoxgigStation
 
     tok = envtoken(key)
     CREDENTIAL_SUFFIX.any? { |s| tok.end_with?(s) }
+  end
+
+  # One name, or one per credential position.
+  def secret_names(val, path, secrets, invalid)
+    return secret_value(val, path, secrets) unless val.is_a?(Array)
+
+    if 2 < val.length
+      invalid << (path + ' lists ' + val.length.to_s + ' secret names, but an ' \
+        'instance has at most two credentials (§5.1)')
+    end
+    val.each_with_index { |name, i| secret_value(name, path + '.' + i.to_s, secrets) }
   end
 
   # A `secret`-named key holds a NAME, and that exemption is not a

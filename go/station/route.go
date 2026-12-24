@@ -60,27 +60,27 @@ func (st *Station) direct(entry *PluginEntry, inner TransportFunc, live bool,
 	if live && "R2" == entry.Rung {
 		return nil, st.noProxyR2(name, opctx)
 	}
-	sendurl := fullurl
+	placeholder := PlaceholderFor(name)
+	sendurl, senddef := st.filled(entry, fullurl, senddef)
 	placed := false
 
 	// Injection: at the last boundary, below every recording feature,
 	// and never into mock transports (§3.3) - in test/mock modes the
 	// placeholder rides through untouched, so real credentials never
 	// enter in-memory mock stores. Copy-on-inject: the object graph
-	// reachable from ctx/spec/ctrl keeps the placeholder, ever (§5.3).
-	if live && "R1" == entry.Rung {
-		value, err := st.broker.value(name, entry.Secretname)
+	// reachable from ctx/spec/ctrl keeps what the SDK put there (§5.3).
+	if live && "R1" == entry.Rung && st.carries(placeholder, sendurl, senddef) {
+		value, err := st.credentialOf(entry)
 		if nil != err {
 			st.emitErr(name, opctx, err)
 			return nil, err
 		}
 
-		placeholder := PlaceholderFor(name)
-		var headers map[string]any
-		sendurl, headers = Substitute(fullurl, asMap(senddef["headers"]), placeholder, value)
+		sent, headers := Substitute(sendurl, asMap(senddef["headers"]), placeholder, value)
 		senddef = cloneFetchdef(senddef)
 		senddef["headers"] = headers
-		placed = sendurl != fullurl
+		placed = sent != sendurl
+		sendurl = sent
 		if defurl, is := senddef["url"].(string); is {
 			sentdef, _ := Substitute(defurl, nil, placeholder, value)
 			senddef["url"] = sentdef
@@ -159,6 +159,7 @@ func (st *Station) viaProxy(entry *PluginEntry, inner TransportFunc, streams fun
 	name := entry.Name
 	rung := entry.Rung
 	r2 := "R2" == rung
+	fullurl, senddef = st.filled(entry, fullurl, senddef)
 
 	sideways := func(why string) (any, error) {
 		if "" != Aside(st.proxyMode, rung).Raise {
@@ -176,8 +177,8 @@ func (st *Station) viaProxy(entry *PluginEntry, inner TransportFunc, streams fun
 	}
 
 	value := ""
-	if "R1" == rung {
-		got, err := st.broker.value(name, entry.Secretname)
+	if "R1" == rung && st.carries(PlaceholderFor(name), fullurl, senddef) {
+		got, err := st.credentialOf(entry)
 		if nil != err {
 			st.emitErr(name, opctx, err)
 			return nil, err

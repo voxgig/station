@@ -64,11 +64,12 @@ func fakeFactory(_ config: SJson = sdkConfig("Taskpad", "taskpad")) -> Factory {
   return Factory(config) { options in
     let client = FakeClient(options)
     let entry = featureEntry(options["feature"] ?? nil, "station") ?? [:]
-    guard let st = entry["station"] as? Station else {
+    let handle = entry["station"] ?? nil
+    guard nil != handle, let st = Station.from(handle) else {
       throw StationError("station_no_plugin", "the options carry no station")
     }
     _ = try st.featureBinding(
-      client, ["test", "station"], config, .map([:]), nativeJson(entry), "")
+      client, ["test", "station"], config, nativeJson(options), nativeJson(entry), handle)
     return client
   }
 }
@@ -162,7 +163,7 @@ final class DeclarativeTest: XCTestCase {
     _ = try st.sdk("taskpad$eu")
     _ = try st.create("taskpad$ca")
     _ = try st.featureBinding(
-      NSObject(), ["station"], sdkConfig("Billing", "billing"), .map([:]), .map([:]), "")
+      NSObject(), ["station"], sdkConfig("Billing", "billing"), .map([:]), .map([:]))
 
     let before = st.events().count
     st.close()
@@ -491,9 +492,10 @@ final class DeclarativeTest: XCTestCase {
       + #" "sdk": { "taskpad$a": {}, "taskpad$b": {} }"#
     func warm(_ names: [String]) throws -> SJson {
       let st = try profileStation(blocks)
+      let made = constructed(st.options("taskpad$a", ["apikey": "sk-resident-a"]))
       _ = try st.featureBinding(
-        FakeClient([:]), ["station"], sdkConfig("Taskpad", "taskpad"), .map([:]),
-        .map(["instance": .str("taskpad$a")]), "sk-resident-a")
+        FakeClient([:]), ["station"], sdkConfig("Taskpad", "taskpad"), .map([:]), made.entry,
+        made.handle)
       return st.warm(names)
     }
 
@@ -509,6 +511,16 @@ final class DeclarativeTest: XCTestCase {
     XCTAssertEqual(["taskpad$a", "taskpad$b"], strings(both.get("warmed")))
   }
 
+  func testWarmAsksForTheFirstNameAListOfSecretNamesWrites() throws {
+    setenv("SHARED_APIKEY", "sk-shared", 1)
+    let st = try profileStation(
+      #", "api": { "taskpad": { "secret": ["shared.apikey", "shared.pass"] } },"#
+        + #" "sdk": { "taskpad$a": {}, "taskpad$b": { "secret": [] } }"#)
+    let warm = st.warm()
+    XCTAssertEqual(["taskpad$a"], strings(warm.get("warmed")))
+    XCTAssertEqual(["taskpad$b"], strings(warm.get("missed")))
+  }
+
   // Warm resolves one secret once, for every instance that reads it.
   func testWarmFillsTheValueEveryInstanceSharingTheSecretReads() throws {
     let blocks =
@@ -520,14 +532,14 @@ final class DeclarativeTest: XCTestCase {
     unsetenv("SHARED_APIKEY")
 
     for name in ["taskpad", "taskpad$eu"] {
-      let bound = try XCTUnwrap(
+      let binding = try XCTUnwrap(
         try st.featureBinding(
           FakeClient([:]), ["station"], sdkConfig("Taskpad", "taskpad"), .map([:]),
-          .map(["instance": .str(name)]), ""))
+          .map(["instance": .str(name)])))
       var sent: [String: String]? = nil
-      _ = try bound.binding.transport(
+      _ = try binding.transport(
         nil, true, "http://localhost:8000/api/todo", "GET",
-        ["authorization": bound.placeholder ?? ""],
+        ["authorization": SecretBroker.placeholderFor(name)],
         { _, injected, _ in
           sent = injected
           return 0

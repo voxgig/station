@@ -10,7 +10,7 @@ func TestGrantsFollowTheirSession(t *testing.T) {
 	sessions := NewSessions(time.Minute, clk.Now)
 	grants := NewGrants(time.Hour, clk.Now, sessions.Live)
 	sess := sessions.Register("p", Process{}, nil, "", nil)
-	grants.Issue("p", sess.ID, "s", 1)
+	grants.Issue("p", sess.ID, []string{"s"}, "", 1)
 	if n := grants.Active(); n != 1 {
 		t.Fatalf("active = %d, want 1", n)
 	}

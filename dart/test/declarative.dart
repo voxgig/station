@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lib/voxgig_station.dart';
+import '../lib/src/station.dart' show Construction;
 
 import 'station.dart'
     show
@@ -95,7 +96,7 @@ Factory fakeFactory([Map<String, dynamic>? config]) {
     client.ctx =
         FakeCtx(client: client, utility: utility, options: options, config: cfg);
     final entry = featureEntry(options['feature'], 'station');
-    if (null == entry || entry['station'] is! Station) {
+    if (null == entry || entry['station'] is! Construction) {
       throw StationError('station_no_plugin', 'the options carry no station');
     }
     featureBinding(client.ctx, entry);
@@ -544,6 +545,23 @@ void declarativeCases(
     final undeclared = await st.warm([r'taskpad$prodd']);
     eq(strings(undeclared['warmed']), '', 'not warmed');
     eq(strings(undeclared['missed']), r'taskpad$prodd', 'missed');
+  });
+
+  front('warm asks for the first name a list of secret names writes', () async {
+    const blocks = ', "api": { "taskpad": { "secret": ["shared.key", "shared.pass"] } },'
+        ' "sdk": { "taskpad\$a": {}, "taskpad\$b": { "secret": [] } }';
+    Future<Map<String, dynamic>> warm(String values) =>
+        profileStation(blocks, '{ "kind": "memory", "values": { ' + values + ' } }')
+            .warm();
+
+    final first = await warm('"SHARED_KEY": "k"');
+    eq(strings(first['warmed']), r'taskpad$a', 'the first name the list writes');
+    eq(strings(first['missed']), r'taskpad$b',
+        "the instance's empty list replaces the api's whole");
+    eq(strings((await warm('"SHARED_PASS": "p"'))['warmed']), '',
+        'the second name answers nothing');
+    eq(strings((await warm('"SHARED_KEY": "k", "TASKPAD_B_APIKEY": "b"'))['warmed']),
+        r'taskpad$a,taskpad$b', 'both');
   });
 
   // A hoisted credential answers for its own instance alone, so the

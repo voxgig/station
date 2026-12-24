@@ -80,15 +80,19 @@ void vxstn_sb_put(vxstn_sb* sb, const char* s) { vxstn_sb_putn(sb, s, strlen(s))
 void vxstn_sb_putc(vxstn_sb* sb, char c) { vxstn_sb_putn(sb, &c, 1); }
 
 void vxstn_sb_putf(vxstn_sb* sb, const char* fmt, ...) {
-  char tmp[64];
   va_list ap;
+  va_list again;
   int n;
   va_start(ap, fmt);
-  n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+  va_copy(again, ap);
+  n = vsnprintf(NULL, 0, fmt, ap);
   va_end(ap);
   if (0 < n) {
-    vxstn_sb_putn(sb, tmp, (size_t)n);
+    vxstn_sb_need(sb, (size_t)n);
+    vsnprintf(sb->buf + sb->len, (size_t)n + 1, fmt, again);
+    sb->len += (size_t)n;
   }
+  va_end(again);
 }
 
 /* Literal (non-pattern) replace-all; owned result. */
@@ -169,6 +173,10 @@ static const char* const VXSTN_CODES[] = {
   "station_feature_unknown",
   "station_feature_option",
   "station_feature_order",
+
+  /* The allowlist station enforces itself (design 16). */
+  "station_op_allow",
+  "station_method_allow",
 };
 
 bool vxstn_known_code(const char* code) {
@@ -388,6 +396,41 @@ void vxstn_val_free(vxstn_val* v) {
 vxstn_val* vxstn_getk(const vxstn_val* map, const char* key) {
   vxstn_val* v = vxstn_map_get(map, key);
   return vxstn_is_nil(v) ? NULL : v;
+}
+
+vxstn_val* vxstn_map_take(vxstn_val* map, const char* key) {
+  vxstn_val* value;
+  size_t i;
+  if (NULL == map || VXSTN_MAP != map->kind || NULL == key) {
+    return NULL;
+  }
+  for (i = 0; i < map->mlen; i++) {
+    if (0 == strcmp(map->keys[i], key)) {
+      value = map->vals[i];
+      free(map->keys[i]);
+      memmove(map->keys + i, map->keys + i + 1, (map->mlen - i - 1) * sizeof(char*));
+      memmove(map->vals + i, map->vals + i + 1, (map->mlen - i - 1) * sizeof(vxstn_val*));
+      map->mlen--;
+      return value;
+    }
+  }
+  return NULL;
+}
+
+void vxstn_lower(char* s) {
+  for (; NULL != s && *s; s++) {
+    if ('A' <= *s && *s <= 'Z') {
+      *s = (char)(*s - 'A' + 'a');
+    }
+  }
+}
+
+void vxstn_upper(char* s) {
+  for (; NULL != s && *s; s++) {
+    if ('a' <= *s && *s <= 'z') {
+      *s = (char)(*s - 'a' + 'A');
+    }
+  }
 }
 
 /* Sorted (byte order) copy of a map's key pointers; caller frees the
@@ -1220,17 +1263,16 @@ char* vxstn_envtoken(const char* name) {
 }
 
 char* vxstn_secretname_default(const char* slug) {
+  return vxstn_secretname_default_at(slug, 0);
+}
+
+char* vxstn_secretname_default_at(const char* slug, size_t index) {
   char* token = vxstn_envtoken(slug);
   vxstn_sb sb;
-  char* p;
-  for (p = token; *p; p++) {
-    if ('A' <= *p && *p <= 'Z') {
-      *p = (char)(*p - 'A' + 'a');
-    }
-  }
+  vxstn_lower(token);
   vxstn_sb_init(&sb);
   vxstn_sb_put(&sb, token);
-  vxstn_sb_put(&sb, ".apikey");
+  vxstn_sb_put(&sb, 1 == index ? ".secret" : ".apikey");
   free(token);
   return sb.buf;
 }
@@ -1284,6 +1326,104 @@ char* vxstn_envkey(const char* name, vxstn_error** err) {
     }
   }
   return sb.buf;
+}
+
+/* A block's `secret` names credentials by position; a string is a list
+   of one. Borrowed, or NULL where the position keeps its derived name. */
+static const char* written_secret(const vxstn_val* secret, size_t index) {
+  const vxstn_val* name = vxstn_is_list(secret) ? vxstn_list_get(secret, index)
+                          : 0 == index          ? secret
+                                                : NULL;
+  return vxstn_is_str(name) && '\0' != name->str[0] ? name->str : NULL;
+}
+
+static const char* const SECRET_ORDINALS[] = {"first", "second"};
+#define SECRET_POSITIONS (sizeof(SECRET_ORDINALS) / sizeof(SECRET_ORDINALS[0]))
+
+static bool secret_name_ok(const vxstn_val* name, const char* where, const char* ordinal,
+                           vxstn_error** err) {
+  vxstn_sb msg;
+  char* shown;
+  if (vxstn_is_str(name) && vxstn_validname(name->str)) {
+    return true;
+  }
+  shown = vxstn_json_text(name);
+  vxstn_sb_init(&msg);
+  vxstn_sb_put(&msg, where);
+  if (NULL != ordinal) {
+    vxstn_sb_put(&msg, ordinal);
+    vxstn_sb_putc(&msg, ' ');
+  }
+  vxstn_sb_put(&msg, "secret name rejected by sekreto: ");
+  vxstn_sb_put(&msg, shown);
+  vxstn_seterr(err, "station_secret_name", msg.buf);
+  free(msg.buf);
+  free(shown);
+  return false;
+}
+
+/* A profile's `secret` and the station feature's option are checked
+   alike: one name, or a list of at most two, each a name sekreto
+   accepts. */
+static bool check_secret(const vxstn_val* secret, const char* where, vxstn_error** err) {
+  size_t i;
+  if (!vxstn_is_list(secret)) {
+    return secret_name_ok(secret, where, NULL, err);
+  }
+  if (SECRET_POSITIONS < secret->len) {
+    vxstn_sb msg;
+    vxstn_sb_init(&msg);
+    vxstn_sb_put(&msg, where);
+    vxstn_sb_putf(&msg, "secret lists %lu secret names", (unsigned long)secret->len);
+    vxstn_sb_put(&msg, ", but an instance has at most two credentials (§5.1)");
+    vxstn_seterr(err, "station_config_invalid", msg.buf);
+    free(msg.buf);
+    return false;
+  }
+  for (i = 0; i < secret->len; i++) {
+    if (!secret_name_ok(secret->items[i], where, SECRET_ORDINALS[i], err)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The station feature's own `secret` option: unset when null or '', its
+   default, and otherwise checked, since the SDK passes any value
+   through. *out is the option, or NULL while it is unset. */
+static bool secret_option(const char* ref, const vxstn_val* option, const vxstn_val** out,
+                          vxstn_error** err) {
+  vxstn_sb where;
+  bool ok;
+  *out = NULL;
+  if (vxstn_is_nil(option) || (vxstn_is_str(option) && '\0' == option->str[0])) {
+    return true;
+  }
+  vxstn_sb_init(&where);
+  vxstn_sb_put(&where, "instance \"");
+  vxstn_sb_put(&where, NULL == ref ? "" : ref);
+  vxstn_sb_put(&where, "\" feature \"station\" option \"secret\": ");
+  ok = check_secret(option, where.buf, err);
+  free(where.buf);
+  if (ok) {
+    *out = option;
+  }
+  return ok;
+}
+
+/* The option replaces the block's whole wherever it is set. */
+char* vxstn_secretname_of(const char* ref, size_t index, const vxstn_val* secret,
+                          const vxstn_val* option, vxstn_error** err) {
+  const vxstn_val* governing;
+  const char* written;
+  if (NULL != err) {
+    *err = NULL;
+  }
+  if (!secret_option(ref, option, &governing, err)) {
+    return NULL;
+  }
+  written = written_secret(NULL == governing ? secret : governing, index);
+  return NULL != written ? vxstn_sdup(written) : vxstn_secretname_default_at(ref, index);
 }
 
 char* vxstn_placeholder(const char* slug) {
@@ -1412,6 +1552,224 @@ vxstn_val* vxstn_substitute(const char* url, const vxstn_val* headers,
   return out;
 }
 
+bool vxstn_holds(const char* url, const vxstn_val* headers, const char* placeholder) {
+  const char* q;
+  const char* hash;
+  size_t i, end;
+  if (NULL == placeholder || '\0' == placeholder[0]) {
+    return false;
+  }
+  for (i = 0; vxstn_is_map(headers) && i < headers->mlen; i++) {
+    if (vxstn_is_str(headers->vals[i]) && NULL != strstr(headers->vals[i]->str, placeholder)) {
+      return true;
+    }
+  }
+  if (NULL == url) {
+    return false;
+  }
+  q = strchr(url, '?');
+  hash = strchr(url, '#');
+  if (NULL == q || (NULL != hash && hash < q)) {
+    return false;
+  }
+  end = NULL == hash ? strlen(url) : (size_t)(hash - url);
+  for (i = (size_t)(q - url) + 1; i < end; i++) {
+    if (0 < query_match(url, i, end, placeholder)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* As decodeURIComponent after `+` becomes a space; NULL where it would
+   throw. Owned. */
+static char* form_decode(const char* text, size_t n) {
+  char* out = (char*)malloc(n + 1);
+  size_t i, o = 0, took;
+  for (i = 0; i < n; i++) {
+    if ('%' == text[i]) {
+      if (i + 2 >= n || 0 > hexdigit(text[i + 1]) || 0 > hexdigit(text[i + 2])) {
+        free(out);
+        return NULL;
+      }
+      out[o++] = (char)(hexdigit(text[i + 1]) * 16 + hexdigit(text[i + 2]));
+      i += 2;
+    } else {
+      out[o++] = '+' == text[i] ? ' ' : text[i];
+    }
+  }
+  out[o] = '\0';
+  for (i = 0; i < o; i += took) {
+    if (0 == (took = utf8_char(out + i))) {
+      free(out);
+      return NULL;
+    }
+  }
+  return out;
+}
+
+/* The query parameter `name`, holding the placeholder, appended where
+   the query names no such parameter. Owned. */
+static char* fill_query(const char* url, const char* name, const char* placeholder) {
+  const char* hash = strchr(url, '#');
+  size_t end = NULL == hash ? strlen(url) : (size_t)(hash - url);
+  const char* q = memchr(url, '?', end);
+  char* encname;
+  char* encph;
+  vxstn_sb sb;
+  if (NULL != q) {
+    const char* pair = q + 1;
+    const char* stop = url + end;
+    while (pair <= stop) {
+      const char* amp = memchr(pair, '&', (size_t)(stop - pair));
+      const char* pend = NULL == amp ? stop : amp;
+      const char* cut = memchr(pair, '=', (size_t)(pend - pair));
+      char* key = form_decode(pair, (size_t)((NULL == cut ? pend : cut) - pair));
+      bool same = NULL != key && 0 == strcmp(key, name);
+      free(key);
+      if (same) {
+        return vxstn_sdup(url);
+      }
+      if (NULL == amp) {
+        break;
+      }
+      pair = amp + 1;
+    }
+  }
+  encname = vxstn_encode_query_value(name);
+  encph = vxstn_encode_query_value(placeholder);
+  vxstn_sb_init(&sb);
+  vxstn_sb_putn(&sb, url, end);
+  vxstn_sb_put(&sb, NULL == q ? "?" : (size_t)(q - url) == end - 1 ? "" : "&");
+  vxstn_sb_put(&sb, encname);
+  vxstn_sb_putc(&sb, '=');
+  vxstn_sb_put(&sb, encph);
+  vxstn_sb_put(&sb, url + end);
+  free(encname);
+  free(encph);
+  return sb.buf;
+}
+
+static bool cookie_named(const char* jar, const char* name) {
+  const char* at = jar;
+  size_t want = strlen(name);
+  while (NULL != at) {
+    const char* semi = strchr(at, ';');
+    const char* stop = NULL == semi ? at + strlen(at) : semi;
+    const char* eq;
+    while (at < stop && (' ' == *at || ('\t' <= *at && *at <= '\r'))) {
+      at++;
+    }
+    while (stop > at && (' ' == stop[-1] || ('\t' <= stop[-1] && stop[-1] <= '\r'))) {
+      stop--;
+    }
+    eq = memchr(at, '=', (size_t)(stop - at));
+    if ((size_t)((NULL == eq ? stop : eq) - at) == want && 0 == strncmp(at, name, want)) {
+      return true;
+    }
+    at = NULL == semi ? NULL : semi + 1;
+  }
+  return false;
+}
+
+static bool same_header(const char* key, const char* lowered) {
+  char* k = vxstn_sdup(key);
+  bool same;
+  vxstn_lower(k);
+  same = 0 == strcmp(k, lowered);
+  free(k);
+  return same;
+}
+
+vxstn_val* vxstn_fill(const vxstn_val* place, const char* placeholder, const char* url,
+                      const char* defurl, const vxstn_val* headers) {
+  vxstn_val* out = vxstn_map();
+  vxstn_val* copy = vxstn_is_map(headers) ? vxstn_clone(headers) : vxstn_map();
+  const char* in = vxstn_strval(vxstn_map_get(place, "in"));
+  const char* pname = vxstn_strval(vxstn_map_get(place, "name"));
+  size_t i;
+
+  if (NULL == url) {
+    url = "";
+  }
+  if (NULL == placeholder) {
+    placeholder = "";
+  }
+  if (!vxstn_is_map(place) || vxstn_holds(url, copy, placeholder) ||
+      (NULL != defurl && vxstn_holds(defurl, NULL, placeholder))) {
+    vxstn_map_set(out, "url", vxstn_str(url));
+  } else if (0 == strcmp(in, "query")) {
+    vxstn_val* filled = val_new(VXSTN_STR);
+    filled->str = fill_query(url, pname, placeholder);
+    vxstn_map_set(out, "url", filled);
+    if (NULL != defurl) {
+      vxstn_val* fdef = val_new(VXSTN_STR);
+      fdef->str = fill_query(defurl, pname, placeholder);
+      vxstn_map_set(out, "defurl", fdef);
+    }
+  } else if (0 == strcmp(in, "cookie")) {
+    const char* at = NULL;
+    vxstn_sb pair;
+    vxstn_map_set(out, "url", vxstn_str(url));
+    vxstn_sb_init(&pair);
+    vxstn_sb_put(&pair, pname);
+    vxstn_sb_putc(&pair, '=');
+    vxstn_sb_put(&pair, placeholder);
+    for (i = 0; NULL == at && i < copy->mlen; i++) {
+      at = same_header(copy->keys[i], "cookie") ? copy->keys[i] : NULL;
+    }
+    if (NULL == at) {
+      vxstn_map_set(copy, "cookie", vxstn_str(pair.buf));
+    } else {
+      const vxstn_val* jarv = vxstn_map_get(copy, at);
+      const char* jar = vxstn_is_str(jarv) ? jarv->str : "";
+      if (!cookie_named(jar, pname)) {
+        vxstn_sb both;
+        vxstn_sb_init(&both);
+        vxstn_sb_put(&both, jar);
+        vxstn_sb_put(&both, '\0' == jar[0] ? "" : "; ");
+        vxstn_sb_put(&both, pair.buf);
+        vxstn_map_set(copy, at, vxstn_str(both.buf));
+        free(both.buf);
+      }
+    }
+    free(pair.buf);
+  } else {
+    char* lowered = vxstn_sdup(pname);
+    const char* prefix = vxstn_strval(vxstn_map_get(place, "prefix"));
+    bool held = false;
+    vxstn_map_set(out, "url", vxstn_str(url));
+    vxstn_lower(lowered);
+    for (i = 0; !held && i < copy->mlen; i++) {
+      held = same_header(copy->keys[i], lowered) && vxstn_is_str(copy->vals[i]) &&
+             '\0' != copy->vals[i]->str[0];
+    }
+    if (!held) {
+      vxstn_sb value;
+      i = 0;
+      while (i < copy->mlen) {
+        if (same_header(copy->keys[i], lowered)) {
+          vxstn_val_free(vxstn_map_take(copy, copy->keys[i]));
+        } else {
+          i++;
+        }
+      }
+      vxstn_sb_init(&value);
+      vxstn_sb_put(&value, prefix);
+      vxstn_sb_put(&value, '\0' == prefix[0] ? "" : " ");
+      vxstn_sb_put(&value, placeholder);
+      vxstn_map_set(copy, lowered, vxstn_str(value.buf));
+      free(value.buf);
+    }
+    free(lowered);
+  }
+  if (NULL != defurl && NULL == vxstn_map_get(out, "defurl")) {
+    vxstn_map_set(out, "defurl", vxstn_str(defurl));
+  }
+  vxstn_map_set(out, "headers", copy);
+  return out;
+}
+
 /* =========================================================================
  * Descriptor
  * =========================================================================*/
@@ -1487,13 +1845,144 @@ static char* kind_of(const vxstn_val* type) {
   return vxstn_sdup("");
 }
 
+/* The scheme whose `needs` are the config's, else the first. Borrowed. */
+static const vxstn_val* primary_scheme(const vxstn_val* config) {
+  const vxstn_val* schemes = vxstn_map_get(config, "schemes");
+  const vxstn_val* needs = vxstn_map_get(config, "needs");
+  const vxstn_val* first = NULL;
+  char* want = vxstn_is_list(needs) ? vxstn_canonical(needs) : NULL;
+  size_t i;
+  for (i = 0; vxstn_is_list(schemes) && i < schemes->len; i++) {
+    const vxstn_val* scheme = schemes->items[i];
+    const vxstn_val* sneeds = vxstn_map_get(scheme, "needs");
+    if (!vxstn_is_map(scheme)) {
+      continue;
+    }
+    if (NULL == first) {
+      first = scheme;
+    }
+    if (NULL != want && vxstn_is_list(sneeds)) {
+      char* have = vxstn_canonical(sneeds);
+      bool same = 0 == strcmp(have, want);
+      free(have);
+      if (same) {
+        free(want);
+        return scheme;
+      }
+    }
+  }
+  free(want);
+  return first;
+}
+
+/* apikey, bearer, basic or hmac: the scheme's declared kind where it is
+   one, else what sdkgen 4's options say. */
+static const char* credential_kind(const vxstn_val* declared, const vxstn_val* opts,
+                                   const vxstn_val* where) {
+  static const char* const KINDS[] = {"apikey", "bearer", "basic", "hmac"};
+  const vxstn_val* basic = vxstn_map_get(opts, "basic");
+  const vxstn_val* prefix = vxstn_map_get(opts, "prefix");
+  size_t i;
+  for (i = 0; vxstn_is_str(declared) && i < 4; i++) {
+    if (0 == strcmp(declared->str, KINDS[i])) {
+      return KINDS[i];
+    }
+  }
+  if (NULL != basic && VXSTN_BOOL == basic->kind && basic->b) {
+    return "basic";
+  }
+  if (vxstn_is_str(prefix)) {
+    char* lower = vxstn_sdup(prefix->str);
+    bool bearer;
+    vxstn_lower(lower);
+    bearer = 0 == strcmp(lower, "bearer") &&
+             (vxstn_is_nil(where) || (vxstn_is_str(where) && 0 == strcmp(where->str, "header")));
+    free(lower);
+    if (bearer) {
+      return "bearer";
+    }
+  }
+  return "apikey";
+}
+
+/* The descriptor's auth (design 4): the SDK's options say whether it is
+   active and how it is placed, its primary scheme what it is. */
+static vxstn_val* auth_of(const vxstn_val* config, const vxstn_val* options, const char* slug) {
+  const vxstn_val* opts = vxstn_map_get(options, "auth");
+  const vxstn_val* activev = vxstn_map_get(opts, "active");
+  bool active = !vxstn_is_nil(opts) && !(NULL != activev && VXSTN_BOOL == activev->kind &&
+                                          !activev->b);
+  vxstn_val* auth = vxstn_map();
+  vxstn_val* credential = vxstn_list();
+  const vxstn_val* primary;
+  const vxstn_val* where;
+  const vxstn_val* needs;
+  const char* kind;
+  size_t i;
+
+  vxstn_map_set(auth, "active", vxstn_bool(active));
+  {
+    vxstn_val* pv = val_new(VXSTN_STR);
+    pv->str = text_or_none(vxstn_getk(opts, "prefix"));
+    vxstn_map_set(auth, "prefix", pv);
+  }
+  {
+    vxstn_val* sv = val_new(VXSTN_STR);
+    sv->str = vxstn_secretname_default(slug);
+    vxstn_map_set(auth, "secretname", sv);
+  }
+  if (!active) {
+    vxstn_map_set(auth, "credential", credential);
+    return auth;
+  }
+
+  primary = primary_scheme(config);
+  if (nonempty_str(vxstn_map_get(opts, "name"))) {
+    vxstn_map_set(auth, "name", vxstn_str(vxstn_map_get(opts, "name")->str));
+  }
+  where = nonempty_str(vxstn_map_get(opts, "in"))
+              ? vxstn_map_get(opts, "in")
+              : vxstn_map_get(vxstn_map_get(primary, "auth"), "in");
+  if (nonempty_str(where)) {
+    vxstn_map_set(auth, "in", vxstn_str(where->str));
+  }
+  kind = credential_kind(vxstn_map_get(primary, "kind"), opts, where);
+  vxstn_map_set(auth, "kind", vxstn_str(kind));
+
+  needs = vxstn_map_get(config, "needs");
+  if (vxstn_is_list(needs) && 0 < needs->len) {
+    for (i = 0; i < needs->len && i < 2; i++) {
+      vxstn_val* c = vxstn_map();
+      vxstn_val* ov = val_new(VXSTN_STR);
+      vxstn_val* sv = val_new(VXSTN_STR);
+      ov->str = vxstn_val_to_string(needs->items[i]);
+      sv->str = vxstn_secretname_default_at(slug, i);
+      vxstn_map_set(c, "option", ov);
+      vxstn_map_set(c, "secretname", sv);
+      vxstn_list_push(credential, c);
+    }
+  } else {
+    static const char* const BASIC[] = {"apikey", "secret"};
+    size_t n = 0 == strcmp(kind, "basic") ? 2 : 1;
+    for (i = 0; i < n; i++) {
+      vxstn_val* c = vxstn_map();
+      vxstn_val* sv = val_new(VXSTN_STR);
+      sv->str = vxstn_secretname_default_at(slug, i);
+      vxstn_map_set(c, "option", vxstn_str(BASIC[i]));
+      vxstn_map_set(c, "secretname", sv);
+      vxstn_list_push(credential, c);
+    }
+  }
+  vxstn_map_set(auth, "credential", credential);
+  return auth;
+}
+
 vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
                                       const vxstn_val* active_features,
                                       vxstn_val** warnings_out) {
   vxstn_val* warnings = vxstn_list();
   const vxstn_val* main_ = vxstn_getk(config, "main");
   const vxstn_val* options = vxstn_getk(config, "options");
-  const vxstn_val* optauth;
   const vxstn_val* entdefs;
   const vxstn_val* fdefs;
   char* name;
@@ -1501,7 +1990,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   char* version;
   char* target;
   char* envtoken;
-  bool auth_active;
   vxstn_val* descriptor;
   vxstn_val* server;
   vxstn_val* auth;
@@ -1536,6 +2024,9 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   server = vxstn_list();
   {
     const vxstn_val* svr = vxstn_getk(options, "server");
+    if (vxstn_is_map(vxstn_getk(svr, "variable"))) {
+      svr = vxstn_getk(svr, "variable");
+    }
     keys = vxstn_sortedkeys(svr, &nkeys);
     for (i = 0; i < nkeys; i++) {
       vxstn_val* entry = vxstn_map();
@@ -1551,32 +2042,7 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
     free(keys);
   }
 
-  optauth = vxstn_getk(options, "auth");
-  auth_active = NULL != optauth;
-  auth = vxstn_map();
-  vxstn_map_set(auth, "active", vxstn_bool(auth_active));
-  {
-    vxstn_val* pv = val_new(VXSTN_STR);
-    pv->str = text_or_none(vxstn_getk(optauth, "prefix"));
-    vxstn_map_set(auth, "prefix", pv);
-  }
-  {
-    char* sn = vxstn_secretname_default(slug);
-    vxstn_val* sv = val_new(VXSTN_STR);
-    sv->str = sn;
-    vxstn_map_set(auth, "secretname", sv);
-  }
-  /* sdkgen writes these only where they differ from a header named Authorization. */
-  if (auth_active) {
-    static const char* const placed[] = {"name", "in"};
-    size_t ai;
-    for (ai = 0; ai < 2; ai++) {
-      const vxstn_val* found = vxstn_getk(optauth, placed[ai]);
-      if (nonempty_str(found)) {
-        vxstn_map_set(auth, placed[ai], vxstn_str(found->str));
-      }
-    }
-  }
+  auth = auth_of(config, options, slug);
 
   entities = vxstn_map();
   entdefs = vxstn_getk(config, "entity");
@@ -2034,6 +2500,46 @@ static void free_keys(char** keys, size_t n) {
   free(keys);
 }
 
+typedef struct {
+  char* name;
+  const char* ref;
+  size_t index;
+  bool derived;
+} seen_secret;
+
+static void put_credential(vxstn_sb* sb, const seen_secret* at) {
+  vxstn_sb_putc(sb, '"');
+  vxstn_sb_put(sb, at->ref);
+  vxstn_sb_put(sb, 0 == at->index ? "\"" : "\" (second credential)");
+}
+
+static void collision(const char* profile_name, const seen_secret* prior,
+                      const seen_secret* at, vxstn_error** err) {
+  vxstn_sb msg;
+  vxstn_sb_init(&msg);
+  vxstn_sb_put(&msg, "profile \"");
+  vxstn_sb_put(&msg, profile_name);
+  if (0 == strcmp(prior->ref, at->ref)) {
+    vxstn_sb_put(&msg, "\": instance \"");
+    vxstn_sb_put(&msg, at->ref);
+    vxstn_sb_put(&msg, "\" resolves both its credentials to secret name \"");
+    vxstn_sb_put(&msg, at->name);
+    vxstn_sb_put(&msg, "\", so they would be one value; name the second explicitly "
+                       "too, as a list (§5.1)");
+  } else {
+    vxstn_sb_put(&msg, "\": instances ");
+    put_credential(&msg, prior);
+    vxstn_sb_put(&msg, " and ");
+    put_credential(&msg, at);
+    vxstn_sb_put(&msg, " both resolve to secret name \"");
+    vxstn_sb_put(&msg, at->name);
+    vxstn_sb_put(&msg, "\", so they would share one credential; name it explicitly "
+                       "on each, or at the api level to share it deliberately (§5.1)");
+  }
+  vxstn_seterr(err, "station_secret_collision", msg.buf);
+  free(msg.buf);
+}
+
 /* A configured secret name sekreto would reject is caught at profile
    load, not first request (14 station_secret_name) - and then the DERIVED
    names are checked for uniqueness, because envtoken is LOSSY: it
@@ -2045,72 +2551,65 @@ static void free_keys(char** keys, size_t n) {
    that is the shared-key case the api-level `secret` exists for. */
 static int checksecrets(const vxstn_val* sdk, const char* profile_name,
                         vxstn_error** err) {
-  size_t i, j;
-  char** names = NULL;
-  int* derivedf = NULL;
+  size_t i, index, k, nseen = 0;
+  seen_secret* seen;
+  int ok = 1;
 
   for (i = 0; i < sdk->mlen; i++) {
-    const vxstn_val* namev = vxstn_getk(sdk->vals[i], "secret");
-    if (NULL != namev) {
-      const char* name = vxstn_is_str(namev) ? namev->str : "";
-      if (!vxstn_validname(name)) {
-        vxstn_sb msg;
-        vxstn_val* asval = vxstn_str(name);
-        char* shown = vxstn_canonical(asval);
-        vxstn_val_free(asval);
-        vxstn_sb_init(&msg);
-        vxstn_sb_put(&msg, "profile \"");
-        vxstn_sb_put(&msg, profile_name);
-        vxstn_sb_put(&msg, "\" sdk \"");
-        vxstn_sb_put(&msg, sdk->keys[i]);
-        vxstn_sb_put(&msg, "\": secret name rejected by sekreto: ");
-        vxstn_sb_put(&msg, shown);
-        vxstn_seterr(err, "station_secret_name", msg.buf);
-        free(msg.buf);
-        free(shown);
+    const vxstn_val* secret = vxstn_getk(sdk->vals[i], "secret");
+    if (NULL != secret) {
+      vxstn_sb where;
+      bool fine;
+      vxstn_sb_init(&where);
+      vxstn_sb_put(&where, "profile \"");
+      vxstn_sb_put(&where, profile_name);
+      vxstn_sb_put(&where, "\" sdk \"");
+      vxstn_sb_put(&where, sdk->keys[i]);
+      vxstn_sb_put(&where, "\": ");
+      fine = check_secret(secret, where.buf, err);
+      free(where.buf);
+      if (!fine) {
         return 0;
       }
     }
   }
 
-  names = (char**)calloc(sdk->mlen ? sdk->mlen : 1, sizeof(char*));
-  derivedf = (int*)calloc(sdk->mlen ? sdk->mlen : 1, sizeof(int));
-  for (i = 0; i < sdk->mlen; i++) {
-    const vxstn_val* namev = vxstn_getk(sdk->vals[i], "secret");
-    const char* written = (NULL != namev && vxstn_is_str(namev)) ? namev->str : "";
-    derivedf[i] = ('\0' == written[0]) ? 1 : 0;
-    names[i] = derivedf[i] ? vxstn_secretname_default(sdk->keys[i])
-                           : vxstn_sdup(written);
-  }
-
-  for (i = 0; i < sdk->mlen; i++) {
-    for (j = 0; j < i; j++) {
-      if (0 == strcmp(names[i], names[j]) && (derivedf[i] || derivedf[j])) {
-        vxstn_sb msg;
-        vxstn_sb_init(&msg);
-        vxstn_sb_put(&msg, "profile \"");
-        vxstn_sb_put(&msg, profile_name);
-        vxstn_sb_put(&msg, "\": instances \"");
-        vxstn_sb_put(&msg, sdk->keys[j]);
-        vxstn_sb_put(&msg, "\" and \"");
-        vxstn_sb_put(&msg, sdk->keys[i]);
-        vxstn_sb_put(&msg, "\" both resolve to secret name \"");
-        vxstn_sb_put(&msg, names[i]);
-        vxstn_sb_put(&msg,
-               "\", so they would share one credential; name it explicitly "
-               "on each, or at the api level to share it deliberately (§5.1)");
-        vxstn_seterr(err, "station_secret_collision", msg.buf);
-        free(msg.buf);
-        free_keys(names, sdk->mlen);
-        free(derivedf);
-        return 0;
+  /* Every first name before any second, so a collision of first names
+     reads the same whatever the second names hold. */
+  seen = (seen_secret*)calloc(SECRET_POSITIONS * (sdk->mlen ? sdk->mlen : 1),
+                              sizeof(seen_secret));
+  for (index = 0; ok && index < SECRET_POSITIONS; index++) {
+    for (i = 0; ok && i < sdk->mlen; i++) {
+      const char* written = written_secret(vxstn_getk(sdk->vals[i], "secret"), index);
+      seen_secret at;
+      const seen_secret* prior = NULL;
+      at.name = NULL != written ? vxstn_sdup(written)
+                                : vxstn_secretname_default_at(sdk->keys[i], index);
+      at.ref = sdk->keys[i];
+      at.index = index;
+      at.derived = NULL == written;
+      for (k = 0; NULL == prior && k < nseen; k++) {
+        if (0 == strcmp(seen[k].name, at.name)) {
+          prior = &seen[k];
+        }
       }
+      if (NULL == prior) {
+        seen[nseen++] = at;
+        continue;
+      }
+      if (at.derived || prior->derived) {
+        collision(profile_name, prior, &at, err);
+        ok = 0;
+      }
+      free(at.name);
     }
   }
 
-  free_keys(names, sdk->mlen);
-  free(derivedf);
-  return 1;
+  for (k = 0; k < nseen; k++) {
+    free(seen[k].name);
+  }
+  free(seen);
+  return ok;
 }
 
 /* sekreto's memory store takes text. A null is no value, and stays one. */
@@ -2453,8 +2952,14 @@ typedef struct {
   char* value;
 } vxstn_kv;
 
+/* An instance's hoisted credentials, by position (design 3.6). */
 typedef struct {
-  vxstn_kv* overrides; /* hoisted by the adapter (design 3.1) */
+  char* slug;
+  char* value[2];
+} vxstn_override;
+
+typedef struct {
+  vxstn_override* overrides;
   size_t noverrides;
   vxstn_kv* cache;
   size_t ncache;
@@ -2488,18 +2993,51 @@ static void kv_set(vxstn_kv** kvs, size_t* n, const char* slug, const char* valu
   (*n)++;
 }
 
+/* A value the scrub keeps out of events and errors, never placed. */
 static void broker_hold(vxstn_broker* b, const char* value) {
+  size_t i;
+  if (NULL == value || '\0' == value[0]) {
+    return;
+  }
+  for (i = 0; i < b->nheld; i++) {
+    if (0 == strcmp(b->held[i], value)) {
+      return;
+    }
+  }
   b->held = (char**)realloc(b->held, (b->nheld + 1) * sizeof(char*));
   b->held[b->nheld++] = vxstn_sdup(value);
 }
 
-static void broker_hoist(vxstn_broker* b, const char* slug, const char* value) {
-  kv_set(&b->overrides, &b->noverrides, slug, value);
+static vxstn_override* override_of(vxstn_broker* b, const char* slug) {
+  size_t i;
+  for (i = 0; i < b->noverrides; i++) {
+    if (0 == strcmp(b->overrides[i].slug, slug)) {
+      return &b->overrides[i];
+    }
+  }
+  return NULL;
+}
+
+static void broker_hoist(vxstn_broker* b, const char* slug, const char* value, size_t index) {
+  vxstn_override* held = override_of(b, slug);
+  if (1 < index) {
+    return;
+  }
+  if (NULL == held) {
+    b->overrides = (vxstn_override*)realloc(b->overrides,
+                                            (b->noverrides + 1) * sizeof(vxstn_override));
+    held = &b->overrides[b->noverrides++];
+    memset(held, 0, sizeof(*held));
+    held->slug = vxstn_sdup(slug);
+  }
+  free(held->value[index]);
+  held->value[index] = vxstn_sdup(value);
   broker_hold(b, value);
 }
 
-static bool broker_hoisted(vxstn_broker* b, const char* slug) {
-  return NULL != kv_get(b->overrides, b->noverrides, slug);
+static bool broker_hoisted(vxstn_broker* b, const char* slug, size_t index) {
+  vxstn_override* held = override_of(b, slug);
+  return NULL != held && index < 2 && NULL != held->value[index];
 }
 
 /* Resolve the value for a plugin's secret name, keeping sekreto's
@@ -2507,7 +3045,7 @@ static bool broker_hoisted(vxstn_broker* b, const char* slug) {
  * station_secret_no_value, a store that could not answer is the
  * station_secret_error the store raised. */
 static const char* broker_value(vxstn_broker* b, const char* slug,
-                                const char* name, vxstn_error** err) {
+                                const char* name, size_t index, vxstn_error** err) {
   const char* override_;
   const char* cached;
   const char* found;
@@ -2523,7 +3061,7 @@ static const char* broker_value(vxstn_broker* b, const char* slug,
      instances sharing one api-level `secret` then cost one lookup, and
      at 26 instances over 20 apis keying the cache by instance would
      turn one store round-trip into 26. */
-  override_ = kv_get(b->overrides, b->noverrides, slug);
+  override_ = broker_hoisted(b, slug, index) ? override_of(b, slug)->value[index] : NULL;
   if (NULL != override_) {
     return override_;
   }
@@ -2629,7 +3167,8 @@ static void broker_destroy(vxstn_broker* b) {
   broker_refresh(b);
   for (i = 0; i < b->noverrides; i++) {
     free(b->overrides[i].slug);
-    free(b->overrides[i].value);
+    free(b->overrides[i].value[0]);
+    free(b->overrides[i].value[1]);
   }
   free(b->overrides);
   for (i = 0; i < b->nheld; i++) {
@@ -2658,7 +3197,10 @@ typedef struct {
   char* rung; /* "R1" | "R2" | "none" */
   void* client;
   vxstn_val* warnings; /* list of strings */
-  char* secretname;    /* effective (fopt > profile block > default) */
+  /* Per credential, the first's fopt > profile block > default; none at
+     "none". */
+  char* secretname[2];
+  vxstn_val* place; /* where the transport fills the placeholder, or NULL */
 } vxstn_plugin_entry;
 
 /* The `vxstn_sdk` cache: one client per instance name. `create` is
@@ -2710,10 +3252,19 @@ struct vxstn_station {
   int64_t* open_ops;
   size_t nopen;
   size_t capopen;
+  unsigned long long serial;
 };
 
 static vxstn_station* AMBIENT = NULL;
 static char* AMBIENT_OPTS = NULL;
+
+/* The live stations, so a construction token names its station for as
+   long as the station lives, after registration consumed its record. */
+static vxstn_station** LIVE = NULL;
+static size_t NLIVE = 0;
+static unsigned long long LIVE_SEQ = 0;
+
+static void pending_sweep(vxstn_station* st);
 
 /* One key for open() conflict detection: the canonical bytes of the
  * observable opts. */
@@ -2849,6 +3400,9 @@ vxstn_station* vxstn_station_new(const vxstn_open_opts* opts, vxstn_error** err)
   }
 
   events_init(&st->events, NULL == opts ? 0 : (size_t)(0 > opts->event_max ? 0 : opts->event_max));
+  st->serial = ++LIVE_SEQ;
+  LIVE = (vxstn_station**)realloc(LIVE, (NLIVE + 1) * sizeof(vxstn_station*));
+  LIVE[NLIVE++] = st;
 
   proxy = (NULL != opts && NULL != opts->proxy) ? opts->proxy : "auto";
   st->require_proxy = 0 == strcmp("require", proxy);
@@ -3043,9 +3597,22 @@ void vxstn_station_free(vxstn_station* st) {
     free(st->plugins[i].name);
     free(st->plugins[i].api);
     free(st->plugins[i].rung);
-    free(st->plugins[i].secretname);
+    free(st->plugins[i].secretname[0]);
+    free(st->plugins[i].secretname[1]);
+    vxstn_val_free(st->plugins[i].place);
   }
   free(st->plugins);
+  pending_sweep(st);
+  for (i = 0; i < NLIVE; i++) {
+    if (LIVE[i] == st) {
+      LIVE[i] = LIVE[--NLIVE];
+      break;
+    }
+  }
+  if (0 == NLIVE) {
+    free(LIVE);
+    LIVE = NULL;
+  }
   for (i = 0; i < st->nclients; i++) {
     free(st->clients[i].name);
   }
@@ -3239,15 +3806,7 @@ void vxstn_binding_free(vxstn_binding* b) {
   free(b->placeholder);
   free(b->secretname);
   free(b->rung);
-  free(b->allow_op);
-  free(b->allow_method);
   free(b);
-}
-
-/* A policy list joined with "," for the SDK's own `options.allow`, or
-   NULL when the list is absent or empty. Owned. */
-static char* joinstrings(const vxstn_val* list) {
-  return vxstn_is_list(list) && 0 < list->len ? vxstn_val_to_string(list) : NULL;
 }
 
 /* design 7.4: THE DESCRIPTOR IS SHARED, because it describes the api
@@ -3308,23 +3867,214 @@ static void station_event(vxstn_station* st, const char* kind, const char* name,
   station_emit(st, ev);
 }
 
+/* What one construction took out of the options it handed an SDK,
+   kept until the registration its token names (design 3.6). C is
+   single-threaded, so the table is process-wide, as the factory
+   table is. */
+typedef struct {
+  char* token;
+  vxstn_station* st;
+  vxstn_val* taken;
+  bool named;
+} vxstn_pending;
+
+static vxstn_pending* PENDING = NULL;
+static size_t NPENDING = 0;
+static unsigned long long PENDING_SEQ = 0;
+
+static char* pending_add(vxstn_station* st, vxstn_val* taken, bool named) {
+  vxstn_sb sb;
+  vxstn_pending* rec;
+  vxstn_sb_init(&sb);
+  vxstn_sb_putf(&sb, "vxstn:%llu:%llu", st->serial, ++PENDING_SEQ);
+  PENDING = (vxstn_pending*)realloc(PENDING, (NPENDING + 1) * sizeof(vxstn_pending));
+  rec = &PENDING[NPENDING++];
+  rec->token = vxstn_sdup(sb.buf);
+  rec->st = st;
+  rec->taken = taken;
+  rec->named = named;
+  return sb.buf;
+}
+
+static vxstn_pending* pending_find(const char* token) {
+  size_t i;
+  for (i = 0; NULL != token && i < NPENDING; i++) {
+    if (0 == strcmp(PENDING[i].token, token)) {
+      return &PENDING[i];
+    }
+  }
+  return NULL;
+}
+
+static void pending_drop(vxstn_pending* rec) {
+  size_t at = (size_t)(rec - PENDING);
+  free(rec->token);
+  vxstn_val_free(rec->taken);
+  PENDING[at] = PENDING[--NPENDING];
+  if (0 == NPENDING) {
+    free(PENDING);
+    PENDING = NULL;
+  }
+}
+
+static void pending_sweep(vxstn_station* st) {
+  size_t i = 0;
+  while (i < NPENDING) {
+    if (PENDING[i].st == st) {
+      pending_drop(&PENDING[i]);
+    } else {
+      i++;
+    }
+  }
+}
+
+vxstn_station* vxstn_token_station(const char* token) {
+  char* end = NULL;
+  unsigned long long serial;
+  size_t i;
+  if (NULL == token || 0 != strncmp("vxstn:", token, 6)) {
+    return NULL;
+  }
+  serial = strtoull(token + 6, &end, 10);
+  if (end == token + 6 || ':' != *end) {
+    return NULL;
+  }
+  for (i = 0; i < NLIVE; i++) {
+    if (LIVE[i]->serial == serial) {
+      return LIVE[i];
+    }
+  }
+  return NULL;
+}
+
+static char* joined(const vxstn_val* names) {
+  vxstn_sb sb;
+  size_t i;
+  vxstn_sb_init(&sb);
+  vxstn_sb_putc(&sb, '[');
+  for (i = 0; i < names->len; i++) {
+    vxstn_sb_put(&sb, 0 == i ? "" : ", ");
+    vxstn_sb_put(&sb, vxstn_strval(names->items[i]));
+  }
+  vxstn_sb_putc(&sb, ']');
+  return sb.buf;
+}
+
+/* design 3.6: what construction took out is hoisted or dropped now the
+   instance's auth is known, and a credential the SDK's options still
+   hold is held for the scrub. One warning each for what was hoisted and
+   what was found. */
+static void settle_credentials(vxstn_station* st, const char* name, const vxstn_val* auth,
+                               const vxstn_val* options, const char* rung,
+                               const vxstn_val* fopts) {
+  vxstn_pending* pending =
+      pending_find(vxstn_strval(vxstn_getk(fopts, "station")));
+  char* placeholder = vxstn_placeholder(name);
+  vxstn_val* empty = vxstn_map();
+  vxstn_val* classed = vxstn_classify(auth, NULL == pending ? empty : pending->taken,
+                                      options, placeholder, rung);
+  vxstn_val* ids = vxstn_credential_ids(auth);
+  const vxstn_val* hoisted = vxstn_map_get(classed, "hoisted");
+  const vxstn_val* dropped = vxstn_map_get(classed, "dropped");
+  const vxstn_val* kept = vxstn_map_get(classed, "kept");
+  vxstn_sb found;
+  size_t i, k;
+
+  if (0 < hoisted->mlen) {
+    vxstn_val* took = vxstn_list();
+    char* list;
+    vxstn_sb warn;
+    for (i = 0; i < hoisted->mlen; i++) {
+      for (k = 0; k < ids->len; k++) {
+        if (0 == strcmp(ids->items[k]->str, hoisted->keys[i])) {
+          broker_hoist(&st->broker, name, hoisted->vals[i]->str, k);
+        }
+      }
+      vxstn_list_push(took, vxstn_str(hoisted->keys[i]));
+    }
+    list = joined(took);
+    vxstn_sb_init(&warn);
+    vxstn_sb_putf(&warn,
+                  "a resident credential %s was hoisted out of the SDK's options into the "
+                  "broker, for instance \"%s\", which places it on each request; prefer "
+                  "configuring the secret name and letting sekreto resolve it",
+                  list, name);
+    vxstn_emit_warn(st, name, warn.buf);
+    free(warn.buf);
+    free(list);
+    vxstn_val_free(took);
+  }
+
+  for (i = 0; i < kept->len; i++) {
+    char* text = vxstn_val_to_string(vxstn_option_at(options, kept->items[i]->str));
+    broker_hold(&st->broker, text);
+    free(text);
+  }
+  vxstn_sb_init(&found);
+  if (0 < kept->len) {
+    char* list = joined(kept);
+    vxstn_sb_putf(&found,
+                  "the SDK's options %s hold a credential station did not put there, which "
+                  "the SDK places itself and station holds only to scrub%s",
+                  list,
+                  0 == strcmp("hmac", vxstn_strval(vxstn_map_get(auth, "kind")))
+                      ? ", since station does not hold an hmac key"
+                      : "");
+    free(list);
+  }
+  if (0 < dropped->len) {
+    char* list = joined(dropped);
+    vxstn_sb_putf(&found, "%sconstruction took %s out of the SDK's options, and instance "
+                          "\"%s\" does not use them",
+                  0 < kept->len ? "; " : "", list, name);
+    free(list);
+  }
+  if (0 < kept->len || 0 < dropped->len) {
+    if (NULL == pending) {
+      vxstn_sb_put(&found, "; construct the SDK through station to have it hold the credential");
+    } else if (!pending->named) {
+      vxstn_sb_putf(&found, "; pass { instance: \"%s\" } to name the instance before construction",
+                    name);
+    }
+    vxstn_emit_warn(st, name, found.buf);
+  }
+  free(found.buf);
+  if (NULL != pending) {
+    pending_drop(pending);
+  }
+  vxstn_val_free(ids);
+  vxstn_val_free(classed);
+  vxstn_val_free(empty);
+  free(placeholder);
+}
+
+static vxstn_val* parse_or_empty(const char* json) {
+  vxstn_val* v = NULL == json ? NULL : vxstn_parse_json(json, NULL);
+  if (!vxstn_is_map(v)) {
+    vxstn_val_free(v);
+    v = vxstn_map();
+  }
+  return v;
+}
+
 vxstn_binding* vxstn_register(vxstn_station* st, void* client,
                               const char* config_json,
-                              const char* features_json,
-                              const char* secret_opt,
+                              const char* options_json,
+                              const char* fopts_json,
                               vxstn_error** err) {
   vxstn_val* config;
-  vxstn_val* features = NULL;
+  vxstn_val* options;
+  vxstn_val* fopts;
   const vxstn_desc_entry* shared;
   const vxstn_val* descriptor;
   const vxstn_val* auth;
-  const vxstn_val* activev;
   const vxstn_val* block;
+  const vxstn_val* credential;
+  const vxstn_val* option;
   const char* api;
+  const char* rung;
+  const char* declared;
   char* name;
-  bool auth_active;
-  const char* profile_secret = NULL;
-  char* effective_secret;
   vxstn_plugin_entry* entry;
   vxstn_binding* binding;
   char* jerr = NULL;
@@ -3349,9 +4099,6 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
     free(jerr);
     return NULL;
   }
-  if (NULL != features_json) {
-    features = vxstn_parse_json(features_json, NULL);
-  }
 
   shared = describe(st, config);
   descriptor = shared->descriptor;
@@ -3363,11 +4110,11 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
      begins and passes it through the feature options - `as` is a TAG
      resolved against the api here, because the api comes from the SDK
      and is not knowable at the call site. A bare registration with no
-     name falls back to the descriptor slug, which is today's behaviour
-     and why the single-instance case is unchanged to the byte. */
-  name = vxstn_instance_ref(api, vxstn_getk(features, "station"), &referr);
-  vxstn_val_free(features);
+     name falls back to the descriptor slug. */
+  fopts = parse_or_empty(fopts_json);
+  name = vxstn_instance_ref(api, fopts, &referr);
   if (NULL == name) {
+    vxstn_val_free(fopts);
     if (NULL != err) {
       *err = referr;
     } else {
@@ -3376,9 +4123,6 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
     return NULL;
   }
 
-  /* design 7.1: the check moves to the INSTANCE key. Two clients of one
-     api is the NORMAL case now; two bindings of one instance is still
-     the error it was. */
   if (NULL != find_plugin(st, name)) {
     vxstn_sb msg;
     vxstn_sb_init(&msg);
@@ -3389,39 +4133,24 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
     vxstn_seterr(err, "station_bound_twice", msg.buf);
     free(msg.buf);
     free(name);
+    vxstn_val_free(fopts);
     return NULL;
   }
 
+  options = parse_or_empty(options_json);
   auth = vxstn_map_get(descriptor, "auth");
-  activev = vxstn_map_get(auth, "active");
-  auth_active = NULL != activev && VXSTN_BOOL == activev->kind && activev->b;
-
-  /* Secret name precedence: the feature option (in-code, design 9
-     config.options.secret) beats the profile block, which beats the
-     INSTANCE-derived default.
-
-     design 5.1: the default takes the instance name, not the api slug -
-     and the DECLARED name rather than an assigned tag, so every
-     per-request client of one instance shares one broker cache entry
-     (5.3). For an untagged instance the two are the same string, so the
-     single-instance case is unchanged to the byte.
-
-     The descriptor's own `auth.secretname` stays the API-level default
-     and is NOT used here (7.4): one descriptor is shared by every
-     instance of an api and cannot hold two instance-derived names. */
   block = vxstn_block_for(st, name);
   {
-    const vxstn_val* ps = vxstn_getk(block, "secret");
-    if (vxstn_is_str(ps) && '\0' != ps->str[0]) {
-      profile_secret = ps->str;
-    }
+    const vxstn_val* resolve = vxstn_getk(block, "resolve");
+    rung = vxstn_rung_of(auth, vxstn_switched_off(options),
+                         vxstn_is_str(resolve) ? resolve->str : NULL);
   }
-  if (NULL != secret_opt && '\0' != secret_opt[0]) {
-    effective_secret = vxstn_sdup(secret_opt);
-  } else if (NULL != profile_secret) {
-    effective_secret = vxstn_sdup(profile_secret);
-  } else {
-    effective_secret = vxstn_secretname_default(vxstn_declared_ref(st, name));
+  declared = vxstn_declared_ref(st, name);
+  if (!secret_option(declared, vxstn_map_get(fopts, "secret"), &option, err)) {
+    vxstn_val_free(options);
+    vxstn_val_free(fopts);
+    free(name);
+    return NULL;
   }
 
   st->plugins = (vxstn_plugin_entry*)realloc(
@@ -3432,31 +4161,36 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
   entry->api = vxstn_sdup(api);
   /* Borrowed: the per-api cache owns the descriptor and its warnings. */
   entry->descriptor = (vxstn_val*)descriptor;
-  {
-    const vxstn_val* resolve = vxstn_getk(block, "resolve");
-    bool via_proxy = vxstn_is_str(resolve) && 0 == strcmp(resolve->str, "proxy");
-    entry->rung = vxstn_sdup(auth_active ? (via_proxy ? "R2" : "R1") : "none");
-  }
+  entry->rung = vxstn_sdup(rung);
   entry->client = client;
   entry->warnings = shared->warnings;
-  /* STORED ON THE ENTRY and read from there at the transport seam, with
-     NO FALLBACK: re-deriving it there is how a tagged instance with no
-     explicit `secret` reads `stripe.apikey` where registration recorded
-     `stripe_test.apikey`. */
-  entry->secretname = effective_secret;
+
+  /* design 5.1: the defaults take the DECLARED instance name rather than
+     an assigned tag, so every per-request client of one instance shares
+     one broker cache entry (5.3). Stored on the entry and read from there
+     at the transport seam, with no fallback. */
+  credential = vxstn_map_get(auth, "credential");
+  for (i = 0; 0 != strcmp(rung, "none") && vxstn_is_list(credential) && i < credential->len &&
+              i < SECRET_POSITIONS;
+       i++) {
+    entry->secretname[i] =
+        vxstn_secretname_of(declared, i, vxstn_getk(block, "secret"), option, NULL);
+  }
+  entry->place = vxstn_place_of(auth, options, rung);
 
   for (i = 0; NULL != entry->warnings && i < entry->warnings->len; i++) {
     vxstn_val* meta = vxstn_map();
     vxstn_map_set(meta, "warn", vxstn_str(vxstn_strval(entry->warnings->items[i])));
     station_event(st, "station", name, meta);
   }
+  settle_credentials(st, name, auth, options, rung, fopts);
   {
     vxstn_val* meta = vxstn_map();
     vxstn_map_set(meta, "name",
                   vxstn_str(vxstn_strval(vxstn_map_get(descriptor, "name"))));
     vxstn_map_set(meta, "version",
                   vxstn_str(vxstn_strval(vxstn_map_get(descriptor, "version"))));
-    vxstn_map_set(meta, "rung", vxstn_str(entry->rung));
+    vxstn_map_set(meta, "rung", vxstn_str(rung));
     station_event(st, "construct", name, meta);
   }
 
@@ -3466,23 +4200,12 @@ vxstn_binding* vxstn_register(vxstn_station* st, void* client,
   /* design 7.2: two live instances of one api MUST have distinct
      placeholders, or the injection seam cannot tell which credential a
      header wants. */
-  binding->placeholder = auth_active ? vxstn_placeholder(name) : NULL;
-  binding->secretname = auth_active ? vxstn_sdup(effective_secret) : NULL;
-  binding->rung = vxstn_sdup(entry->rung);
+  binding->placeholder = 0 == strcmp(rung, "none") ? NULL : vxstn_placeholder(name);
+  binding->secretname = NULL == entry->secretname[0] ? NULL : vxstn_sdup(entry->secretname[0]);
+  binding->rung = vxstn_sdup(rung);
 
-  /* design 16, the solo half: the POLICY ALLOWLIST is enforcement, not
-     a default, so it wins on exactly the keys it sets. The DECISION is
-     here (the library owns every decision); the adapter applies the two
-     strings to the SDK's own `options.allow` at binding time, on both
-     entry paths, because both come through here. */
-  {
-    const vxstn_val* allow = vxstn_getk(vxstn_getk(block, "policy"), "allow");
-    if (vxstn_is_map(allow)) {
-      binding->allow_op = joinstrings(vxstn_getk(allow, "op"));
-      binding->allow_method = joinstrings(vxstn_getk(allow, "method"));
-    }
-  }
-
+  vxstn_val_free(options);
+  vxstn_val_free(fopts);
   free(name);
   return binding;
 }
@@ -3577,13 +4300,48 @@ bool vxstn_host_allowed(vxstn_station* st, const char* name,
   return allowed;
 }
 
+/* The first credential's secret name where registration recorded none:
+   the block's, else the default. Owned. */
+static char* warm_secretname(vxstn_station* st, const char* name) {
+  return vxstn_secretname_of(vxstn_declared_ref(st, name), 0,
+                             vxstn_getk(vxstn_block_for(st, name), "secret"), NULL, NULL);
+}
+
 static bool at_rung(vxstn_station* st, const char* name, const char* want) {
   const char* rung = vxstn_rung(st, name);
   return NULL != rung && 0 == strcmp(rung, want);
 }
 
+/* The block's `policy.allow`, or NULL. Borrowed. */
+static const vxstn_val* allow_policy(vxstn_station* st, const char* name) {
+  return vxstn_getk(vxstn_getk(vxstn_block_for(st, name), "policy"), "allow");
+}
+
+vxstn_error* vxstn_refused(vxstn_station* st, const char* name, const char* corr,
+                           const vxstn_val* op) {
+  const vxstn_val* policy;
+  const char* code;
+  vxstn_error* err;
+  if (NULL == st || NULL == name) {
+    return NULL;
+  }
+  policy = allow_policy(st, name);
+  if (NULL == policy || vxstn_is_nil(vxstn_map_get(op, "entity"))) {
+    return NULL;
+  }
+  code = vxstn_allow_check(policy, op, NULL);
+  if (0 == strcmp("ok", code)) {
+    return NULL;
+  }
+  err = vxstn_allow_refusal(code, name, op, NULL);
+  vxstn_emit_err(st, name, corr, err->code, err->message);
+  return err;
+}
+
 vxstn_error* vxstn_solo_refusal(vxstn_station* st, const char* name, bool live,
-                                const char* fullurl, bool* has_policy) {
+                                const char* fullurl, const vxstn_val* op,
+                                const char* method, bool* has_policy) {
+  const vxstn_val* policy = NULL == st ? NULL : allow_policy(st, name);
   const char* code;
   char* msg = NULL;
   vxstn_error* err;
@@ -3591,6 +4349,13 @@ vxstn_error* vxstn_solo_refusal(vxstn_station* st, const char* name, bool live,
 
   if (NULL != has_policy) {
     *has_policy = false;
+  }
+  if (NULL != policy) {
+    const char* verb = NULL == method || '\0' == method[0] ? "GET" : method;
+    code = vxstn_allow_check(policy, op, verb);
+    if (0 != strcmp("ok", code)) {
+      return vxstn_allow_refusal(code, name, op, verb);
+    }
   }
   if (vxstn_require_proxy(st)) {
     return vxstn_error_new("station_no_proxy",
@@ -3644,6 +4409,8 @@ const char* vxstn_rung(vxstn_station* st, const char* slug) {
 const char* vxstn_secret_value(vxstn_station* st, const char* name,
                                vxstn_error** err) {
   vxstn_plugin_entry* entry;
+  char* fallback;
+  const char* value;
   if (NULL != err) {
     *err = NULL;
   }
@@ -3652,79 +4419,164 @@ const char* vxstn_secret_value(vxstn_station* st, const char* name,
     vxstn_seterr(err, "station_no_plugin", "unknown instance");
     return NULL;
   }
-  /* The effective name is READ FROM THE REGISTRY ENTRY, with NO
-     FALLBACK: re-deriving it here is how a tagged instance with no
-     explicit `secret` reads `stripe.apikey` where registration recorded
-     `stripe_test.apikey`. */
-  return broker_value(&st->broker, name, entry->secretname, err);
+  /* The name is READ FROM THE REGISTRY ENTRY: re-deriving it here is how
+     a tagged instance with no explicit `secret` reads `stripe.apikey`
+     where registration recorded `stripe_test.apikey`. An instance at
+     "none" recorded none, and is read as vxstn_warm reads it. */
+  if (NULL != entry->secretname[0]) {
+    return broker_value(&st->broker, name, entry->secretname[0], 0, err);
+  }
+  fallback = warm_secretname(st, name);
+  value = broker_value(&st->broker, name, fallback, 0, err);
+  free(fallback);
+  return value;
 }
 
 void vxstn_hoist(vxstn_station* st, const char* name, const char* value) {
-  vxstn_val* meta;
+  vxstn_hoist_at(st, name, value, 0);
+}
+
+void vxstn_hoist_at(vxstn_station* st, const char* name, const char* value, size_t index) {
   if (NULL == st || NULL == name || NULL == value) {
     return;
   }
-  broker_hoist(&st->broker, name, value);
-  meta = vxstn_map();
-  vxstn_map_set(meta, "warn",
-                vxstn_str("a resident credential was hoisted into the broker and "
-                          "replaced by the placeholder; prefer configuring the "
-                          "secret name and letting sekreto resolve it"));
-  station_event(st, "station", name, meta);
+  broker_hoist(&st->broker, name, value, index);
 }
 
-static bool at_r1(vxstn_station* st, const char* name) {
-  return at_rung(st, name, "R1");
+static char* base64(const char* text) {
+  static const char ALPHABET[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const unsigned char* in = (const unsigned char*)text;
+  size_t n = strlen(text);
+  char* out = (char*)malloc(4 * ((n + 2) / 3) + 1);
+  size_t i, o = 0;
+  for (i = 0; i + 2 < n; i += 3) {
+    out[o++] = ALPHABET[in[i] >> 2];
+    out[o++] = ALPHABET[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
+    out[o++] = ALPHABET[((in[i + 1] & 15) << 2) | (in[i + 2] >> 6)];
+    out[o++] = ALPHABET[in[i + 2] & 63];
+  }
+  if (i < n) {
+    out[o++] = ALPHABET[in[i] >> 2];
+    if (i + 1 < n) {
+      out[o++] = ALPHABET[((in[i] & 3) << 4) | (in[i + 1] >> 4)];
+      out[o++] = ALPHABET[(in[i + 1] & 15) << 2];
+    } else {
+      out[o++] = ALPHABET[(in[i] & 3) << 4];
+      out[o++] = '=';
+    }
+    out[o++] = '=';
+  }
+  out[o] = '\0';
+  return out;
 }
 
-char* vxstn_plant(vxstn_station* st, const char* name, const char* resident) {
-  char* placeholder;
-  if (!at_r1(st, name) && !at_rung(st, name, "R2")) {
+/* The value the transport places: the first credential, or, for Basic,
+   one composite of both, its second empty where no store has it (5.3).
+   Owned, or NULL + *err. */
+static char* credential_of(vxstn_station* st, vxstn_plugin_entry* entry, vxstn_error** err) {
+  const char* first = broker_value(&st->broker, entry->name, entry->secretname[0], 0, err);
+  const char* second = "";
+  char* pair;
+  char* composite;
+  vxstn_sb sb;
+  if (NULL == first) {
     return NULL;
   }
-  placeholder = vxstn_placeholder(name);
-  if (NULL != resident && '\0' != resident[0] && 0 != strcmp(resident, placeholder)) {
-    vxstn_hoist(st, name, resident);
+  if (0 != strcmp("basic", vxstn_strval(vxstn_map_get(vxstn_map_get(entry->descriptor, "auth"),
+                                                      "kind")))) {
+    return vxstn_sdup(first);
   }
-  return placeholder;
+  pair = vxstn_sdup(first);
+  if (NULL != entry->secretname[1]) {
+    vxstn_error* serr = NULL;
+    const char* got = broker_value(&st->broker, entry->name, entry->secretname[1], 1, &serr);
+    if (NULL != got) {
+      second = got;
+    } else if (0 != strcmp("station_secret_no_value", serr->code)) {
+      free(pair);
+      if (NULL != err) {
+        *err = serr;
+      } else {
+        vxstn_error_free(serr);
+      }
+      return NULL;
+    }
+    vxstn_error_free(serr);
+  }
+  vxstn_sb_init(&sb);
+  vxstn_sb_put(&sb, pair);
+  vxstn_sb_putc(&sb, ':');
+  vxstn_sb_put(&sb, second);
+  composite = base64(sb.buf);
+  free(sb.buf);
+  free(pair);
+  broker_hold(&st->broker, composite);
+  return composite;
 }
 
 vxstn_val* vxstn_inject(vxstn_station* st, const char* name, bool live,
                         const char* url, const vxstn_val* headers,
                         const char* defurl, vxstn_error** err) {
-  const char* value;
+  vxstn_plugin_entry* entry = NULL == st || NULL == name ? NULL : find_plugin(st, name);
   char* placeholder;
   vxstn_val* plan;
-  bool placed;
+  const char* sendurl;
+  const char* senddef;
 
   if (NULL != err) {
     *err = NULL;
   }
-  if (!live || !at_r1(st, name)) {
+  if (NULL == entry || 0 == strcmp(entry->rung, "none")) {
     return NULL;
   }
-  value = vxstn_secret_value(st, name, err);
-  if (NULL == value) {
-    if (NULL != err && NULL == *err) {
-      vxstn_seterr(err, "station_secret_error", "the broker gave no value");
-    }
-    return NULL;
-  }
-
   if (NULL == url) {
     url = "";
   }
   placeholder = vxstn_placeholder(name);
-  plan = vxstn_substitute(url, headers, placeholder, value);
-  placed = 0 != strcmp(vxstn_strval(vxstn_map_get(plan, "url")), url);
-  if (NULL != defurl) {
-    vxstn_val* sentdef = vxstn_substitute(defurl, NULL, placeholder, value);
-    const char* placeddef = vxstn_strval(vxstn_map_get(sentdef, "url"));
-    placed = placed || 0 != strcmp(placeddef, defurl);
-    vxstn_map_set(plan, "defurl", vxstn_str(placeddef));
-    vxstn_val_free(sentdef);
+  plan = NULL == entry->place ? NULL
+                              : vxstn_fill(entry->place, placeholder, url, defurl, headers);
+  if (NULL == plan) {
+    plan = vxstn_map();
+    vxstn_map_set(plan, "url", vxstn_str(url));
+    vxstn_map_set(plan, "headers", vxstn_is_map(headers) ? vxstn_clone(headers) : vxstn_map());
+    if (NULL != defurl) {
+      vxstn_map_set(plan, "defurl", vxstn_str(defurl));
+    }
   }
-  vxstn_map_set(plan, "placed", vxstn_bool(placed));
+  sendurl = vxstn_strval(vxstn_map_get(plan, "url"));
+  senddef = NULL == defurl ? NULL : vxstn_strval(vxstn_map_get(plan, "defurl"));
+
+  if (live && 0 == strcmp(entry->rung, "R1") &&
+      (vxstn_holds(sendurl, vxstn_map_get(plan, "headers"), placeholder) ||
+       (NULL != senddef && vxstn_holds(senddef, NULL, placeholder)))) {
+    char* value = credential_of(st, entry, err);
+    vxstn_val* sent;
+    bool placed;
+    if (NULL == value) {
+      if (NULL != err && NULL == *err) {
+        vxstn_seterr(err, "station_secret_error", "the broker gave no value");
+      }
+      vxstn_val_free(plan);
+      free(placeholder);
+      return NULL;
+    }
+    sent = vxstn_substitute(sendurl, vxstn_map_get(plan, "headers"), placeholder, value);
+    placed = 0 != strcmp(vxstn_strval(vxstn_map_get(sent, "url")), sendurl);
+    if (NULL != senddef) {
+      vxstn_val* sentdef = vxstn_substitute(senddef, NULL, placeholder, value);
+      const char* placeddef = vxstn_strval(vxstn_map_get(sentdef, "url"));
+      placed = placed || 0 != strcmp(placeddef, senddef);
+      vxstn_map_set(sent, "defurl", vxstn_str(placeddef));
+      vxstn_val_free(sentdef);
+    }
+    vxstn_map_set(sent, "placed", vxstn_bool(placed));
+    vxstn_val_free(plan);
+    free(value);
+    free(placeholder);
+    return sent;
+  }
+  vxstn_map_set(plan, "placed", vxstn_bool(false));
   free(placeholder);
   return plan;
 }
@@ -4025,7 +4877,9 @@ vxstn_val* vxstn_plugins(vxstn_station* st) {
     vxstn_map_set(p, "slug", vxstn_str(st->plugins[i].api));
     vxstn_map_set(p, "descriptor", vxstn_clone(st->plugins[i].descriptor));
     vxstn_map_set(p, "rung", vxstn_str(st->plugins[i].rung));
-    vxstn_map_set(p, "secretname", vxstn_str(st->plugins[i].secretname));
+    if (NULL != st->plugins[i].secretname[0]) {
+      vxstn_map_set(p, "secretname", vxstn_str(st->plugins[i].secretname[0]));
+    }
     vxstn_map_set(p, "warnings", vxstn_clone(st->plugins[i].warnings));
     vxstn_list_push(out, p);
   }
@@ -4269,6 +5123,7 @@ vxstn_val* vxstn_options(vxstn_station* st, const char* instance,
   const vxstn_val* prior = station_entry_of(infeature);
   char* ref = NULL == st ? NULL : named_ref(instance, extra, prior);
   vxstn_val* given = vxstn_map();
+  vxstn_val* merged;
   vxstn_val* out;
   vxstn_val* entry = vxstn_is_map(prior) ? vxstn_clone(prior) : vxstn_map();
   size_t k;
@@ -4280,8 +5135,29 @@ vxstn_val* vxstn_options(vxstn_station* st, const char* instance,
       vxstn_map_set(given, extra->keys[k], vxstn_clone(extra->vals[k]));
     }
   }
-  out = NULL != ref ? vxstn_instance_options(vxstn_block_for(st, ref), given) : vxstn_clone(given);
+  merged = NULL != ref ? vxstn_instance_options(vxstn_block_for(st, ref), given) : vxstn_clone(given);
   vxstn_val_free(given);
+
+  /* design 3.6: the credentials come out here, and wait for the
+     registration the token names. */
+  {
+    char* api = NULL == ref ? NULL : vxstn_refapi(ref);
+    const vxstn_factory* factory = NULL == api ? NULL : vxstn_factory_for(api);
+    const vxstn_val* auth = NULL == factory ? NULL : vxstn_map_get(factory->descriptor, "auth");
+    char* placeholder = NULL == ref ? vxstn_sdup("") : vxstn_placeholder(ref);
+    vxstn_val* taken = NULL;
+    out = vxstn_strip(auth, NULL != auth, merged, placeholder, NULL, &taken);
+    if (NULL != st) {
+      char* token = pending_add(st, taken, NULL != ref);
+      vxstn_map_set(entry, "station", vxstn_str(token));
+      free(token);
+    } else {
+      vxstn_val_free(taken);
+    }
+    free(placeholder);
+    free(api);
+  }
+  vxstn_val_free(merged);
   free(ref);
 
   vxstn_map_set(entry, "active", vxstn_bool(true));
@@ -5063,18 +5939,12 @@ vxstn_val* vxstn_warm(vxstn_station* st, const vxstn_val* names) {
     }
     /* A hoisted credential answers for its own instance alone, so it
        stays out of the lookup a secret name shares. */
-    if (broker_hoisted(&st->broker, name)) {
+    if (broker_hoisted(&st->broker, name, 0)) {
       vxstn_list_push(warmed, vxstn_str(name));
       continue;
     }
-    if (NULL != live) {
-      secretname = vxstn_sdup(live->secretname);
-    } else {
-      const vxstn_val* written = vxstn_getk(vxstn_block_for(st, name), "secret");
-      secretname = (vxstn_is_str(written) && '\0' != written->str[0])
-                       ? vxstn_sdup(written->str)
-                       : vxstn_secretname_default(vxstn_declared_ref(st, name));
-    }
+    secretname = NULL != live && NULL != live->secretname[0] ? vxstn_sdup(live->secretname[0])
+                                                             : warm_secretname(st, name);
     group = vxstn_map_get(plan, secretname);
     if (!vxstn_is_list(group)) {
       group = vxstn_list();
@@ -5090,7 +5960,7 @@ vxstn_val* vxstn_warm(vxstn_station* st, const vxstn_val* names) {
     const vxstn_val* group = plan->vals[i];
     const char* first = vxstn_strval(group->items[0]);
     vxstn_error* err = NULL;
-    bool got = NULL != broker_value(&st->broker, first, plan->keys[i], &err);
+    bool got = NULL != broker_value(&st->broker, first, plan->keys[i], 0, &err);
     vxstn_error_free(err);
     for (j = 0; j < group->len; j++) {
       vxstn_list_push(got ? warmed : missed, vxstn_clone(group->items[j]));

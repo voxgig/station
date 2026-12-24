@@ -75,23 +75,36 @@ var st = Station.Open();
 var solar = new SolardemoSDK(st.Options());
 ```
 
+An SDK reads its options once, when it is constructed (design §3.6),
+so what station gives it goes into those options and nowhere later.
+`st.Options(extra)` merges your own SDK options in.
+`st.Options("solardemo$eu", extra)` names the instance first: the SDK
+is constructed with that instance's block `options` and `base` under
+your own, one top-level key at a time, and, once its api is provided,
+with the placeholder at each credential option of an API key or bearer
+instance; the binding registers under `solardemo$eu`. A top-level
+`instance`, or an `as` that is a full ref, names it the same way.
+Either way the credential options the caller passed are taken out, and
+the binding holds what the instance uses.
+
 The generated `station` feature (installed by
 `@voxgig/sdkgen-station`) reads the handle from its feature options and
 performs registration, hook bridging, and the transport wrap during
-construction. `st.Options(extra)` merges your own SDK options in.
-`st.Options("solardemo$eu", extra)` names the instance first: the SDK
-is constructed with that instance's block `options` and `base` under
-your own, one top-level key at a time, and the binding registers under
-`solardemo$eu`. A top-level `instance`, or an `as` that is a full ref,
-names it the same way. `st.Plugins()`, `st.Events()`, `st.Tap(fn)` and
-`st.Status()` are the observe surface; `st.Close()` ends it.
+construction. It writes nothing into the SDK's options: the transport
+puts the placeholder where the SDK put none, and swaps in the value on
+the copy it sends. At `PrePoint` station refuses an entity operation its
+allowlist does not admit, which the feature hands the SDK as the point's
+error; the transport checks every request. `st.Plugins()`,
+`st.Events()`, `st.Tap(fn)` and `st.Status()` are the observe surface;
+`st.Close()` ends it.
 
 There is no `Connect(SDK)`/`Adopt(SDK)` sugar here: a library-carried
 adapter cannot derive from a generated SDK's `BaseFeature` without
 depending on generated code, so the generated feature is the one
-binding path. Its hoist behaviour is identical — a resident
-`options["apikey"]` handed to `st.Options()` is hoisted into the broker
-and replaced by the placeholder at construction.
+binding path. A key handed to `st.Options()` is hoisted into the broker
+for the instance that uses it; a key the SDK's options hold that
+station did not put there stays the SDK's to place, and station holds
+it only to scrub, with a warning naming the fix.
 
 ## The declarative front door (design §6)
 
@@ -274,8 +287,10 @@ of `make test`.
 | `src/Feature.cs` | the three-level feature merge, the constraint-and-band order, which is plugin's, the descriptor-derived §8.5 checker (ports `feature.ts`) |
 | `src/Shape.cs` | `NormalizeConfig` and `ValidateConfig`, over struct's validate (ports `shape.ts`) |
 | `src/config-shape.json` | the embedded copy of `spec/config-shape.json` (`make sync-shape`) |
+| `src/Construct.cs` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design §3.6) |
+| `src/Allow.cs` | the allowlist station enforces itself, at `PrePoint` and in its transport (design §16) |
 | `src/Descriptor.cs` | `EnvToken`, `SecretnameDefault`, the descriptor normalizer + legacy sentinels, the canonical serializer |
-| `src/SecretBroker.cs` | sekreto chain, hoisting, miss-vs-error, the floor-less exact-value scrub |
+| `src/SecretBroker.cs` | sekreto chain, hoisting by credential position, the placeholder filled in where the SDK put none, miss-vs-error, the floor-less exact-value scrub |
 | `src/Profile.cs` | `station.json` lookup, profile selection, and the merge on plugin's option ladder (wholesale `secrets.providers` replacement) |
 | `src/EventBuffer.cs` | the bounded ring, tap, drop counts |
 | `src/StationError.cs` | the §14 error-code catalog |
@@ -305,7 +320,7 @@ tables together cover **exactly** the sections the corpus carries. A
 section added to the corpus and not picked up here fails loudly; a
 stale driver or a stale pending pin fails too.
 
-All nineteen sections run. `PENDING` is empty: the wire's three
+All twenty-two sections run. `PENDING` is empty: the wire's three
 sections, `degrade`, `envelope` and `redact`, run with the rest, since
 this port attaches to the proxy.
 

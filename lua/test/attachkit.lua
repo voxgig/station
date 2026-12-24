@@ -442,7 +442,8 @@ function K.events_hold(station, text)
 end
 
 -- One SDK bound to the station as the carried adapter binds it, sending as
--- the SDK's pipeline does: the placeholder in its auth header.
+-- the SDK's pipeline does: the placeholder in its auth header, as station's
+-- construction plants it.
 local Harness = {}
 Harness.__index = Harness
 
@@ -455,7 +456,7 @@ function K.bound_named(station, slug, fetcher)
       json = function() return nil end, body = 'direct',
     }, nil
   end
-  local options = { apikey = '', feature = { station = { active = true } } }
+  local options = { apikey = st.placeholder_for(slug), feature = { station = { active = true } } }
   local client = { mode = 'live', features = {}, options = options }
   local h = setmetatable({
     client = client,

@@ -17,7 +17,7 @@ use Scalar::Util qw(blessed);
 use Voxgig::Station::Error ();
 
 use Exporter 'import';
-our @EXPORT_OK = qw(encode_query_value placeholder_for substitute);
+our @EXPORT_OK = qw(encode_query_value fill holds placeholder_for substitute);
 
 # Keyed by INSTANCE (design station.md 7.2). Two live instances of one
 # api must have distinct placeholders or the injection seam cannot tell
@@ -98,6 +98,102 @@ sub substitute {
     };
 }
 
+sub holds {
+    my ( $url, $headers, $placeholder ) = @_;
+    return 0 if !defined $placeholder || '' eq $placeholder;
+    for my $v ( values %{ ref($headers) eq 'HASH' ? $headers : {} } ) {
+        return 1 if defined $v && !ref $v && 0 <= index( $v, $placeholder );
+    }
+    $url = defined $url ? "$url" : '';
+    my $q    = index( $url, '?' );
+    my $hash = index( $url, '#' );
+    return 0 if -1 == $q || ( -1 != $hash && $hash < $q );
+    my $end = -1 == $hash ? length($url) : $hash;
+    for ( my $i = $q + 1 ; $i < $end ; $i++ ) {
+        return 1 if 0 < _match_at( $url, $i, $end, $placeholder );
+    }
+    return 0;
+}
+
+# The placeholder where the SDK placed no credential (design station.md
+# 5.3), by the proxy's rules. The headers are a copy.
+sub fill {
+    my ( $place, $placeholder, $url, $defurl, $headers ) = @_;
+    my $out    = { %{ ref($headers) eq 'HASH' ? $headers : {} } };
+    my $filled = { url => $url, headers => $out };
+    $filled->{defurl} = $defurl if defined $defurl;
+    return $filled
+      if ref($place) ne 'HASH'
+      || holds( $url, $out, $placeholder )
+      || ( defined $defurl && !ref $defurl && holds( $defurl, undef, $placeholder ) );
+
+    my $in   = defined $place->{in}   ? $place->{in}   : 'header';
+    my $name = defined $place->{name} ? $place->{name} : '';
+    if ( 'query' eq $in ) {
+        $filled->{url} = _fill_query( $url, $name, $placeholder );
+        $filled->{defurl} = _fill_query( $defurl, $name, $placeholder )
+          if defined $defurl && !ref $defurl;
+        return $filled;
+    }
+
+    if ( 'cookie' eq $in ) {
+        my $pair = $name . '=' . $placeholder;
+        my ($at) = grep { 'cookie' eq lc $_ } sort keys %$out;
+        if ( !defined $at ) {
+            $out->{cookie} = $pair;
+            return $filled;
+        }
+        my $jar = defined $out->{$at} && !ref $out->{$at} ? $out->{$at} : '';
+        for my $cookie ( split /;/, $jar, -1 ) {
+            ( my $trimmed = $cookie ) =~ s/\A\s+|\s+\z//g;
+            return $filled if ( ( split /=/, $trimmed, -1 )[0] // '' ) eq $name;
+        }
+        $out->{$at} = '' eq $jar ? $pair : $jar . '; ' . $pair;
+        return $filled;
+    }
+
+    my $lower = lc $name;
+    my @same  = grep { $lower eq lc $_ } keys %$out;
+    return $filled
+      if grep { defined $out->{$_} && !ref $out->{$_} && '' ne $out->{$_} } @same;
+    delete @$out{@same};
+    my $prefix = defined $place->{prefix} ? $place->{prefix} : '';
+    $out->{$lower} = '' eq $prefix ? $placeholder : $prefix . ' ' . $placeholder;
+    return $filled;
+}
+
+# The query separator follows the proxy's: none after a bare `?`.
+sub _fill_query {
+    my ( $url, $name, $placeholder ) = @_;
+    my $hash = index( $url, '#' );
+    my $end  = -1 == $hash ? length($url) : $hash;
+    my $q    = index( substr( $url, 0, $end ), '?' );
+    if ( -1 != $q ) {
+        for my $pair ( split /&/, substr( $url, $q + 1, $end - $q - 1 ), -1 ) {
+            my $cut = index( $pair, '=' );
+            my $key = _form_decode( -1 == $cut ? $pair : substr( $pair, 0, $cut ) );
+            return $url if defined $key && $key eq $name;
+        }
+    }
+    my $sep = -1 == $q ? '?' : $q == $end - 1 ? '' : '&';
+    return substr( $url, 0, $end )
+      . $sep
+      . encode_query_value($name) . '='
+      . encode_query_value($placeholder)
+      . substr( $url, $end );
+}
+
+# A malformed escape decodes to nothing, as decodeURIComponent refuses it.
+sub _form_decode {
+    my ($text) = @_;
+    my $bytes = $text;
+    utf8::encode($bytes) if utf8::is_utf8($bytes);
+    $bytes =~ tr/+/ /;
+    return undef if $bytes =~ /%(?![0-9A-Fa-f]{2})/;
+    $bytes =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+    return utf8::decode($bytes) ? $bytes : undef;
+}
+
 # Every form of every value is matched against the original text and the
 # union of the matches redacted, so no replacement can hide another form.
 sub _redact_values {
@@ -158,8 +254,8 @@ sub new {
             }
         ),
 
-        # Values hoisted by adopt() from a resident options apikey
-        # (design station.md 3.1).
+        # Resident credentials construction took out, by instance and
+        # position (design station.md 3.6).
         overrides => {},
         cache     => {},
 
@@ -170,15 +266,25 @@ sub new {
 }
 
 sub hoist {
-    my ( $self, $name, $value ) = @_;
-    $STATE{$self}{overrides}{$name} = $value;
-    push @{ $STATE{$self}{held} }, $value;
+    my ( $self, $name, $value, $index ) = @_;
+    $STATE{$self}{overrides}{$name}[ $index // 0 ] = $value;
+    $self->hold($value);
     return;
 }
 
 sub hoisted {
-    my ( $self, $name ) = @_;
-    return exists $STATE{$self}{overrides}{$name} ? 1 : 0;
+    my ( $self, $name, $index ) = @_;
+    my $held = $STATE{$self}{overrides}{$name};
+    return $held && defined $held->[ $index // 0 ] ? 1 : 0;
+}
+
+# A value the scrub keeps out of events and errors, never placed.
+sub hold {
+    my ( $self, $value ) = @_;
+    return unless defined $value && !ref $value && '' ne $value;
+    my $held = $STATE{$self}{held};
+    push @$held, $value unless grep { $_ eq $value } @$held;
+    return;
 }
 
 # Resolve the value for an instance's secret name. Misses and store errors
@@ -197,9 +303,10 @@ sub hoisted {
 # Keying the cache by instance instead is the defect this replaces: at
 # 26 instances over 20 apis it turns one store round-trip into 26.
 sub value {
-    my ( $self, $instance, $name ) = @_;
+    my ( $self, $instance, $name, $index ) = @_;
 
-    my $override = $STATE{$self}{overrides}{$instance};
+    my $held = $STATE{$self}{overrides}{$instance};
+    my $override = $held ? $held->[ $index // 0 ] : undef;
     return $override if defined $override;
 
     my $cached = $STATE{$self}{cache}{$name};
@@ -218,7 +325,7 @@ sub value {
     }
 
     $STATE{$self}{cache}{$name} = $value;
-    push @{ $STATE{$self}{held} }, $value;
+    $self->hold($value);
     return $value;
 }
 

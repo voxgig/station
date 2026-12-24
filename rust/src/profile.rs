@@ -4,10 +4,9 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use voxgig_plugin::config::resolve_options;
-use voxgig_sekreto::validname;
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
-use crate::descriptor::canonical_serialize;
+use crate::descriptor::{check_secret, secretname_at, written_secret, SECRET_ORDINALS};
 use crate::error::StationError;
 use crate::jsonx::{jget, jmap, jobj, js_string, jstr, jtext};
 use crate::shape::check_keys;
@@ -404,49 +403,59 @@ fn checksecrets(
     profile_name: &str,
 ) -> Result<(), StationError> {
     for (reference, val) in sdk.iter() {
-        let name = jstr(val, "secret");
-        let has_secret = matches!(jget(val, "secret"), Some(Json::Str(_)));
-        if has_secret && !validname(&name) {
-            return Err(StationError::new(
-                "station_secret_name",
-                format!(
-                    "profile \"{}\" sdk \"{}\": secret name rejected by sekreto: {}",
-                    profile_name,
-                    reference,
-                    canonical_serialize(&jtext(name))
-                ),
-            ));
+        if let Some(secret) = jget(val, "secret").filter(|secret| !matches!(secret, Json::Null)) {
+            check_secret(
+                secret,
+                &format!("profile \"{}\" sdk \"{}\": ", profile_name, reference),
+            )?;
         }
     }
 
-    let mut seen: BTreeMap<String, (String, bool)> = BTreeMap::new();
-    for (reference, val) in sdk.iter() {
-        let written = jstr(val, "secret");
-        let derived = written.is_empty();
-        let name = if derived {
-            crate::descriptor::secretname_default(reference)
-        } else {
-            written
-        };
+    // Every first name before any second, so a collision of first names
+    // reads the same whatever the second names hold.
+    let mut seen: BTreeMap<String, (&str, usize, bool)> = BTreeMap::new();
+    for index in 0..SECRET_ORDINALS.len() {
+        for (reference, val) in sdk.iter() {
+            let written = written_secret(jget(val, "secret"), index);
+            let derived = written.is_none();
+            let name = written.unwrap_or_else(|| secretname_at(reference, index));
 
-        if let Some((prior, prior_derived)) = seen.get(&name) {
-            if derived || *prior_derived {
-                return Err(StationError::new(
-                    "station_secret_collision",
-                    format!(
-                        "profile \"{}\": instances \"{}\" and \"{}\" both resolve to \
-                         secret name \"{}\", so they would share one credential; name it \
-                         explicitly on each, or at the api level to share it \
-                         deliberately (§5.1)",
-                        profile_name, prior, reference, name
-                    ),
-                ));
+            match seen.get(&name) {
+                Some(&(prior, prior_index, prior_derived)) if derived || prior_derived => {
+                    let why = if prior == reference.as_str() {
+                        format!(
+                            "profile \"{}\": instance \"{}\" resolves both its credentials \
+                             to secret name \"{}\", so they would be one value; name the \
+                             second explicitly too, as a list (§5.1)",
+                            profile_name, reference, name
+                        )
+                    } else {
+                        format!(
+                            "profile \"{}\": instances {} and {} both resolve to secret \
+                             name \"{}\", so they would share one credential; name it \
+                             explicitly on each, or at the api level to share it \
+                             deliberately (§5.1)",
+                            profile_name,
+                            credential_of(prior, prior_index),
+                            credential_of(reference, index),
+                            name
+                        )
+                    };
+                    return Err(StationError::new("station_secret_collision", why));
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(name, (reference.as_str(), index, derived));
+                }
             }
-        } else {
-            seen.insert(name, (reference.clone(), derived));
         }
     }
     Ok(())
+}
+
+fn credential_of(reference: &str, index: usize) -> String {
+    let second = if 0 == index { "" } else { " (second credential)" };
+    format!("\"{}\"{}", reference, second)
 }
 
 fn jlist_of(val: &Json, key: &str) -> Option<Vec<Json>> {

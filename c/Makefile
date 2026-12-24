@@ -13,7 +13,8 @@ SANITIZE ?=
 
 STATION_SRC = src/voxgig_station.c src/voxgig_station_shape.c \
   src/voxgig_station_feature.c src/voxgig_station_factory.c \
-  src/voxgig_station_secrets.c
+  src/voxgig_station_secrets.c src/voxgig_station_construct.c \
+  src/voxgig_station_allow.c
 STATION_OBJ = $(addprefix $(BUILD)/station/,$(notdir $(STATION_SRC:.c=.o)))
 ENVONLY_OBJ = $(addprefix $(BUILD)/envonly/,$(notdir $(STATION_SRC:.c=.o)))
 STATION_HDR = src/voxgig_station.h src/voxgig_station_int.h src/config_shape.h

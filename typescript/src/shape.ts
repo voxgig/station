@@ -209,11 +209,11 @@ function scanConfig(cfg: any): {
         if (!ismap(block)) { continue }
         const bpath = ppath + '.' + bkey + '.' + ref
 
-        // The block's own `secret` holds a NAME. resolveProfile checks
-        // it again per instance (station_secret_name); this catches it
-        // at open(), for the whole file at once.
+        // The block's own `secret` holds NAMES. resolveProfile checks
+        // them again per instance (station_secret_name); this catches
+        // them at open(), for the whole file at once.
         if (undefined !== block.secret) {
-          secretvalue(block.secret, bpath + '.secret', secrets)
+          secretnames(block.secret, bpath + '.secret', secrets, invalid)
         }
 
         if ('string' === typeof block.base) {
@@ -307,6 +307,18 @@ function credentialkey(key: string): boolean {
   if (CREDENTIAL_KEYS.includes(low)) { return true }
   const tok = envtoken(key)
   return CREDENTIAL_SUFFIX.some((s) => tok.endsWith(s))
+}
+
+// One name, or one per credential position.
+function secretnames(
+  val: any, path: string, secrets: string[], invalid: string[]
+): void {
+  if (!Array.isArray(val)) { secretvalue(val, path, secrets); return }
+  if (2 < val.length) {
+    invalid.push(path + ' lists ' + val.length + ' secret names, but an ' +
+      'instance has at most two credentials (§5.1)')
+  }
+  val.forEach((name, i) => secretvalue(name, path + '.' + i, secrets))
 }
 
 function secretvalue(val: any, path: string, secrets: string[]): void {

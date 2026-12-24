@@ -44,7 +44,11 @@ let configShapeText = #"""
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",
@@ -255,7 +259,11 @@ let configShapeText = #"""
               "min": 1
             },
             "`$NIL`",
-            "`$STRING`"
+            "`$STRING`",
+            [
+              "`$CHILD`",
+              "`$STRING`"
+            ]
           ],
           "resolve": [
             "`$NOF`",

@@ -769,6 +769,33 @@ describe('auto-tagged clients keep the declared instance s identity', () => {
     st.close()
   })
 
+  test('warm() asks for the first name a list of secret names writes', async () => {
+    const st = new Station({
+      config: {
+        station: 1,
+        profiles: {
+          default: {
+            api: { stripe: { secret: ['shared.key', 'shared.pass'] } },
+            sdk: { 'stripe$a': {}, 'stripe$b': { secret: [] } },
+          },
+        },
+      },
+    })
+    const asked: string[] = []
+    ;(st as any).broker = {
+      value: async (_s: string, n: string) => { asked.push(n); return 'sk' },
+      hoist: () => undefined,
+      hoisted: () => false,
+      scrub: (t: string) => t,
+      refresh: () => undefined,
+    }
+
+    deepStrictEqual((await st.warm()).warmed, ['stripe$a', 'stripe$b'])
+    deepStrictEqual(asked.sort(), ['shared.key', 'stripe_b.apikey'])
+
+    st.close()
+  })
+
   test('warm() answers a hoisted credential for its own instance alone', async () => {
     const stripe = fakeSDK('stripe')
     const warm = async (values: Record<string, string>, names: string[]) => {
@@ -969,7 +996,7 @@ describe('declared-options-and-feature-schema', () => {
       .filter((e) => 'notes' === e.plugin && null != e.meta?.warn)
       .map((e) => e.meta!.warn)
     equal(1, warns.length)
-    equal(true, -1 !== warns[0].indexOf('[headers]'))
+    equal(true, -1 !== warns[0].indexOf('[base, headers]'))
     equal(true, -1 !== warns[0].indexOf('{ instance: "notes" }'))
     st.close()
   })

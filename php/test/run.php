@@ -32,6 +32,7 @@ use Voxgig\Station\TransportWrap;
 
 use function Voxgig\Station\adapter_anchor;
 use function Voxgig\Station\adapter_feature;
+use function Voxgig\Station\allow_check;
 use function Voxgig\Station\block_of;
 use function Voxgig\Station\camelify;
 use function Voxgig\Station\canonical_serialize;
@@ -40,10 +41,12 @@ use function Voxgig\Station\check_package;
 use function Voxgig\Station\check_pin;
 use function Voxgig\Station\config_scope;
 use function Voxgig\Station\config_shape;
+use function Voxgig\Station\construct;
 use function Voxgig\Station\envtoken;
 use function Voxgig\Station\factory_for;
 use function Voxgig\Station\factory_from_module;
 use function Voxgig\Station\feature_sources;
+use function Voxgig\Station\fill;
 use function Voxgig\Station\instance_options;
 use function Voxgig\Station\instance_ref;
 use function Voxgig\Station\known_code;
@@ -58,7 +61,7 @@ use function Voxgig\Station\provided;
 use function Voxgig\Station\reset_factories;
 use function Voxgig\Station\resolve_order;
 use function Voxgig\Station\resolve_profile;
-use function Voxgig\Station\secretname_default;
+use function Voxgig\Station\secretname_of;
 use function Voxgig\Station\select_profile;
 use function Voxgig\Station\substitute;
 use function Voxgig\Station\validate_config;
@@ -232,9 +235,9 @@ function events_of(array $vin): array
 }
 
 /**
- * One request through a fake SDK's transport, its credential resident in
- * options['apikey']: what the inner transport is handed, and what the
- * SDK's own fetchdef and options hold after the request.
+ * One request through a fake SDK's transport, its credentials hoisted by
+ * position: what the inner transport is handed, and what the SDK's own
+ * fetchdef and options hold after the request.
  *
  * @param array<string, mixed> $vin
  * @return array<string, mixed>
@@ -242,29 +245,29 @@ function events_of(array $vin): array
 function inject_of(array $vin): array
 {
     $station = new Station(['config' => null]);
-    $options = ['server' => []];
-    if ($vin['auth']) {
-        $options['auth'] = ['prefix' => 'Bearer'];
+    $config = array_merge($vin['config'], [
+        'main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
+        'feature' => [], 'entity' => []]);
+    foreach ($vin['held'] as $i => $value) {
+        $station->_hoist($vin['plugin'], $value, $i);
     }
-    $config = ['main' => ['name' => $vin['plugin'], 'slug' => $vin['plugin'], 'version' => '1.0.0'],
-        'feature' => [], 'options' => $options, 'entity' => []];
     $sent = null;
     $b = bind($station, function ($_c, $url, $def) use (&$sent) {
         $sent = ['url' => $url, 'defurl' => $def['url'] ?? null, 'headers' => $def['headers'] ?? null];
         return [['status' => 200, 'headers' => ['content-length' => '0']], null];
-    }, ['config' => $config, 'apikey' => $vin['apikey']]);
+    }, ['config' => $config, 'options' => $vin['options']]);
     $b['client']->mode = $vin['mode'];
 
     $fetchdef = $vin['fetchdef'];
     ($b['utility']->fetcher)($b['ctx'], $vin['url'], $fetchdef);
     $station->close();
-    return ['sent' => $sent, 'kept' => ['apikey' => $b['ctx']->options['apikey'],
-        'url' => $fetchdef['url'], 'headers' => $fetchdef['headers']]];
+    return ['sent' => $sent, 'kept' => ['headers' => $fetchdef['headers'],
+        'options' => $b['ctx']->options, 'url' => $fetchdef['url']]];
 }
 
 /**
  * A text through the scrub, the held values hoisted; or one request through
- * a fake SDK's transport, its credential resident in options['apikey'], that
+ * a fake SDK's transport, its credential hoisted before it binds, that
  * fails quoting the URLs it was handed or answers: the error the SDK sees,
  * the http and error events, and whether every event reads clean.
  *
@@ -291,7 +294,7 @@ function scrub_of(array $vin): mixed
         }
         return [['status' => $answer['status'], 'body' => $answer['body'],
             'headers' => ['content-length' => (string) strlen($answer['body'])]], null];
-    }, ['config' => $config, 'apikey' => $vin['apikey']]);
+    }, ['config' => $config, 'hoist' => $vin['apikey']]);
     $b['client']->mode = 'live';
 
     $err = null;
@@ -322,8 +325,9 @@ function scrub_of(array $vin): mixed
 
 /**
  * One request through a fake SDK's transport with no proxy anywhere, the
- * instance's block in the station's profile: how many requests reached the
- * wire, the error the SDK gets back, and the http and error events.
+ * instance's block in the station's profile, as the operation `op` where it
+ * is given: how many requests reached the wire, the error the SDK gets back,
+ * and the http and error events.
  *
  * @param array<string, mixed> $vin
  * @return array<string, mixed>
@@ -344,6 +348,7 @@ function solo_of(array $vin): array
         return [['status' => 200], null];
     }, ['config' => $config]);
     $b['client']->mode = $vin['mode'];
+    $b['ctx']->op = null === ($vin['op'] ?? null) ? null : (object) $vin['op'];
 
     $err = null;
     try {
@@ -463,7 +468,8 @@ function order_of(array $vin): array
  */
 $DRIVERS = [
     'secretname' => function ($vin) {
-        $secretname = secretname_default($vin['slug']);
+        $secretname = secretname_of($vin['slug'], $vin['index'] ?? 0,
+            denull($vin['secret'] ?? null), denull($vin['option'] ?? null));
         return [
             'envtoken' => envtoken($vin['slug']),
             'secretname' => $secretname,
@@ -475,6 +481,14 @@ $DRIVERS = [
 
     'substitute' => fn($vin) => substitute($vin['url'], $vin['headers'] ?? null,
         $vin['placeholder'], $vin['value']),
+
+    'construct' => fn($vin) => construct(denull($vin), placeholder_for($vin['plugin'])),
+
+    'fill' => fn($vin) => fill(denull($vin['place']), $vin['placeholder'], $vin['url'],
+        $vin['defurl'] ?? null, denull($vin['headers'] ?? null)),
+
+    'allow' => fn($vin) => allow_check(denull($vin['allow'] ?? null), $vin['op'] ?? null,
+        $vin['method'] ?? null),
 
     'descriptor' => fn($vin) => normalize_descriptor(denull($vin['config']),
         denull($vin['feature'] ?? null))['descriptor'],
@@ -680,14 +694,18 @@ function bind(Station $station, callable $inner, array $opts = []): array
     $utility = new FakeUtility();
     $utility->fetcher = $inner;
 
-    $options = [
+    $options = $opts['options'] ?? [
         'apikey' => $opts['apikey'] ?? '',
         'base' => 'http://localhost:8903',
         'feature' => ['station' => ['active' => true]],
     ];
     $client->options = $options;
+    $config = $opts['config'] ?? CONFIG;
+    if (null !== ($opts['hoist'] ?? null)) {
+        $station->_hoist((string) $config['main']['slug'], $opts['hoist']);
+    }
 
-    $ctx = new FakeCtx($client, $utility, $options, $opts['config'] ?? CONFIG);
+    $ctx = new FakeCtx($client, $utility, $options, $config);
 
     $feature = adapter_feature($station, $opts['calleropts'] ?? []);
     foreach ($opts['pre_features'] ?? [] as $f) {
@@ -698,12 +716,19 @@ function bind(Station $station, callable $inner, array $opts = []): array
         $client->features[] = $f;
     }
 
-    $fopts = array_merge($options['feature']['station'],
-        ['station' => $station, 'calleropts' => $opts['calleropts'] ?? []]);
+    $fopts = array_merge($options['feature']['station'] ?? ['active' => true],
+        $opts['fopts'] ?? [], ['station' => $station, 'calleropts' => $opts['calleropts'] ?? []]);
     $feature->init($ctx, $fopts);
 
     return ['client' => $client, 'utility' => $utility, 'ctx' => $ctx,
         'feature' => $feature, 'options' => $options];
+}
+
+/** @return list<string> the station warnings, less the solo-mode notice */
+function credential_warns(Station $st): array
+{
+    return array_values(array_map(fn($e) => $e['meta']['warn'], array_filter($st->events(),
+        fn($e) => 'station' === $e['kind'] && !str_starts_with($e['meta']['warn'], 'proxy '))));
 }
 
 /** @return array<string, mixed> */
@@ -742,13 +767,13 @@ testcase('close_resets_ambient_and_warns_of_a_declared_instance_never_built', fu
 
 // --- binding (station.md 3) ---
 
-testcase('binding_plants_placeholder_and_registers', function () {
+testcase('binding_registers_and_writes_nothing_into_options', function () {
     putenv('GNARLY_PETS_APIKEY=k-123');
     $st = new Station(['config' => null]);
     $b = bind($st, fn($_c, $_u, $_d) => [okres(), null]);
 
-    eq(PLACEHOLDER, $b['client']->options['apikey']);
-    eq(PLACEHOLDER, $b['ctx']->options['apikey']);
+    eq($b['options'], $b['client']->options);
+    eq($b['options'], $b['ctx']->options);
     eq(1, count($st->plugins()));
     eq('gnarly-pets', $st->plugins()[0]['slug']);
     eq('R1', $st->plugins()[0]['rung']);
@@ -758,7 +783,7 @@ testcase('binding_plants_placeholder_and_registers', function () {
     eq('php', $st->descriptor_of('gnarly-pets')['target']);
 });
 
-testcase('binding_hoists_a_resident_credential', function () {
+testcase('binding_holds_a_credential_the_sdk_places_itself', function () {
     $st = new Station(['config' => null]);
     $seen = null;
     $b = bind($st, function ($_c, $_u, $d) use (&$seen) {
@@ -766,15 +791,15 @@ testcase('binding_hoists_a_resident_credential', function () {
         return [okres(), null];
     }, ['apikey' => 'resident-1']);
 
-    eq(PLACEHOLDER, $b['client']->options['apikey']);
-    $warns = array_values(array_filter($st->events(), fn($e) =>
-        'station' === $e['kind'] &&
-        str_contains((string) ($e['meta']['warn'] ?? ''), 'hoisted')));
-    eq(1, count($warns));
+    eq('resident-1', $b['client']->options['apikey']);
+    $warns = credential_warns($st);
+    eq(['the SDK\'s options [apikey] hold a credential station did not put there, which ' .
+        'the SDK places itself and station holds only to scrub; construct the SDK through ' .
+        'station to have it hold the credential'], $warns);
 
-    // The hoisted value is injected on the wire without any store.
+    // The SDK's own credential goes out as it placed it, resolving nothing.
     [$res, $err] = ($b['utility']->fetcher)($b['ctx'], 'http://localhost:8903/x',
-        ['method' => 'GET', 'headers' => ['authorization' => 'Bearer ' . PLACEHOLDER]]);
+        ['method' => 'GET', 'headers' => ['authorization' => 'Bearer resident-1']]);
     eq(null, $err);
     eq(200, $res['status']);
     eq('Bearer resident-1', $seen);
@@ -813,13 +838,12 @@ testcase('profile_base_applied_unless_caller_base_wins', function () {
         ]],
     ];
     $st = new Station(['config' => $config]);
-    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null], ['calleropts' => []]);
-    eq('http://profile:9', $b['client']->options['base']);
+    eq('http://profile:9', $st->options('gnarly-pets', [])['base']);
+    eq('http://caller:7', $st->options('gnarly-pets', ['base' => 'http://caller:7'])['base']);
 
-    $st2 = new Station(['config' => $config]);
-    $b2 = bind($st2, fn($_c, $_u, $_d) => [okres(), null],
-        ['calleropts' => ['base' => 'http://caller:7']]);
-    eq('http://localhost:8903', $b2['client']->options['base']);
+    // Binding writes nothing: the base reaches an SDK only by construction.
+    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null], ['calleropts' => []]);
+    eq('http://localhost:8903', $b['client']->options['base']);
 });
 
 // --- the transport middleware (station.md 3.3, 5.3) ---
@@ -997,6 +1021,96 @@ testcase('policy_mode_live_or_absent_passes_and_only_live_is_gated', function ()
         ok(null === $err, json_encode($policy) . ' passes');
         ok($called, json_encode($policy) . ' reaches the transport');
     }
+});
+
+/** An operation's context, as a generated SDK makes one for an entity op. */
+function opctx(object $client, string $entity, string $name, array $reqmatch = []): FakeCtx
+{
+    $ctx = new FakeCtx($client, null, [], CONFIG);
+    $ctx->op = (object) ['entity' => $entity, 'name' => $name, 'input' => 'match'];
+    $ctx->reqmatch = $reqmatch;
+    $ctx->out = [];
+    return $ctx;
+}
+
+function allow_station(array $allow): Station
+{
+    putenv('GNARLY_PETS_APIKEY=k');
+    return new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => ['sdk' => ['gnarly-pets' => ['policy' => ['allow' => $allow]]]]],
+    ]]);
+}
+
+testcase('policy_allow_leaves_the_sdks_own_options_allow', function () {
+    $st = allow_station(['op' => ['load', 'list'], 'method' => ['GET']]);
+    $own = ['op' => 'create,load,list', 'method' => 'GET,POST'];
+    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null], ['options' => [
+        'apikey' => '', 'allow' => $own, 'feature' => ['station' => ['active' => true]]]]);
+    eq($own, $b['ctx']->options['allow']);
+    eq($own, $b['client']->options['allow']);
+});
+
+testcase('policy_allow_refuses_an_entity_op_at_prepoint', function () {
+    $st = allow_station(['op' => ['load', 'planet.list']]);
+    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null]);
+
+    $refused = opctx($b['client'], 'planet', 'create');
+    $b['feature']->PrePoint($refused);
+    eq('station_op_allow', $refused->out['point']->code());
+    eq('station_op_allow: operation "planet.create" denied by the allow.op policy of ' .
+        'plugin "gnarly-pets"', $refused->out['point']->getMessage());
+
+    foreach ([['planet', 'load'], ['planet', 'list']] as [$entity, $name]) {
+        $admitted = opctx($b['client'], $entity, $name);
+        $b['feature']->PrePoint($admitted);
+        ok(!isset($admitted->out['point']), $entity . '.' . $name);
+    }
+
+    $acted = opctx($b['client'], 'planet', 'create', ['$action' => 'launch']);
+    $b['feature']->PrePoint($acted);
+    eq('station_op_allow: operation "planet.create:launch" denied by the allow.op policy of ' .
+        'plugin "gnarly-pets"', $acted->out['point']->getMessage());
+
+    eq(['station_op_allow', 'station_op_allow'], array_values(array_map(
+        fn($e) => $e['err']['code'],
+        array_filter($st->events(), fn($e) => 'error' === $e['kind']))));
+});
+
+testcase('policy_allow_meets_each_request_in_the_transport_in_test_mode_too', function () {
+    $st = allow_station(['op' => ['planet.load', 'direct'], 'method' => ['get']]);
+    $sent = 0;
+    $b = bind($st, function ($_c, $_u, $_d) use (&$sent) {
+        $sent++;
+        return [okres(), null];
+    });
+    $b['client']->mode = 'test';
+    $send = function (?array $op, string $method) use ($b) {
+        $b['ctx']->op = null === $op ? null : (object) $op;
+        return ($b['utility']->fetcher)($b['ctx'], 'https://api.x.com/v1', ['method' => $method]);
+    };
+
+    eq(200, $send(['entity' => 'planet', 'name' => 'load'], 'GET')[0]['status']);
+    eq(200, $send(['entity' => '', 'name' => 'direct'], 'GET')[0]['status']);
+    eq('station_op_allow', $send(['entity' => 'planet', 'name' => 'remove'], 'GET')[1]->code());
+    eq('station_method_allow', $send(['entity' => '', 'name' => 'direct'], 'POST')[1]->code());
+    eq('station_method_allow', $send(null, 'DELETE')[1]->code());
+    eq(2, $sent);
+});
+
+testcase('policy_allow_an_api_level_allow_reaches_a_tagged_instance', function () {
+    $st = new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => [
+            'api' => ['gnarly-pets' => ['policy' => ['allow' => ['method' => ['GET']]]]],
+            'sdk' => ['gnarly-pets$eu' => []],
+        ]],
+    ]]);
+    $b = bind($st, fn($_c, $_u, $_d) => [okres(), null], ['calleropts' => [],
+        'fopts' => ['as' => 'eu']]);
+    [$_res, $err] = ($b['utility']->fetcher)($b['ctx'], 'https://api.x.com/v1', ['method' => 'POST']);
+    eq('station_method_allow: method "POST" denied by the allow.method policy of plugin ' .
+        '"gnarly-pets$eu"', $err->getMessage());
 });
 
 // An IPv6 host keeps its brackets, and neither a port nor the userinfo,
@@ -1456,10 +1570,13 @@ function byname(mixed $feature): array
 #[\AllowDynamicProperties]
 class FakeSDK
 {
+    public const CONFIG = SDKCONFIG;
+
     public FakeClient $client;
     public FakeUtility $utility;
     public FakeCtx $ctx;
     public array $options;
+    public static ?\Closure $inner = null;
 
     public function __construct(array $options)
     {
@@ -1471,8 +1588,8 @@ class FakeSDK
         $this->client = new FakeClient();
         $this->client->options = $opts;
         $this->utility = new FakeUtility();
-        $this->utility->fetcher = fn($_c, $_u, $_d) => [okres(), null];
-        $this->ctx = new FakeCtx($this->client, $this->utility, $opts, SDKCONFIG);
+        $this->utility->fetcher = self::$inner ?? fn($_c, $_u, $_d) => [okres(), null];
+        $this->ctx = new FakeCtx($this->client, $this->utility, $opts, static::CONFIG);
 
         foreach (($options['extend'] ?? []) as $f) {
             $this->client->features[] = $f;
@@ -1494,6 +1611,22 @@ const SDKCONFIG = [
         'test' => [],
     ],
     'options' => ['base' => 'http://solar:1', 'auth' => ['prefix' => 'Bearer']],
+    'entity' => [],
+];
+
+/** One scheme, HTTP Basic, whose two credentials station places as one value. */
+class LobSDK extends FakeSDK
+{
+    public const CONFIG = LOBCONFIG;
+}
+
+const LOBCONFIG = [
+    'main' => ['name' => 'Lob', 'slug' => 'lob', 'version' => '1.0.0', 'target' => 'php'],
+    'feature' => ['test' => []],
+    'options' => ['base' => 'http://lob:1', 'auth' => ['prefix' => 'Basic']],
+    'needs' => ['username', 'password'],
+    'schemes' => [['kind' => 'basic', 'name' => 'BasicAuth',
+        'needs' => ['username', 'password'], 'auth' => ['prefix' => 'Basic']]],
     'entity' => [],
 ];
 
@@ -1943,6 +2076,135 @@ testcase('warm_answers_a_hoisted_credential_for_its_own_instance_alone', functio
         $warm([], ['solar$b', 'solar$a']));
     eq(['warmed' => ['solar$a', 'solar$b'], 'missed' => []],
         $warm(['SHARED_KEY' => 'sk-shared'], ['solar$a', 'solar$b']));
+});
+
+testcase('warm_asks_for_the_first_name_a_list_of_secret_names_writes', function () {
+    provide('solar', solarfactory());
+    $st = new Station(['config' => [
+        'station' => 1,
+        'profiles' => ['default' => [
+            'secrets' => ['providers' => [['kind' => 'memory', 'values' => ['SHARED_KEY' => 'sk-shared']]]],
+            'api' => ['solar' => ['secret' => ['shared.key', 'shared.pass']]],
+            'sdk' => ['solar$a' => [], 'solar$b' => ['secret' => []]],
+        ]],
+    ]]);
+    eq(['warmed' => ['solar$a'], 'missed' => ['solar$b']], $st->warm());
+    $st->close();
+});
+
+testcase('construction_hoists_a_resident_credential', function () {
+    provide('solar', solarfactory());
+    $seen = null;
+    FakeSDK::$inner = function ($_c, $_u, $d) use (&$seen) {
+        $seen = $d['headers']['authorization'] ?? null;
+        return [okres(), null];
+    };
+    try {
+        $st = new Station(['config' => null]);
+        $sdk = $st->connect(FakeSDK::class, ['instance' => 'solar', 'apikey' => 'resident-1']);
+
+        eq('[station:solar]', $sdk->options['apikey']);
+        $warns = credential_warns($st);
+        eq(['a resident credential [apikey] was hoisted out of the SDK\'s options into the ' .
+            'broker, for instance "solar", which places it on each request; prefer configuring ' .
+            'the secret name and letting sekreto resolve it'], $warns);
+
+        [$res, $err] = ($sdk->utility->fetcher)($sdk->ctx, 'http://solar:1/x',
+            ['method' => 'GET', 'headers' => ['authorization' => 'Bearer [station:solar]']]);
+        eq(null, $err);
+        eq(200, $res['status']);
+        eq('Bearer resident-1', $seen);
+        eq('[redacted]', $st->redact('resident-1'));
+    } finally {
+        FakeSDK::$inner = null;
+    }
+});
+
+testcase('basic_the_profile_names_both_credentials_by_position_and_the_option_replaces_them_whole', function () {
+    $seen = null;
+    FakeSDK::$inner = function ($_c, $_u, $d) use (&$seen) {
+        $seen = $d['headers']['authorization'] ?? null;
+        return [okres(), null];
+    };
+    $sent = function (mixed $secret, ?array $opts = null) use (&$seen): array {
+        reset_factories();
+        provide('lob', ['construct' => fn(array $o) => new LobSDK($o), 'config' => LOBCONFIG]);
+        $st = new Station(['config' => ['station' => 1, 'profiles' => ['default' => [
+            'secrets' => ['providers' => [['kind' => 'memory', 'values' => [
+                'LOB_USER' => 'alice', 'LOB_PASS' => 'open sesame',
+                'LOB_ADMIN' => 'root', 'LOB_SECRET' => 'derived',
+            ]]]],
+            'sdk' => ['lob' => ['secret' => $secret]],
+        ]]]]);
+        $sdk = null === $opts ? $st->sdk('lob') : $st->connect(LobSDK::class, $opts);
+        [$_res, $err] = ($sdk->utility->fetcher)($sdk->ctx, 'http://lob:1/x',
+            ['method' => 'GET', 'headers' => []]);
+        eq(null, $err);
+        $first = $st->plugins()[0]['secretname'];
+        $st->close();
+        return [$first, base64_decode(substr((string) $seen, strlen('Basic ')))];
+    };
+    $option = fn(mixed $secret) => ['instance' => 'lob', 'feature' => ['station' => ['secret' => $secret]]];
+    try {
+        eq(['lob.user', 'alice:open sesame'], $sent(['lob.user', 'lob.pass']));
+        eq(['lob.user', 'alice:derived'], $sent(['lob.user']));
+        eq(['lob.user', 'alice:derived'], $sent('lob.user'));
+        eq(['lob.admin', 'root:derived'], $sent(['lob.user', 'lob.pass'], $option('lob.admin')));
+        eq(['lob.user', 'alice:open sesame'], $sent(['lob.user', 'lob.pass'], $option('')));
+        eq(['lob.admin', 'root:open sesame'], $sent('lob.user', $option(['lob.admin', 'lob.pass'])));
+    } finally {
+        FakeSDK::$inner = null;
+    }
+});
+
+testcase('a_station_secret_option_that_is_not_a_name_or_a_list_of_names_fails_construction', function () {
+    provide('lob', ['construct' => fn(array $o) => new LobSDK($o), 'config' => LOBCONFIG]);
+    $st = new Station(['config' => null]);
+    $where = 'instance "lob" feature "station" option "secret": ';
+    foreach ([
+        [3, 'station_secret_name', $where . 'secret name rejected by sekreto: 3'],
+        [['lob.user', 7], 'station_secret_name', $where . 'second secret name rejected by sekreto: 7'],
+        [['a.b', 'c.d', 'e.f'], 'station_config_invalid', $where . 'secret lists 3 secret names'],
+    ] as [$secret, $code, $message]) {
+        $err = raises(fn() => $st->connect(LobSDK::class,
+            ['instance' => 'lob', 'feature' => ['station' => ['secret' => $secret]]]), $code);
+        ok(str_starts_with($err->getMessage(), $code . ': ' . $message), $err->getMessage());
+    }
+    $st->close();
+});
+
+testcase('an_unnamed_construction_strips_the_key_and_says_how_to_hold_it', function () {
+    provide('solar', solarfactory());
+    $seen = null;
+    FakeSDK::$inner = function ($_c, $_u, $d) use (&$seen) {
+        $seen = $d['headers']['authorization'] ?? null;
+        return [okres(), null];
+    };
+    putenv('SOLAR_APIKEY=from-env');
+    try {
+        $st = new Station(['config' => null]);
+        $sdk = $st->connect(FakeSDK::class, ['apikey' => 'resident-1', 'token' => 'other']);
+
+        ok(!array_key_exists('apikey', $sdk->options), 'the key is taken out');
+        ok(!array_key_exists('token', $sdk->options), 'every credential name is');
+        $warns = credential_warns($st);
+        eq(['a resident credential [apikey] was hoisted out of the SDK\'s options into the ' .
+            'broker, for instance "solar", which places it on each request; prefer configuring ' .
+            'the secret name and letting sekreto resolve it',
+            'construction took [token] out of the SDK\'s options, and instance "solar" does ' .
+            'not use them; pass { instance: "solar" } to name the instance before construction'],
+            $warns);
+
+        // The SDK places nothing, so the transport places the placeholder
+        // and the hoisted value goes in its place.
+        [$_res, $err] = ($sdk->utility->fetcher)($sdk->ctx, 'http://solar:1/x',
+            ['method' => 'GET', 'headers' => []]);
+        eq(null, $err);
+        eq('Bearer resident-1', $seen);
+    } finally {
+        FakeSDK::$inner = null;
+        putenv('SOLAR_APIKEY');
+    }
 });
 
 testcase('a_memory_stores_number_is_its_text_and_a_null_falls_through', function () {
@@ -2817,8 +3079,9 @@ class ExposureSDK
 
     public function call(): array
     {
+        $key = $this->ctx->options['apikey'] ?? null;
         return ($this->utility->fetcher)($this->ctx, 'http://api.test/todo',
-            ['method' => 'GET', 'headers' => ['authorization' => $this->ctx->options['apikey']]]);
+            ['method' => 'GET', 'headers' => null === $key ? [] : ['authorization' => $key]]);
     }
 }
 
@@ -2927,12 +3190,13 @@ testcase('exposure_the_callers_own_key_does_not_ride_the_activation_entry', func
     $st->close();
 });
 
-testcase('exposure_inverted_binding_the_activation_entry_holds_neither', function () {
+testcase('exposure_inverted_binding_the_options_hold_neither', function () {
     $st = Station::open(['config' => null]);
     $options = $st->options(['apikey' => EXPOSURE_SECRET]);
 
-    eq(EXPOSURE_SECRET, $options['apikey'], 'the SDK still gets the key it is given');
-    ok(!str_contains(exposure_shows($options['feature']['station']), EXPOSURE_SECRET), 'entry');
+    ok(!array_key_exists('apikey', $options), 'construction takes the key out');
+    ok(!str_contains(exposure_shows($options), EXPOSURE_SECRET), 'options');
+    ok(!str_contains(exposure_shows($st), EXPOSURE_SECRET), 'station');
     ok(!exposure_reaches_station($options), 'the options reach no Station');
     $st->close();
 });

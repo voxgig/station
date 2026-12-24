@@ -714,28 +714,24 @@ final class Acme {
   final class Client {}
 
   let st: Station
-  let bound: Bound
+  let binding: Binding
   let client: Client
   private let gate = NSLock()
   private var sent: [Direct] = []
 
   init(_ st: Station, _ fopts: SJson = .map([:]), slug: String = "acme") throws {
     let client = Client()
-    guard let made = try st.featureBinding(client, ["station"], acmeConfig(slug), .map([:]), fopts, "")
+    guard let made = try st.featureBinding(client, ["station"], acmeConfig(slug), .map([:]), fopts)
     else {
       throw KitError("acme was bound already")
     }
     self.st = st
     self.client = client
-    self.bound = made
+    self.binding = made
   }
 
   var apikey: String {
-    return bound.placeholder ?? ""
-  }
-
-  var binding: Binding {
-    return bound.binding
+    return SecretBroker.placeholderFor(binding.slug)
   }
 
   var direct: [Direct] {
@@ -785,24 +781,26 @@ final class Acme {
 /// options carry, as the generated feature does.
 final class AcmeSDK {
   let options: [String: Any?]
-  var bound: Bound? = nil
+  var binding: Binding? = nil
   var direct: [String] = []
 
   init(_ options: [String: Any?]) throws {
     self.options = options
     let entry = featureEntry(options["feature"] ?? nil, "station") ?? [:]
-    guard let st = entry["station"] as? Station else {
+    let handle = entry["station"] ?? nil
+    guard nil != handle, let st = Station.from(handle) else {
       throw StationError("station_no_plugin", "the options carry no station")
     }
-    bound = try st.featureBinding(self, ["station"], acmeConfig(), .map([:]), nativeJson(entry), "")
+    binding = try st.featureBinding(
+      self, ["station"], acmeConfig(), nativeJson(options), nativeJson(entry), handle)
   }
 
   func fetch(_ fullurl: String) throws -> Res {
-    guard let bound = bound else {
+    guard let binding = binding else {
       throw KitError("not bound")
     }
-    let headers = ["authorization": "Bearer " + (bound.placeholder ?? "")]
-    return try bound.binding.transport(
+    let headers = ["authorization": "Bearer " + SecretBroker.placeholderFor(binding.slug)]
+    return try binding.transport(
       nil, true, fullurl, "GET", headers, body: .empty, cancelled: nil,
       send: { place, _, _ in
         self.direct.append(place(fullurl))

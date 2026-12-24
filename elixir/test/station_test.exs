@@ -792,11 +792,8 @@ defmodule Voxgig.StationTest do
   test "redact runs the broker scrub through the station" do
     st = Station.new(%{"config" => nil, "proxy" => "off"})
     Station.hoist(st, "solardemo", "sekrit")
-    assert false == String.contains?(Station.redact(st, "a sekrit b"), "sekrit")
-    # The hoist itself is a visible warning event, never a silent downgrade.
-    assert Enum.any?(Station.events(st), fn ev ->
-             "station" == ev["kind"] and (ev["meta"]["warn"] || "") =~ "hoisted"
-           end)
+    Station.hold(st, "held-only")
+    assert "a [redacted] b [redacted]" == Station.redact(st, "a sekrit b held-only")
   end
 
   # --- profile lookup (design station.md 3.5) ---

@@ -7,13 +7,16 @@
 # returns (response, err) tuples, so the middleware does too - and so do
 # `load()` and `warm()`, which are async in ts/js (see the README).
 
+import base64
 import json
 import os
 import re
 import threading
 import time
+import weakref
 from urllib.parse import urlsplit
 
+from .allow import allow_check, allow_refusal, op_of
 from .attach import (
     ATTACH_WAIT,
     after,
@@ -24,10 +27,20 @@ from .attach import (
     placed,
     route,
 )
+from .construct import (
+    classify,
+    credential_options,
+    option_value,
+    place_of,
+    rung_of,
+    strip,
+    switched_off,
+)
 from .descriptor import (
     canonical_serialize,
     normalize_descriptor,
-    secretname_default,
+    secret_option,
+    secretname_of,
     text_of,
 )
 from .error import StationError
@@ -55,7 +68,7 @@ from .profile import (
 )
 from .proxylink import ProxyLink
 from .readable import Readable
-from .secrets import SecretBroker, placeholder_for, substitute
+from .secrets import SecretBroker, fill, holds, placeholder_for, substitute
 from .shape import normalize_config, validate_config
 
 
@@ -100,13 +113,6 @@ def _with_station(feature, own):
                if isinstance(f, dict) and 'test' == f.get('name')), 0)
     rest.insert(at, dict({'name': 'station'}, **entry))
     return rest
-
-
-def _keyless(opts):
-    """The caller's options as the activation entry carries them: the
-    entry rides in the SDK's options, which an app may serialise, so it
-    keeps no `apikey` and no `extend` instances."""
-    return {k: v for k, v in opts.items() if k not in ('extend', 'apikey')}
 
 
 _AUTHORITY_RE = re.compile(r'[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*')
@@ -432,6 +438,9 @@ class Station:
         self._alias_of = {}
         # 7.4: the shared per-api descriptor cache - see describe().
         self._descriptor_cache = {}
+        # What each construction took out of the options it built, by the
+        # handle its activation entry carries, until registration (3.6).
+        self._pending = weakref.WeakKeyDictionary()
         self._closed = False
         self._lock = threading.Lock()
 
@@ -476,68 +485,74 @@ class Station:
     def adopt(self, SDK, opts=None):
         """adopt(SDK, opts): the retrofit path - construction-time sugar,
         not post-hoc attachment (design station.md 3.1). In py it is the
-        same construction as connect; a resident options apikey is
-        hoisted by the adapter."""
+        same construction as connect, which takes a resident credential
+        out of the options."""
         return self._construct(SDK, opts)
 
     def _construct(self, SDK, opts=None):
-        from .adapter import adapter_feature
-
         if self._closed:
             raise StationError('station_no_plugin', 'station is closed')
         opts = opts or {}
 
+        names = {k: opts[k] for k in ('as', 'instance')
+                 if opts.get(k) is not None}
         sopts = _station_of(opts.get('feature'))
-        for key in ('as', 'instance'):
-            if opts.get(key) is not None:
-                sopts[key] = opts[key]
+        sopts.update(names)
         ref = named_ref(sopts)
-        if ref is not None:
-            opts = instance_options(self.block_for(ref), opts)
-
-        # calleropts must survive the SDK's option pipeline (vs.clone
-        # flattens arbitrary objects), so any extend instances are left
-        # out of the carried copy - the binding only reads plain keys.
-        calleropts = _keyless(opts)
-
-        own = {
-            'active': True,
-            # A zero-arg callable, not the instance: callables ride the
-            # py SDK's option clone by reference, objects do not.
-            'station': self._handle(),
-            'calleropts': calleropts,
-        }
-        # design 6.1: `as` is a TAG, resolved against the api in
-        # _register - the api comes from the SDK being passed and is not
-        # knowable here until that SDK's config has been normalized.
-        if opts.get('as') is not None:
-            own['as'] = opts['as']
-        if opts.get('instance') is not None:
-            own['instance'] = opts['instance']
-
-        options = {k: v for k, v in opts.items()
-                   if k not in ('as', 'instance')}
-        options['feature'] = _with_station(opts.get('feature'), own)
-        # The carried adapter rides extend for SDKs generated WITHOUT
-        # the station feature; when the generated class exists the
-        # constructor uses it and the extend copy is skipped by name
-        # (both delegate to feature_binding, so behavior is identical).
-        options['extend'] = list(opts.get('extend') or []) + \
-            [adapter_feature(self, calleropts)]
-        client = SDK(options)
+        client = SDK(self._assemble(ref, names, opts, True))
         if ref is None:
-            self._warn_unapplied(client, options)
+            self._warn_unapplied(client, opts)
         return client
 
-    def _warn_unapplied(self, client, options):
+    def _assemble(self, ref, names, given, carry):
+        """3.6: what a construction path hands the SDK's constructor. The
+        values it takes out wait for the registration that names them."""
+        from .adapter import adapter_feature
+
+        merged = given if ref is None else \
+            instance_options(self.block_for(ref), given)
+        sdkopts = {k: v for k, v in merged.items()
+                   if k not in ('as', 'instance')}
+        factory = None if ref is None else factory_for(refapi(ref))
+        auth = None if factory is None else factory['descriptor']['auth']
+        options, calleropts, taken = strip(
+            auth, auth is not None, sdkopts,
+            '' if ref is None else placeholder_for(ref))
+        # vs.clone flattens arbitrary objects, so the carried copy keeps
+        # no extend instances.
+        calleropts = {k: v for k, v in calleropts.items() if 'extend' != k}
+
+        # A zero-arg callable rides the py SDK's option clone by
+        # reference, where an instance would not, and names this
+        # construction alone.
+        handle = self._handle()
+        with self._lock:
+            self._pending[handle] = {'taken': taken, 'named': ref is not None}
+
+        own = dict({'active': True, 'station': handle,
+                    'calleropts': calleropts}, **names)
+        out = dict(options)
+        out['feature'] = _with_station(options.get('feature'), own)
+        # The carried adapter rides extend for SDKs generated WITHOUT the
+        # station feature; when the generated class exists the constructor
+        # uses it and skips the extend copy by name.
+        if carry:
+            out['extend'] = list(options.get('extend') or []) + \
+                [adapter_feature(handle, calleropts)]
+        return out
+
+    def _warn_unapplied(self, client, given):
         # An unnamed connect learns its api from the SDK's config during
-        # construction: too late for the block's options to reach it.
+        # construction: too late for the block's options or base to reach it.
         entry = self._bound_entry(client)
-        declared = None if entry is None else \
-            (self.block_for(entry['name']) or {}).get('options')
-        if not isinstance(declared, dict):
+        block = None if entry is None else self.block_for(entry['name'])
+        if block is None:
             return
-        missed = sorted(k for k in declared if k not in options)
+        declared = block.get('options')
+        declared = list(declared) if isinstance(declared, dict) else []
+        if block.get('base') is not None:
+            declared.append('base')
+        missed = sorted(k for k in declared if k not in given)
         if 0 == len(missed):
             return
         name = entry['name']
@@ -561,26 +576,14 @@ class Station:
         and they need to say which instance they are building without a
         second method."""
         named = isinstance(a, str)
-        extra = (b if named else a) or {}
-        names = {k: extra[k] for k in ('as', 'instance')
-                 if extra.get(k) is not None}
+        given = (b if named else a) or {}
+        names = {k: given[k] for k in ('as', 'instance')
+                 if given.get(k) is not None}
         if named:
             names['instance'] = a
-        sopts = _station_of(extra.get('feature'))
+        sopts = _station_of(given.get('feature'))
         sopts.update(names)
-        ref = named_ref(sopts)
-        if ref is not None:
-            extra = instance_options(self.block_for(ref), extra)
-        calleropts = _keyless(extra)
-        own = {
-            'active': True,
-            'station': self._handle(),
-            'calleropts': calleropts,
-        }
-        own.update(names)
-        out = {k: v for k, v in extra.items() if k not in ('as', 'instance')}
-        out['feature'] = _with_station(extra.get('feature'), own)
-        return out
+        return self._assemble(named_ref(sopts), names, given, False)
 
     def _handle(self):
         # The options-borne handle: a callable returning this station.
@@ -652,50 +655,43 @@ class Station:
                     'one client twice is an error (§10.2)')
 
             profile_plugin = self.block_for(name)
-            # Secret name precedence: the feature option (in-code, design
-            # station.md 9 config.options.secret) beats the profile,
-            # which beats the INSTANCE-derived default - and the default
-            # takes the DECLARED name, not the assigned tag, so every
-            # per-request client of one instance shares one broker cache
-            # entry (5.3).
-            #
-            # The descriptor's own `auth.secretname` stays the API-level
-            # default and is NOT used here (7.4): one descriptor is
-            # shared by every instance of an api and cannot hold two
-            # instance-derived names.
-            secretname = _first_non_empty(
-                (fopts or {}).get('secret'),
-                (profile_plugin or {}).get('secret'),
-            ) or secretname_default(self.declared_ref(name))
+            auth = descriptor['auth']
+            declared = self.declared_ref(name)
+            option = secret_option(declared, (fopts or {}).get('secret'))
+            rung = rung_of(auth, switched_off(options),
+                           (profile_plugin or {}).get('resolve'))
+            # A position no name is written for takes the default of the
+            # DECLARED name, not the assigned tag, so every per-request
+            # client of one instance shares one broker cache entry (5.3).
+            secretnames = [] if 'none' == rung else [
+                secretname_of(declared, i, (profile_plugin or {}).get('secret'), option)
+                for i in range(len(auth['credential']))]
+            secretname = secretnames[0] if secretnames else None
 
-            via_proxy = 'proxy' == (profile_plugin or {}).get('resolve')
-            rung = ('R2' if via_proxy else 'R1') \
-                if descriptor['auth']['active'] else 'none'
             binding = {
                 'plugin': name,
                 'api': api,
                 # 7.2: two live instances of one api MUST have distinct
                 # placeholders or the injection seam cannot tell which
                 # credential a header wants.
-                'placeholder': placeholder_for(name)
-                if descriptor['auth']['active'] else None,
-                'secretname': secretname
-                if descriptor['auth']['active'] else None,
+                'placeholder': None if 'none' == rung else placeholder_for(name),
+                'secretname': secretname,
                 'rung': rung,
             }
 
             self._registry[name] = {
                 'name': name, 'api': api, 'descriptor': descriptor,
                 'rung': rung, 'client': client, 'warnings': warnings,
-                'secretname': secretname
-                if descriptor['auth']['active'] else None,
+                'secretname': secretname, 'secretnames': secretnames,
+                'place': place_of(auth, options, rung),
             }
         if self._link is not None:
-            self._link.bind(name, descriptor, self.declared_ref(name))
+            self._link.bind(name, descriptor, declared)
 
         for w in warnings:
             self._emit({'t': _now_ms(), 'kind': 'station', 'plugin': name,
                         'api': api, 'meta': {'warn': w}})
+        self._settle_credentials(name, api, auth, options, rung, fopts)
         self._emit({
             't': _now_ms(), 'kind': 'construct', 'plugin': name, 'api': api,
             'meta': {'name': descriptor['name'],
@@ -727,17 +723,121 @@ class Station:
         self._descriptor_cache[out[0]['slug']] = out
         return out
 
-    def _hoist(self, name, value):
-        self._broker.hoist(name, value)
-        self._emit({
-            't': _now_ms(), 'kind': 'station', 'plugin': name,
-            'api': refapi(name),
-            'meta': {
-                'warn': 'a resident credential was hoisted into the broker '
-                        'and replaced by the placeholder; prefer configuring '
-                        'the secret name and letting sekreto resolve it',
-            },
-        })
+    def _hoist(self, name, value, index=0):
+        self._broker.hoist(name, value, index)
+
+    def _settle_credentials(self, name, api, auth, options, rung, fopts):
+        """What construction took out, now that the instance is known, and
+        what the SDK's options still hold: one warning for each (3.6)."""
+        pending = self._pending_of((fopts or {}).get('station'))
+        placeholder = placeholder_for(name)
+        hoisted, dropped, kept = classify(
+            auth, (pending or {}).get('taken') or {}, options, placeholder, rung)
+        ids = credential_options(auth)
+
+        def warn(text):
+            self._emit({'t': _now_ms(), 'kind': 'station', 'plugin': name,
+                        'api': api, 'meta': {'warn': text}})
+
+        took = list(hoisted)
+        for option in took:
+            self._broker.hoist(name, hoisted[option], ids.index(option))
+        if took:
+            warn('a resident credential [' + ', '.join(took) + '] was hoisted '
+                 'out of the SDK\'s options into the broker, for instance "' +
+                 name + '", which places it on each request; prefer '
+                 'configuring the secret name and letting sekreto resolve it')
+
+        for option in kept:
+            self._broker.hold(str(option_value(options, option)))
+        found = []
+        if kept:
+            found.append('the SDK\'s options [' + ', '.join(kept) + '] hold a '
+                         'credential station did not put there, which the SDK '
+                         'places itself and station holds only to scrub' +
+                         (', since station does not hold an hmac key'
+                          if 'hmac' == auth.get('kind') else ''))
+        if dropped:
+            found.append('construction took [' + ', '.join(dropped) + '] out '
+                         'of the SDK\'s options, and instance "' + name +
+                         '" does not use them')
+        if not found:
+            return
+        if pending is None:
+            fix = '; construct the SDK through station to have it hold the ' \
+                'credential'
+        elif pending['named']:
+            fix = ''
+        else:
+            fix = '; pass { instance: "' + name + '" } to name the instance ' \
+                'before construction'
+        warn('; '.join(found) + fix)
+
+    def _pending_of(self, handle):
+        if not callable(handle):
+            return None
+        with self._lock:
+            try:
+                return self._pending.get(handle)
+            except TypeError:
+                return None
+
+    def _refused(self, name, opctx):
+        """16: an entity operation the allowlist does not admit, refused
+        before its request."""
+        policy = ((self.block_for(name) or {}).get('policy') or {}).get('allow')
+        op = op_of(opctx)
+        if policy is None or op is None or op.get('entity') is None:
+            return None
+        code = allow_check(policy, op, None)
+        if 'ok' == code:
+            return None
+        err = allow_refusal(code, name, op, None)
+        self._emit_err(name, opctx, err)
+        return err
+
+    def _credential_of(self, name, entry):
+        """A Basic credential is placed as one value, its second empty
+        where no store has it (5.3)."""
+        names = entry['secretnames']
+        first = self._broker.value(name, names[0], 0)
+        if 'basic' != entry['descriptor']['auth'].get('kind'):
+            return first
+        second = ''
+        if 1 < len(names):
+            try:
+                second = self._broker.value(name, names[1], 1)
+            except StationError as e:
+                if 'station_secret_no_value' != e.code:
+                    raise
+        composite = base64.b64encode(
+            (first + ':' + second).encode('utf-8')).decode('ascii')
+        self._broker.hold(composite)
+        return composite
+
+    def _carries(self, placeholder, url, fetchdef):
+        """A request whose SDK placed its own credential needs no value
+        (3.6)."""
+        fetchdef = fetchdef or {}
+        defurl = fetchdef.get('url')
+        return holds(url, fetchdef.get('headers'), placeholder) or \
+            (isinstance(defurl, str) and holds(defurl, None, placeholder))
+
+    def _filled(self, name, entry, url, fetchdef):
+        """5.3: the placeholder where the SDK placed no credential, in the
+        copy."""
+        if entry is None or 'none' == entry['rung'] or not entry['place']:
+            return url, fetchdef
+        fetchdef = fetchdef or {}
+        defurl = fetchdef.get('url') if isinstance(fetchdef.get('url'), str) \
+            else None
+        out = fill(entry['place'], placeholder_for(name), url, defurl,
+                   fetchdef.get('headers'))
+        senddef = dict(fetchdef)
+        senddef['headers'] = out['headers']
+        if defurl is not None:
+            senddef['url'] = out['defurl']
+        return out['url'], senddef
 
     # --- the transport middleware (design station.md 3.3, 5.3) ---
 
@@ -753,14 +853,24 @@ class Station:
         # Mock detection: the py SDK's public mode attribute
         # (design station.md 3.3 - never inject into mock transports).
         live = _live(fctx)
+        profile_plugin = self.block_for(name) or {}
+
+        # 16: the allowlist, in every mode, before every other check.
+        policy = (profile_plugin.get('policy') or {}).get('allow')
+        if policy is not None:
+            op = op_of(fctx)
+            method = str((fetchdef or {}).get('method') or 'GET')
+            code = allow_check(policy, op, method)
+            if 'ok' != code:
+                err = allow_refusal(code, name, op, method)
+                self._emit_err(name, fctx, err)
+                return None, err
 
         # Fail-closed means traffic (design station.md 2.1): under
         # `require` every operation waits, bounded, for attachment - the
         # operation path, never the constructor.
         if self._require_proxy and 'raise' in self._routed(rung, live):
             return None, self._no_proxy_require(name, fctx)
-
-        profile_plugin = self.block_for(name) or {}
 
         # Policy mode (design station.md 16): `block` is the kill switch,
         # and record, replay and mock need a proxy that serves them, so
@@ -855,34 +965,25 @@ class Station:
         if live and entry is not None and 'R2' == entry['rung']:
             return None, self._no_proxy_r2(name, fctx)
         placeholder = placeholder_for(name)
-        sendurl = fullurl
+        filledurl, senddef = self._filled(name, entry, fullurl, senddef)
+        sendurl = filledurl
         injected = False
 
         # Injection: at the last boundary, below every recording feature,
         # and never into mock transports (3.3) - in test/mock modes the
         # placeholder rides through untouched, so real credentials never
         # enter in-memory mock stores. Copy-on-inject: the object graph
-        # reachable from ctx/spec/ctrl keeps the placeholder, ever (5.3).
-        if live and entry is not None and 'R1' == entry['rung']:
-            # 7.4: THE EFFECTIVE NAME, resolved once at registration and
-            # stored on the entry. Re-deriving it here gets the
-            # precedence right and the FALLBACK wrong:
-            # `descriptor.auth.secretname` is the API-level default, and
-            # one descriptor is shared by every instance of an api - so a
-            # tagged instance with no explicit `secret` would read
-            # `stripe.apikey` where registration recorded
-            # `stripe_test.apikey`. NO FALLBACK: this branch is guarded
-            # by the same condition that populates the field.
-            secretname = entry['secretname']
-
+        # reachable from ctx/spec/ctrl keeps what the SDK put there (5.3).
+        if live and entry is not None and 'R1' == entry['rung'] and \
+                self._carries(placeholder, sendurl, senddef):
             try:
-                value = self._broker.value(name, secretname)
+                value = self._credential_of(name, entry)
             except Exception as e:
                 self._emit_err(name, fctx, e)
                 return None, e
 
             senddef = dict(senddef or {})
-            sent = substitute(fullurl, senddef.get('headers'),
+            sent = substitute(sendurl, senddef.get('headers'),
                               placeholder, value)
             sendurl = sent['url']
             senddef['headers'] = sent['headers']
@@ -890,7 +991,7 @@ class Station:
             if isinstance(defurl, str):
                 senddef['url'] = substitute(
                     defurl, None, placeholder, value)['url']
-            injected = sendurl != fullurl or senddef.get('url') != defurl
+            injected = sendurl != filledurl or senddef.get('url') != defurl
 
         corr = _corr_of(fctx)
         started = _now_ms()
@@ -959,7 +1060,7 @@ class Station:
         would leak."""
         rung = 'none' if entry is None else entry['rung']
         r2 = 'R2' == rung
-        senddef = senddef or {}
+        fullurl, senddef = self._filled(name, entry, fullurl, senddef or {})
 
         def sideways(why):
             if 'raise' in aside(self._proxy_mode, rung):
@@ -975,9 +1076,9 @@ class Station:
                             'the proxy' + self._cause_of())
 
         value = ''
-        if 'R1' == rung:
+        if 'R1' == rung and self._carries(placeholder_for(name), fullurl, senddef):
             try:
-                value = self._broker.value(name, entry['secretname'])
+                value = self._credential_of(name, entry)
             except Exception as e:
                 self._emit_err(name, fctx, e)
                 return None, e
@@ -1321,8 +1422,6 @@ class Station:
 
     def _build(self, name, assigned=None, overrides=None):
         """The shared construction path behind sdk() and create()."""
-        from .adapter import adapter_feature
-
         if self._closed:
             raise StationError('station_no_plugin', 'station is closed')
 
@@ -1399,27 +1498,14 @@ class Station:
         if assigned is not None and assigned != name:
             self._alias_of[assigned] = name
 
-        # ...AND THE CARRIED ADAPTER RIDES `extend`, exactly as it does
-        # on connect. The 3.1 retrofit case - an SDK generated before the
-        # station feature, which factory_from_module explicitly supports
-        # - has no generated feature to consume the `feature.station`
-        # activation this path sets, so a declarative sdk() without this
-        # either fails on an unknown feature or returns an unregistered,
-        # unwrapped client with no credential injection and no events.
-        #
-        # Safe on a REGENERATED SDK too: the constructor uses its own
-        # station feature and skips the extend copy by name, and both
-        # delegate to feature_binding, whose _bound_entry check no-ops a
-        # second arrival for the same client.
-        with_adapter = dict(opts)
-        with_adapter['extend'] = list(opts.get('extend') or []) + \
-            [adapter_feature(self, opts)]
-
-        # The instance name reaches the adapter the same way it does on
-        # the imperative path, so registration has one spelling (7.5).
+        # The carried adapter rides `extend`, as on connect, for the 3.1
+        # retrofit case: an SDK generated before the station feature. The
+        # instance name reaches the adapter as on the imperative path (7.5).
+        names = {'instance': assigned if assigned is not None else name}
+        sopts = _station_of(feature)
+        sopts.update(names)
         return entry['construct'](
-            self.options(assigned if assigned is not None else name,
-                         with_adapter))
+            self._assemble(named_ref(sopts), names, opts, True))
 
     def resolve_factory(self, api, block):
         """6.2's three paths, in order of preference: self-registration,
@@ -1715,8 +1801,8 @@ class Station:
                 continue
             secretname = (entry or {}).get('secretname')
             if secretname is None:
-                secretname = (self.block_for(name) or {}).get('secret') or \
-                    secretname_default(self.declared_ref(name))
+                secretname = secretname_of(self.declared_ref(name), 0,
+                                           (self.block_for(name) or {}).get('secret'))
             plan.append((name, secretname))
 
         # One resolution per distinct secret name; the per-instance

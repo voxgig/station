@@ -7,6 +7,8 @@
 
 package com.voxgig.station;
 
+import com.voxgig.sekreto.Sekreto;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -48,10 +50,73 @@ public final class Descriptor {
    * The default sekreto name for a plugin (design 5.1): envtoken(slug)
    * lowercased, plus '.apikey'. sekreto's envkey() then yields exactly the
    * env var the SDK's README documents: gnarly_pets.apikey ->
-   * GNARLY_PETS_APIKEY.
+   * GNARLY_PETS_APIKEY. A second credential, Basic's password, takes
+   * '.secret'.
    */
   public static String secretnameDefault(String slug) {
-    return envtoken(slug).toLowerCase(Locale.ROOT) + ".apikey";
+    return secretnameDefault(slug, 0);
+  }
+
+  public static String secretnameDefault(String slug, int index) {
+    return envtoken(slug).toLowerCase(Locale.ROOT) + (1 == index ? ".secret" : ".apikey");
+  }
+
+  /** A block's `secret` names credentials by position; a string is a list of one. */
+  public static String writtenSecret(Object secret, int index) {
+    Object name = 0 == index ? secret : null;
+    if (secret instanceof List) {
+      List<Object> names = (List<Object>) secret;
+      name = index < names.size() ? names.get(index) : null;
+    }
+    return name instanceof String && !((String) name).isEmpty() ? (String) name : null;
+  }
+
+  public static final List<String> SECRET_ORDINALS = List.of("first", "second");
+
+  /**
+   * A profile's `secret` and the station feature's option are checked alike:
+   * one name, or a list of at most two, each a name sekreto accepts.
+   */
+  public static void checkSecret(Object secret, String where) {
+    if (!(secret instanceof List)) {
+      if (!Sekreto.validname(secret)) {
+        throw new StationError("station_secret_name",
+            where + "secret name rejected by sekreto: " + Attach.json(secret));
+      }
+      return;
+    }
+    List<Object> names = (List<Object>) secret;
+    if (SECRET_ORDINALS.size() < names.size()) {
+      throw new StationError("station_config_invalid",
+          where + "secret lists " + names.size() + " secret names, but an "
+              + "instance has at most two credentials (§5.1)");
+    }
+    for (int i = 0; i < names.size(); i++) {
+      if (!Sekreto.validname(names.get(i))) {
+        throw new StationError("station_secret_name",
+            where + SECRET_ORDINALS.get(i) + " secret name rejected by sekreto: "
+                + Attach.json(names.get(i)));
+      }
+    }
+  }
+
+  /**
+   * The station feature's own `secret` option: unset when null or '', its
+   * default, and otherwise checked, since the SDK passes any value through.
+   */
+  public static Object secretOption(String ref, Object option) {
+    if (null == option || "".equals(option)) {
+      return null;
+    }
+    checkSecret(option, "instance \"" + ref + "\" feature \"station\" option \"secret\": ");
+    return option;
+  }
+
+  /** The option replaces the block's whole wherever it is set. */
+  public static String secretnameOf(String ref, int index, Object secret, Object option) {
+    Object governing = secretOption(ref, option);
+    String written = writtenSecret(null == governing ? secret : governing, index);
+    return null == written ? secretnameDefault(ref, index) : written;
   }
 
   // Best-effort slug from a camel name, for SDKs whose embedded config
@@ -85,7 +150,8 @@ public final class Descriptor {
     String target = textOf(main.get("target"), "unknown");
 
     List<Object> server = new ArrayList<>();
-    Map<String, Object> svr = asmap(options.get("server"));
+    Object variable = getprop(options.get("server"), "variable");
+    Map<String, Object> svr = variable instanceof Map ? asmap(variable) : asmap(options.get("server"));
     for (String key : new TreeMap<>(svr).keySet()) {
       Map<String, Object> entry = new LinkedHashMap<>();
       entry.put("name", key);
@@ -93,20 +159,7 @@ public final class Descriptor {
       server.add(entry);
     }
 
-    boolean authActive = null != options.get("auth");
-    Map<String, Object> auth = new LinkedHashMap<>();
-    auth.put("active", authActive);
-    auth.put("prefix", authActive ? textOrNone(getprop(options.get("auth"), "prefix")) : "");
-    auth.put("secretname", secretnameDefault(slug));
-    // sdkgen writes these only where they differ from a header named Authorization.
-    if (authActive) {
-      for (String key : new String[] {"name", "in"}) {
-        String text = textor(getprop(options.get("auth"), key), null);
-        if (null != text) {
-          auth.put(key, text);
-        }
-      }
-    }
+    Map<String, Object> auth = authOf(config, slug);
 
     Map<String, Object> entities = new LinkedHashMap<>();
     Map<String, Object> entdefs = asmap(getprop(config, "entity"));
@@ -228,6 +281,107 @@ public final class Descriptor {
     descriptor.put("features", features);
 
     return new Normalized(descriptor, warnings);
+  }
+
+  // sdkgen writes `auth.name` and `auth.in` only where they differ from a
+  // header named Authorization, and its newer configs `in` on the scheme alone.
+  static Map<String, Object> authOf(Object config, String slug) {
+    Object opts = getprop(getprop(config, "options"), "auth");
+    boolean active = null != opts && !Boolean.FALSE.equals(getprop(opts, "active"));
+    Map<String, Object> auth = new LinkedHashMap<>();
+    auth.put("active", active);
+    auth.put("prefix", textOrNone(getprop(opts, "prefix")));
+    auth.put("secretname", secretnameDefault(slug));
+    auth.put("credential", new ArrayList<>());
+    if (!active) {
+      return auth;
+    }
+
+    Map<String, Object> primary = primaryScheme(config);
+    String name = textor(getprop(opts, "name"), null);
+    if (null != name) {
+      auth.put("name", name);
+    }
+    Object where = null != textor(getprop(opts, "in"), null)
+        ? getprop(opts, "in") : getprop(getprop(primary, "auth"), "in");
+    if (null != textor(where, null)) {
+      auth.put("in", where);
+    }
+
+    String kind = credentialKind(getprop(primary, "kind"), opts, where);
+    auth.put("kind", kind);
+
+    Object needs = getprop(config, "needs");
+    List<String> options = new ArrayList<>();
+    if (needs instanceof List && !((List<Object>) needs).isEmpty()) {
+      for (Object need : ((List<Object>) needs).subList(0, Math.min(2, ((List<Object>) needs).size()))) {
+        options.add(Attach.stringText(need));
+      }
+    } else {
+      options.add("apikey");
+      if ("basic".equals(kind)) {
+        options.add("secret");
+      }
+    }
+    List<Object> credential = new ArrayList<>();
+    for (int i = 0; i < options.size(); i++) {
+      Map<String, Object> one = new LinkedHashMap<>();
+      one.put("option", options.get(i));
+      one.put("secretname", secretnameDefault(slug, i));
+      credential.add(one);
+    }
+    auth.put("credential", credential);
+    return auth;
+  }
+
+  // The scheme whose `needs` are the config's, else the first.
+  static Map<String, Object> primaryScheme(Object config) {
+    Object schemes = getprop(config, "schemes");
+    if (!(schemes instanceof List)) {
+      return null;
+    }
+    Object needs = getprop(config, "needs");
+    String wanted = null == needs ? null : canonicalSerialize(needs);
+    Map<String, Object> first = null;
+    for (Object scheme : (List<Object>) schemes) {
+      if (!(scheme instanceof Map)) {
+        continue;
+      }
+      if (null == first) {
+        first = (Map<String, Object>) scheme;
+      }
+      Object own = getprop(scheme, "needs");
+      if (own instanceof List && canonicalSerialize(own).equals(wanted)) {
+        return (Map<String, Object>) scheme;
+      }
+    }
+    return first;
+  }
+
+  private static final List<String> KINDS = List.of("apikey", "bearer", "basic", "hmac");
+
+  static String credentialKind(Object declared, Object opts, Object where) {
+    if (declared instanceof String && KINDS.contains(declared)) {
+      return (String) declared;
+    }
+    if (Boolean.TRUE.equals(getprop(opts, "basic"))) {
+      return "basic";
+    }
+    if ("bearer".equals(orEmpty(getprop(opts, "prefix")).toLowerCase(Locale.ROOT))
+        && (null == where || "header".equals(where))) {
+      return "bearer";
+    }
+    return "apikey";
+  }
+
+  // String(value || '').
+  static String orEmpty(Object value) {
+    if (null == value || Boolean.FALSE.equals(value) || "".equals(value)
+        || (value instanceof Number && (0 == ((Number) value).doubleValue()
+            || Double.isNaN(((Number) value).doubleValue())))) {
+      return "";
+    }
+    return Attach.stringText(value);
   }
 
   /**

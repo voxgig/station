@@ -151,7 +151,13 @@ var (
 		slug := entry["slug"]
 		secretname := ""
 		if text, is := slug.(string); is {
-			secretname = station.SecretnameDefault(text)
+			index, _ := entry["index"].(float64)
+			named, err := station.SecretnameOf(text, int(index),
+				denull(entry["secret"]), denull(entry["option"]))
+			if nil != err {
+				return nil, err
+			}
+			secretname = named
 		}
 		envkey, err := sekreto.EnvKey(secretname, "")
 		if nil != err {
@@ -177,6 +183,36 @@ var (
 		sent, headers := station.Substitute(
 			fullurl, entrymap(entry["headers"]), placeholder, value)
 		return map[string]any{"url": sent, "headers": headers}, nil
+	})
+
+	CONSTRUCT = omni.Subject(func(args ...any) (any, error) {
+		spec := denullmap(args[0])
+		return plain(station.Construct(spec, station.PlaceholderFor(textat(spec, "plugin")))), nil
+	})
+
+	FILL = omni.Subject(func(args ...any) (any, error) {
+		in := denullmap(args[0])
+		var place *station.Place
+		if at := entrymap(in["place"]); nil != at {
+			place = &station.Place{In: textat(at, "in"), Name: textat(at, "name"),
+				Prefix: textat(at, "prefix")}
+		}
+		var defurl *string
+		if text, is := in["defurl"].(string); is {
+			defurl = &text
+		}
+		out := station.Fill(place, textat(in, "placeholder"), textat(in, "url"), defurl,
+			entrymap(in["headers"]))
+		shown := map[string]any{"url": out.URL, "headers": out.Headers}
+		if nil != out.Defurl {
+			shown["defurl"] = *out.Defurl
+		}
+		return plain(shown), nil
+	})
+
+	ALLOW = omni.Subject(func(args ...any) (any, error) {
+		in := denullmap(args[0])
+		return station.AllowCheck(in["allow"], opref(in["op"]), textat(in, "method")), nil
 	})
 
 	DESCRIPTOR = omni.Subject(func(args ...any) (any, error) {
@@ -345,6 +381,22 @@ var (
 
 type fakeSDK struct{ fetcher station.TransportFunc }
 
+// An operation the spec names, as the allowlist reads it.
+func opref(value any) *station.OpRef {
+	op := entrymap(value)
+	if nil == op {
+		return nil
+	}
+	return &station.OpRef{Entity: textat(op, "entity"), Name: textat(op, "name"),
+		Action: textat(op, "action")}
+}
+
+// The station entry of options built through st, whose construction took
+// the given credentials out: the registration that binds it hoists them.
+func constructed(st *station.Station, credentials map[string]any) map[string]any {
+	return entrymap(entrymap(st.Options(credentials)["feature"])["station"])
+}
+
 // One instance of a fake SDK, solo: one request through its transport, or one
 // operation through its hooks. The events of that kind, less clock and corr.
 func eventsOf(in map[string]any) (any, error) {
@@ -421,9 +473,9 @@ func eventsOf(in map[string]any) (any, error) {
 	return plain(out), nil
 }
 
-// One request through a fake SDK's transport, its credential resident in
-// options["apikey"]: what the inner transport is handed, and what the SDK's
-// own fetchdef and options hold after the request.
+// One request through a fake SDK's transport, its credentials held by
+// position, which construction took out: what the inner transport is
+// handed, and what the SDK's own fetchdef and options hold after it.
 func injectOf(in map[string]any) (any, error) {
 	st, err := station.New(&station.Options{NoConfig: true})
 	if nil != err {
@@ -439,21 +491,28 @@ func injectOf(in map[string]any) (any, error) {
 		return map[string]any{"status": 200, "headers": map[string]any{"content-length": "0"}}, nil
 	}}
 	inner := client.fetcher
-	sdkopts := map[string]any{"server": map[string]any{}}
-	if auth, _ := in["auth"].(bool); auth {
-		sdkopts["auth"] = map[string]any{"prefix": "Bearer"}
+	config := map[string]any{}
+	for k, v := range entrymap(in["config"]) {
+		config[k] = v
 	}
-	fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
-	options := map[string]any{"apikey": textat(in, "apikey"),
-		"feature": map[string]any{"station": fopts}}
+	config["main"] = map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"}
+	config["entity"] = map[string]any{}
+
+	descriptor, _ := station.NormalizeDescriptor(config, nil)
+	ids := station.CredentialOptionsOf(entrymap(descriptor["auth"]))
+	held := map[string]any{}
+	for i, value := range in["held"].([]any) {
+		if i < len(ids) {
+			held[ids[i]] = value
+		}
+	}
+	fopts := constructed(st, held)
+
+	options := entrymap(plain(in["options"]))
 	mode := textat(in, "mode")
 	station.Bind(&station.BindSpec{
-		Client: client,
-		Config: map[string]any{
-			"main":    map[string]any{"name": slug, "slug": slug, "version": "1.0.0", "target": "go"},
-			"options": sdkopts,
-			"entity":  map[string]any{},
-		},
+		Client:       client,
+		Config:       config,
 		SDKOptions:   options,
 		FeatureOpts:  fopts,
 		FeatureNames: []string{"station"},
@@ -471,17 +530,17 @@ func injectOf(in map[string]any) (any, error) {
 	return plain(map[string]any{
 		"sent": sent,
 		"kept": map[string]any{
-			"apikey": options["apikey"], "url": fetchdef["url"], "headers": fetchdef["headers"]},
+			"headers": fetchdef["headers"], "options": options, "url": fetchdef["url"]},
 	}), nil
 }
 
-// One instance of a fake SDK, live with auth, its credential resident in
-// options.apikey, bound to st: the binding hoists it.
+// One instance of a fake SDK, live with auth, constructed through st with a
+// resident credential, which the binding hoists.
 func bindResident(st *station.Station, slug string, apikey string,
 	fetch station.TransportFunc) *fakeSDK {
 	client := &fakeSDK{fetcher: fetch}
 	inner := client.fetcher
-	fopts := map[string]any{"active": true, "calleropts": map[string]any{}, "station": st}
+	fopts := constructed(st, map[string]any{"apikey": apikey})
 	station.Bind(&station.BindSpec{
 		Client: client,
 		Config: map[string]any{
@@ -490,7 +549,7 @@ func bindResident(st *station.Station, slug string, apikey string,
 				"auth": map[string]any{"prefix": "Bearer"}},
 			"entity": map[string]any{},
 		},
-		SDKOptions:   map[string]any{"apikey": apikey, "feature": map[string]any{"station": fopts}},
+		SDKOptions:   map[string]any{"feature": map[string]any{"station": fopts}},
 		FeatureOpts:  fopts,
 		FeatureNames: []string{"station"},
 		Mode:         func() string { return "live" },
@@ -553,9 +612,12 @@ func scrubOf(in map[string]any) (any, error) {
 	return plain(out), nil
 }
 
+type soloCtx struct{ op *station.OpRef }
+
 // One request through a fake SDK's transport with no proxy anywhere, the
-// instance's block in the station's profile: how many requests reached the
-// wire, the error the SDK gets back, and the http and error events.
+// instance's block in the station's profile, as the operation `op` where it
+// is given: how many requests reached the wire, the error the SDK gets
+// back, and the http and error events.
 func soloOf(in map[string]any) (any, error) {
 	slug := textat(in, "plugin")
 	block := entrymap(in["block"])
@@ -598,11 +660,21 @@ func soloOf(in map[string]any) (any, error) {
 			return inner(opctx, fullurl, fetchdef)
 		},
 		SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+		OpOf: func(opctx any) *station.OpRef {
+			if one, is := opctx.(*soloCtx); is {
+				return one.op
+			}
+			return nil
+		},
 	})
 
+	var opctx any
+	if op := opref(in["op"]); nil != op {
+		opctx = &soloCtx{op: op}
+	}
 	out := map[string]any{}
 	fetchdef := map[string]any{"method": "GET", "headers": map[string]any{}}
-	if _, failure := client.fetcher(nil, textat(in, "url"), fetchdef); nil != failure {
+	if _, failure := client.fetcher(opctx, textat(in, "url"), fetchdef); nil != failure {
 		out["err"] = failure.Error()
 	}
 	events := []any{}
@@ -909,6 +981,9 @@ var DRIVERS = []struct {
 	{"secretname", SECRETNAME},
 	{"placeholder", PLACEHOLDER},
 	{"substitute", SUBSTITUTE},
+	{"construct", CONSTRUCT},
+	{"fill", FILL},
+	{"allow", ALLOW},
 	{"descriptor", DESCRIPTOR},
 	{"descriptorwarnings", DESCRIPTORWARNINGS},
 	{"canonical", CANONICAL},

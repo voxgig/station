@@ -23,7 +23,9 @@ import com.voxgig.omni.Runner.Subject;
 import com.voxgig.sekreto.Json;
 import com.voxgig.sekreto.Sekreto;
 
+import com.voxgig.station.Allow;
 import com.voxgig.station.Attach;
+import com.voxgig.station.Construct;
 import com.voxgig.station.Descriptor;
 import com.voxgig.station.EventBuffer;
 import com.voxgig.station.Factory;
@@ -41,6 +43,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,8 +85,12 @@ public final class StationTest {
   // --- corpus subjects ---
 
   static final Subject SECRETNAME = args -> {
-    String slug = String.valueOf(((Map<?, ?>) args[0]).get("slug"));
-    String secretname = Descriptor.secretnameDefault(slug);
+    Map<String, Object> vin = denullmap(args[0]);
+    String slug = String.valueOf(vin.get("slug"));
+    Object index = vin.get("index");
+    String secretname = Descriptor.secretnameOf(slug,
+        index instanceof Number ? ((Number) index).intValue() : 0,
+        vin.get("secret"), vin.get("option"));
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("envtoken", Descriptor.envtoken(slug));
     out.put("secretname", secretname);
@@ -100,6 +107,30 @@ public final class StationTest {
         String.valueOf(vin.get("url")), Descriptor.asmap(vin.get("headers")),
         String.valueOf(vin.get("placeholder")), String.valueOf(vin.get("value")));
     return map("url", sent.url, "headers", sent.headers);
+  };
+
+  static final Subject CONSTRUCT = args -> {
+    Map<String, Object> vin = denullmap(args[0]);
+    return Construct.construct(vin, SecretBroker.placeholderFor(textat(vin, "plugin")));
+  };
+
+  static final Subject FILL = args -> {
+    Map<String, Object> vin = denullmap(args[0]);
+    Object defurl = vin.get("defurl");
+    SecretBroker.Filled out = SecretBroker.fill(Construct.Place.of(vin.get("place")),
+        textat(vin, "placeholder"), textat(vin, "url"),
+        defurl instanceof String ? (String) defurl : null, mapat(vin, "headers"));
+    Map<String, Object> sent = map("url", out.url, "headers", out.headers);
+    if (null != out.defurl) {
+      sent.put("defurl", out.defurl);
+    }
+    return sent;
+  };
+
+  static final Subject ALLOW = args -> {
+    Map<String, Object> vin = denullmap(args[0]);
+    return Allow.allowCheck(vin.get("allow"), Allow.OpRef.of(vin.get("op")),
+        text(vin.get("method")));
   };
 
   static final Subject DESCRIPTOR = args -> {
@@ -440,17 +471,22 @@ public final class StationTest {
   // the options' apikey: what the inner transport is handed, and what the
   // SDK's own fetchdef and options hold after the request. The generated
   // wrap passes the client's mode as `live`.
+  // A fake SDK holding the options given, the credentials given held at
+  // their positions, then one request: what reached the wire, and what the
+  // SDK's own fetchdef and options still hold.
   static Object injectOf(Map<String, Object> vin) {
     Station st = memoryStation(map(), null);
     String plugin = textat(vin, "plugin");
-    Map<String, Object> options = st.options(map());
-    options.put("apikey", textat(vin, "apikey"));
-    Map<String, Object> config = sdkconfig(plugin, plugin);
-    if (!Boolean.TRUE.equals(vin.get("auth"))) {
-      Descriptor.asmap(config.get("options")).remove("auth");
+    Map<String, Object> config = new LinkedHashMap<>(mapat(vin, "config"));
+    config.put("main", map("name", plugin, "slug", plugin, "version", "0.0.1",
+        "target", "java"));
+    config.put("entity", map());
+    Map<String, Object> options = mapat(vin, "options");
+    List<String> held = textsof(vin.get("held"));
+    for (int i = 0; i < held.size(); i++) {
+      st.hoist(plugin, held.get(i), i);
     }
-    st.featureBinding(new Object(), List.of("station"), null, config,
-        options, Descriptor.asmap(Descriptor.getprop(options.get("feature"), "station")));
+    st.featureBinding(new Object(), List.of("station"), null, config, options, map());
 
     Map<String, Object> fetchdef = mapat(vin, "fetchdef");
     Map<String, Object> sent = new LinkedHashMap<>();
@@ -462,8 +498,8 @@ public final class StationTest {
           return map("status", 200);
         });
     st.close();
-    return map("sent", sent, "kept", map("apikey", options.get("apikey"),
-        "url", fetchdef.get("url"), "headers", fetchdef.get("headers")));
+    return map("sent", sent, "kept", map("headers", fetchdef.get("headers"),
+        "options", options, "url", fetchdef.get("url")));
   }
 
   // A fake SDK whose features init in the order given, each wrapping the
@@ -601,7 +637,9 @@ public final class StationTest {
         "profiles", map("default", map("sdk", map(plugin, block))))));
     Map<String, Object> options = st.options(map());
     Map<String, Object> config = sdkconfig(plugin, plugin);
-    if (!flagat(vin, "auth")) {
+    if (flagat(vin, "auth")) {
+      Descriptor.asmap(config.get("options")).put("auth", map("prefix", "Bearer"));
+    } else {
       Descriptor.asmap(config.get("options")).remove("auth");
     }
     st.featureBinding(new Object(), List.of("station"), null, config,
@@ -611,7 +649,8 @@ public final class StationTest {
     String err = null;
     try {
       st.transport(plugin, textat(vin, "url"), map("method", "GET", "headers", map()),
-          "live".equals(textat(vin, "mode")), null, (url, def) -> {
+          "live".equals(textat(vin, "mode")), null, false, Allow.OpRef.of(vin.get("op")),
+          (url, def) -> {
             sent[0]++;
             return map("status", 200);
           });
@@ -637,9 +676,9 @@ public final class StationTest {
     return out;
   }
 
+  // A key the caller passed to construction, which registration hoists.
   static void bindResident(Station st, String name, String apikey) {
-    Map<String, Object> options = st.options(map());
-    options.put("apikey", apikey);
+    Map<String, Object> options = st.options(map("apikey", apikey));
     Map<String, Object> config = sdkconfig(name, name);
     Descriptor.asmap(config.get("options")).put("auth", map("prefix", "Bearer"));
     st.featureBinding(new Object(), List.of("station"), null, config,
@@ -674,6 +713,9 @@ public final class StationTest {
       new Driver("secretname", SECRETNAME),
       new Driver("placeholder", PLACEHOLDER),
       new Driver("substitute", SUBSTITUTE),
+      new Driver("construct", CONSTRUCT),
+      new Driver("fill", FILL),
+      new Driver("allow", ALLOW),
       new Driver("descriptor", DESCRIPTOR),
       new Driver("descriptorwarnings", DESCWARN),
       new Driver("canonical", CANONICAL),
@@ -745,6 +787,27 @@ public final class StationTest {
       out.put(String.valueOf(entry.remove("name")), entry);
     }
     return out;
+  }
+
+  static boolean reachesStation(Object value) {
+    if (value instanceof Station) {
+      return true;
+    }
+    if (value instanceof Map) {
+      for (Object v : ((Map<?, ?>) value).values()) {
+        if (reachesStation(v)) {
+          return true;
+        }
+      }
+    }
+    if (value instanceof List) {
+      for (Object v : (List<?>) value) {
+        if (reachesStation(v)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   static List<Object> featureNames(Object feature) {
@@ -822,6 +885,41 @@ public final class StationTest {
                 "method", "GET",
                 "orig", "/api/todo",
                 "parts", List.of("api", "todo"))))))));
+  }
+
+  // A Basic SDK's embedded config, as sdkgen 5.0.0 writes it.
+  static Map<String, Object> basicConfig() {
+    return map(
+        "main", map("name", "lob", "slug", "lob", "version", "0.0.1", "target", "java"),
+        "needs", List.of("username", "password"),
+        "options", map("auth", map("prefix", "Basic"), "server", map()),
+        "schemes", List.of(map("kind", "basic", "name", "BasicAuth",
+            "needs", List.of("username", "password"), "auth", map("prefix", "Basic"))),
+        "entity", map());
+  }
+
+  // A Basic instance bound under its profile's `secret` and the station
+  // option given: the first name plugins() reports, and the credential its
+  // live request carried, decoded.
+  static List<String> basicSent(Object secret, Object option) {
+    Station st = memoryStation(map("LOB_USER", "alice", "LOB_PASS", "open sesame",
+        "LOB_ADMIN", "root", "LOB_SECRET", "derived"), map("lob", map("secret", secret)));
+    Map<String, Object> fopts = map("instance", "lob");
+    if (null != option) {
+      fopts.put("secret", option);
+    }
+    st.featureBinding(new Object(), List.of("station"), null, basicConfig(), map(), fopts);
+    String url = "https://api.example.com/v1/notes";
+    Map<String, Object> sent = new LinkedHashMap<>();
+    st.transport("lob", url, map("method", "GET", "url", url, "headers", map()), true, null,
+        (sendurl, def) -> {
+          sent.putAll(Descriptor.asmap(def.get("headers")));
+          return map("status", 200);
+        });
+    String first = String.valueOf(st.plugins().get(0).get("secretname"));
+    st.close();
+    String basic = String.valueOf(sent.get("authorization")).substring("Basic ".length());
+    return List.of(first, new String(Base64.getDecoder().decode(basic), StandardCharsets.UTF_8));
   }
 
   static Map<String, Object> bind(Station st, Object client, Map<String, Object> options) {
@@ -1505,12 +1603,72 @@ public final class StationTest {
           "an unnamed call is untouched");
     });
 
-    testcase("front door: the activation entry keeps no caller key", () -> {
+    testcase("front door: construction takes the key out, and the options reach no Station", () -> {
       Station st = memoryStation(map(), map());
-      Map<String, Object> built = st.options(map("apikey", "exposure-key-101"));
-      checkeq(built.get("apikey"), "exposure-key-101", "the SDK still gets the key it is given");
-      Object entry = Descriptor.asmap(built.get("feature")).get("station");
-      check(!String.valueOf(entry).contains("exposure-key-101"), "the entry holds no key");
+      Map<String, Object> built = st.options(map("apikey", "exposure-key-101", "token", "t-102"));
+      check(!built.containsKey("apikey") && !built.containsKey("token"),
+          "construction takes every credential option out");
+      check(!String.valueOf(built).contains("exposure-key-101"), "the options hold no key");
+      check(!reachesStation(built), "the options reach no Station");
+      Map<String, Object> entry = Descriptor.asmap(Descriptor.getprop(built.get("feature"), "station"));
+      check(st == Station.from(entry), "the handle names this station");
+    });
+
+    testcase("front door: a named construction places the placeholder", () -> {
+      Factory.resetFactories();
+      try {
+        Station.provide("pad", padfactory());
+        Station st = memoryStation(map(), map("pad", map()));
+        Map<String, Object> built = st.options("pad", map("apikey", "named-key-103"));
+        checkeq(built.get("apikey"), "[station:pad]", "the placeholder where the SDK reads its key");
+        Map<String, Object> entry =
+            Descriptor.asmap(Descriptor.getprop(built.get("feature"), "station"));
+        checkeq(Descriptor.canonicalSerialize(entry.get("calleropts")), "{}",
+            "calleropts keeps no credential");
+
+        PadSDK pad = new PadSDK(built);
+        checkeq(pad.options.get("apikey"), "[station:pad]", "binding writes nothing");
+        List<Object> warns = new ArrayList<>();
+        for (Map<String, Object> ev : st.events()) {
+          Object warn = Descriptor.getprop(ev.get("meta"), "warn");
+          if (null != warn && "pad".equals(ev.get("plugin"))) {
+            warns.add(warn);
+          }
+        }
+        checkeq(warns, List.of("a resident credential [apikey] was hoisted out of the SDK's "
+            + "options into the broker, for instance \"pad\", which places it on each request; "
+            + "prefer configuring the secret name and letting sekreto resolve it"),
+            "one warning, with no fix to name");
+        check("x [redacted] y".equals(st.redact("x named-key-103 y")), "the hoisted key is held");
+      } finally {
+        Factory.resetFactories();
+      }
+    });
+
+    testcase("front door: a key station did not put in the options is held, and named", () -> {
+      Station.reset();
+      try {
+        Station st = Station.open(map("config", map("station", 1, "profiles", map("default",
+            map("secrets", map("providers", List.of(map("kind", "memory", "values", map())))))),
+            "proxy", "off"));
+        PadSDK pad = new PadSDK(map("apikey", "own-key-104",
+            "feature", map("station", map("active", true))));
+        checkeq(pad.binding.get("plugin"), "pad", "bound to the ambient station");
+        checkeq(pad.options.get("apikey"), "own-key-104", "the SDK keeps its own key");
+        List<Object> warns = new ArrayList<>();
+        for (Map<String, Object> ev : st.events()) {
+          Object warn = Descriptor.getprop(ev.get("meta"), "warn");
+          if (null != warn) {
+            warns.add(warn);
+          }
+        }
+        checkeq(warns, List.of("the SDK's options [apikey] hold a credential station did not "
+            + "put there, which the SDK places itself and station holds only to scrub; construct "
+            + "the SDK through station to have it hold the credential"), "the warning names the fix");
+        check("x [redacted] y".equals(st.redact("x own-key-104 y")), "held only to scrub");
+      } finally {
+        Station.reset();
+      }
     });
 
     testcase("front door: options() names the instance from a top-level instance or as", () -> {
@@ -1663,6 +1821,66 @@ public final class StationTest {
       }
     });
 
+    testcase("binding: a Basic profile names both credentials by position, "
+        + "and the station option replaces them whole", () -> {
+      checkeq(basicSent(List.of("lob.user", "lob.pass"), null),
+          List.of("lob.user", "alice:open sesame"), "a list names both");
+      checkeq(basicSent(List.of("lob.user"), null),
+          List.of("lob.user", "alice:derived"), "a list of one derives the second");
+      checkeq(basicSent("lob.user", null),
+          List.of("lob.user", "alice:derived"), "a string is a list of one");
+      checkeq(basicSent(List.of("lob.user", "lob.pass"), "lob.admin"),
+          List.of("lob.admin", "root:derived"), "the option replaces the list whole");
+      checkeq(basicSent(List.of("lob.user", "lob.pass"), ""),
+          List.of("lob.user", "alice:open sesame"), "an empty option is unset");
+      checkeq(basicSent("lob.user", List.of("lob.admin", "lob.pass")),
+          List.of("lob.admin", "root:open sesame"), "an option list names both");
+    });
+
+    testcase("binding: a station secret option that is not a name or a list of names "
+        + "fails construction, whatever the rung", () -> {
+      String where = "instance \"lob\" feature \"station\" option \"secret\": ";
+      Object[][] refused = {
+        { 3, "station_secret_name: " + where + "secret name rejected by sekreto: 3" },
+        { List.of("lob.user", 7),
+          "station_secret_name: " + where + "second secret name rejected by sekreto: 7" },
+        { List.of("a.b", "c.d", "e.f"),
+          "station_config_invalid: " + where + "secret lists 3 secret names" },
+      };
+      for (boolean auth : List.of(true, false)) {
+        for (Object[] row : refused) {
+          Station st = memoryStation(map(), map("lob", map()));
+          Map<String, Object> config = basicConfig();
+          if (!auth) {
+            config.put("options", map("server", map()));
+          }
+          try {
+            st.featureBinding(new Object(), List.of("station"), null, config, map(),
+                map("instance", "lob", "secret", row[0]));
+            check(false, "the option must be refused: " + row[0]);
+          } catch (StationError err) {
+            check(err.getMessage().startsWith((String) row[1]),
+                "refused as a profile's secret is: " + err.getMessage());
+          }
+          checkeq(st.plugins().size(), 0, "and nothing is bound");
+          st.close();
+        }
+      }
+    });
+
+    testcase("front door: warm asks for the first name a list of secret names writes", () -> {
+      Map<String, Object> sdk = map("stripe$a", map(), "stripe$b", map("secret", List.of()));
+      Map<String, Object> api = map("stripe", map("secret", List.of("shared.key", "shared.pass")));
+      Station first = memoryStation(map("SHARED_KEY", "k", "STRIPE_B_APIKEY", "b"), sdk, api);
+      checkeq(first.warm().get("warmed"), List.of("stripe$a", "stripe$b"),
+          "the first names warm both");
+      first.close();
+      Station second = memoryStation(map("SHARED_PASS", "p", "STRIPE_B_SECRET", "s"), sdk, api);
+      checkeq(second.warm().get("missed"), List.of("stripe$a", "stripe$b"),
+          "the second names warm neither");
+      second.close();
+    });
+
     testcase("open: a malformed config fails with every error at once", () -> {
       Map<String, Object> config = map("station", 1, "profiles", map(
           "default", map("sdk", map(
@@ -1804,7 +2022,8 @@ public final class StationTest {
       Map<String, Object> options = st.options(map("base", "http://x:1"));
       Map<String, Object> entry = Descriptor.asmap(byname(options.get("feature")).get("station"));
       check(Boolean.TRUE.equals(entry.get("active")), "active");
-      check(st == entry.get("station"), "handle rides the options");
+      check(entry.get("station") instanceof Station.Handle && st == Station.from(entry),
+          "a handle to this station rides the options");
       check("http://x:1".equals(options.get("base")), "caller opts kept");
       check(null == entry.get("instance"), "no instance name on the bare form");
 
@@ -1816,23 +2035,34 @@ public final class StationTest {
           "the leading name reaches the adapter");
     });
 
-    testcase("binding: registers, plants placeholder, hoists a resident key", () -> {
+    testcase("binding: registers, hoists what construction took, writes nothing", () -> {
       Station st = memoryStation(map("TEST_PLUG_APIKEY", "real-key-1"), null);
       Object client = new Object();
-      Map<String, Object> options = st.options(map());
-      options.put("apikey", "resident-key");
+      Map<String, Object> options = st.options(map("apikey", "resident-key"));
+      Map<String, Object> before = new LinkedHashMap<>(options);
       Map<String, Object> binding = bind(st, client, options);
       check("test-plug".equals(binding.get("plugin")), "instance");
       check("R1".equals(binding.get("rung")), "rung");
-      check("[station:test-plug]".equals(options.get("apikey")), "placeholder planted");
-      boolean warned = false;
+      checkeq(binding.get("placeholder"), "[station:test-plug]", "the instance's placeholder");
+      checkeq(options, before, "binding writes nothing into the options");
+      List<Object> warns = new ArrayList<>();
       for (Map<String, Object> ev : st.events()) {
-        Object meta = ev.get("meta");
-        warned = warned || (null != meta
-            && String.valueOf(Descriptor.getprop(meta, "warn")).contains("hoisted"));
+        Object warn = Descriptor.getprop(ev.get("meta"), "warn");
+        if (null != warn && "test-plug".equals(ev.get("plugin"))) {
+          warns.add(warn);
+        }
       }
-      check(warned, "hoist warning emitted");
+      checkeq(warns.size(), 1, "one warning: " + warns);
+      check(String.valueOf(warns.get(0)).startsWith("a resident credential [apikey] was hoisted"),
+          "the hoist warning");
       check("x [redacted] y".equals(st.redact("x resident-key y")), "hoisted value scrubbed");
+      List<Object> sent = new ArrayList<>();
+      st.transport("test-plug", "http://localhost:8000/api/todo", map("headers", map()), true,
+          null, (url, def) -> {
+            sent.add(Descriptor.getprop(def.get("headers"), "authorization"));
+            return map("status", 200);
+          });
+      checkeq(sent, List.of("resident-key"), "the hoisted key, where the SDK placed none");
       // Same client, second arrival: inert.
       check(null == bind(st, client, options), "idempotent per client");
       // A second binding of the SAME INSTANCE: refused.
@@ -1844,17 +2074,49 @@ public final class StationTest {
       }
     });
 
-    testcase("binding: policy.allow is enforcement, not a default", () -> {
+    testcase("binding: policy.allow is station's to enforce, not the SDK's", () -> {
       Station st = memoryStation(map("TEST_PLUG_APIKEY", "k"), map(
           "test-plug", map("policy", map(
               "allow", map("op", List.of("list", "load"),
                   "method", List.of("GET"))))));
       Map<String, Object> options = st.options(map("allow", map("op", "everything")));
       bind(st, new Object(), options);
-      checkeq(Descriptor.getprop(options.get("allow"), "op"), "list,load",
-          "policy wins on the keys it sets");
-      checkeq(Descriptor.getprop(options.get("allow"), "method"), "GET",
-          "and on the method list");
+      checkeq(Descriptor.getprop(options.get("allow"), "op"), "everything",
+          "the SDK's options are its own");
+
+      Allow.OpRef create = new Allow.OpRef("todo", "create", null);
+      StationError refused = st.refused("test-plug", create, "c7");
+      checkeq(null == refused ? null : refused.code, "station_op_allow", "refused before its request");
+      checkeq(refused.getMessage(), "station_op_allow: operation \"todo.create\" denied by the "
+          + "allow.op policy of plugin \"test-plug\"", "the message names the operation");
+      Map<String, Object> last = st.events().get(st.events().size() - 1);
+      checkeq(last.get("kind"), "error", "an error event");
+      checkeq(last.get("corr"), "c7", "with the operation's corr");
+      check(null == st.refused("test-plug", new Allow.OpRef("todo", "list", null), null),
+          "an admitted operation passes");
+      check(null == st.refused("test-plug", new Allow.OpRef(null, "direct", null), null),
+          "raw access is refused at the transport");
+      check(null == st.refused("test-plug", null, null), "no operation, no check");
+
+      int[] sent = {0};
+      for (Object[] c : new Object[][] {
+          {new Allow.OpRef(null, "direct", null), "GET", "station_op_allow"},
+          {new Allow.OpRef("todo", "load", null), "POST", "station_method_allow"},
+          {new Allow.OpRef("todo", "load", null), "GET", null}}) {
+        String code = null;
+        try {
+          st.transport("test-plug", "http://localhost:8000/api/todo",
+              map("method", c[1], "headers", map()), false, null, false, (Allow.OpRef) c[0],
+              (url, def) -> {
+                sent[0]++;
+                return map("status", 200);
+              });
+        } catch (StationError err) {
+          code = err.code;
+        }
+        checkeq(code, c[2], c[0] + " " + c[1]);
+      }
+      checkeq(sent[0], 1, "only the admitted request is sent");
     });
 
     testcase("transport: copy-on-inject swaps only the sent copy", () -> {

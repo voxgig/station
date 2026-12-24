@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +102,33 @@ func (b *broker) value(ref string, name string) (string, *resolveErr) {
 	b.cache[name] = found
 	b.held = append(b.held, found)
 	return found, nil
+}
+
+// credential is the value the proxy places for an instance (§5.3): where
+// its kind is basic, the Base64 of the first, a colon and the second, which
+// no store having reads as empty; otherwise the first alone.
+func (b *broker) credential(ref string, names []string, kind string) (string, *resolveErr) {
+	first, rerr := b.value(ref, names[0])
+	if rerr != nil || kind != "basic" {
+		return first, rerr
+	}
+	second := ""
+	if len(names) > 1 {
+		second, rerr = b.value(ref, names[1])
+		if rerr != nil && rerr.code != CodeSecretNoValue {
+			return "", rerr
+		}
+	}
+	composite := base64.StdEncoding.EncodeToString([]byte(first + ":" + second))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, held := range b.held {
+		if held == composite {
+			return composite, nil
+		}
+	}
+	b.held = append(b.held, composite)
+	return composite, nil
 }
 
 // scrub replaces every value this broker ever held, then sekreto's Redact

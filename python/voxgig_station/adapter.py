@@ -43,6 +43,12 @@ class FeatureBinding:
     def PrePoint(self, opctx):
         opctx._station = {'corr': 'c' + str(next(_corr_seq)),
                           'start': _now_ms()}
+        # The SDK's own short-circuit: an error at out['point'] ends the
+        # operation before its request.
+        refused = self._station._refused(self.slug, opctx)
+        out = getattr(opctx, 'out', None)
+        if refused is not None and isinstance(out, dict):
+            out['point'] = refused
 
     def PreDone(self, opctx):
         self._station._op_event(self.slug, opctx, _result_outcome(opctx))
@@ -102,55 +108,15 @@ def feature_binding(ctx, fopts):
     # 7.5: registration is driven by station now. `fopts.instance` is
     # where station puts the instance name it knew before construction
     # began; _register reads it and falls back to the descriptor slug,
-    # which is today's behaviour for a bare connect(SDK).
-    binding, profile_plugin = station._register(
+    # which is today's behaviour for a bare connect(SDK). Registration
+    # reads the SDK's options and writes nothing into them: an SDK reads
+    # its options once, before any feature inits (3.6).
+    binding, _profile_plugin = station._register(
         client, ctx.config, options, calleropts, fopts)
     # The INSTANCE name, not the api slug. Everything below keys on it -
     # the placeholder, the transport seam, the op events - because two
     # live instances of one api must be distinguishable at each.
     name = binding['plugin']
-
-    # Base URL precedence (design station.md 3.5): caller opts (7) beat
-    # the profile (4), which beats the SDK's config default (1) already
-    # in options.base. Applied only on the connect/adopt path, where the
-    # caller opts are knowable.
-    if calleropts is not None and calleropts.get('base') is None \
-            and (profile_plugin or {}).get('base') is not None:
-        options['base'] = profile_plugin['base']
-
-    # Policy allowlists (design station.md 16): `allow.op` / `allow.method`
-    # are "the same vocabulary the SDKs already enforce (options.allow,
-    # and the raw-access gate every target implements); station sets
-    # these SDK options from policy so enforcement is in the SDK's own
-    # pipeline". The SDK's own option form is a comma-separated string,
-    # so the policy's list joins into it. Applied at binding time, on
-    # BOTH entry paths - connect/adopt and the declarative build both
-    # delegate here. Unlike `base` above, which is a default the caller
-    # may override, an allowlist is ENFORCEMENT: policy wins over
-    # whatever the options carry, on exactly the keys it sets.
-    pallow = ((profile_plugin or {}).get('policy') or {}).get('allow')
-    if isinstance(pallow, dict):
-        prior = options.get('allow')
-        allow = dict(prior) if isinstance(prior, dict) else {}
-        if isinstance(pallow.get('op'), list):
-            allow['op'] = ','.join(str(x) for x in pallow['op'])
-        if isinstance(pallow.get('method'), list):
-            allow['method'] = ','.join(str(x) for x in pallow['method'])
-        options['allow'] = allow
-
-    if 'none' != binding['rung']:
-        placeholder = binding['placeholder']
-
-        # A real credential already resident in the options is hoisted
-        # into the broker and replaced by the placeholder before
-        # construction completes (design station.md 3.1 adopt) -
-        # options() and prepare() output become placeholder-safe from
-        # here on.
-        resident = options.get('apikey')
-        if isinstance(resident, str) and '' != resident \
-                and placeholder != resident:
-            station._hoist(name, resident)
-        options['apikey'] = placeholder
 
     # Wrap the transport. Copy-on-inject (design station.md 5.3) happens
     # inside station._transport; auth-inactive plugins skip credential

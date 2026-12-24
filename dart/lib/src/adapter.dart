@@ -6,8 +6,9 @@
 //    retrofit for SDKs generated without the feature) is a thin shell
 //    over the same call.
 // Registration at init, wrap position verified, transport wrapped with
-// copy-on-inject, hooks bridged to op events. Anything changed here
-// changes both paths - which is the point.
+// copy-on-inject, hooks bridged to op events, nothing written into the
+// SDK's options. Anything changed here changes both paths - which is the
+// point.
 //
 // A port of typescript/src/adapter.ts, which is canonical. One Dart
 // divergence, by necessity: Dart closures cannot carry marker properties
@@ -45,11 +46,18 @@ class FeatureBinding {
 
   FeatureBinding(this._station, this.slug);
 
+  // An operation the allowlist refuses ends here: the generated pipeline
+  // takes a point already in ctx.out as the one it would have made, and an
+  // error there as the operation's failure (design station.md 16).
   void prePoint(dynamic ctx) {
     ctx.out[r'station$'] = <String, dynamic>{
       'corr': _station.nextCorr(),
       'start': DateTime.now().millisecondsSinceEpoch,
     };
+    final refused = _station.refused(slug, ctx);
+    if (null != refused) {
+      ctx.out['point'] = refused;
+    }
   }
 
   void preDone(dynamic ctx) {
@@ -62,13 +70,17 @@ class FeatureBinding {
 }
 
 // Resolve the station this activation binds to: an explicit handle in
-// the feature options (connect/adopt and st.options() pass one), else
-// the ambient instance. No station open -> null: an activated feature
-// with no opened station is an inert no-op that emits nothing and fails
-// nothing (design station.md 3.1).
+// the feature options (connect/adopt and st.options() pass one
+// construction's), else the ambient instance. No station open -> null: an
+// activated feature with no opened station is an inert no-op that emits
+// nothing and fails nothing (design station.md 3.1).
 FeatureBinding? featureBinding(dynamic ctx, dynamic fopts) {
   final handle = fopts is Map ? fopts['station'] : null;
-  final station = handle is Station ? handle : Station.current();
+  final station = handle is Construction
+      ? handle.station
+      : handle is Station
+          ? handle
+          : Station.current();
   if (null == station) {
     return null;
   }
@@ -104,35 +116,7 @@ FeatureBinding? featureBinding(dynamic ctx, dynamic fopts) {
   }
 
   final reg = station.register(client, ctx.config, options, calleropts, fopts);
-  final binding = reg.binding;
-  final profilePlugin = reg.profilePlugin;
-  final slug = binding['plugin'].toString();
-
-  // Base URL precedence (design station.md 3.5): caller opts (7) beat
-  // the profile (4), which beats the SDK's config default (1) already in
-  // options.base. Applied only when the caller opts are knowable - both
-  // connect/adopt and st.options() thread them through the activation
-  // entry as `calleropts`.
-  if (calleropts is Map &&
-      null == calleropts['base'] &&
-      null != profilePlugin &&
-      null != profilePlugin['base']) {
-    options['base'] = profilePlugin['base'];
-  }
-
-  if ('none' != binding['rung']) {
-    final placeholder = binding['placeholder'].toString();
-
-    // A real credential already resident in the options is hoisted into
-    // the broker and replaced by the placeholder before construction
-    // completes (design station.md 3.1 adopt) - options() and prepare()
-    // output become placeholder-safe from here on.
-    final resident = options['apikey'];
-    if (resident is String && '' != resident && placeholder != resident) {
-      station.hoist(slug, resident);
-    }
-    options['apikey'] = placeholder;
-  }
+  final slug = reg.binding['plugin'].toString();
 
   // Wrap the transport. Copy-on-inject (design station.md 5.3) happens
   // inside Station.transport; auth-inactive plugins skip credential
@@ -161,7 +145,8 @@ class StationAdapterFeature {
 
   Map<String, dynamic> options;
 
-  final Station _station;
+  // A construction's handle, or a Station.
+  final dynamic _station;
   final dynamic _calleropts;
   FeatureBinding? _binding;
 
@@ -229,7 +214,7 @@ Map<String, dynamic> adapterAnchor(dynamic fmap) {
   return names.isEmpty ? <String, dynamic>{} : <String, dynamic>{'__before__': names.first};
 }
 
-StationAdapterFeature adapterFeature(Station station, dynamic calleropts) {
+StationAdapterFeature adapterFeature(dynamic station, dynamic calleropts) {
   return StationAdapterFeature(station, calleropts);
 }
 

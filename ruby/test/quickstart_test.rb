@@ -4,7 +4,7 @@
 #
 # The (station.md 11) walkthroughs, run for real: the two-line quickstart
 # against a live test API, injection at the transport seam,
-# placeholder-safe options_map/prepare, and the event stream. The SDK is
+# placeholder-safe options/prepare, and the event stream. The SDK is
 # a REAL generated SDK (taskpad, built by sdkgen from an OpenAPI spec
 # with the station feature installed) served by the taskpad test server -
 # nothing here is mocked. Mirrors typescript/test/quickstart.test.ts and
@@ -89,6 +89,11 @@ BY_NAME_APP = <<~RUBY
 RUBY
 
 class QuickstartRb < Minitest::Test
+  # sdkgen 5.0 names the accessor `options`; earlier SDKs `options_map`.
+  def options_of(pad)
+    pad.respond_to?(:options_map) ? pad.options_map : pad.options
+  end
+
   # Each run is a fresh process, so nothing this one loaded can stand in
   # for the SDK registering itself. The load path is an installed gem's.
   def by_name(mode)
@@ -145,7 +150,7 @@ class QuickstartRb < Minitest::Test
     station.close
   end
 
-  def test_options_and_prepare_are_placeholder_safe_r1
+  def test_options_and_prepare_never_hold_the_key_r1
     ENV['TASKPAD_APIKEY'] = APIKEY
 
     station = VoxgigStation::Station.open('config' => nil)
@@ -153,13 +158,11 @@ class QuickstartRb < Minitest::Test
 
     # The key is out of app code's way: options_map never exposes the
     # value, prepare output is safe to hand to an agent (5.3, 11).
-    assert_equal PLACEHOLDER, pad.options_map['apikey']
-
+    refute_includes options_of(pad).inspect, APIKEY
     fetchdef = pad.prepare('path' => '/api/todo', 'method' => 'GET')
-    assert_includes fetchdef['headers'].to_s, PLACEHOLDER
     refute_includes fetchdef.to_s, APIKEY
 
-    # And the wire still gets the real value.
+    # And the wire still gets the real value, which the transport places.
     result = pad.Todo.list
     assert_kind_of Array, result
 
@@ -169,11 +172,28 @@ class QuickstartRb < Minitest::Test
     station.close
   end
 
+  def test_a_named_instance_is_constructed_with_the_placeholder_r1
+    ENV['TASKPAD_APIKEY'] = APIKEY
+
+    station = VoxgigStation::Station.open('config' => nil)
+    pad = station.connect(TaskpadSDK, 'instance' => 'taskpad', 'base' => BASE)
+
+    assert_equal PLACEHOLDER, options_of(pad)['apikey']
+    fetchdef = pad.prepare('path' => '/api/todo', 'method' => 'GET')
+    assert_includes fetchdef['headers'].to_s, PLACEHOLDER
+    refute_includes fetchdef.to_s, APIKEY
+
+    result = pad.Todo.list
+    assert_kind_of Array, result
+
+    station.close
+  end
+
   def test_adopt_hoists_a_resident_credential
     station = VoxgigStation::Station.open('config' => nil)
     pad = station.adopt(TaskpadSDK, 'apikey' => APIKEY, 'base' => BASE)
 
-    assert_equal PLACEHOLDER, pad.options_map['apikey']
+    refute_includes options_of(pad).inspect, APIKEY, 'the SDK never holds the key'
 
     result = pad.Todo.list
     assert_kind_of Array, result
@@ -184,6 +204,34 @@ class QuickstartRb < Minitest::Test
     assert_equal 1, warns.length
 
     station.close
+  end
+
+  def test_the_generated_feature_passes_a_list_of_secret_names_through_to_station
+    open = lambda do
+      VoxgigStation::Station.open('config' => {
+        'station' => 1,
+        'profiles' => { 'default' => {
+          'secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => { 'A_B' => APIKEY } }] },
+        } },
+      })
+    end
+    secret = %w[a.b c.d]
+
+    st = open.call
+    pad = st.connect(TaskpadSDK, 'base' => BASE, 'feature' => { 'station' => { 'secret' => secret } })
+    assert_equal secret, options_of(pad)['feature']['station']['secret']
+    assert_equal 'a.b', st.plugins[0]['secretname']
+    assert pad.Todo.list.length.positive?
+    st.close
+
+    VoxgigStation::Station.reset
+    refused = open.call
+    err = assert_raises(VoxgigStation::StationError) do
+      refused.connect(TaskpadSDK, 'base' => BASE, 'feature' => { 'station' => { 'secret' => 3 } })
+    end
+    assert err.message.start_with?(
+      'station_secret_name: instance "taskpad" feature "station" option "secret": '), err.message
+    refused.close
   end
 
   def test_missing_secret_is_station_secret_no_value_on_the_op_path
@@ -262,9 +310,9 @@ class QuickstartRb < Minitest::Test
     # The generated constructor, station-built options - the primary
     # binding form for static languages (3.1), exercised here so the
     # GENERATED feature (not the carried adapter) makes the binding.
-    pad = TaskpadSDK.new(st.options('base' => BASE))
+    pad = TaskpadSDK.new(st.options('taskpad', 'base' => BASE))
 
-    assert_equal PLACEHOLDER, pad.options_map['apikey']
+    assert_equal PLACEHOLDER, options_of(pad)['apikey']
 
     result = pad.Todo.list
     assert_kind_of Array, result
@@ -334,8 +382,8 @@ class QuickstartRb < Minitest::Test
     pad = st.connect(TaskpadSDK, 'base' => BASE)
     pad.Todo.list
 
-    refute_includes pad.options_map.inspect, APIKEY
-    refute_includes PP.pp(pad.options_map, +''), APIKEY
+    refute_includes options_of(pad).inspect, APIKEY
+    refute_includes PP.pp(options_of(pad), +''), APIKEY
 
     st.close
   end

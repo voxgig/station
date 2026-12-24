@@ -1,7 +1,5 @@
 package station
 
-import "strings"
-
 type TransportFunc func(opctx any, fullurl string, fetchdef map[string]any) (any, error)
 
 // OpInfo is what the adapter extracts from the SDK's op context for the
@@ -23,19 +21,28 @@ type BindSpec struct {
 	Fetch        TransportFunc
 	SetFetch     func(TransportFunc)
 	Streams      func(opctx any) bool
+	// OpOf names the operation an SDK context runs; without it the
+	// allowlist checks only the method.
+	OpOf func(opctx any) *OpRef
 }
 
 type FeatureBinding struct {
 	Name string
 	st   *Station
+	opOf func(opctx any) *OpRef
 }
 
+// Bind writes nothing into the SDK's options: it reads them once (§3.6).
 func Bind(spec *BindSpec) *FeatureBinding {
 	if nil == spec {
 		return nil
 	}
 
 	st, _ := spec.FeatureOpts["station"].(*Station)
+	pending, _ := spec.FeatureOpts["station"].(*construction)
+	if nil != pending {
+		st = pending.st
+	}
 	if nil == st {
 		st = Current()
 	}
@@ -71,48 +78,8 @@ func Bind(spec *BindSpec) *FeatureBinding {
 				"feature order is ["+joinNames(names)+"]"))
 	}
 
-	reg := st.register(spec.Client, spec.Config, spec.SDKOptions, spec.FeatureOpts)
-	entry := reg.entry
+	entry := st.register(spec.Client, spec.Config, spec.SDKOptions, spec.FeatureOpts, pending)
 	name := entry.Name
-
-	// Base URL precedence (design §3.5): caller opts (7) beat the
-	// profile (4), which beats the SDK's config default (1) already in
-	// options.base. calleropts is what st.Options() was handed, so a
-	// caller-set base wins and an unset one takes the profile's.
-	calleropts, hasCalleropts := spec.FeatureOpts["calleropts"].(map[string]any)
-	if hasCalleropts && nil == calleropts["base"] {
-		if base := asString(reg.block["base"]); "" != base {
-			spec.SDKOptions["base"] = base
-		}
-	}
-
-	if pallow, is := asMap(reg.block["policy"])["allow"].(map[string]any); is {
-		allow := map[string]any{}
-		for k, v := range asMap(spec.SDKOptions["allow"]) {
-			allow[k] = v
-		}
-		if op, joined := joinPolicyList(pallow["op"]); joined {
-			allow["op"] = op
-		}
-		if method, joined := joinPolicyList(pallow["method"]); joined {
-			allow["method"] = method
-		}
-		spec.SDKOptions["allow"] = allow
-	}
-
-	if "none" != entry.Rung {
-		placeholder := reg.placeholder
-
-		// A real credential already resident in the options is hoisted
-		// into the broker and replaced by the placeholder before
-		// construction completes (design §3.1) - OptionsMap() and
-		// Prepare() output become placeholder-safe from here on.
-		if resident := asString(spec.SDKOptions["apikey"]); "" != resident &&
-			placeholder != resident {
-			st.hoist(name, resident)
-		}
-		spec.SDKOptions["apikey"] = placeholder
-	}
 
 	inner := spec.Fetch
 	mode := spec.Mode
@@ -120,29 +87,16 @@ func Bind(spec *BindSpec) *FeatureBinding {
 		mode = func() string { return "live" }
 	}
 	spec.SetFetch(func(opctx any, fullurl string, fetchdef map[string]any) (any, error) {
-		return st.transport(entry, mode, inner, spec.Streams, opctx, fullurl, fetchdef)
+		return st.transport(entry, mode, inner, spec.Streams, spec.OpOf, opctx, fullurl, fetchdef)
 	})
 
-	return &FeatureBinding{Name: name, st: st}
+	return &FeatureBinding{Name: name, st: st, opOf: spec.OpOf}
 }
 
-func joinPolicyList(val any) (string, bool) {
-	items, is := val.([]any)
-	if !is {
-		if texts, is := val.([]string); is {
-			return strings.Join(texts, ","), true
-		}
-		return "", false
-	}
-	out := make([]string, 0, len(items))
-	for _, one := range items {
-		out = append(out, asString(one))
-	}
-	return strings.Join(out, ","), true
-}
-
-func (binding *FeatureBinding) PrePoint(opctx any) {
+// PrePoint's error is the generated feature's to hand to the SDK (§16).
+func (binding *FeatureBinding) PrePoint(opctx any) error {
 	binding.st.opStart(opctx)
+	return binding.st.refused(binding.Name, binding.opOf, opctx)
 }
 
 func (binding *FeatureBinding) PreDone(opctx any, info OpInfo) {

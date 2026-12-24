@@ -25,7 +25,7 @@ from importlib import resources
 
 from voxgig_sekreto import validname
 
-from .descriptor import envtoken, json_text
+from .descriptor import SECRET_ORDINALS, envtoken, json_text
 from .error import StationError
 from .ref import NAME_RULE, TAG_RULE, check_instance_name, check_instance_tag
 from .structhome import structmod
@@ -330,11 +330,12 @@ def _scan_config(cfg):
                     continue
                 bpath = ppath + '.' + bkey + '.' + ref
 
-                # The block's own `secret` holds a NAME. resolve_profile
-                # checks it again per instance (station_secret_name);
-                # this catches it at open(), for the whole file at once.
+                # The block's own `secret` holds NAMES. resolve_profile
+                # checks them again per instance (station_secret_name);
+                # this catches them at open(), for the whole file at once.
                 if 'secret' in block:
-                    _secretvalue(block['secret'], bpath + '.secret', secrets)
+                    _secretnames(block['secret'], bpath + '.secret',
+                                 secrets, invalid)
 
                 if isinstance(block.get('base'), str):
                     _userinfo(block['base'], bpath + '.base', secrets)
@@ -437,6 +438,18 @@ def _credentialkey(key):
         return True
     tok = envtoken(key)
     return any(tok.endswith(s) for s in _CREDENTIAL_SUFFIX)
+
+
+def _secretnames(val, path, secrets, invalid):
+    """One name, or one per credential position."""
+    if not isinstance(val, list):
+        _secretvalue(val, path, secrets)
+        return
+    if len(SECRET_ORDINALS) < len(val):
+        invalid.append(path + ' lists ' + str(len(val)) + ' secret names, but '
+                       'an instance has at most two credentials (§5.1)')
+    for i, name in enumerate(val):
+        _secretvalue(name, path + '.' + str(i), secrets)
 
 
 def _secretvalue(val, path, secrets):

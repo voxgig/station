@@ -286,7 +286,7 @@ func TestConfigIsReadAsJSONParseReadsIt(t *testing.T) {
 	if got := cfg.Sdk["a"].str("secret"); got != "a.key" {
 		t.Errorf("secret = %q, want a.key", got)
 	}
-	for name, shown := range map[string]string{`"a\nb <é>"`: `"a\nb <é>"`, `1e21`: "1e+21", `["a"]`: `["a"]`} {
+	for name, shown := range map[string]string{`"a\nb <é>"`: `"a\nb <é>"`, `1e21`: "1e+21", `[["a"]]`: `["a"]`} {
 		_, err := load(`{"sdk":{"a":{"secret":` + name + `}}}`)
 		if want := "rejected by sekreto: " + shown + " (station_secret_name)"; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("secret name %s: %v, want it to say %s", name, err, want)

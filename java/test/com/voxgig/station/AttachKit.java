@@ -803,17 +803,19 @@ final class AttachKit {
 
   /**
    * One SDK bound to the station as the generated feature binds it, sending
-   * as the SDK's pipeline does: the placeholder in its auth header.
+   * as the SDK's pipeline does: the placeholder in its auth header, where
+   * construction through station planted it (design 3.6).
    */
   static final class Harness {
     final Station st;
     final String name;
-    final Map<String, Object> options = map("apikey", "");
+    final Map<String, Object> options = map();
     final Station.Transport base;
 
     Harness(Station st, String slug, Station.Transport base) {
       this.st = st;
       this.base = base;
+      options.put("apikey", SecretBroker.placeholderFor(slug));
       Map<String, Object> binding = st.featureBinding(this, List.of("station"), null,
           sdkConfig(slug), options, map("active", true));
       this.name = (String) binding.get("plugin");

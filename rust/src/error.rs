@@ -41,6 +41,9 @@ const CODES: &[&str] = &[
     "station_feature_unknown",
     "station_feature_option",
     "station_feature_order",
+
+    "station_op_allow",
+    "station_method_allow",
 ];
 
 #[derive(Clone, Debug, PartialEq)]

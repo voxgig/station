@@ -13,6 +13,6 @@
     "sdkgen-package.json"
   ],
   "peerDependencies": {
-    "@voxgig/sdkgen": ">=3.6"
+    "@voxgig/sdkgen": ">=3.6 <6"
   }
 }

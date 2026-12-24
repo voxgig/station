@@ -13,11 +13,12 @@ use voxgig_station::attach::{
     probe_request, reprobes, route, verdict, wire_headers, Health, BACKOFF_MIN,
 };
 use voxgig_station::{
-    bind, block_of, canonical_serialize, check_features, check_pin, envtoken, feature_names,
-    feature_sources, instance_options, instance_ref, is_known_code, jget, jlist, jmap, jstr, jtext,
-    merge_features, normalize_config, normalize_descriptor, parse_config, placeholder_for,
-    resolve_order, resolve_profile, secretname_default, validate_config, BindSpec, Body, Call,
-    ConfigSource, Failure, Json, Station, StationOptions, Way,
+    allow_check, bind, block_of, canonical_serialize, check_features, check_pin, credential_options,
+    envtoken, feature_names, feature_sources, instance_options, instance_ref, is_known_code, jget,
+    jlist, jmap, jobj, jstr, jtext, merge_features, normalize_config, normalize_descriptor,
+    parse_config, placeholder_for, resolve_order, resolve_profile, secret_option, secretname_of,
+    validate_config, BindSpec, Binding, Body, Call, ConfigSource, Failure, Json, OpRef, Place,
+    Station, StationOptions, Way,
 };
 
 // Find the shared spec by walking up from this crate (the station repo
@@ -142,103 +143,112 @@ fn text_map(entries: BTreeMap<String, String>) -> Json {
     Json::Map(entries.into_iter().map(|(name, text)| (name, jtext(text))).collect())
 }
 
-// One request through a fake SDK's transport, its credential resident in
-// the options' apikey, the binding's answer applied as the generated
-// adapter applies it: what the inner transport is handed, and what the
-// SDK's fetchdef and options hold after it.
+fn opref(val: Option<&Json>) -> Option<OpRef> {
+    let op = val.filter(|op| matches!(op, Json::Map(_)))?;
+    Some(OpRef {
+        entity: text_at(op, "entity"),
+        name: jstr(op, "name"),
+        action: text_at(op, "action"),
+    })
+}
+
+fn main_of(slug: &str) -> Json {
+    jobj(vec![
+        ("name", jtext(slug)),
+        ("slug", jtext(slug)),
+        ("version", jtext("1.0.0")),
+        ("target", jtext("rust")),
+    ])
+}
+
+fn station_only() -> Json {
+    jobj(vec![("station", jobj(vec![("active", Json::Bool(true))]))])
+}
+
+// The station entry of options built through the station, whose
+// construction took the given credentials out: the registration that binds
+// it hoists them.
+fn constructed(station: &Station, credentials: &Json) -> Json {
+    let built = station.options(credentials);
+    jget(&built, "feature")
+        .and_then(|feature| jget(feature, "station"))
+        .cloned()
+        .expect("a station entry")
+}
+
+// One request through a fake SDK's transport, its credentials held by
+// position, which construction took out: what the inner transport is
+// handed, and what the SDK's own fetchdef and options hold after it.
 fn inject_of(vin: &Json) -> Json {
     Station::reset();
-    let _station = Station::open(StationOptions {
+    let station = Station::open(StationOptions {
         proxy: Some("off".to_string()),
         ..StationOptions::no_config()
     });
     let plugin = jstr(vin, "plugin");
-    let resident = jstr(vin, "apikey");
-    let mut options = vec![("server", voxgig_station::jobj(vec![]))];
-    if Some(true) == voxgig_station::jbool(vin, "auth") {
-        options.push((
-            "auth",
-            voxgig_station::jobj(vec![("prefix", jtext("Bearer"))]),
-        ));
-    }
-    let main = voxgig_station::jobj(vec![
-        ("name", jtext(plugin.as_str())),
-        ("slug", jtext(plugin.as_str())),
-        ("version", jtext("1.0.0")),
-        ("target", jtext("rust")),
-    ]);
-    let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
-    let bound = bind(BindSpec {
+    let mut config = match jget(vin, "config") {
+        Some(Json::Map(entries)) => entries.clone(),
+        _ => BTreeMap::new(),
+    };
+    config.insert("main".to_string(), main_of(&plugin));
+    config.insert("entity".to_string(), jobj(vec![]));
+    let config = Json::Map(config);
+
+    let (descriptor, _) = normalize_descriptor(&config, &Json::Null);
+    let ids = credential_options(jget(&descriptor, "auth"));
+    let held = jlist(vin, "held").cloned().unwrap_or_default();
+    let credentials = Json::Map(ids.iter().cloned().zip(held).collect());
+    let fopts = constructed(&station, &credentials);
+
+    let options = jget(vin, "options").cloned().unwrap_or(Json::Map(BTreeMap::new()));
+    let binding = bind(BindSpec {
         client: Rc::new(()),
-        config: voxgig_station::jobj(vec![
-            ("main", main),
-            ("options", voxgig_station::jobj(options)),
-        ]),
+        config,
         feature_names: vec!["station".to_string()],
-        active_features: voxgig_station::jobj(vec![("station", active.clone())]),
-        feature_opts: active,
-        options_base: String::new(),
-        config_base: String::new(),
-        resident_apikey: resident.clone(),
+        active_features: station_only(),
+        feature_opts: fopts,
+        options: options.clone(),
     })
     .expect("bound");
 
     let fetchdef = jget(vin, "fetchdef").cloned().unwrap_or(Json::Null);
-    let defurl = jstr(&fetchdef, "url");
+    let defurl = text_at(&fetchdef, "url");
     let fullurl = jstr(vin, "url");
-    let headers: BTreeMap<String, String> = jmap(&fetchdef, "headers")
-        .map(|hm| {
-            hm.iter()
-                .filter_map(|(k, v)| match v {
-                    Json::Str(text) => Some((k.clone(), text.clone())),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let headers = strings_at(&fetchdef, "headers");
     let call = Call {
         live: "live" == jstr(vin, "mode"),
         fullurl: &fullurl,
+        defurl: defurl.as_deref(),
         method: "GET",
         headers: &headers,
         body: Body::None,
+        op: None,
     };
-    let plan = match bound.binding.send(None, &call) {
+    let plan = match binding.send(None, &call) {
         Way::Direct(plan) => plan,
         _ => panic!("a solo station sends directly"),
     };
-    let mut sent = headers.clone();
-    let mut sentdef = defurl.clone();
-    if plan.headers.is_some() || plan.manual_redirect {
-        for (name, val) in plan.headers.iter().flatten() {
-            sent.insert(name.clone(), val.clone());
-        }
-        sentdef = plan.place(&defurl);
-    }
-    let texts = |m: &BTreeMap<String, String>| {
-        voxgig_station::jobj(m.iter().map(|(k, v)| (k.as_str(), jtext(v))).collect())
-    };
-    voxgig_station::jobj(vec![
+    let sent = plan.headers.clone().unwrap_or_else(|| headers.clone());
+    let out = jobj(vec![
         (
             "sent",
-            voxgig_station::jobj(vec![
-                ("url", jtext(&plan.place(&fullurl))),
-                ("defurl", jtext(&sentdef)),
-                ("headers", texts(&sent)),
+            jobj(vec![
+                ("url", jtext(plan.place(&fullurl))),
+                ("defurl", defurl.as_deref().map_or(Json::Null, |d| jtext(plan.place(d)))),
+                ("headers", text_map(sent)),
             ]),
         ),
         (
             "kept",
-            voxgig_station::jobj(vec![
-                (
-                    "apikey",
-                    jtext(bound.placeholder.as_deref().unwrap_or(&resident)),
-                ),
-                ("url", jtext(&defurl)),
-                ("headers", texts(&headers)),
+            jobj(vec![
+                ("headers", jget(&fetchdef, "headers").cloned().unwrap_or(Json::Null)),
+                ("options", options),
+                ("url", defurl.map_or(Json::Null, jtext)),
             ]),
         ),
-    ])
+    ]);
+    station.close();
+    out
 }
 
 // A fake SDK whose features init in the order given, each wrapping the
@@ -291,9 +301,7 @@ fn order_of(vin: &Json) -> Result<Json, String> {
                     feature_names: names.clone(),
                     active_features: voxgig_station::jobj(vec![("station", active.clone())]),
                     feature_opts: active,
-                    options_base: String::new(),
-                    config_base: String::new(),
-                    resident_apikey: String::new(),
+                    options: jobj(vec![]),
                 };
                 let bound = std::panic::catch_unwind(AssertUnwindSafe(|| bind(spec)))
                     .map_err(|payload| {
@@ -307,16 +315,18 @@ fn order_of(vin: &Json) -> Result<Json, String> {
                         }
                     })?
                     .expect("bound");
-                let wrap = bound.binding.clone();
-                binding = Some(bound.binding);
+                let wrap = bound.clone();
+                binding = Some(bound);
                 fetcher = Rc::new(move |url: &str| {
                     let empty = BTreeMap::new();
                     let call = Call {
                         live,
                         fullurl: url,
+                        defurl: None,
                         method: "GET",
                         headers: &empty,
                         body: Body::None,
+                        op: None,
                     };
                     let corr = wrap.corr_of("op");
                     match wrap.send(corr.clone(), &call) {
@@ -402,33 +412,33 @@ fn scrub_of(vin: &Json) -> Json {
     });
     if let Some(text) = text_at(vin, "text") {
         for (i, value) in texts_at(vin, "held").unwrap_or_default().iter().enumerate() {
-            bind_resident(&format!("held{}", i), value);
+            bind_resident(&station, &format!("held{}", i), value);
         }
         let out = jtext(station.redact(&text));
         station.close();
         return out;
     }
 
-    let binding = bind_resident(&jstr(vin, "plugin"), &jstr(vin, "apikey")).binding;
+    let binding = bind_resident(&station, &jstr(vin, "plugin"), &jstr(vin, "apikey"));
     let fetchdef = jget(vin, "fetchdef").cloned().unwrap_or(Json::Null);
     let fullurl = jstr(vin, "url");
     let headers = strings_at(&fetchdef, "headers");
+    let given = text_at(&fetchdef, "url");
     let call = Call {
         live: true,
         fullurl: &fullurl,
+        defurl: given.as_deref(),
         method: "GET",
         headers: &headers,
         body: Body::None,
+        op: None,
     };
     let corr = binding.corr_of("op");
     let plan = match binding.send(corr.clone(), &call) {
         Way::Direct(plan) => plan,
         _ => panic!("a solo station sends directly"),
     };
-    let mut defurl = jstr(&fetchdef, "url");
-    if plan.headers.is_some() || plan.manual_redirect {
-        defurl = plan.place(&defurl);
-    }
+    let defurl = given.map(|given| plan.place(&given)).unwrap_or_default();
     let sendurl = plan.place(&fullurl);
 
     let answer = jget(vin, "answer").cloned().unwrap_or(Json::Null);
@@ -517,21 +527,21 @@ fn solo_of(vin: &Json) -> Json {
         feature_names: vec!["station".to_string()],
         active_features: voxgig_station::jobj(vec![("station", active.clone())]),
         feature_opts: active,
-        options_base: String::new(),
-        config_base: String::new(),
-        resident_apikey: String::new(),
+        options: jobj(vec![]),
     })
-    .expect("bound")
-    .binding;
+    .expect("bound");
 
     let fullurl = jstr(vin, "url");
     let headers = BTreeMap::new();
+    let op = opref(jget(vin, "op"));
     let call = Call {
         live: "live" == jstr(vin, "mode"),
         fullurl: &fullurl,
+        defurl: None,
         method: "GET",
         headers: &headers,
         body: Body::None,
+        op: op.as_ref(),
     };
     let corr = binding.corr_of("op");
     let mut sent = 0;
@@ -570,30 +580,21 @@ fn solo_of(vin: &Json) -> Json {
     voxgig_station::jobj(out)
 }
 
-fn bind_resident(name: &str, apikey: &str) -> voxgig_station::Bound {
-    let main = voxgig_station::jobj(vec![
-        ("name", jtext(name)),
-        ("slug", jtext(name)),
-        ("version", jtext("1.0.0")),
-        ("target", jtext("rust")),
+// One instance of a fake SDK, live with auth, constructed through the
+// station with a resident credential, which the binding hoists.
+fn bind_resident(station: &Station, name: &str, apikey: &str) -> Rc<Binding> {
+    let options = jobj(vec![
+        ("server", jobj(vec![])),
+        ("auth", jobj(vec![("prefix", jtext("Bearer"))])),
     ]);
-    let options = voxgig_station::jobj(vec![
-        ("server", voxgig_station::jobj(vec![])),
-        (
-            "auth",
-            voxgig_station::jobj(vec![("prefix", jtext("Bearer"))]),
-        ),
-    ]);
-    let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
+    let fopts = constructed(station, &jobj(vec![("apikey", jtext(apikey))]));
     bind(BindSpec {
         client: Rc::new(()),
-        config: voxgig_station::jobj(vec![("main", main), ("options", options)]),
+        config: jobj(vec![("main", main_of(name)), ("options", options)]),
         feature_names: vec!["station".to_string()],
-        active_features: voxgig_station::jobj(vec![("station", active.clone())]),
-        feature_opts: active,
-        options_base: String::new(),
-        config_base: String::new(),
-        resident_apikey: apikey.to_string(),
+        active_features: station_only(),
+        feature_opts: fopts.clone(),
+        options: jobj(vec![("feature", jobj(vec![("station", fopts)]))]),
     })
     .expect("bound")
 }
@@ -616,21 +617,19 @@ fn events_of(vin: &Json) -> Json {
         ("target", jtext("rust")),
     ]);
     let active = voxgig_station::jobj(vec![("active", Json::Bool(true))]);
-    let bound = bind(BindSpec {
+    let binding = bind(BindSpec {
         client,
         config: voxgig_station::jobj(vec![("main", main)]),
         feature_names: vec!["station".to_string()],
         active_features: voxgig_station::jobj(vec![("station", active.clone())]),
         feature_opts: active,
-        options_base: String::new(),
-        config_base: String::new(),
-        resident_apikey: String::new(),
+        options: jobj(vec![]),
     })
     .expect("bound");
 
     let kind = match jget(vin, "http") {
         Some(http) => {
-            bound.binding.done_ok(
+            binding.done_ok(
                 None,
                 &jstr(http, "method"),
                 &jstr(http, "url"),
@@ -645,10 +644,10 @@ fn events_of(vin: &Json) -> Json {
             for stage in texts_at(&op, "stages").unwrap_or_default() {
                 match stage.split_once(':') {
                     Some((_, outcome)) => {
-                        bound.binding.op_done("op", &jstr(&op, "entity"), &jstr(&op, "name"), outcome)
+                        binding.op_done("op", &jstr(&op, "entity"), &jstr(&op, "name"), outcome)
                     }
-                    None if "PrePoint" == stage => bound.binding.op_start("op"),
-                    None => bound.binding.op_done(
+                    None if "PrePoint" == stage => binding.op_start("op"),
+                    None => binding.op_done(
                         "op",
                         &jstr(&op, "entity"),
                         &jstr(&op, "name"),
@@ -696,7 +695,11 @@ fn events_of(vin: &Json) -> Json {
 fn drivers() -> Vec<(&'static str, Subject)> {
     let secretname: Subject = Rc::new(|args: &[OJson]| {
         let slug = args[0].get("slug").asstr().unwrap_or("").to_string();
-        let name = secretname_default(&slug);
+        let index = args[0].get("index").asnum().unwrap_or(0.0) as usize;
+        let option = secret_option(&slug, o2sopt(&args[0].get("option")).as_ref())
+            .map_err(|err| err.to_string())?;
+        let secret = o2sopt(&args[0].get("secret"));
+        let name = secretname_of(&slug, index, secret.as_ref(), option.as_ref());
         let envkey = voxgig_sekreto_envkey(&name);
         Ok(OJson::map(vec![
             ("envtoken", OJson::Str(envtoken(&slug))),
@@ -952,6 +955,40 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         Ok(s2o(&out))
     });
 
+    let construct: Subject = Rc::new(|args: &[OJson]| {
+        let spec = o2s(&args[0]);
+        Ok(s2o(&voxgig_station::construct(&spec, &placeholder_for(&jstr(&spec, "plugin")))))
+    });
+
+    let fill: Subject = Rc::new(|args: &[OJson]| {
+        let vin = o2s(&args[0]);
+        let place = jget(&vin, "place").filter(|p| matches!(p, Json::Map(_))).map(|p| Place {
+            at: jstr(p, "in"),
+            name: jstr(p, "name"),
+            prefix: jstr(p, "prefix"),
+        });
+        let defurl = text_at(&vin, "defurl");
+        let out = voxgig_station::fill(
+            place.as_ref(),
+            &jstr(&vin, "placeholder"),
+            &jstr(&vin, "url"),
+            defurl.as_deref(),
+            &strings_at(&vin, "headers"),
+        );
+        let mut shown = vec![("url", jtext(out.url)), ("headers", text_map(out.headers))];
+        if let Some(defurl) = out.defurl {
+            shown.push(("defurl", jtext(defurl)));
+        }
+        Ok(s2o(&jobj(shown)))
+    });
+
+    let allow: Subject = Rc::new(|args: &[OJson]| {
+        let vin = o2s(&args[0]);
+        let op = opref(jget(&vin, "op"));
+        let method = text_at(&vin, "method");
+        Ok(OJson::Str(allow_check(jget(&vin, "allow"), op.as_ref(), method.as_deref()).to_string()))
+    });
+
     let redact: Subject = Rc::new(|args: &[OJson]| {
         let v = o2s(&args[0]);
         let carries = texts_at(&v, "carries");
@@ -986,6 +1023,9 @@ fn drivers() -> Vec<(&'static str, Subject)> {
         ("degrade", degrade),
         ("envelope", envelope),
         ("redact", redact),
+        ("construct", construct),
+        ("fill", fill),
+        ("allow", allow),
     ]
 }
 

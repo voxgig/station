@@ -1,24 +1,25 @@
 // Binds this SDK to a voxgig/station control surface: registration,
-// wire-truth http events, and placeholder credential injection. Thin by
-// design - all logic it calls lives in the VoxgigStation library
-// (station design 2); Station.featureBinding resolves nothing from here:
-// this file only translates the generated SDK's concrete types (Value,
-// VMap, Context, FetcherFunc) into the library's featureBinding /
-// Binding.transport seams - never restate a binding rule here. The one
-// physical duty the type boundary leaves on this side is the
-// copy-on-inject clone (station design 5.3): the fetchdef is deep-cloned
-// BEFORE the injected header set and placed url are applied, so the
-// object graph reachable from ctx/spec/ctrl.explain keeps only the
-// placeholder, ever (fetchdef.headers IS spec.headers by reference -
-// Make.swift).
+// wire-truth http events, the allowlist, and placeholder credential
+// injection. Thin by design - all logic it calls lives in the
+// VoxgigStation library (station design 2): this file only translates the
+// generated SDK's concrete types (Value, VMap, Context, FetcherFunc) into
+// the library's constructPlan / featureBinding / Binding seams - never
+// restate a binding rule here. The one physical duty the type boundary
+// leaves on this side is the copy-on-inject clone (station design 5.3):
+// the fetchdef is deep-cloned BEFORE the header set and urls the library
+// hands back are applied, so the object graph reachable from
+// ctx/spec/ctrl.explain keeps only the placeholder, ever (fetchdef.headers
+// IS spec.headers by reference - Make.swift).
 //
-// The station handle rides the feature options as a native value
-// (stationOptions() below plants it); with no handle the adapter binds
-// to the ambient Station.current(), and with no station open at all the
-// feature is an inert no-op (station design 3.1). Misbinding - wrong
-// wrap position, one client bound twice - fails loudly at construction
-// (the library throws the catalog code; construction-time
-// misconfiguration is fatal, the generated SDKs' idiom).
+// An SDK reads its options once, at construction (station design 3.6), so
+// nothing here writes into them: stationOptions() below takes the
+// credential options out and puts the placeholder in before the SDK is
+// built, and plants the handle that carries what it took as a native value.
+// With no handle the adapter binds to the ambient Station.current(), and
+// with no station open at all the feature is an inert no-op (station
+// design 3.1). Misbinding - wrong wrap position, one client bound twice -
+// fails loudly at construction (the library throws the catalog code;
+// construction-time misconfiguration is fatal, the generated SDKs' idiom).
 
 import Foundation
 #if canImport(FoundationNetworking)
@@ -42,11 +43,11 @@ public final class StationFeature: BaseFeature {
       return
     }
 
+    let handle = gp(options, "station").asNative
     guard
-      let st = Station.from(gp(options, "station").asNative as? Station),
+      let st = Station.from(handle),
       let client = ctx.client,
-      let utility = ctx.utility,
-      let clientOptions = ctx.options
+      let utility = ctx.utility
     else {
       return
     }
@@ -55,37 +56,23 @@ public final class StationFeature: BaseFeature {
     // the wrap-position guard's input (station design 3.3).
     let names = client.features.map { $0.getName() }
 
-    let bound: Bound?
+    let made: VoxgigStation.Binding?
     do {
-      bound = try st.featureBinding(
+      made = try st.featureBinding(
         client,
         names,
         stationValueJson(.map(ctx.config ?? VMap())),
-        stationValueJson(gp(clientOptions, "feature")),
+        stationValueJson(.map(ctx.options ?? VMap())),
         stationValueJson(.map(options)),
-        gp(clientOptions, "apikey").asString ?? "")
+        handle)
     } catch {
       fatalError(String(describing: error))
     }
 
     // Same construction, second arrival: inert (station design 10.2).
-    guard let bound = bound else {
+    guard let binding = made else {
       return
     }
-
-    // Apply the binding's instruction set to the live options map (shared
-    // with the client and every context): the profile base (station
-    // design 3.5) and the credential placeholder - prepareAuth then
-    // emits the placeholder, and the transport swaps in the real value at
-    // send time, below every recording feature.
-    if let base = bound.base {
-      clientOptions.entries["base"] = .string(base)
-    }
-    if let placeholder = bound.placeholder {
-      clientOptions.entries["apikey"] = .string(placeholder)
-    }
-
-    let binding = bound.binding
     self.binding = binding
 
     // Wrap the transport: clone-and-replace like every transport feature
@@ -101,8 +88,13 @@ public final class StationFeature: BaseFeature {
   // SDK's ctx.meta is inherited by reference from the root context, so
   // per-op state cannot ride it).
 
+  // An entity operation the allowlist refuses stops here, through the
+  // short-circuit makePoint reads (station design 16).
   public override func prePoint(_ ctx: Context) {
-    binding?.opStart(ctx.id)
+    guard let binding = binding else { return }
+    if let refused = binding.opStart(ctx.id, stationOpRef(ctx)) {
+      ctx.out["point"] = ctx.makeError(refused.code, refused.message)
+    }
   }
 
   public override func preDone(_ ctx: Context) {
@@ -120,11 +112,10 @@ public final class StationFeature: BaseFeature {
 
 // The inverted-binding sugar (station design 3.1): build the plain
 // options map the generated constructor already accepts - the caller's
-// options plus the station activation entry carrying the handle. The
-// library's Station.options() is this same shape in native form; the
-// spelling lives here because the library cannot construct this SDK's
-// Value maps. `calleropts` marks what the caller passed, so an explicit
-// caller base wins over the profile's (station design 3.5).
+// options, the credential options taken out (station design 3.6), plus
+// the station activation entry carrying the handle. The library's
+// Station.options() is this same shape in native form; the spelling lives
+// here because the library cannot construct this SDK's Value maps.
 //
 // The instance name is optional (station design 6.1): the named instance
 // - `instance:`, else a top-level `instance` or full-ref `as`, else the
@@ -162,22 +153,45 @@ private func stationOptionsFor(_ station: Station?, _ instance: String?, _ extra
     named.entries[k] = v
   }
 
-  let calleropts = VMap()
-  if let st = Station.from(station),
+  let st = Station.from(station)
+  let merged = VMap()
+  if let st = st,
     let defaults = st.instanceDefaults(stationValueJson(.map(named))),
     case .map(let dm) = stationJsonValue(defaults)
   {
     for (k, v) in dm.entries {
-      calleropts.entries[k] = v
+      merged.entries[k] = v
     }
   }
-  for (k, v) in given.entries {
-    calleropts.entries[k] = v
+  for (k, v) in given.entries where "as" != k && "instance" != k {
+    merged.entries[k] = v
   }
 
-  let out = VMap()
-  for (k, v) in calleropts.entries where "as" != k && "instance" != k {
-    out.entries[k] = v
+  var out = merged
+  var calleropts = merged
+  var handle: Any? = station
+  if let st = st {
+    let plan = st.constructPlan(stationValueJson(.map(named)), stationValueJson(.map(merged)))
+    var taken: [String: VoxgigStation.Json] = [:]
+    for name in plan.take {
+      if let got = stationTakeOut(out, stationPath(name)) {
+        out = got.map
+        taken[name] = stationValueJson(got.value)
+      }
+    }
+    calleropts = out
+    for name in plan.caller {
+      calleropts = stationTakeOut(calleropts, stationPath(name))?.map ?? calleropts
+    }
+    for id in plan.place {
+      out = stationPutIn(out, stationPath(id), .string(plan.placeholder))
+    }
+    handle = st.construction(plan, taken)
+  } else {
+    // The entry rides in options an app may print: it keeps no caller key.
+    for name in ["apikey", "token", "username", "password", "secret", "key"] {
+      calleropts = stationTakeOut(calleropts, [name])?.map ?? calleropts
+    }
   }
 
   let entry = VMap()
@@ -187,21 +201,64 @@ private func stationOptionsFor(_ station: Station?, _ instance: String?, _ extra
     }
   }
   entry.entries["active"] = .bool(true)
-  if let station = station {
-    entry.entries["station"] = .nat(station)
+  if let handle = handle {
+    entry.entries["station"] = .nat(handle)
   }
   for (k, v) in names.entries {
     entry.entries[k] = v
   }
-  // The entry rides in options an app may print: it keeps no caller key.
-  let keyless = VMap()
-  for (k, v) in calleropts.entries where "apikey" != k {
-    keyless.entries[k] = v
+  entry.entries["calleropts"] = .map(calleropts)
+
+  let sent = VMap()
+  for (k, v) in out.entries {
+    sent.entries[k] = v
   }
-  entry.entries["calleropts"] = .map(keyless)
+  sent.entries["feature"] = stationPlaced(out.entries["feature"], entry)
 
-  out.entries["feature"] = stationPlaced(out.entries["feature"], entry)
+  return sent
+}
 
+private func stationPath(_ name: String) -> [String] {
+  return name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+}
+
+// The map without the value at `keys`, and that value; a map left empty is
+// removed with it. Nothing the caller holds is changed.
+private func stationTakeOut(_ map: VMap, _ keys: [String]) -> (map: VMap, value: Value)? {
+  guard let key = keys.first, let value = map.entries[key] else {
+    return nil
+  }
+  var taken = value
+  var rest: Value? = nil
+  if 1 < keys.count {
+    guard let inner = value.asMap, let got = stationTakeOut(inner, Array(keys.dropFirst())) else {
+      return nil
+    }
+    taken = got.value
+    if !got.map.entries.isEmpty {
+      rest = .map(got.map)
+    }
+  }
+  let out = VMap()
+  for (k, v) in map.entries {
+    if k != key {
+      out.entries[k] = v
+    } else if let rest = rest {
+      out.entries[k] = rest
+    }
+  }
+  return (out, taken)
+}
+
+private func stationPutIn(_ map: VMap, _ keys: [String], _ value: Value) -> VMap {
+  let out = VMap()
+  for (k, v) in map.entries {
+    out.entries[k] = v
+  }
+  let key = keys[0]
+  out.entries[key] =
+    1 == keys.count
+    ? value : .map(stationPutIn(map.entries[key]?.asMap ?? VMap(), Array(keys.dropFirst()), value))
   return out
 }
 
@@ -261,24 +318,34 @@ private func stationTransport(
     method = "GET"
   }
 
+  let defurl = gp(fetchdef, "url").asString
+
   do {
     return try binding.transport(
       ctx.id, live, fullurl, method, headers,
+      defurl: defurl,
+      op: stationOpRef(ctx),
       body: stationBody(gp(fetchdef, "body")),
       cancelled: fsignal(fetchdef),
       send: { place, injected, manualRedirect in
         var senddef = fetchdef
-        if nil != injected || manualRedirect {
+        let placed = defurl.map(place)
+        if nil != injected || manualRedirect || placed != defurl {
           let cloned = clone(.map(fetchdef)).asMap ?? VMap()
           if let injected = injected {
+            // The whole header set as it goes on: a text header it lacks
+            // is one the library moved to another name.
             let hm = cloned.entries["headers"]?.asMap ?? VMap()
+            for k in hm.entries.keys where nil != hm.entries[k]?.asString && nil == injected[k] {
+              hm.entries.removeValue(forKey: k)
+            }
             for (k, v) in injected {
               hm.entries[k] = .string(v)
             }
             cloned.entries["headers"] = .map(hm)
           }
-          if let defurl = cloned.entries["url"]?.asString {
-            cloned.entries["url"] = .string(place(defurl))
+          if let placed = placed {
+            cloned.entries["url"] = .string(placed)
           }
           if manualRedirect {
             // In-band annotation on the sent copy only: with a hosts
@@ -360,6 +427,18 @@ private func stationResponse(
   return .map(res)
 }
 
+// The operation the allowlist reads (station design 16): the op's own
+// entity, never the client's, and the action its input carries ("_" is
+// this SDK's unset marker; direct and graphql both run as "direct").
+private func stationOpRef(_ ctx: Context) -> VoxgigStation.OpRef? {
+  guard let op = ctx.op else {
+    return nil
+  }
+  let input = "data" == op.input ? ctx.reqdata : ctx.reqmatch
+  return VoxgigStation.OpRef.of(
+    entity: op.entity, name: op.name, action: gp(input, "$action").asString)
+}
+
 // The op identity from the SDK context - the one extraction the type
 // boundary keeps out of the library ("_" is this SDK's unset marker).
 private func stationOpIdentity(_ ctx: Context) -> (String, String) {
@@ -410,9 +489,9 @@ private func stationJsonValue(_ json: VoxgigStation.Json) -> Value {
   }
 }
 
-// The SDK's Value tree as the station library's Json (functions and
-// native values dropped, absent markers as null) - the embedded config
-// and options cross the seam once, at init.
+// The SDK's Value tree as the station library's Json (functions, native
+// values and absent entries dropped, an absent item as null) - the
+// embedded config and options cross the seam once, at init.
 private func stationValueJson(_ val: Value) -> VoxgigStation.Json {
   switch val {
   case .bool(let flag):
@@ -429,7 +508,7 @@ private func stationValueJson(_ val: Value) -> VoxgigStation.Json {
     var out: [String: VoxgigStation.Json] = [:]
     for (key, entry) in entries.entries {
       switch entry {
-      case .function, .native, .sentinel:
+      case .noval, .function, .native, .sentinel:
         continue
       default:
         out[key] = stationValueJson(entry)

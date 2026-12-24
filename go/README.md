@@ -106,9 +106,18 @@ constructor, station-built options:
 
 ```go
 st := station.Open(nil)
-pad, err := taskpad.NewTaskpadSDK(st.Options(nil))
+pad, err := taskpad.NewTaskpadSDK(st.OptionsFor("taskpad", nil))
 list, err := pad.Todo(nil).List(nil, nil)
 ```
+
+An SDK reads its options once, when it is constructed (design §3.6),
+so what station gives it goes into those options and nowhere later.
+`OptionsFor` names the instance: the profile's options and base reach
+the constructor, and so does the placeholder at each credential option
+of an API key or bearer instance. `Options` names none, so the SDK is
+constructed with no credential. Either way the credential options the
+caller passed are taken out, and the binding holds what the instance
+uses.
 
 The generated `station` feature (installed by
 `@voxgig/sdkgen-station`) reads the handle from its feature options —
@@ -116,8 +125,14 @@ or falls back to the ambient instance — and calls `station.Bind` with a
 `BindSpec`: the one seam where the generated SDK's concrete types are
 translated for the library. Registration, the §3.3 wrap-position guard
 (via the client's feature name list — Go funcs cannot carry a marker),
-placeholder placement, copy-on-inject, and the hook bridge all live in
-`Bind`, never in the generated adapter.
+the placeholder where the SDK put none, copy-on-inject, the allowlist
+and the hook bridge all live in the library, never in the generated
+adapter. `Bind` writes nothing into the SDK's options.
+
+`BindSpec.OpOf` names the operation an SDK context runs. With it,
+station refuses at `PrePoint` an entity operation its allowlist does
+not admit, which the generated feature hands the SDK as the point's
+error; the transport checks every request, with or without it.
 
 `BindSpec.Streams` says whether an operation takes its success body
 raw, which the SDK's fetcher hands on unread. Through the proxy, such
@@ -144,7 +159,9 @@ installed.
 | `station/instance.go` | the instance ref grammar (design §6.1) |
 | `station/loader.go` | `CheckPackage`, and why §6.3's loader is not here |
 | `station/order.go` | JSON key-declaration order, which a Go map discards |
-| `station/secrets.go` | the broker over [sekreto](https://github.com/voxgig/sekreto) (design §5) |
+| `station/construct.go` | what an SDK is constructed with: the credential options taken out, and the placeholder where the instance is known (design §3.6) |
+| `station/allow.go` | the allowlist station enforces itself (design §16) |
+| `station/secrets.go` | the broker over [sekreto](https://github.com/voxgig/sekreto), and where the transport puts the placeholder when the SDK put none (design §5) |
 | `station/attach.go` | the wire's pure decisions, which the corpus runs: discovery, the proof, the degrade causes, and the envelope's headers and body (`docs/design/station-attach.md`) |
 | `station/proxylink.go` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward` |
 | `station/route.go` | each operation's route, directly or through the proxy, and the bytes an `http` event counts |
@@ -192,7 +209,7 @@ not, each with a written reason. `TestSectionsCovered` reads
 `spec/station.json` as raw JSON and asserts that DRIVERS + PENDING
 exactly equals the sections the corpus carries — so a section added
 upstream fails loudly here instead of silently not running, and a
-driver left behind by a rename fails the other way. All nineteen
+driver left behind by a rename fails the other way. All twenty-two
 sections run, the wire's three, `degrade`, `envelope` and `redact`,
 among them, since this port attaches to the proxy, so `PENDING` is
 empty.

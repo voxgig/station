@@ -961,3 +961,81 @@ Consequences:
 
 Revisit when: an application needs a 64-bit integer carried exactly in
 JSON that station writes.
+
+## D-2026-12-23-2 — Station gives an SDK only what its constructor reads, and places the credential itself
+
+**Status: ruled by the owner by question on 2026-12-23. Gates: W11,
+`station.md` §3.6, §4, §5.1, §5.3, §14 and §16, the release train
+(`docs/plan/plan.md` §6), and `sdkgen-39` and `sdkgen-40`.**
+
+A generated SDK reads its options once, into an option table, when it
+is constructed: the ts and js SDKs since sdkgen 4.67.0, and the other
+targets as each took the table. Station's feature init wrote `apikey`,
+`base` and `allow` after that read, so in those SDKs no credential
+reached a request, the profile's base and allowlist were ignored, and
+a resident key went out as the caller gave it while station reported
+it hoisted (run, in ts and js, on SDKs sdkgen 4.80.1 and 5.0.0
+generated). The fixtures generate on sdkgen 4.60.0, which predates
+the table, so no suite saw it. sdkgen 5.0.0 also renames the
+credential options by scheme kind (`token`; `username` and
+`password`; `key.id` and `key.secret`), moves `auth.in` to the scheme
+and server variables under `variable`, and stops a cpp SDK carrying
+station from compiling. The assessment put thirteen questions and the
+timing; each recommendation was taken.
+
+1. **When.** Now, beside sdkgen 5.0.0, rather than after it. Not
+   chosen: waiting for 5.0.0 to publish, while SDKs from 4.67.0 to
+   4.80.1 are affected already.
+2. **Placement.** Station hands an SDK only constructor options, with
+   the placeholder at the credential options where the instance is
+   known before construction, and places the placeholder in its
+   transport wrap where the SDK placed none; its init writes nothing.
+   Not chosen: the transport alone, after which the SDK's 401 message
+   says the option is unset and an SDK that requires its credential
+   refuses; the constructor alone, which leaves an unnamed `connect()`
+   and `adopt()` sending nothing.
+3. **A resident credential.** Taken out of the options before
+   construction, hoisted where the instance's credential list names it,
+   dropped otherwise, and named in a warning. Not chosen: leaving it in
+   the SDK and warning; refusing the construction.
+4. **The allowlist.** Station enforces it, at `PrePoint` and in its
+   transport, and §16 is amended. Not chosen: writing it into the SDK's
+   options in each generation's form, which needs a marker of the
+   generator.
+5. **A base named only during construction.** A warning, as the one
+   for options named too late. Not chosen: rewriting the base in the
+   transport.
+6. **Secret names.** The first credential keeps `<env>.apikey`, and a
+   second is `<env>.secret`; a profile's `secret` may name both, as a
+   list. Not chosen: a name per option (`<env>.token`), which breaks
+   existing stores when an SDK is regenerated.
+7. **Basic.** Supported now, as a composite of the two credentials.
+   Not chosen: declining it until a later item.
+8. **hmac.** Unmanaged: the rung is `none`, the SDK keeps its key, and
+   a warning says so. Not chosen: signing in the proxy, which is a
+   design of its own.
+9. **A generator marker.** Not needed, since station enforces the
+   allowlist. Not chosen: asking sdkgen for one before 5.0.0.
+10. **The descriptor.** `kind` and `credential` are always emitted,
+    and the eight existing cases gain them; the version stays 1. Not
+    chosen: emitting them only where they differ from sdkgen 4's.
+11. **The release.** 0.6.0 if W11 is ready before attach, which then
+    moves to 0.7.0, and 0.7.0 otherwise.
+12. **sdkgen-station's range.** `>=3.6 <6`. Not chosen: `>=3.6`, open
+    to a major nobody has read.
+13. **The sdkgen asks.** `sdkgen-39` and `sdkgen-40` go to sdkgen's
+    maintainer, who accepted both for a minor after 5.0.0. The two
+    optional asks, a generator marker and a registration that carries
+    the SDK class, are not filed.
+14. **Fixtures.** Three generations, sdkgen 4.60.0, 4.80.1 and 5.0.0,
+    with 5.0.0 linked from a local checkout until it is published.
+
+Consequences:
+- W11 in `docs/plan/plan.md` and `progress.md`; its item 1, the corpus
+  and the design text, lands first, alone, and the ports follow it.
+- A port's suite fails on the new sections until its own W11 row
+  lands, so no release goes out until every port has.
+
+Revisit when: sdkgen changes when a feature's init runs relative to
+the option table, or what a constructor reads; a model gives one
+client two credentials in use at once; or the proxy signs.

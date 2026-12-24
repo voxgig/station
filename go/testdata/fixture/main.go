@@ -25,10 +25,13 @@ func main() {
 }
 
 func run(scenario, base string, args []string, out map[string]any) {
-	if "byname" == scenario || "bypackage" == scenario {
+	if "byname" == scenario || "bypackage" == scenario || "refused" == scenario {
 		block := map[string]any{"base": base}
 		if "bypackage" == scenario {
 			block["package"] = "github.com/voxgig-sdk/taskpad-sdk/go"
+		}
+		if "refused" == scenario {
+			block["policy"] = map[string]any{"allow": map[string]any{"op": []any{"load"}}}
 		}
 		st, err := station.New(&station.Options{Config: map[string]any{
 			"station": 1,
@@ -74,9 +77,19 @@ func run(scenario, base string, args []string, out map[string]any) {
 		extra["feature"] = map[string]any{"test": map[string]any{
 			"active": true, "entity": map[string]any{"todo": map[string]any{}},
 		}}
+	case "listsecret":
+		extra["feature"] = map[string]any{"station": map[string]any{
+			"secret": []any{"a.b", "c.d"},
+		}}
 	}
 
-	pad, err := taskpad.NewTaskpadSDK(st.Options(extra))
+	// A named instance is constructed with the placeholder; an unnamed one
+	// holds no credential, and the transport places it (station.md §3.6).
+	options := st.Options(extra)
+	if "named" == scenario {
+		options = st.OptionsFor("taskpad", extra)
+	}
+	pad, err := taskpad.NewTaskpadSDK(options)
 	if nil != err {
 		out["err"] = err.Error()
 		report(st, nil, out)
@@ -84,8 +97,8 @@ func run(scenario, base string, args []string, out map[string]any) {
 	}
 
 	switch scenario {
-	case "prepare":
-		out["apikey"] = pad.OptionsMap()["apikey"]
+	case "prepare", "named":
+		out["apikey"] = optionsOf(pad)["apikey"]
 		fetchdef, err := pad.Prepare(map[string]any{"path": "/api/todo", "method": "GET"})
 		if nil != err {
 			out["err"] = err.Error()
@@ -112,6 +125,9 @@ func run(scenario, base string, args []string, out map[string]any) {
 		list(pad, out)
 		unsub()
 		out["seen"] = seen
+	case "listsecret":
+		list(pad, out)
+		out["secretname"] = st.Plugins()[0].Secretname
 	case "descriptor":
 		d, err := st.DescriptorOf("taskpad")
 		if nil != err {
@@ -142,6 +158,17 @@ func list(pad *taskpad.TaskpadSDK, out map[string]any) {
 	}
 }
 
+// The options accessor is Options in newer SDKs, and OptionsMap in older ones.
+func optionsOf(pad any) map[string]any {
+	switch sdk := pad.(type) {
+	case interface{ Options() map[string]any }:
+		return sdk.Options()
+	case interface{ OptionsMap() map[string]any }:
+		return sdk.OptionsMap()
+	}
+	return nil
+}
+
 // The options are printed each way fmt prints a map, so the suite can look
 // for the credential in all of them.
 func report(st *station.Station, pad *taskpad.TaskpadSDK, out map[string]any) {
@@ -149,7 +176,7 @@ func report(st *station.Station, pad *taskpad.TaskpadSDK, out map[string]any) {
 	out["status"] = st.Status()
 	out["plugins"] = len(st.Plugins())
 	if nil != pad {
-		opts := pad.OptionsMap()
+		opts := optionsOf(pad)
 		out["options"] = []string{
 			fmt.Sprintf("%v", opts), fmt.Sprintf("%+v", opts), fmt.Sprintf("%#v", opts)}
 		if _, has := out["apikey"]; !has {

@@ -38,9 +38,10 @@ class FakeFeature {
 }
 
 class FakeOp {
-  final String entity;
+  final String? entity;
   final String name;
-  FakeOp(this.entity, this.name);
+  final String input;
+  FakeOp(this.entity, this.name, [this.input = 'match']);
 }
 
 class FakeResult {
@@ -56,6 +57,8 @@ class FakeCtx {
   dynamic config;
   dynamic op;
   dynamic result;
+  dynamic reqdata;
+  dynamic reqmatch;
   final Map<String, dynamic> out = {};
   FakeCtx({this.client, this.utility, this.options, this.config});
 }
@@ -781,13 +784,6 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     final st = Station({'config': null, 'proxy': 'off'});
     st.hoist('solardemo', 'sekrit');
     check(!st.redact('a sekrit b').contains('sekrit'), 'scrubbed');
-    // The hoist itself is a visible warning event, never a silent
-    // downgrade.
-    check(
-        st.events().any((ev) =>
-            'station' == ev['kind'] &&
-            (ev['meta']?['warn'] ?? '').toString().contains('hoisted')),
-        'hoist warned');
   });
 
   // --- profile lookup (design station.md 3.5) ---
@@ -956,13 +952,14 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     check(ctx.utility.fetcher is! StationTransport, 'transport untouched');
   });
 
-  testcase('featureBinding registers, plants the placeholder, wraps', () {
+  testcase('featureBinding registers and wraps, writing nothing into the options', () {
     final st = Station({'config': null, 'proxy': 'off'});
     final ctx = makeCtx();
+    final before = canonicalSerialize(ctx.options);
     final binding = bindCtx(st, ctx);
     check(null != binding, 'bound');
     eq(binding!.slug, 'gnarly-pets', 'slug');
-    eq(ctx.options['apikey'], '[station:gnarly-pets]', 'placeholder planted');
+    eq(canonicalSerialize(ctx.options), before, 'the options as given');
     check(ctx.utility.fetcher is StationTransport, 'transport wrapped');
     eq(ofKind(st, 'construct').length, 1, 'construct event');
     eq(st.plugins().length, 1, 'registered');
@@ -989,23 +986,24 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     return expectCode('station_bound_twice', () => bindCtx(st, makeCtx()));
   });
 
-  testcase('adopt hoists a resident credential and warns once', () {
+  testcase('a credential the SDK holds itself is held to scrub, and warned of once', () {
     final st = Station({'config': null, 'proxy': 'off'});
     final ctx = makeCtx();
     ctx.options['apikey'] = 'resident-secret';
     check(null != bindCtx(st, ctx), 'bound');
-    eq(ctx.options['apikey'], '[station:gnarly-pets]', 'placeholder');
+    eq(ctx.options['apikey'], 'resident-secret', 'the SDK keeps what it holds');
     check(!st.redact('x resident-secret y').contains('resident-secret'),
-        'hoisted into the broker');
-    eq(
-        st
-            .events()
-            .where((ev) =>
-                'station' == ev['kind'] &&
-                (ev['meta']?['warn'] ?? '').toString().contains('hoisted'))
-            .length,
-        1,
-        'one hoist warning');
+        'held to scrub');
+    final warns = [
+      for (final ev in st.events())
+        if ('station' == ev['kind'] && null != ev['meta']?['warn'])
+          ev['meta']['warn'].toString()
+    ];
+    eq(warns.length, 1, 'one warning');
+    check(
+        warns[0].contains('[apikey]') &&
+            warns[0].contains('construct the SDK through station'),
+        warns[0]);
   });
 
   testcase('connect keeps as and instance out of the SDK options', () {
@@ -1221,7 +1219,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
       seendef = def;
       return {'status': 200, 'headers': {}};
     });
-    ctx.options['apikey'] = 'tok!en 1';
+    st.hoist('gnarly-pets', 'tok!en 1');
     bindCtx(st, ctx);
 
     const url = 'http://localhost:8903/api/pet/p1?fields=id%2Ctitle&token='
@@ -1257,7 +1255,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         }
         return failure;
       });
-      ctx.options['apikey'] = 'tok!en 1';
+      st.hoist('gnarly-pets', 'tok!en 1');
       bindCtx(st, ctx);
 
       dynamic err;
@@ -1287,7 +1285,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         makeCtx(inner: (dynamic fctx, dynamic wireurl, dynamic def) async {
       return Uri.parse(wireurl.toString());
     });
-    ctx.options['apikey'] = 'tok!en 1';
+    st.hoist('gnarly-pets', 'tok!en 1');
     bindCtx(st, ctx);
 
     dynamic err;
@@ -1317,7 +1315,7 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         }
         return failure;
       });
-      ctx.options['apikey'] = 'tok!en 1';
+      st.hoist('gnarly-pets', 'tok!en 1');
       bindCtx(st, ctx);
 
       dynamic err;

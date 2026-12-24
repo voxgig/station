@@ -44,6 +44,12 @@ module VoxgigStation
       ctx.instance_variable_set(:@_station,
         'corr' => 'c' + VoxgigStation.next_corr.to_s,
         'start' => (Time.now.to_f * 1000).to_i)
+      refused = @station._refused(@slug, ctx)
+      out = refused.nil? || !ctx.respond_to?(:out) ? nil : ctx.out
+      return unless out.is_a?(Hash)
+
+      # The SDK short-circuits its point only on an error of its own class.
+      out['point'] = ctx.respond_to?(:make_error) ? ctx.make_error(refused.code, refused.message) : refused
     end
 
     def PreDone(ctx)
@@ -112,57 +118,14 @@ module VoxgigStation
     # where station puts the instance name it knew before construction
     # began; _register reads it and falls back to the descriptor slug,
     # which is today's behaviour for a bare connect(SDK).
-    reg = station._register(client, ctx.config, options, calleropts, fopts)
-    binding = reg[:binding]
-    profile_plugin = reg[:profile_plugin]
+    #
+    # Registration reads the SDK's options and writes nothing into them:
+    # an SDK reads its options once, before any feature inits (3.6).
+    binding = station._register(client, ctx.config, options, calleropts, fopts)[:binding]
     # The INSTANCE name, not the api slug. Everything below keys on it -
     # the placeholder, the transport seam, the op events - because two
     # live instances of one api must be distinguishable at each.
     name = binding['plugin']
-
-    # Base URL precedence (design station.md 3.5): caller opts (7) beat
-    # the profile (4), which beats the SDK's config default (1) already
-    # in options["base"]. calleropts is knowable on every binding form
-    # (connect/adopt and st.options both pass it).
-    if calleropts.is_a?(Hash) && calleropts['base'].nil? &&
-       profile_plugin.is_a?(Hash) && !profile_plugin['base'].nil?
-      options['base'] = profile_plugin['base']
-    end
-
-    # Policy allowlists (design station.md 16): `allow.op` / `allow.method`
-    # are "the same vocabulary the SDKs already enforce (`options.allow`,
-    # and the raw-access gate every target implements); station sets
-    # these SDK options from policy so enforcement is in the SDK's own
-    # pipeline". The SDK's own option form is a comma-separated string,
-    # so the policy's list joins into it. Applied at binding time, which
-    # is inside the constructor, and on BOTH entry paths - connect/adopt
-    # and the declarative build both delegate here. Unlike `base` above,
-    # which is a DEFAULT the caller may override, an allowlist is
-    # ENFORCEMENT: policy wins over whatever the options carry, on
-    # exactly the keys it sets.
-    pallow = profile_plugin.is_a?(Hash) && profile_plugin['policy'].is_a?(Hash) ?
-      profile_plugin['policy']['allow'] : nil
-    if pallow.is_a?(Hash)
-      allow = options['allow'].is_a?(Hash) ? options['allow'].dup : {}
-      allow['op'] = pallow['op'].join(',') if pallow['op'].is_a?(Array)
-      allow['method'] = pallow['method'].join(',') if pallow['method'].is_a?(Array)
-      options['allow'] = allow
-    end
-
-    if 'none' != binding['rung']
-      placeholder = binding['placeholder']
-
-      # A real credential already resident in the options is hoisted
-      # into the broker and replaced by the placeholder before
-      # construction completes (design station.md 3.1 adopt) -
-      # options_map and prepare output become placeholder-safe from
-      # here on.
-      resident = options['apikey']
-      if resident.is_a?(String) && '' != resident && placeholder != resident
-        station._hoist(name, resident)
-      end
-      options['apikey'] = placeholder
-    end
 
     # Wrap the transport. Copy-on-inject (design station.md 5.3) happens
     # inside Station#_transport; auth-inactive plugins skip credential
@@ -192,7 +155,7 @@ module VoxgigStation
   class AdapterFeature
     attr_accessor :version, :name, :active, :_options
 
-    def initialize(station, calleropts)
+    def initialize(station, calleropts = nil)
       @version = '0.0.1'
       @name = 'station'
       @active = true
@@ -235,11 +198,11 @@ module VoxgigStation
     end
   end
 
-  def adapter_feature(station, calleropts)
+  def adapter_feature(station, calleropts = nil)
     AdapterFeature.new(station, calleropts)
   end
 
-  # The activation entry carries a lambda; the carried adapter, the Station.
+  # A construction path hands a lambda; a caller may hand the Station.
   def station_of(handle)
     got = handle.respond_to?(:call) ? handle.call : handle
     got.is_a?(Station) ? got : nil
@@ -264,10 +227,6 @@ module VoxgigStation
 
     host = head[1][((head[1].rindex('@') || -1) + 1)..].downcase(:ascii)
     host.start_with?('[') ? host[/\A\[[^\]]*\]/].to_s : host.split(':', 2).first.to_s
-  end
-
-  def keyless(calleropts)
-    calleropts.is_a?(Hash) ? calleropts.reject { |k, _| 'apikey' == k } : calleropts
   end
 
   # The generated constructor adds the active features, test first and the
