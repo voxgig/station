@@ -2612,6 +2612,20 @@ static int checksecrets(const vxstn_val* sdk, const char* profile_name,
   return ok;
 }
 
+/* sekreto's memory store takes text. A null is no value, and stays one. */
+static void textvalues(vxstn_val* provider) {
+  vxstn_val* held = vxstn_map_get(provider, "values");
+  size_t i;
+  for (i = 0; vxstn_is_map(held) && i < held->mlen; i++) {
+    if (VXSTN_NULL != held->vals[i]->kind) {
+      char* text = vxstn_val_to_string(held->vals[i]);
+      vxstn_val_free(held->vals[i]);
+      held->vals[i] = vxstn_str(text);
+      free(text);
+    }
+  }
+}
+
 /* Merge the base profile ('default') with the selected overlay.
 
    Design 3.3's total order for the two block levels, lowest first:
@@ -2717,7 +2731,11 @@ vxstn_val* vxstn_resolve_profile(const vxstn_val* config,
   out = vxstn_map();
   vxstn_map_set(out, "name", vxstn_str(profile_name));
   if (NULL != providers) {
-    vxstn_map_set(out, "providers", vxstn_clone(providers));
+    vxstn_val* chain = vxstn_clone(providers);
+    for (i = 0; vxstn_is_list(chain) && i < chain->len; i++) {
+      textvalues(chain->items[i]);
+    }
+    vxstn_map_set(out, "providers", chain);
   } else {
     vxstn_val* defaults = vxstn_list();
     vxstn_val* env_provider = vxstn_map();

@@ -1672,6 +1672,24 @@ class TestStation < Minitest::Test
       warm.call('SHARED_KEY' => 'k'))
   end
 
+  def test_a_memory_stores_number_is_its_text_and_a_nil_falls_through
+    st = solar_station('secrets' => { 'providers' => [
+      { 'kind' => 'memory', 'values' => { 'SOLAR_APIKEY' => 1e-7, 'ODD_APIKEY' => nil } },
+      { 'kind' => 'memory', 'values' => { 'SOLAR_APIKEY' => 'weaker', 'ODD_APIKEY' => 'odd-key' } },
+    ] })
+    broker = st.instance_variable_get(:@broker)
+    assert_equal '1e-7', broker.value('solar', 'solar.apikey')
+    assert_equal 'odd-key', broker.value('odd', 'odd.apikey')
+    assert_equal 'k=[redacted]', broker.scrub('k=1e-7')
+  end
+
+  def test_a_memory_store_reads_a_map_the_application_fills_in_after_open
+    values = { 'SOLAR_APIKEY' => nil }
+    st = solar_station('secrets' => { 'providers' => [{ 'kind' => 'memory', 'values' => values }] })
+    values['SOLAR_APIKEY'] = 'filled'
+    assert_equal 'filled', st.instance_variable_get(:@broker).value('solar', 'solar.apikey')
+  end
+
   def test_warm_skips_inactive_instances_unless_named
     ENV['SOLAR_APIKEY'] = 'w-2'
     st = solar_station('sdk' => { 'solar' => {}, 'solar$off' => { 'active' => false } })

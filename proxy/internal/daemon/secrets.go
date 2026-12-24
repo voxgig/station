@@ -21,14 +21,18 @@ type broker struct {
 }
 
 // newBroker builds the broker over sekreto's declarative ProviderSpec
-// form - the profile's providers array, passed through untouched (§5.2:
-// station neither extends nor validates the grammar; sekreto's own
-// error is the one the operator sees).
+// form - the profile's providers array, a memory store's values as text
+// (§5.2: station neither extends nor validates the grammar; sekreto's
+// own error is the one the operator sees).
 func newBroker(providers []any) (*broker, error) {
 	if providers == nil {
 		providers = []any{map[string]any{"kind": "env"}}
 	}
-	text, err := json.Marshal(providers)
+	chain := make([]any, len(providers))
+	for i, provider := range providers {
+		chain[i] = textValues(provider)
+	}
+	text, err := json.Marshal(chain)
 	if err != nil {
 		return nil, fmt.Errorf("station: invalid provider chain: %w", err)
 	}
@@ -47,6 +51,27 @@ func newBroker(providers []any) (*broker, error) {
 		sek:   sek,
 		cache: map[string]string{},
 	}, nil
+}
+
+// textValues writes a memory store's values as text, the one thing
+// sekreto's store takes. A null is a value the store does not have.
+func textValues(provider any) any {
+	held, is := asMap(provider)["values"].(map[string]any)
+	if !is {
+		return provider
+	}
+	texts := map[string]string{}
+	for key, value := range held {
+		if value != nil {
+			texts[key] = jsjson.String(value)
+		}
+	}
+	out := map[string]any{}
+	for key, value := range asMap(provider) {
+		out[key] = value
+	}
+	out["values"] = texts
+	return out
 }
 
 type resolveErr struct {

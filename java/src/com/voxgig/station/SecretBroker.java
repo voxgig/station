@@ -311,10 +311,10 @@ public class SecretBroker {
   }
 
   /**
-   * Providers arrive in sekreto's own declarative ProviderSpec form,
-   * passed through untouched (design 5.2) - station neither extends nor
-   * validates it, so every provider sekreto gains is available the day it
-   * lands.
+   * Providers arrive in sekreto's own declarative ProviderSpec form, as
+   * the profile resolver gives them (design 5.2) - station neither extends
+   * nor validates it, so every provider sekreto gains is available the day
+   * it lands.
    */
   public SecretBroker(Object providerSpecs) {
     // One Options, not makechain + chainnames + the three-argument

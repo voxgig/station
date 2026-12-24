@@ -276,9 +276,10 @@ defmodule Voxgig.Station.Secrets do
     ArgumentError -> nil
   end
 
-  # A memory store's values, as sekreto's ordered {key, value} pairs.
+  # A memory store's values, as sekreto's ordered {key, value} pairs. A nil
+  # is no value.
   defp pairs(values) when is_map(values),
-    do: values |> Enum.map(fn {k, v} -> {to_string(k), to_string(v)} end) |> Enum.sort()
+    do: Enum.sort(for {k, v} <- values, nil != v, do: {to_string(k), v})
 
   defp pairs(values) when is_list(values), do: values
   defp pairs(_other), do: []

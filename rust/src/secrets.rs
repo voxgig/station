@@ -280,8 +280,8 @@ pub struct SecretBroker {
 }
 
 impl SecretBroker {
-    /// A broker over a profile's provider chain (sekreto ProviderSpec
-    /// forms, verbatim - design §5.2). A chain sekreto refuses to build
+    /// A broker over a resolved profile's provider chain (sekreto
+    /// ProviderSpec forms, design §5.2). A chain sekreto refuses to build
     /// (a plaintext vault address, an unknown kind) is configuration
     /// error, surfaced as station_secret_error.
     pub fn new(providers: &[Json]) -> Result<SecretBroker, StationError> {

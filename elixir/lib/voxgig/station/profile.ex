@@ -5,6 +5,7 @@
 # the caller passed to open/new as `config`).
 
 defmodule Voxgig.Station.Profile do
+  alias Voxgig.Station.Attach
   alias Voxgig.Station.Descriptor
   alias Voxgig.Station.Error
   alias Voxgig.Station.Json
@@ -254,7 +255,10 @@ defmodule Voxgig.Station.Profile do
       if "default" == profile_name, do: %{}, else: mmap(profiles[profile_name])
 
     providers =
-      providers_of(overlay) || providers_of(base) || [%{"kind" => "env"}]
+      Enum.map(
+        providers_of(overlay) || providers_of(base) || [%{"kind" => "env"}],
+        &text_values/1
+      )
 
     # plugin raises its own error on a key outside the ref grammar, and a
     # profile resolved without validation must still refuse it as station.
@@ -403,6 +407,20 @@ defmodule Voxgig.Station.Profile do
     providers = secrets["providers"]
     if is_list(providers), do: providers, else: nil
   end
+
+  # sekreto's memory store takes text. A nil is no value, and stays one.
+  defp text_values(provider) when is_map(provider) and not is_struct(provider) do
+    Map.new(provider, fn {key, held} ->
+      if "values" == to_string(key) and is_map(held) and not is_struct(held),
+        do: {key, Map.new(held, fn {name, value} -> {name, text_or_nil(value)} end)},
+        else: {key, held}
+    end)
+  end
+
+  defp text_values(provider), do: provider
+
+  defp text_or_nil(nil), do: nil
+  defp text_or_nil(value), do: Attach.js_string(value)
 
   defp mget(m, k) when is_map(m) and not is_struct(m), do: Map.get(m, k)
   defp mget(_, _), do: nil

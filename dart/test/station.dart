@@ -583,6 +583,33 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
     }
   });
 
+  testcase('a memory store: a number is its text, and a null falls through',
+      () async {
+    final profile = resolveProfile({
+      'station': 1,
+      'profiles': {
+        'default': {
+          'secrets': {
+            'providers': [
+              {
+                'kind': 'memory',
+                'values': {'PAD_APIKEY': 5.0, 'ODD_APIKEY': null}
+              },
+              {
+                'kind': 'memory',
+                'values': {'PAD_APIKEY': 'weaker', 'ODD_APIKEY': 'odd-key'}
+              },
+            ]
+          }
+        }
+      }
+    }, 'default');
+    final broker = SecretBroker(profile['providers']);
+    eq(await broker.value('pad', 'pad.apikey'), '5', 'the number');
+    eq(await broker.value('odd', 'odd.apikey'), 'odd-key', 'the null');
+    eq(broker.scrub('k=5'), 'k=[redacted]', 'scrubbed as it was sent');
+  });
+
   testcase('a resolved value is scrubbed in its encoded form too', () async {
     final broker = SecretBroker([
       {

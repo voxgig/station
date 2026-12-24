@@ -199,6 +199,25 @@ sub _providers_of {
     return ref($providers) eq 'ARRAY' ? $providers : undef;
 }
 
+# sekreto's memory store hands a value on as the config holds it, and a
+# credential is text. An undef is no value, and stays one.
+sub _text_values {
+    my ($provider) = @_;
+    my $held = _ismap($provider) ? $provider->{values} : undef;
+    return $provider if !_ismap($held) || !grep { !_kept($_) } values %$held;
+    my %texts = map {
+        $_ => _kept( $held->{$_} )
+          ? $held->{$_}
+          : Voxgig::Station::Descriptor::string_text( $held->{$_} )
+    } keys %$held;
+    return { %$provider, values => \%texts };
+}
+
+sub _kept {
+    return !defined $_[0]
+      || ( !ref $_[0] && !Voxgig::Station::Descriptor::created_as_number( $_[0] ) );
+}
+
 # Merge the base profile ('default') with the selected overlay: deep-merge
 # per plugin, EXCEPT secrets.providers which replaces wholesale (design
 # station.md 3.5, 5.2 - chain order decides which store wins, so a
@@ -278,6 +297,7 @@ sub resolve_profile {
     my $providers = _providers_of($overlay);
     $providers = _providers_of($base) unless defined $providers;
     $providers = [ { kind => 'env' } ] unless defined $providers;
+    $providers = [ map { _text_values($_) } @$providers ];
 
     # Plugin raises its own error on a key outside the ref grammar, and a
     # profile resolved without validation must still refuse it as station.

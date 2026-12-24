@@ -8,7 +8,7 @@ import os
 from voxgig_plugin import PluginError, resolve_options
 
 from .descriptor import (
-    SECRET_ORDINALS, check_secret, parse_json, secretname_default, written_secret,
+    SECRET_ORDINALS, check_secret, parse_json, secretname_default, text_of, written_secret,
 )
 from .error import StationError
 from .shape import BLOCK_DEFAULTS, checkkeys
@@ -209,6 +209,8 @@ def resolve_profile(config, profile_name):
         providers = _providers_of(base)
     if providers is None:
         providers = [{'kind': 'env'}]
+    if isinstance(providers, (list, tuple)):
+        providers = [_text_values(provider) for provider in providers]
 
     # Plugin raises its own error on a key outside the ref grammar, and a
     # profile resolved without validation must still refuse it as station.
@@ -337,3 +339,13 @@ def _providers_of(profile):
     if not isinstance(secrets, dict):
         return None
     return secrets.get('providers')
+
+
+# sekreto's memory store hands a value on as the config holds it, and a
+# credential is text. A null is no value, and stays one.
+def _text_values(provider):
+    held = provider.get('values') if isinstance(provider, dict) else None
+    if not isinstance(held, dict) or all(v is None or isinstance(v, str) for v in held.values()):
+        return provider
+    return {**provider, 'values': {
+        k: None if v is None else text_of(v) for k, v in held.items()}}

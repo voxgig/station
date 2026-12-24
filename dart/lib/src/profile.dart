@@ -166,6 +166,19 @@ List<dynamic>? _providersOf(dynamic profile) {
   return providers is List ? providers : null;
 }
 
+// sekreto's memory store takes text. A null is no value, and stays one.
+dynamic _textValues(dynamic provider) {
+  final held = _mget(provider, 'values');
+  if (held is! Map) return provider;
+  return {
+    ...(provider as Map),
+    'values': {
+      for (final entry in held.entries)
+        entry.key: null == entry.value ? null : jsString(entry.value)
+    },
+  };
+}
+
 // The one block key carrying the timing rule: applied AFTER the merge,
 // never before (design 3.3, 4.2).
 const List<String> MERGE_SENSITIVE = ['active'];
@@ -279,11 +292,12 @@ Map<String, dynamic> resolveProfile(dynamic config, String profileName) {
   final overlay =
       'default' == profileName ? <String, dynamic>{} : _mmap(profiles[profileName]);
 
-  final providers = _providersOf(overlay) ??
+  final chain = _providersOf(overlay) ??
       _providersOf(base) ??
       [
         {'kind': 'env'}
       ];
+  final providers = [for (final provider in chain) _textValues(provider)];
 
   // plugin raises its own error on a key outside the ref grammar, and a
   // profile resolved without validation must still refuse it as station.

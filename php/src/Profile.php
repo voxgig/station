@@ -296,7 +296,8 @@ function resolve_profile(mixed $config, string $profile_name): array
         ? []
         : (is_array($profiles[$profile_name] ?? null) ? $profiles[$profile_name] : []);
 
-    $providers = providers_of($overlay) ?? providers_of($base) ?? [['kind' => 'env']];
+    $providers = array_map(text_values(...),
+        providers_of($overlay) ?? providers_of($base) ?? [['kind' => 'env']]);
 
     // Plugin raises its own error on a key outside the ref grammar, and a
     // profile resolved without validation must still refuse it as station.
@@ -434,6 +435,16 @@ function providers_of(mixed $profile): ?array
     }
     $p = $secrets['providers'] ?? null;
     return is_array($p) && array_is_list($p) ? $p : null;
+}
+
+/** A credential is text, and sekreto's memory store casts one as PHP does. */
+function text_values(mixed $provider): mixed
+{
+    if (is_array($provider) && is_map($provider['values'] ?? null)) {
+        $provider['values'] = array_map(
+            fn($value) => null === $value ? null : string_text($value), $provider['values']);
+    }
+    return $provider;
 }
 
 /**

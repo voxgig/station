@@ -1331,6 +1331,23 @@ local function credential_at(at)
   return '"' .. at.ref .. '"' .. (at.index == 0 and '' or ' (second credential)')
 end
 
+-- sekreto's memory store takes text. A NULL is no value, and stays one.
+local function text_values(provider)
+  local held = getk(provider, 'values')
+  if not M.ismap(held) then
+    return provider
+  end
+  local out = M.map({})
+  for k, v in pairs(provider) do
+    out[k] = v
+  end
+  out.values = M.map({})
+  for k, v in pairs(held) do
+    out.values[k] = v == M.NULL and v or value_text(v)
+  end
+  return out
+end
+
 -- A configured secret name sekreto would reject is caught at profile
 -- load, not first request (design station.md 14 station_secret_name) -
 -- and then the RESOLVED names are checked for uniqueness, because
@@ -3914,6 +3931,10 @@ function M.resolve_profile(config, profile_name)
   if providers == nil then
     providers = M.list({ M.map({ kind = 'env' }) })
   end
+  local chain = M.list({})
+  for i, provider in ipairs(providers) do
+    chain[i] = text_values(provider)
+  end
 
   local base_api = getk(base, 'api')
   if not M.ismap(base_api) then
@@ -3972,7 +3993,7 @@ function M.resolve_profile(config, profile_name)
 
   checksecrets(sdk, profile_name)
 
-  return M.map({ name = profile_name, providers = providers, api = api, sdk = sdk })
+  return M.map({ name = profile_name, providers = chain, api = api, sdk = sdk })
 end
 
 
@@ -4573,13 +4594,6 @@ local function sekretospec(sk, provider)
   local spec = plainspec(provider)
   if type(spec) ~= 'table' then
     return spec
-  end
-  if type(spec.values) == 'table' then
-    local values = {}
-    for k, v in pairs(spec.values) do
-      values[tostring(k)] = value_text(v)
-    end
-    spec.values = values
   end
   if type(spec.auth) == 'table' then
     spec.auth = sk.authspec(spec.auth)

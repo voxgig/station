@@ -846,11 +846,12 @@ int main(int argc, char** argv) {
 
   SEKRETO_CASE("a provider's keys reach sekreto as its spec, nested auth and memory values among them", [] {
     sekreto::ProviderSpec seen;
-    vs::SecretBroker broker(vs::parse_json(R"([{ "kind": "probe", "name": "p1",
+    vs::StationOptions opts = chainopts(R"([{ "kind": "probe", "name": "p1",
         "addr": "https://v", "kv": 1, "token": null,
         "auth": { "method": "approle", "roleid": "r", "secretid": "s3cret" } },
-      { "kind": "memory", "values": { "UNIT_SPEC_N": 7.5, "UNIT_SPEC_S": "b",
-        "UNIT_SPEC_GONE": null } }])"),
+      { "kind": "memory", "values": { "UNIT_SPEC_N": 7.5, "UNIT_SPEC_L": [1, null, "a"],
+        "UNIT_SPEC_S": "b", "UNIT_SPEC_GONE": null } }])");
+    vs::SecretBroker broker(vs::resolve_profile(opts.config, "default").providers,
                             {probedef("probe", &seen)});
     checkeq(seen.kind, "probe", "kind");
     checkeq(seen.name, "p1", "name");
@@ -861,6 +862,7 @@ int main(int argc, char** argv) {
           "auth is an AuthSpec");
     check(!has(seen.str(), "s3cret"), "the spec prints without its secret id");
     checkeq(broker.value("unit", "unit_spec.n"), "7.5", "a number value is a string");
+    checkeq(broker.value("unit", "unit_spec.l"), "1,,a", "a list value is a string");
     checkeq(broker.value("unit", "unit_spec.s"), "b", "a string value");
     checkeq(thrown_code([&broker] { broker.value("unit", "unit_spec.gone"); }),
             "station_secret_no_value", "a null value is dropped");

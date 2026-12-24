@@ -218,7 +218,7 @@ const omni::Subject CANONICAL = [](const std::vector<omni::Json>& args) {
 // The 3.3 merge, and the whole of this port's profile contract. A `ref`
 // asks for the options that named instance is constructed with.
 const omni::Subject INSTANCE = [](const std::vector<omni::Json>& args) {
-  vs::Jval config = to_station(args[0].get("config"), false);
+  vs::Jval config = to_station(args[0].get("config"), true);
   std::string profile = args[0].get("profile").strval;
   vs::ResolvedProfile resolved = vs::resolve_profile(config, profile);
   if (args[0].has("ref")) {

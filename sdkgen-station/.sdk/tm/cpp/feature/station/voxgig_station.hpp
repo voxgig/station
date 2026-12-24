@@ -3398,7 +3398,7 @@ inline std::string select_profile(const std::string& opt_profile = "") {
 
 struct ResolvedProfile {
   std::string name;
-  Jval providers = Jval::list();  // sekreto ProviderSpec list, verbatim
+  Jval providers = Jval::list();  // sekreto ProviderSpec list
   // The api-level defaults in effect for this profile, keyed by api
   // slug. A REPORT, not an input to the instance merge below - collapsing
   // each namespace first and composing at the end is the exact algorithm
@@ -3590,6 +3590,18 @@ inline void checksecrets(const Jval& sdk, const std::string& profile_name) {
   }
 }
 
+// sekreto's memory store takes text. A null is no value, and stays one.
+inline Jval textvalues(const Jval& provider) {
+  Jval held = provider.get("values");
+  if (!held.ismap()) return provider;
+  for (auto& entry : held.mval) {
+    if (!entry.second.isnone()) entry.second = Jval::str(string_text(entry.second));
+  }
+  Jval out = provider;
+  out.set("values", held);
+  return out;
+}
+
 // Merge the base profile ('default') with the selected overlay.
 //
 // Design 3.3's total order for the two block levels, lowest first:
@@ -3666,6 +3678,9 @@ inline ResolvedProfile resolve_profile(const Jval& config, const std::string& pr
   ResolvedProfile out;
   out.name = profile_name;
   out.providers = providers;
+  for (Jval& provider : out.providers.lval) {
+    provider = textvalues(provider);
+  }
   out.api = api;
   out.sdk = sdk;
   return out;
@@ -4840,16 +4855,15 @@ inline std::mutex& sekreto_mutex() {
   return mutex;
 }
 
-// A provider entry as the plugin value sekreto::specof reads: nulls
-// dropped, and a memory store's values as strings.
-inline plugin::V plugin_value(const Jval& v, bool stringleaves = false) {
+// A provider entry as the plugin value sekreto::specof reads, nulls dropped.
+inline plugin::V plugin_value(const Jval& v) {
   if (v.isstr()) {
     return plugin::vstr(v.sval);
   }
   if (v.islist()) {
     plugin::V out = plugin::vlist();
     for (const auto& item : v.lval) {
-      plugin::push(out, plugin_value(item, stringleaves));
+      plugin::push(out, plugin_value(item));
     }
     return out;
   }
@@ -4857,14 +4871,10 @@ inline plugin::V plugin_value(const Jval& v, bool stringleaves = false) {
     plugin::V out = plugin::vmap();
     for (const auto& entry : v.mval) {
       if (!entry.second.isnone()) {
-        plugin::set(out, entry.first,
-                    plugin_value(entry.second, stringleaves || "values" == entry.first));
+        plugin::set(out, entry.first, plugin_value(entry.second));
       }
     }
     return out;
-  }
-  if (stringleaves) {
-    return plugin::vstr(canonical_serialize(v));
   }
   if (v.isbool()) {
     return plugin::vbool(v.bval);

@@ -290,8 +290,8 @@ type secretBroker struct {
 }
 
 // newSecretBroker builds the broker over sekreto's declarative
-// ProviderSpec form - the profile's providers array, passed through
-// untouched (design §5.2).
+// ProviderSpec form - the resolved profile's providers array (design
+// §5.2).
 func newSecretBroker(providers []any) (*secretBroker, error) {
 	text, err := json.Marshal(exactNames(providers))
 	if nil != err {
@@ -330,8 +330,11 @@ func exactNames(value any) any {
 	case map[string]any:
 		out := map[string]any{}
 		for name, member := range v {
-			if "auth" == name {
+			switch name {
+			case "auth":
 				member = exactNames(member)
+			case "values":
+				member = present(member)
 			}
 			if specName.MatchString(name) {
 				out[name] = member
@@ -340,6 +343,21 @@ func exactNames(value any) any {
 		return out
 	}
 	return value
+}
+
+// encoding/json reads a null into a string as "", which is a credential.
+func present(held any) any {
+	values, is := held.(map[string]any)
+	if !is {
+		return held
+	}
+	out := map[string]any{}
+	for key, value := range values {
+		if nil != value {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 func (broker *secretBroker) hoist(instance string, value string, index int) {

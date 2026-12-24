@@ -1705,6 +1705,24 @@ class TestDeclarative(unittest.TestCase):
         self.assertEqual({'warmed': ['pad$a', 'pad$b'], 'missed': []},
                          warm({'SHARED_KEY': 'sk-shared'}, ['pad$a', 'pad$b']))
 
+    def test_a_memory_stores_number_is_its_text_and_a_null_falls_through(self):
+        st = Station({'config': cfg(profiles={'default': {'secrets': {'providers': [
+            {'kind': 'memory', 'values': {'PAD_APIKEY': 1e-7, 'ODD_APIKEY': None}},
+            {'kind': 'memory', 'values': {'PAD_APIKEY': 'weaker', 'ODD_APIKEY': 'odd-key'}},
+        ]}}}), 'proxy': 'off'})
+        self.assertEqual('1e-7', st._broker.value('pad', 'pad.apikey'))
+        self.assertEqual('odd-key', st._broker.value('odd', 'odd.apikey'))
+        self.assertEqual('k=[redacted]', st._broker.scrub('k=1e-7'))
+        st.close()
+
+    def test_a_memory_store_reads_a_map_the_application_fills_in_after_open(self):
+        values = {'PAD_APIKEY': None}
+        st = Station({'config': cfg(profiles={'default': {'secrets': {'providers': [
+            {'kind': 'memory', 'values': values}]}}}), 'proxy': 'off'})
+        values['PAD_APIKEY'] = 'filled'
+        self.assertEqual('filled', st._broker.value('pad', 'pad.apikey'))
+        st.close()
+
     def test_an_ordering_may_not_move_the_station_pin(self):
         # The implicit `station` row is what makes this rejectable: with
         # no row there is nothing to pin and the constraint would be

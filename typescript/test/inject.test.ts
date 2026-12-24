@@ -162,6 +162,54 @@ describe('inject', () => {
     ok('string' === typeof err && err.includes('[redacted]') && !err.includes(SENT), err)
   })
 
+  // One station over `providers`, and the credential each slug's request carries.
+  async function placed(providers: any[], slugs: string[], ready = () => {}) {
+    const st: any = new Station({
+      config: { station: 1, profiles: { default: { secrets: { providers } } } }, proxy: 'off',
+    })
+    ready()
+    const sent: string[] = []
+    for (const slug of slugs) {
+      const { client, ctx } = liveClient(slug, async (_f: any, url: string) => {
+        sent.push(url.split('token=')[1])
+        return { status: 200, headers: { get: () => null } }
+      })
+      featureBinding(ctx, { station: st })
+      const url = placedUrl(ctx)
+      await ctx.utility.fetcher({ client }, url, { url, method: 'GET', headers: {} })
+    }
+    const events = st.events()
+    st.close()
+    return { sent, events, scrub: (text: string) => st.broker.scrub(text) }
+  }
+
+  test('a memory store\'s number is sent as its text, and a null falls through', async () => {
+    const out = await placed([
+      { kind: 'memory', values: { JOPLIN_APIKEY: 12345678, SPARE_APIKEY: null } },
+      { kind: 'memory', values: { JOPLIN_APIKEY: 'weaker', SPARE_APIKEY: 'spare-key' } },
+    ], ['joplin', 'spare'])
+    deepStrictEqual(out.sent, ['12345678', 'spare-key'])
+    equal(out.events.filter((ev: any) => 'http' === ev.kind).length, 2)
+    ok(!JSON.stringify(out.events).includes('12345678'))
+    equal(out.scrub('k=12345678'), 'k=[redacted]')
+  })
+
+  test('a memory store reads a map the application fills in after open', async () => {
+    const values: any = { JOPLIN_APIKEY: null }
+    const out = await placed([{ kind: 'memory', values }], ['joplin'],
+      () => { values.JOPLIN_APIKEY = 'filled' })
+    deepStrictEqual(out.sent, ['filled'])
+  })
+
+  test('a provider object in the chain is handed on as it is', async () => {
+    class Held {
+      values = { JOPLIN_APIKEY: 7 }
+      describe() { return 'held' }
+      lookup(name: string) { return name + this.values.JOPLIN_APIKEY }
+    }
+    deepStrictEqual((await placed([new Held()], ['joplin'])).sent, ['joplin.apikey7'])
+  })
+
   test('connect keeps as and instance out of the SDK\'s own options', () => {
     let built: any = null
     class ClosedSDK {

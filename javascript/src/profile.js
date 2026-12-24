@@ -164,6 +164,17 @@ function sortedkeys(...maps) {
   return Array.from(keys).sort()
 }
 
+// sekreto's memory store hands a value on as the config holds it, and a
+// credential is text. A null is no value, and stays one.
+function textvalues(provider) {
+  const held = provider?.values
+  const kept = (v) => null == v || 'string' === typeof v
+  if (null == held || 'object' !== typeof held || Array.isArray(held) ||
+    'function' === typeof provider.lookup || Object.values(held).every(kept)) { return provider }
+  const texts = Object.entries(held).map(([k, v]) => [k, kept(v) ? v : String(v)])
+  return { ...provider, values: Object.fromEntries(texts) }
+}
+
 // Merge the base profile ('default') with the selected overlay.
 //
 // §3.3's total order for the two block levels, lowest precedence first:
@@ -183,8 +194,9 @@ function resolveProfile(config, profileName) {
   const base = profiles['default'] || {}
   const overlay = 'default' === profileName ? {} : (profiles[profileName] || {})
 
-  const providers = overlay.secrets?.providers ?? base.secrets?.providers ??
+  const chain = overlay.secrets?.providers ?? base.secrets?.providers ??
     [{ kind: 'env' }]
+  const providers = Array.isArray(chain) ? chain.map(textvalues) : chain
 
   // The api-level defaults in effect for this profile. A REPORT, not an
   // input to the instance merge below.

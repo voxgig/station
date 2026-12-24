@@ -76,6 +76,29 @@ func Number(n float64) string {
 	return string(text)
 }
 
+// String writes a value of Unmarshal's as String(value) does.
+func String(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return v
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return Number(v)
+	case []any:
+		texts := make([]string, len(v))
+		for i, one := range v {
+			if one != nil {
+				texts[i] = String(one)
+			}
+		}
+		return strings.Join(texts, ",")
+	}
+	return "[object Object]"
+}
+
 // Unmarshal is json.Unmarshal into a new value, but a struct takes a member
 // by the exact name its tag gives, and of a repeated one the last alone,
 // where encoding/json takes URL for url and merges objects of one name.

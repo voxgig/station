@@ -216,7 +216,8 @@ module VoxgigStation
     base = profiles['default'].is_a?(Hash) ? profiles['default'] : {}
     overlay = 'default' == profile_name ? {} : (profiles[profile_name].is_a?(Hash) ? profiles[profile_name] : {})
 
-    providers = providers_of(overlay) || providers_of(base) || [{ 'kind' => 'env' }]
+    providers = (providers_of(overlay) || providers_of(base) || [{ 'kind' => 'env' }])
+                .map { |provider| text_values(provider) }
 
     # Plugin raises its own error on a key outside the ref grammar, and a
     # profile resolved without validation must still refuse it as station.
@@ -333,6 +334,15 @@ module VoxgigStation
 
     p = secrets['providers']
     p.is_a?(Array) ? p : nil
+  end
+
+  # sekreto's memory store hands a value on as the config holds it, and a
+  # credential is text. A nil is no value, and stays one.
+  def text_values(provider)
+    held = provider.is_a?(Hash) ? provider['values'] : nil
+    return provider if !held.is_a?(Hash) || held.each_value.all? { |v| v.nil? || v.is_a?(String) }
+
+    provider.merge('values' => held.transform_values { |v| v.nil? ? nil : string_text(v) })
   end
 
   # The block that governs an instance: its own, else its api's.
