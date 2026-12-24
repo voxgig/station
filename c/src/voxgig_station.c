@@ -513,24 +513,44 @@ static void number_text(vxstn_sb* sb, double num) {
   }
 }
 
-/* String() of a scalar config value (descriptor normalization). Owned. */
+/* What String(value) gives in JavaScript, "" for no value. Owned. */
 char* vxstn_val_to_string(const vxstn_val* v) {
   vxstn_sb sb;
-  if (NULL == v) {
+  size_t i;
+  if (NULL == v || VXSTN_UNDEF == v->kind) {
     return vxstn_sdup("");
   }
   switch (v->kind) {
   case VXSTN_STR:
     return vxstn_sdup(v->str);
+  case VXSTN_NULL:
+    return vxstn_sdup("null");
   case VXSTN_BOOL:
     return vxstn_sdup(v->b ? "true" : "false");
   case VXSTN_NUM:
     vxstn_sb_init(&sb);
     number_text(&sb, v->num);
     return sb.buf;
+  case VXSTN_LIST:
+    vxstn_sb_init(&sb);
+    for (i = 0; i < v->len; i++) {
+      char* item = vxstn_val_to_string(vxstn_is_nil(v->items[i]) ? NULL : v->items[i]);
+      if (0 < i) {
+        vxstn_sb_putc(&sb, ',');
+      }
+      vxstn_sb_put(&sb, item);
+      free(item);
+    }
+    return sb.buf;
   default:
-    return vxstn_sdup("");
+    return vxstn_sdup("[object Object]");
   }
+}
+
+/* The text of a field for which 0 and false are none. Owned. */
+static char* text_or_none(const vxstn_val* v) {
+  bool none = NULL != v && ((VXSTN_BOOL == v->kind && !v->b) || (VXSTN_NUM == v->kind && 0 == v->num));
+  return vxstn_val_to_string(none ? NULL : v);
 }
 
 /* =========================================================================
@@ -1473,7 +1493,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   vxstn_val* warnings = vxstn_list();
   const vxstn_val* main_ = vxstn_getk(config, "main");
   const vxstn_val* options = vxstn_getk(config, "options");
-  const vxstn_val* slugv;
   const vxstn_val* optauth;
   const vxstn_val* entdefs;
   const vxstn_val* fdefs;
@@ -1491,12 +1510,12 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   const char** keys;
   size_t nkeys, i;
 
-  name = vxstn_is_str(vxstn_getk(main_, "name")) ? vxstn_sdup(vxstn_strval(vxstn_getk(main_, "name")))
-                                           : vxstn_val_to_string(vxstn_getk(main_, "name"));
+  name = text_or_none(vxstn_getk(main_, "name"));
 
-  slugv = vxstn_getk(main_, "slug");
-  if (NULL == slugv || (vxstn_is_str(slugv) && '\0' == slugv->str[0])) {
+  slug = vxstn_val_to_string(vxstn_getk(main_, "slug"));
+  if ('\0' == slug[0]) {
     vxstn_sb warn;
+    free(slug);
     slug = legacy_slug(name);
     vxstn_sb_init(&warn);
     vxstn_sb_put(&warn, "descriptor: legacy config has no main.slug; derived \"");
@@ -1507,8 +1526,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
       w->str = warn.buf;
       vxstn_list_push(warnings, w);
     }
-  } else {
-    slug = vxstn_val_to_string(slugv);
   }
 
   version = NULL == vxstn_getk(main_, "version") ? vxstn_sdup("0.0.0")
@@ -1522,7 +1539,7 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
     keys = vxstn_sortedkeys(svr, &nkeys);
     for (i = 0; i < nkeys; i++) {
       vxstn_val* entry = vxstn_map();
-      char* value = vxstn_val_to_string(vxstn_getk(svr, keys[i]));
+      char* value = vxstn_val_to_string(vxstn_map_get(svr, keys[i]));
       vxstn_map_set(entry, "name", vxstn_str(keys[i]));
       {
         vxstn_val* vv = val_new(VXSTN_STR);
@@ -1538,10 +1555,11 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
   auth_active = NULL != optauth;
   auth = vxstn_map();
   vxstn_map_set(auth, "active", vxstn_bool(auth_active));
-  vxstn_map_set(auth, "prefix",
-                auth_active && NULL != vxstn_getk(optauth, "prefix")
-                    ? vxstn_str(vxstn_strval(vxstn_getk(optauth, "prefix")))
-                    : vxstn_str(""));
+  {
+    vxstn_val* pv = val_new(VXSTN_STR);
+    pv->str = text_or_none(vxstn_getk(optauth, "prefix"));
+    vxstn_map_set(auth, "prefix", pv);
+  }
   {
     char* sn = vxstn_secretname_default(slug);
     vxstn_val* sv = val_new(VXSTN_STR);
@@ -1614,7 +1632,6 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
           vxstn_val* point;
           vxstn_val* params;
           const vxstn_val* parts;
-          const vxstn_val* pathv;
           const vxstn_val* sel;
           if (vxstn_is_nil(p)) {
             continue;
@@ -1634,19 +1651,18 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
             }
           }
           {
-            char* ms = vxstn_val_to_string(vxstn_getk(p, "method"));
+            char* ms = text_or_none(vxstn_getk(p, "method"));
             vxstn_val* mv = val_new(VXSTN_STR);
             mv->str = ms;
             vxstn_map_set(point, "method", mv);
           }
-          pathv = vxstn_getk(p, "orig");
-          if (NULL == pathv || (vxstn_is_str(pathv) && '\0' == pathv->str[0])) {
-            pathv = vxstn_getk(p, "path"); /* ts: p.orig || p.path - '' falls through */
-          }
           {
-            char* ps = vxstn_val_to_string(pathv);
             vxstn_val* pv = val_new(VXSTN_STR);
-            pv->str = ps;
+            pv->str = text_or_none(vxstn_getk(p, "orig"));
+            if ('\0' == pv->str[0]) {
+              free(pv->str);
+              pv->str = text_or_none(vxstn_getk(p, "path"));
+            }
             vxstn_map_set(point, "path", pv);
           }
           vxstn_map_set(point, "params", params);
@@ -1737,10 +1753,8 @@ vxstn_val* vxstn_normalize_descriptor(const vxstn_val* config,
     vxstn_map_set(descriptor, "target", tv);
   }
   {
-    char* base = NULL == vxstn_getk(options, "base") ? vxstn_sdup("")
-                                               : vxstn_val_to_string(vxstn_getk(options, "base"));
     vxstn_val* bv = val_new(VXSTN_STR);
-    bv->str = base;
+    bv->str = text_or_none(vxstn_getk(options, "base"));
     vxstn_map_set(descriptor, "base", bv);
   }
   vxstn_map_set(descriptor, "server", server);
@@ -3215,21 +3229,7 @@ void vxstn_binding_free(vxstn_binding* b) {
 /* A policy list joined with "," for the SDK's own `options.allow`, or
    NULL when the list is absent or empty. Owned. */
 static char* joinstrings(const vxstn_val* list) {
-  vxstn_sb sb;
-  size_t i;
-  if (!vxstn_is_list(list) || 0 == list->len) {
-    return NULL;
-  }
-  vxstn_sb_init(&sb);
-  for (i = 0; i < list->len; i++) {
-    char* item = vxstn_val_to_string(list->items[i]);
-    if (0 < i) {
-      vxstn_sb_putc(&sb, ',');
-    }
-    vxstn_sb_put(&sb, item);
-    free(item);
-  }
-  return sb.buf;
+  return vxstn_is_list(list) && 0 < list->len ? vxstn_val_to_string(list) : NULL;
 }
 
 /* design 7.4: THE DESCRIPTOR IS SHARED, because it describes the api
@@ -3246,18 +3246,18 @@ static char* joinstrings(const vxstn_val* list) {
    the first instance's feature map would make vxstn_descriptor_of
    construction-order-dependent. Borrowed - the station owns it. */
 static const vxstn_desc_entry* describe(vxstn_station* st, const vxstn_val* config) {
-  const char* slug = vxstn_strval(vxstn_getk(vxstn_getk(config, "main"), "slug"));
+  char* slug = vxstn_val_to_string(vxstn_getk(vxstn_getk(config, "main"), "slug"));
   vxstn_desc_entry* entry;
   vxstn_val* warnings = NULL;
   size_t i;
 
-  if ('\0' != slug[0]) {
-    for (i = 0; i < st->ndescriptors; i++) {
-      if (0 == strcmp(st->descriptors[i].api, slug)) {
-        return &st->descriptors[i];
-      }
+  for (i = 0; i < st->ndescriptors; i++) {
+    if ('\0' != slug[0] && 0 == strcmp(st->descriptors[i].api, slug)) {
+      free(slug);
+      return &st->descriptors[i];
     }
   }
+  free(slug);
 
   st->descriptors = (vxstn_desc_entry*)realloc(
       st->descriptors, (st->ndescriptors + 1) * sizeof(vxstn_desc_entry));

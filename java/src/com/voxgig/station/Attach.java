@@ -605,22 +605,29 @@ public final class Attach {
       if (raw instanceof List) {
         List<String> texts = new ArrayList<>();
         for (Object item : (List<Object>) raw) {
-          texts.add(headerText(item));
+          texts.add(stringText(item));
         }
         out.put(header.getKey(), texts);
       } else {
-        out.put(header.getKey(), headerText(raw));
+        out.put(header.getKey(), stringText(raw));
       }
     }
     return out;
   }
 
-  // What String(value) gives in the canonical, for the values a header holds.
-  static String headerText(Object raw) {
+  // What String(value) gives in JavaScript, for a value JSON can hold.
+  static String stringText(Object raw) {
     if (raw instanceof Number) {
       return numberText((Number) raw);
     }
-    return String.valueOf(raw);
+    if (raw instanceof List) {
+      List<String> texts = new ArrayList<>();
+      for (Object one : (List<Object>) raw) {
+        texts.add(null == one ? "" : stringText(one));
+      }
+      return String.join(",", texts);
+    }
+    return raw instanceof Map ? "[object Object]" : String.valueOf(raw);
   }
 
   // The Number::toString of the canonical's language, of the double nearest

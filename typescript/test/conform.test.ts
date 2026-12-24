@@ -67,10 +67,10 @@ const DRIVERS: Record<string, (vin: any) => any> = {
     substitute(vin.url, vin.headers, vin.placeholder, vin.value),
 
   descriptor: (vin) =>
-    normalizeDescriptor(vin.config, vin.feature).descriptor,
+    normalizeDescriptor(denull(vin.config), vin.feature).descriptor,
 
   descriptorwarnings: (vin) =>
-    normalizeDescriptor(vin.config, vin.feature).warnings.length,
+    normalizeDescriptor(denull(vin.config), vin.feature).warnings.length,
 
   canonical: (vin) => canonicalSerialize(denull(vin)),
 

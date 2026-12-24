@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -681,21 +682,25 @@ namespace Voxgig.Station
                     var texts = new List<object>();
                     foreach (object item in items)
                     {
-                        texts.Add(HeaderText(item));
+                        texts.Add(StringText(item));
                     }
                     out_[header.Key] = texts;
                 }
                 else
                 {
-                    out_[header.Key] = HeaderText(header.Value);
+                    out_[header.Key] = StringText(header.Value);
                 }
             }
             return out_;
         }
 
-        // What String(value) gives in the canonical, for the values a header holds.
-        internal static string HeaderText(object raw)
+        // What String(value) gives in JavaScript, for a value JSON can hold.
+        internal static string StringText(object raw)
         {
+            if (null == raw)
+            {
+                return "null";
+            }
             if (raw is bool flag)
             {
                 return flag ? "true" : "false";
@@ -704,16 +709,19 @@ namespace Voxgig.Station
             {
                 return NumberText(raw);
             }
-            return Convert.ToString(raw, CultureInfo.InvariantCulture);
+            if (raw is IDictionary)
+            {
+                return "[object Object]";
+            }
+            return raw is IList list
+                ? string.Join(",", list.Cast<object>().Select(one => null == one ? "" : StringText(one)))
+                : Convert.ToString(raw, CultureInfo.InvariantCulture);
         }
 
-        // The Number::toString of the canonical's language.
+        // The Number::toString of the canonical's language, of the double
+        // nearest the number.
         internal static string NumberText(object raw)
         {
-            if (!(raw is double || raw is float || raw is decimal))
-            {
-                return Convert.ToString(raw, CultureInfo.InvariantCulture);
-            }
             double value = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
             if (double.IsNaN(value))
             {

@@ -78,9 +78,9 @@ end
 -- Bridges between omni's value model (u.map/u.list/u.NULL) and the
 -- library's (plain tables tagged st.map/st.list, st.NULL). Spec nulls
 -- arrive as omni's NULL sentinel (or NULLMARK); restore them so a
--- subject sees what the spec means - kept for `canonical` (st.NULL),
--- dropped for config-shaped inputs (absent), exactly as the ts/rb
--- conform tests denull.
+-- subject sees what the spec means - kept for `canonical` and an SDK's
+-- config (st.NULL), dropped for other config-shaped inputs (absent),
+-- exactly as the ts/rb conform tests denull.
 -- ---------------------------------------------------------------------
 
 local function tostation(val, keepnull)
@@ -552,14 +552,14 @@ local DRIVERS = {
   end },
 
   { 'descriptor', function(vin)
-    local config = tostation(u.get(vin, 'config'), false)
+    local config = tostation(u.get(vin, 'config'), true)
     local feature = tostation(u.get(vin, 'feature'), false)
     local descriptor = st.normalize_descriptor(config, feature)
     return toomni(descriptor)
   end },
 
   { 'descriptorwarnings', function(vin)
-    local config = tostation(u.get(vin, 'config'), false)
+    local config = tostation(u.get(vin, 'config'), true)
     local feature = tostation(u.get(vin, 'feature'), false)
     local _, warnings = st.normalize_descriptor(config, feature)
     return #warnings

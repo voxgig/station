@@ -12,6 +12,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'attach.dart';
+import 'descriptor.dart' show jsString;
 
 // Refused before a byte left the process, so a direct send cannot repeat it.
 const Set<String> UNDELIVERED = {

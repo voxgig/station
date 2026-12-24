@@ -19,7 +19,6 @@ import '../lib/src/attach.dart'
         hex,
         hmacSha256,
         httpBase,
-        jsString,
         newNonce,
         opening,
         proof,
@@ -28,6 +27,7 @@ import '../lib/src/attach.dart'
         textOf,
         tokenPath,
         utf8Text;
+import '../lib/src/descriptor.dart' show jsString;
 import '../lib/src/proxylink.dart' show describe;
 
 import 'declarative.dart' show featureEntry;

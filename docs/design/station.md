@@ -711,6 +711,16 @@ corpus pins each rule with an entry in sdkgen's own shape
 (`descriptor#sdkgen-shape`, `#field-kinds`, `#auth-in-query`,
 `#auth-renamed-header`).
 
+**A value that is not text.** A text field holds what JavaScript's
+`String(value)` gives for one, in every language: `true`, `null`, a
+number with the fewest digits, a list's items joined with commas, and
+`[object Object]` for a map. In `name`, `base`, the auth `prefix` and a
+point's `method` and `path`, null, `false` and 0 are none, so such an
+`orig` leaves the path to the config's `path`. An absent `version` or
+`target` is its sentinel, and a slug with no text is derived from the
+name. The corpus pins each rule, from
+`descriptor#booleans-and-null-as-text` on.
+
 **Canonical form.** "Byte-equivalent descriptors across languages" is
 only meaningful with a serialization spec, so descriptor v1 defines
 one: UTF-8, object keys sorted bytewise, no insignificant whitespace,

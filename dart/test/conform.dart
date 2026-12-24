@@ -92,12 +92,12 @@ dynamic SUBSTITUTE(List<dynamic> args) {
 
 dynamic DESCRIPTOR(List<dynamic> args) {
   final vin = args[0];
-  return normalizeDescriptor(vin['config'], vin['feature']).descriptor;
+  return normalizeDescriptor(denull(vin['config']), vin['feature']).descriptor;
 }
 
 dynamic DESCRIPTORWARNINGS(List<dynamic> args) {
   final vin = args[0];
-  return normalizeDescriptor(vin['config'], vin['feature']).warnings.length;
+  return normalizeDescriptor(denull(vin['config']), vin['feature']).warnings.length;
 }
 
 dynamic CANONICAL(List<dynamic> args) => canonicalSerialize(denull(args[0]));

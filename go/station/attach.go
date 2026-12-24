@@ -520,13 +520,23 @@ func envelopeHeaders(headers map[string]any) map[string]any {
 	return out
 }
 
-// What String(value) gives in the canonical, for the values a header holds.
+// What String(value) gives in JavaScript, for a value JSON can hold.
 func stringText(raw any) string {
 	switch value := raw.(type) {
 	case string:
 		return value
 	case nil:
 		return "null"
+	case []any:
+		texts := make([]string, len(value))
+		for i, one := range value {
+			if nil != one {
+				texts[i] = stringText(one)
+			}
+		}
+		return strings.Join(texts, ",")
+	case map[string]any:
+		return "[object Object]"
 	}
 	if num, is := tonum(raw); is {
 		return numberText(num)

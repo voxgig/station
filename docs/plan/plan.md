@@ -316,12 +316,16 @@ every language, and can ship in 0.3.x:
   wrong credential names, and with it set to German, c and cpp read
   `1.5` as 1. Each answers the same in every language now (W2.29).
 - Found while W2.29's corpus entries were written, with no issue: where
-  a descriptor's text field holds a number or a boolean, every port but
-  javascript writes some of them otherwise than the canonical (W2.30).
+  a descriptor's text field held a number or a boolean, every port but
+  javascript wrote some of them otherwise than the canonical. Each
+  writes JavaScript's `String(value)` now (W2.30).
 - Found while W2.28's daemon part was prepared, with no issue: the
   daemon sent a path parameter of `.` or `..`, which a generated SDK
   refuses, so that a server read the path as another route. It refuses
   one now (W2.31).
+- Found while W2.30 was prepared, with no issue: a memory store's value
+  that is a number or a boolean reaches the canonical's scrub as it is,
+  which raises (W2.32).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

@@ -80,12 +80,12 @@ internal static partial class Program
 
     private static readonly Subject DESCRIPTOR = args =>
         Voxgig.Station.Descriptor.NormalizeDescriptor(
-            Descriptor.GetProp(args[0], "config"),
+            Denull(Descriptor.GetProp(args[0], "config")),
             Descriptor.GetProp(args[0], "feature")).Descriptor;
 
     private static readonly Subject DESCWARN = args =>
         Voxgig.Station.Descriptor.NormalizeDescriptor(
-            Descriptor.GetProp(args[0], "config"),
+            Denull(Descriptor.GetProp(args[0], "config")),
             Descriptor.GetProp(args[0], "feature")).Warnings.Count;
 
     // Spec nulls arrive as omni's NULLMARK sentinel; restore them so the

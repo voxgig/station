@@ -4,16 +4,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
-/// This value as a string, the way the canonical port's String() renders
-/// it: strings verbatim, a number as String writes it, everything else as
-/// compact JSON. sekreto's own `Json` had this as a method; plugin's
-/// `Value`, which replaced it (sekreto 43eb579), does not - `json()` is the
-/// only renderer, and it quotes strings.
-pub fn jtextof(val: &Json) -> String {
-    match val {
+/// What String(value) gives in JavaScript, for a value JSON can hold.
+pub fn js_string(value: &Json) -> String {
+    match value {
         Json::Str(text) => text.clone(),
         Json::Num(num) => js_number(*num),
-        other => other.json(),
+        Json::Bool(flag) => flag.to_string(),
+        Json::Null => "null".to_string(),
+        Json::List(items) => {
+            let texts: Vec<String> = items
+                .iter()
+                .map(|item| match item {
+                    Json::Null => String::new(),
+                    other => js_string(other),
+                })
+                .collect();
+            texts.join(",")
+        }
+        Json::Map(_) | Json::Opaque(_) => "[object Object]".to_string(),
     }
 }
 

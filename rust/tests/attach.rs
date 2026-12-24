@@ -20,9 +20,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use voxgig_station::attach::{
-    app_name, envelope_of, http_base, js_string, lossy_text, new_nonce, opening, proof, read_token,
+    app_name, envelope_of, http_base, lossy_text, new_nonce, opening, proof, read_token,
     token_path, FLUSH_DELAY,
 };
+use voxgig_station::jsonx::js_string;
 use voxgig_station::proxylink::{describe, exchange, resolve, Exchanged, ProxyLink, Reason};
 use voxgig_station::{
     bind, canonical_serialize, encode_query_value, jget, jobj, jstr, reset_factories, BindSpec,

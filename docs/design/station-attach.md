@@ -239,7 +239,10 @@ Station-Credential: <value>   (R1, a credential in the URL query)
 ```
 
 The envelope's `method` is the request's in upper case, and `GET`
-where the request names none or an empty one.
+where the request names none or an empty one. A header's value that is
+not text travels as JavaScript's `String(value)` gives it, a list as a
+list of such texts, and a header with no value stays behind
+(`envelope#request-headers-as-text`).
 
 **R1, `resolve: library`.** The library resolves the secret and places
 it in the envelope's headers, as it does before sending directly.

@@ -973,7 +973,7 @@ int main(int argc, char** argv) {
         {1234567.5, "1234567.5"},
     };
     for (const auto& c : strings) {
-      checkeq(vs::scalar_str(vs::Jval::num(c.first)), c.second, "String() " + c.second);
+      checkeq(vs::string_text(vs::Jval::num(c.first)), c.second, "String() " + c.second);
     }
   });
 

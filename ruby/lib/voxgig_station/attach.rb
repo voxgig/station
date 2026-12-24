@@ -295,18 +295,10 @@ module VoxgigStation
       headers.each do |name, value|
         next if value.nil? || 'accept-encoding' == name.to_s.downcase
 
-        out[name.to_s] = value.is_a?(Array) ? value.map { |item| header_text(item) } : header_text(value)
+        text = VoxgigStation.method(:string_text)
+        out[name.to_s] = value.is_a?(Array) ? value.map(&text) : text.call(value)
       end
       out
-    end
-
-    # What String(value) gives in the canonical, for the values a header holds.
-    def header_text(value)
-      return value if value.is_a?(String)
-      return 'null' if value.nil?
-      return VoxgigStation.number_text(value) if value.is_a?(Integer) || value.is_a?(Float)
-
-      value.to_s
     end
 
     def gemspec_name(folder)

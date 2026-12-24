@@ -81,7 +81,7 @@ fn s2o(val: &Json) -> OJson {
             }
             OJson::Map(out)
         }
-        // Never reached - see jsonx::jtextof's note on Opaque. Nothing a
+        // Never reached, as no JSON text gives an Opaque. Nothing a
         // driver returns is a host object, and omni has no spelling for
         // one, so the comparison sees the absent value it would anyway.
         Json::Opaque(_) => OJson::Null,
@@ -913,7 +913,7 @@ fn drivers() -> Vec<(&'static str, Subject)> {
                 .flatten()
                 .filter_map(|pair| match pair {
                     Json::List(two) if 2 == two.len() => {
-                        Some((voxgig_station::jsonx::jtextof(&two[0]), voxgig_station::jsonx::jtextof(&two[1])))
+                        Some((voxgig_station::jsonx::js_string(&two[0]), voxgig_station::jsonx::js_string(&two[1])))
                     }
                     _ => None,
                 })

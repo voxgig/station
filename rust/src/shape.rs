@@ -621,7 +621,7 @@ pub fn json_to_value(val: &Json) -> Value {
                 .iter()
                 .map(|(key, entry)| (key.clone(), json_to_value(entry))),
         ),
-        // Never reached - see jsonx::jtextof's note on Opaque. struct has
+        // Never reached, as no JSON text gives an Opaque. struct has
         // no counterpart for a host object, and Null is the one spelling
         Json::Opaque(_) => Value::Null,
     }

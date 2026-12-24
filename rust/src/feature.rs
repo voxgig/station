@@ -6,7 +6,7 @@ use voxgig_sekreto::voxgig_plugin::value::Value as Json;
 
 use crate::descriptor::canonical_serialize;
 use crate::error::StationError;
-use crate::jsonx::{jget, jmap, jobj, jtextof};
+use crate::jsonx::{jget, jmap, jobj, js_string};
 
 // ---------------------------------------------------------------------
 // §8.3 - the merge
@@ -237,8 +237,8 @@ fn ranks(band: &[f64]) -> Vec<f64> {
 fn listof(val: Option<&Json>) -> Vec<String> {
     match val {
         None | Some(Json::Null) => Vec::new(),
-        Some(Json::List(items)) => items.iter().map(jtextof).collect(),
-        Some(other) => vec![jtextof(other)],
+        Some(Json::List(items)) => items.iter().map(js_string).collect(),
+        Some(other) => vec![js_string(other)],
     }
 }
 
