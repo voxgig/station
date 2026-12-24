@@ -1,8 +1,9 @@
 // RUN: make test   (or: swift test)
 //
 // Focused unit cases: the station mechanics the corpus cannot reach
-// without an SDK - the event ring, the env-only broker's miss-vs-error
-// and floor-less scrub, the binding guards, and the transport
+// without an SDK - the event ring, the broker's miss-vs-error and
+// floor-less scrub (SecretsTest.swift holds the rest of the broker's
+// cases), the binding guards, and the transport
 // middleware's injection plan (the copy-on-inject CLONE itself is the
 // generated adapter's one physical duty, exercised in the consumer
 // end-to-end flow; what these cases pin is that the caller's header map
@@ -17,9 +18,8 @@ import XCTest
 #endif
 
 // A station over an in-memory profile, isolated from the ambient
-// instance and from any station.json on disk. Secrets ride the process
-// environment - the env provider is the only one this port has (station
-// design 2.2).
+// instance and from any station.json on disk. Its secrets come from the
+// process environment.
 func memStation(_ plugin: SJson? = nil, proxy: String? = nil) throws -> Station {
   var profile: [String: SJson] = [
     "secrets": .map(["providers": .list([.map(["kind": .str("env")])])])
@@ -194,7 +194,7 @@ final class StationTest: XCTestCase {
     setenv("A_APIKEY", "xy", 1)
     defer { unsetenv("A_APIKEY") }
 
-    let broker = SecretBroker(.list([.map(["kind": .str("env")])]))
+    let broker = try SecretBroker(.list([.map(["kind": .str("env")])]))
     XCTAssertEqual("xy", try broker.value("a", "a.apikey"), "resolves from env")
     // Exact-value scrub, even below sekreto's four-character floor.
     XCTAssertEqual("k=[redacted];", broker.scrub("k=xy;"), "floor-less scrub")
@@ -207,15 +207,15 @@ final class StationTest: XCTestCase {
     }
   }
 
-  func testBrokerScrubMatchesEveryFormAgainstTheOriginalText() {
+  func testBrokerScrubMatchesEveryFormAgainstTheOriginalText() throws {
     for held in [["%", "secret!"], ["secret!", "%"]] {
-      let broker = SecretBroker(.null)
+      let broker = try SecretBroker(.null)
       broker.hoist("a", held[0])
       broker.hoist("b", held[1])
       XCTAssertEqual(
         "token=[redacted]", broker.scrub("token=secret%21"), held.joined(separator: " "))
     }
-    let broker = SecretBroker(.null)
+    let broker = try SecretBroker(.null)
     broker.hoist("a", "ab!")
     broker.hoist("b", "!c")
     XCTAssertEqual(
@@ -223,31 +223,11 @@ final class StationTest: XCTestCase {
       "forms that overlap in the text are one span")
   }
 
-  func testBrokerRefusesNonEnvProviderKinds() {
-    // Env-only honesty (design 2.2/5.2): a store this port cannot answer
-    // from is an ERROR, never a fall-through to a weaker store.
-    let broker = SecretBroker(
-      .list([
-        .map(["kind": .str("hashicorp"), "addr": .str("https://v")]),
-        .map(["kind": .str("env")]),
-      ]))
-    do {
-      _ = try broker.value("a", "a.apikey")
-      XCTFail("non-env provider must refuse")
-    } catch let err as StationError {
-      XCTAssertEqual("station_secret_error", err.code, "refusal code")
-      XCTAssertTrue(err.message.contains("no swift sekreto port"), "says so")
-    } catch {
-      XCTFail("unexpected error type")
-    }
-    XCTAssertEqual(["hashicorp"], broker.unsupportedKinds(), "kinds listed")
-  }
-
   func testBrokerRefreshDropsCacheKeepsHoisted() throws {
     setenv("A_APIKEY", "one", 1)
     defer { unsetenv("A_APIKEY") }
 
-    let broker = SecretBroker(.null)
+    let broker = try SecretBroker(.null)
     XCTAssertEqual("one", try broker.value("a", "a.apikey"))
     setenv("A_APIKEY", "two", 1)
     XCTAssertEqual("one", try broker.value("a", "a.apikey"), "cached")
@@ -303,8 +283,8 @@ final class StationTest: XCTestCase {
     XCTAssertEqual(["prefix"], calleropts.map { Array($0.keys) }, "the entry keeps no key")
   }
 
-  func testDumpShowsNoHeldValue() {
-    let broker = SecretBroker(.null)
+  func testDumpShowsNoHeldValue() throws {
+    let broker = try SecretBroker(.null)
     broker.hoist("test-plug", "exposure-key-101")
     var shown = ""
     dump(broker, to: &shown)
@@ -1132,25 +1112,6 @@ final class StationTest: XCTestCase {
     } catch let err as StationError {
       XCTAssertEqual("station_no_proxy", err.code, "no proxy code")
     }
-  }
-
-  func testEnvOnlyChainIsSaidAtConstruction() throws {
-    let st = try Station(
-      .map([
-        "config": .map([
-          "station": .num(1),
-          "profiles": .map([
-            "default": .map([
-              "secrets": .map([
-                "providers": .list([
-                  .map(["kind": .str("hashicorp"), "addr": .str("https://v")])
-                ])
-              ])
-            ])
-          ]),
-        ])
-      ]))
-    XCTAssertTrue(hasWarn(st, "no swift sekreto port"), "env-only chain said at construction")
   }
 
   func testCloseWarnsOfADeclaredInstanceNeverBuilt() throws {

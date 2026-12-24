@@ -1,33 +1,17 @@
-// The secret broker (station design 5): a resolver names a secret,
-// station places the value where the application cannot reach it. The
-// broker holds resolved values privately - they never enter options,
+// The secret broker (station design 5): sekreto resolves, station places.
+// The broker holds resolved values privately - they never enter options,
 // events, or captures; the SDK sees only the placeholder.
 //
-// A port of typescript/src/secrets.ts, which is canonical - with the one
-// honest divergence the tier table (station design 2.2) requires: **no
-// Swift sekreto port exists, so this library is env-only for secrets and
-// says so.** It reads the process environment directly under the envtoken
-// name - the one provider that needs no library - and refuses, rather
-// than pretends, when a chain names any other store:
-//
-//   - an `env` provider that does not hold the name is a MISS and the
-//     chain carries on (station_secret_no_value when every store missed);
-//   - any non-env provider kind is a store this port CANNOT ANSWER from,
-//     which per station design 5.2 is an error (station_secret_error),
-//     never a fall-through - skipping it would quietly reach for a
-//     weaker store.
-//
-// The permanent fix is a sekreto Swift port, contributed to sekreto
-// (station design 18); until then, attached-mode proxy-side resolution is
-// the path to vaults for Swift apps, and this broker covers exactly solo.
-//
-// The two sekreto name rules this port needs are restated here EXACTLY
-// once (sekreto typescript/src/Sekreto.ts validname/envkey - the corpus
-// `secretname` section pins the round-trip): a name is dot-separated
-// segments of [a-z0-9_]+, and its env key joins the segments with '_' and
-// upper-cases.
+// A port of typescript/src/secrets.ts, which is canonical, over the copy
+// of sekreto's Swift port in Sources/vendor/.
 
 import Foundation
+import VoxgigStationPlugin
+import VoxgigStationSekreto
+
+#if os(macOS) || os(Linux)
+  import VoxgigStationSekretoPlugins
+#endif
 
 #if canImport(Glibc)
   import Glibc
@@ -250,32 +234,46 @@ public final class SecretBroker {
 
   /// sekreto's validname: dot-separated lowercase segments of [a-z0-9_]+.
   public static func validname(_ name: String?) -> Bool {
-    guard let name = name, !name.isEmpty else { return false }
-    for segment in name.split(separator: ".", omittingEmptySubsequences: false) {
-      if segment.isEmpty {
-        return false
-      }
-      for scalar in segment.unicodeScalars {
-        let ok = ("a" <= scalar && scalar <= "z") || ("0" <= scalar && scalar <= "9")
-          || "_" == scalar
-        if !ok {
-          return false
-        }
-      }
-    }
-    return true
+    return VoxgigStationSekreto.validname(name)
   }
 
   /// sekreto's envkey: 'voxgig_solardemo.apikey' -> 'VOXGIG_SOLARDEMO_APIKEY'.
-  public static func envkey(_ name: String, _ prefix: String = "") -> String {
-    return prefix + name.split(separator: ".", omittingEmptySubsequences: false)
-      .joined(separator: "_").uppercased()
+  public static func envkey(_ name: String, _ prefix: String = "") throws -> String {
+    do {
+      return try VoxgigStationSekreto.envkey(name, prefix)
+    } catch {
+      throw StationError("station_secret_error", "\(error)")
+    }
   }
 
-  // The provider chain, in sekreto's own declarative ProviderSpec form
-  // (design 5.2). An empty or absent chain is the default
-  // [{kind: 'env'}] - today's behaviour.
-  private let providers: [Json]
+  // Every kind sekreto has: the profile, not the code, chooses the chain.
+  #if os(macOS) || os(Linux)
+    private static let kinds = allplugins
+  #else
+    private static let kinds: [Definition] = []
+  #endif
+
+  // sekreto reads a null among a store's values as an empty credential. A
+  // `kv` that is no whole number it reads as version 2, or, past an Int,
+  // stops the process.
+  private static func spec(_ provider: Json) throws -> ProviderSpec {
+    var fields = provider.asMap ?? [:]
+    let kv = fields.removeValue(forKey: "kv") ?? .null
+    if let values = fields["values"]?.asMap {
+      fields["values"] = .map(values.filter { !$0.value.isNull })
+    }
+    var spec = specof(Profile.toPlugin(.map(fields)))
+    spec.kv = kv.asNum.flatMap { Int(exactly: $0) }
+    if "hashicorp" == spec.kind, nil == spec.kv, !kv.isNull {
+      throw SekretoError(
+        "sekreto: hashicorp: unsupported kv version: " + Attach.stringText(kv))
+    }
+    return spec
+  }
+
+  // sekreto's port takes one caller at a time, so the gate is held for a
+  // whole lookup.
+  private let sekreto: Sekreto
 
   // Resident credentials construction took out, by instance and position
   // (design 3.6); resolved values, by secret name.
@@ -287,11 +285,16 @@ public final class SecretBroker {
 
   private let gate = NSLock()
 
-  public init(_ providerSpecs: Json) {
-    if let list = providerSpecs.asList, !list.isEmpty {
-      providers = list
-    } else {
-      providers = [.map(["kind": .str("env")])]
+  /// The broker over a profile's provider chain, in sekreto's own
+  /// declarative form (design 5.2), and the environment without one. A
+  /// chain sekreto refuses to build is station_secret_error.
+  public init(_ providerSpecs: Json) throws {
+    do {
+      sekreto = try Sekreto(
+        specs: (providerSpecs.asList ?? [.map(["kind": .str("env")])]).map(SecretBroker.spec),
+        plugins: SecretBroker.kinds, cache: false)
+    } catch {
+      throw StationError("station_secret_error", "\(error)")
     }
   }
 
@@ -337,56 +340,29 @@ public final class SecretBroker {
       return cached
     }
 
-    guard SecretBroker.validname(name) else {
+    let found: String?
+    do {
+      found = try sekreto.tryget(name)
+    } catch {
+      throw StationError("station_secret_error", "\(error)")
+    }
+    guard let value = found else {
       throw StationError(
-        "station_secret_error",
-        "invalid secret name (sekreto name rules): \"" + name + "\"")
+        "station_secret_no_value",
+        "no store had \"" + name + "\" for plugin \"" + slug + "\"")
     }
-
-    for provider in providers {
-      let kind = provider.get("kind").asStr
-      guard "env" == kind else {
-        throw StationError(
-          "station_secret_error",
-          "provider kind \"" + (kind ?? "") + "\" is unavailable: no swift sekreto "
-            + "port exists, so solo mode is env-only (§2.2); the "
-            + "chain stops here rather than falling through to a weaker store "
-            + "(§5.2)")
-      }
-      let prefix = provider.get("prefix").asStr ?? ""
-      if let found = SecretBroker.envValue(SecretBroker.envkey(name, prefix)) {
-        cache[name] = found
-        keep(found)
-        return found
-      }
-    }
-
-    throw StationError(
-      "station_secret_no_value",
-      "no store had \"" + name + "\" for plugin \"" + slug + "\"")
-  }
-
-  /// The provider kinds this env-only port cannot serve, for the says-so
-  /// warning at construction (design 2.2).
-  public func unsupportedKinds() -> [String] {
-    var out: [String] = []
-    for provider in providers {
-      let kind = provider.get("kind").asStr ?? ""
-      if "env" != kind && !out.contains(kind) {
-        out.append(kind)
-      }
-    }
-    return out
+    cache[name] = value
+    keep(value)
+    return value
   }
 
   /// Exact-value scrub, deliberately WITHOUT sekreto's four-character
   /// readability floor (design 7 as revised): on boundaries where the
   /// promise is absolute, every held value is scrubbed whatever its
-  /// length. There is no sekreto instance underneath this env-only
-  /// broker, so the held list is the complete set of values ever
-  /// resolved or hoisted - nothing more to delegate to. Every form is
-  /// matched against the original text and the union of the matches
-  /// redacted, so no replacement can hide another form.
+  /// length. Every form is matched against the original text and the
+  /// union of the matches redacted, so no replacement can hide another
+  /// form. sekreto's redact runs second; run first, it could split an
+  /// encoded form.
   public func scrub(_ text: String) -> String {
     gate.lock()
     defer { gate.unlock() }
@@ -421,7 +397,7 @@ public final class SecretBroker {
       out += Array("[redacted]".utf8)
       i = stop
     }
-    return String(decoding: out, as: UTF8.self)
+    return sekreto.redact(String(decoding: out, as: UTF8.self))
   }
 
   /// Drop the cache so the next resolve asks the stores again (rotation
@@ -430,6 +406,7 @@ public final class SecretBroker {
   public func refresh() {
     gate.lock()
     defer { gate.unlock() }
+    sekreto.refresh()
     cache.removeAll()
   }
 

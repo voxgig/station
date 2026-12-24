@@ -640,7 +640,7 @@ func drivers() -> [(String, Subject)] {
     return OJson.mapOf([
       ("envtoken", .str(Descriptor.envToken(slug))),
       ("secretname", .str(secretname)),
-      ("envkey", .str(SecretBroker.envkey(secretname))),
+      ("envkey", .str(try SecretBroker.envkey(secretname))),
     ])
   }
 

@@ -45,6 +45,14 @@ transform reaches the copy of plugin from the copy of sekreto. The plugin
 copy is compared with the plugin checkout as it stands, as the perl
 payload's is, because CI takes plugin unpinned.
 
+The swift library carries sekreto's swift port, under
+`swift/Sources/vendor`, read out of git at SEKRETO_SWIFT_COMMIT and
+stamped the same way: the port is sources with no manifest, so SwiftPM
+cannot take it. One transform renames the modules it imports, as an SDK
+generated with secrets builds targets named `VoxgigPlugin` and `Sekreto`
+of its own, and SwiftPM takes one target of a name in a build. Another
+applies station's own repairs of that port, SWIFT_REPAIRS.
+
 The c payload carries plugin too, in `plugin/`: the five files of its C
 host that station's ref grammar, feature order and option ladder call,
 compared with the checkout the same way. A generated SDK compiles plugin
@@ -308,6 +316,146 @@ def plugin_dart_stamp(text, path):
         + text, path)
 
 
+# --- sekreto's swift port, pinned ------------------------------------
+
+SEKRETO_SWIFT_COMMIT = '32b83acba90a8e4199be96f56d0cdd5f636c5dfb'
+SVENDOR = os.path.join(HERE, 'swift', 'Sources', 'vendor')
+
+# sekreto's module names, and the targets swift/Package.swift builds in
+# their place. The class `Sekreto` keeps its name, so that module is
+# renamed only where an import names it.
+SWIFT_PLUGIN_RE = re.compile(r'\bVoxgigPlugin\b')
+SWIFT_SEKRETO_RE = re.compile(r'^([ \t]*import[ \t]+)Sekreto\b', re.M)
+SWIFT_IMPORT_RE = re.compile(
+    r'^[ \t]*(?:@\w+[ \t]+)*import[ \t]+'
+    r'(?:(?:struct|class|enum|protocol|typealias|func|let|var)[ \t]+)?(\w+)',
+    re.M)
+SWIFT_MODULES = frozenset([
+    'Dispatch', 'Foundation', 'FoundationNetworking',
+    'VoxgigStationPlugin', 'VoxgigStationSekreto'])
+
+
+def swift_modules(text, path):
+    text = SWIFT_PLUGIN_RE.sub('VoxgigStationPlugin', text)
+    text = SWIFT_SEKRETO_RE.sub(r'\1VoxgigStationSekreto', text)
+    for module in SWIFT_IMPORT_RE.findall(text):
+        if module not in SWIFT_MODULES:
+            raise SystemExit('vendor: %s imports %s, which the station '
+                             'package does not build' % (path, module))
+    return text
+
+
+# Faults of sekreto's Swift port that station repairs in its copy, by
+# their rows in docs/plan/upstream.md. The text a repair replaces must be
+# there once, so a pin that moves past it fails here, and the repair goes.
+SWIFT_REPAIRS = {
+    'swift/src/Json.swift': ('sekreto-18, sekreto-21', [
+        ('Reader(Array(text))', 'Reader(Array(text.unicodeScalars))'),
+        ('    let text: [Character]\n', '    let text: [Unicode.Scalar]\n'),
+        ('init(_ text: [Character])', 'init(_ text: [Unicode.Scalar])'),
+        ('for expect in want {', 'for expect in want.unicodeScalars {'),
+        ('          out.append(ch)\n',
+         '          out.unicodeScalars.append(ch)\n'),
+        ("""\
+          guard at + 4 <= text.count else { return nil }
+          let digits = String(text[at..<(at + 4)])
+          at += 4
+          guard let code = UInt32(digits, radix: 16), let scalar = Unicode.Scalar(code) else {
+            return nil
+          }
+          out.append(Character(scalar))
+""", """\
+          guard let scalar = unicode() else { return nil }
+          out.unicodeScalars.append(scalar)
+"""),
+        ("""\
+    mutating func num() -> Json? {
+""", """\
+    /// The rest of a `\\u` escape as one scalar. A high surrogate joins the
+    /// low one escaped after it; a half on its own is U+FFFD.
+    mutating func unicode() -> Unicode.Scalar? {
+      guard var code = hexunit(at) else { return nil }
+      at += 4
+
+      if 0xD800 <= code, 0xDBFF >= code, at + 1 < text.count,
+        "\\\\" == text[at], "u" == text[at + 1],
+        let low = hexunit(at + 2), 0xDC00 <= low, 0xDFFF >= low
+      {
+        at += 6
+        code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+      }
+
+      return Unicode.Scalar(code) ?? "\\u{FFFD}"
+    }
+
+    /// Four hex digits as one UTF-16 code unit.
+    func hexunit(_ from: Int) -> UInt32? {
+      guard from + 4 <= text.count else { return nil }
+      var code: UInt32 = 0
+      for ch in text[from..<(from + 4)] {
+        guard let digit = UInt32(String(ch), radix: 16) else { return nil }
+        code = code * 16 + digit
+      }
+      return code
+    }
+
+    mutating func num() -> Json? {
+"""),
+        ('if ch.isNumber ||', 'if "0"..."9" ~= ch ||'),
+        ('let span = String(text[start..<at])',
+         'let span = String(String.UnicodeScalarView(text[start..<at]))'),
+    ]),
+    'swift/src/Providers.swift': ('sekreto-21, sekreto-22', [
+        ("""\
+    // A path whose parent is a plain file, or is not there at all, really
+    // is "no secrets here" - the ENOTDIR case, which not every platform
+    // reports as a not-found error.
+    let parent = (path as NSString).deletingLastPathComponent
+    if !parent.isEmpty {
+      var isdir: ObjCBool = false
+      if !FileManager.default.fileExists(atPath: parent, isDirectory: &isdir) || !isdir.boolValue {
+        return .absent
+      }
+    }
+""", """\
+    // A path whose parent is a plain file really is "no secrets here" - the
+    // ENOTDIR case, which Foundation does not report as a not-found error.
+    var info = stat()
+    if 0 != stat(path, &info), ENOENT == errno || ENOTDIR == errno {
+      return .absent
+    }
+"""),
+        ("""\
+      if body.hasSuffix("\\r\\n") { return String(body.dropLast(2)) }
+      if body.hasSuffix("\\n") { return String(body.dropLast()) }
+""", """\
+      // "\\r\\n" is one Character.
+      if body.hasSuffix("\\r\\n") || body.hasSuffix("\\n") { return String(body.dropLast()) }
+"""),
+    ]),
+}
+
+
+def swift_repaired(text, path):
+    if path not in SWIFT_REPAIRS:
+        return text
+    rows, repairs = SWIFT_REPAIRS[path]
+    for old, new in repairs:
+        if 1 != text.count(old):
+            raise SystemExit('vendor: %s holds %d of the text station repairs '
+                             '(%s), not one:\n%s'
+                             % (path, text.count(old), rows, old))
+        text = text.replace(old, new)
+    lines = text.split('\n')
+    lines.insert(3, '// Repaired by station, in tools/vendor.py: %s in '
+                    'docs/plan/upstream.md.' % rows)
+    return '\n'.join(lines)
+
+
+def swift_copy(text, path):
+    return swift_modules(swift_repaired(text, path), path)
+
+
 # --- plugin's C host, the part station calls ------------------------
 
 # value and types are what ref, order and config are built on; the other
@@ -514,6 +662,28 @@ def sekreto_dart(home):
     return out
 
 
+def sekreto_swift(home):
+    has_commit(home, SEKRETO_SWIFT_COMMIT, 'swift/Sources/vendor/sekreto')
+    out = []
+    for tree in ('src', 'plugins'):
+        names = [name for name in git(home, 'ls-tree', '--name-only',
+                                      SEKRETO_SWIFT_COMMIT,
+                                      'swift/%s/' % tree).split()
+                 if name.endswith('.swift')]
+        if not names:
+            raise SystemExit('vendor: sekreto %s has no swift/%s'
+                             % (SEKRETO_SWIFT_COMMIT, tree))
+        for path in sorted(names):
+            dst = os.path.join(SVENDOR, 'sekreto', *path.split('/')[1:])
+            out.append((Pinned(home, path, SEKRETO_SWIFT_COMMIT), dst,
+                        swift_copy))
+    gone = set(SWIFT_REPAIRS) - set(src.path for src, _dst, _copy in out)
+    if gone:
+        raise SystemExit('vendor: sekreto %s has no %s, which station repairs'
+                         % (SEKRETO_SWIFT_COMMIT, ', '.join(sorted(gone))))
+    return out
+
+
 def plugin_dart(home):
     src = os.path.join(home, 'dart', 'lib')
     if not os.path.isfile(os.path.join(src, 'plugin.dart')):
@@ -670,6 +840,8 @@ def pairs():
     home = sekreto_home()
     if home:
         out.extend(sekreto_dart(home))
+        # swift: the library carries sekreto's swift port, renamed.
+        out.extend(sekreto_swift(home))
     home = plugin_home()
     if home:
         out.extend(plugin_dart(home))
@@ -712,7 +884,7 @@ def owned():
     """
     out = []
     roots = [os.path.join(TM, lang, 'feature', 'station')
-             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR, EPLUGIN]
+             for lang in MANAGED_ROOTS] + [CSEK, DVENDOR, SVENDOR, EPLUGIN]
     for root in roots:
         if not os.path.isdir(root):
             continue
@@ -756,8 +928,8 @@ def main():
         print('vendor: voxgig/sekreto not found - set SEKRETO_HOME.',
               file=sys.stderr)
         print('vendor: the perl payload, c/vendor/sekreto and the dart '
-              'library carry sekreto, so a check without it would pass by '
-              'looking at less.', file=sys.stderr)
+              'and swift libraries carry sekreto, so a check without it '
+              'would pass by looking at less.', file=sys.stderr)
         return 1
     if not plugin_home():
         print('vendor: voxgig/plugin not found - set PLUGIN_HOME.',

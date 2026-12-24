@@ -4,10 +4,11 @@ Swift port of the canonical TypeScript implementation
 ([`../typescript`](../typescript)) of the station library core - solo
 mode ([design](../docs/design/station.md) D1): plugin registry,
 profiles, `station.json` validated against the config shape at
-`open()`, the env-only secret broker, the descriptor normalizer +
-canonical serializer, the three-level feature merge and its order, the
-declarative front door, the event ring/tap, and the transport
-middleware decisions the generated station feature delegates to.
+`open()`, the secret broker over sekreto with placeholder injection, the
+descriptor normalizer + canonical serializer, the three-level feature
+merge and its order, the declarative front door, the event ring/tap, and
+the transport middleware decisions the generated station feature
+delegates to.
 
 It attaches to the local proxy as the canonical library does
 ([`station-attach.md`](../docs/design/station-attach.md)): with the
@@ -28,13 +29,13 @@ make sync-shape   # rewrites the config shape's mirror from spec/config-shape.js
 
 ## Dependencies
 
-voxgig/struct and voxgig/plugin are this port's two dependencies
-(design §9, §10), and both are **runtime** dependencies, not test ones.
-`Shape.validateConfig` runs at `open()`, and plugin holds the ref
-grammar, the feature order and the option ladder (design §3.3, §6.1,
-§8.4). A station port may take three, sekreto, struct and plugin. This
-one takes no sekreto: there is no Swift port of it (see "Secrets are
-env-only" below).
+voxgig/struct, voxgig/sekreto and voxgig/plugin are this port's three
+dependencies (design §9, §10), and each is a **runtime** dependency, not
+a test one: `Shape.validateConfig` runs at `open()`, the secret broker
+resolves through sekreto, and plugin holds the ref grammar, the feature
+order and the option ladder (design §3.3, §6.1, §8.4). A station port
+may take those three and no other. struct and plugin are checkouts this
+package links; sekreto is a copy it carries.
 
 struct has no Swift package registry entry, so `Package.swift` names
 `vendor/struct`, a link `make vendor-struct` makes to the `swift/`
@@ -53,9 +54,22 @@ plugin's own Makefile gives the module. A generated SDK with the
 target of its own, and names this package as a dependency. SwiftPM
 takes one target of a name in a build, so under plugin's name that SDK
 does not resolve. Under station's, the SDK and this port each run their
-own copy, and the two exchange no value. `make beside-sdk` lays out a
-stand-in for such an SDK, builds it beside the port, and runs both
-copies.
+own copy, and the two exchange no value.
+
+sekreto's Swift port is sources with no manifest too, and a link to them
+would not do: they import `VoxgigPlugin` and `Sekreto`, and such an SDK
+has a target of each name. So the package carries a copy, whose imports
+name `VoxgigStationPlugin` and `VoxgigStationSekreto` instead:
+`Sources/vendor/sekreto/` holds sekreto's `src/` and `plugins/`, read
+out of git at the commit `tools/vendor.py` pins as
+`SEKRETO_SWIFT_COMMIT`, the one CI checks out, with four repairs of
+station's. `make vendor-check`, at the repository root, compares it with
+its source, and `make vendor-refresh` rewrites it.
+[`Sources/vendor/VENDORED.md`](Sources/vendor/VENDORED.md) names the
+repairs, and says the rest.
+
+`make beside-sdk` lays out a stand-in for such an SDK, builds it beside
+the port, and runs its plugin and sekreto and then this port's.
 
 Every target that builds makes both links first, and nothing builds
 without them: with no plugin link SwiftPM stops at `invalid custom path
@@ -93,7 +107,9 @@ omni drives only the conformance suite. `Package.swift` declares it
 only when `vendor/omni` is there, so a checkout with no omni beside it
 still builds the library, which `make build-clean` proves. `make
 vendor` links it, finding the checkout by `$OMNI_HOME` the same way.
-No link is committed, and `make clean` removes all three.
+No link is committed, and `make clean` removes all three. `make
+beside-sdk`, which `make test` runs last, also reads a sekreto checkout,
+found by `$SEKRETO_HOME` the same way.
 
 ### The config shape is a mirror
 
@@ -212,9 +228,10 @@ view to the instances that set that feature, and each row to it.
 The lock is recursive, so the station feature's own binding, which the
 constructor reaches on the same thread, takes it again freely.
 
-`warm()` resolves serially: secrets here come from the process
-environment, a synchronous read. Instances that share one secret name
-cost one read between them.
+`warm()` resolves serially, and instances that share one secret name
+cost one lookup between them. sekreto's Swift port takes one caller at a
+time, so any two lookups follow one another, and a slow store holds up
+the next.
 
 ## `package` is not honoured here (design §6.3, and it is a divergence)
 
@@ -251,20 +268,26 @@ feature list, sdkgen's form, keeps its own order. This is the port's one
 divergence on §8.4: constraints, bands, the pin and the cycle check are
 all exact.
 
-## Secrets are env-only, and this port says so
+## Secrets resolve through sekreto
 
-There is **no Swift sekreto port** (design 2.2), so solo-mode secrets
-come from exactly one store: the process environment, read under the
-envtoken name (`voxgig_solardemo.apikey` -> `VOXGIG_SOLARDEMO_APIKEY` -
-the env var the generated SDK's README already documents). A profile
-chain naming any other provider kind is refused with
-`station_secret_error` rather than silently skipped (a fall-through
-would quietly reach for a weaker store, design 5.2), and the
-construction warning event names the unavailable kinds. Vault access for
-Swift apps is attached mode with `resolve: proxy`: the proxy's Go
-sekreto runs the chain (design 2.2), and the value never enters the
-process. The permanent fix is a sekreto Swift port, contributed to
-sekreto (design 18).
+The broker runs the profile's `secrets.providers` through the copy of
+sekreto this package carries, and the process environment when the
+profile names none: `voxgig_solardemo.apikey` is read as
+`VOXGIG_SOLARDEMO_APIKEY`, the variable the generated SDK's README
+already documents. A store that lacks the name passes it on, and one
+that cannot answer fails the lookup with `station_secret_error`, never
+falling through to a weaker store (design §5.2).
+
+On macOS and Linux a chain may name any kind sekreto has but the mini
+vault, which sekreto's Swift port lacks (`sekreto-4` in
+`docs/plan/upstream.md`). Two of the kinds, `boru` and `secretspec`, run
+a command, and iOS lets no app run one. So on every other platform only
+sekreto's built-in kinds are there: `env`, `memory`, `dotenv` and
+`file`. A chain naming a kind that is not there is refused at `open()`,
+in sekreto's words.
+
+Attached with `resolve: proxy`, the proxy's sekreto runs the chain
+instead, and the value never enters the process.
 
 ## Layout
 
@@ -283,17 +306,19 @@ sekreto (design 18).
 | `Sources/VoxgigStation/ProxyLink.swift` | the link to the proxy: the probe, a session per instance, heartbeats, grants, event batches and `/v1/forward`, over an HTTP/1.1 client of its own |
 | `Sources/VoxgigStation/Descriptor.swift` | descriptor v1 normalizer, envToken, canonical serializer |
 | `Sources/VoxgigStation/Profile.swift` | station.json lookup, the design-3.3 api/sdk instance merge, on plugin's option ladder (wholesale providers replacement) |
-| `Sources/VoxgigStation/Secrets.swift` | env-only broker: placeholder, hoist, miss-vs-error, floor-less scrub, and the placeholder's fill |
+| `Sources/VoxgigStation/Secrets.swift` | the broker, over the copy of sekreto in `Sources/vendor/`: placeholder, hoist, miss-vs-error, floor-less scrub, and the placeholder's fill |
 | `Sources/VoxgigStation/Events.swift` | bounded ring + serialized tap |
 | `Sources/VoxgigStation/Error.swift` | the design-14 error-code catalog |
 | `Sources/VoxgigStation/Json.swift` | in-tree JSON value model + parser (no NSNumber bool/number conflation) |
+| `Sources/vendor/` | sekreto's Swift port, as `make vendor-refresh` copies it (`VENDORED.md`) |
 | `Tests/VoxgigStationTests/ConformTest.swift` | the shared `spec/station.json` corpus via voxgig/omni, its completeness guard, and the shape mirror check |
 | `Tests/VoxgigStationTests/DeclarativeTest.swift` | the front door, against a stand-in SDK |
 | `Tests/VoxgigStationTests/StationTest.swift` | unit cases the corpus cannot reach without an SDK |
+| `Tests/VoxgigStationTests/SecretsTest.swift` | the broker over sekreto: each built-in store, a vault on loopback, and a store that misses, cannot answer or does not exist |
 | `Tests/VoxgigStationTests/PluginTest.swift` | station's side of each call into voxgig/plugin: the grammar, the order and the ladder |
 | `Tests/VoxgigStationTests/AttachTest.swift` | attaching, against a fake proxy that speaks the wire (`AttachKit.swift`), and the wire's framing, against a server written by hand |
 | `Tests/VoxgigStationTests/AttachDaemonTest.swift` | attaching, against the real daemon from `proxy/`, the testkit among its modes; it skips, naming why, when the daemon is not built |
-| `Tests/beside-sdk.sh` | a stand-in for a generated SDK with `secrets`, which has a `VoxgigPlugin` target of its own, built beside the port and run |
+| `Tests/beside-sdk.sh` | a stand-in for a generated SDK with `secrets`, which has `VoxgigPlugin`, `Sekreto` and `SekretoPlugins` targets of its own, built beside the port and run |
 
 ## Corpus completeness
 
