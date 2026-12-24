@@ -1003,6 +1003,40 @@ testcase('an empty chain asks no store', function()
   checkeq(type(err) == 'table' and err.code, 'station_secret_no_value')
 end)
 
+modecase('sekreto', 'a store that cannot be read fails the lookup, and an absent one is a miss', function()
+  provide()
+  local dir = scratch()
+  assert(os.execute(('cd "%s" && mkdir -p folder/%s folder/.env locked/deep && ln -s loop loop && ' ..
+    'touch plain && chmod 0 locked'):format(dir, SECRET)))
+  local unread = { loop = true, ['loop/deep'] = true, folder = true }
+  if not os.execute(('test -d "%s/locked/deep"'):format(dir)) then -- root enters any folder
+    unread.locked, unread['locked/deep'] = true, true
+  end
+  local places = { 'absent/deep', 'plain', 'plain/deep' }
+  for at in pairs(unread) do
+    places[#places + 1] = at
+  end
+  for _, at in ipairs(places) do
+    for _, store in ipairs({
+      '{ "kind": "file", "dir": "%s/%s" }',
+      '{ "kind": "dotenv", "file": "%s/%s/.env" }',
+      '{ "kind": "dotenv", "file": "%s/%s" }',
+    }) do
+      store = store:format(dir, at)
+      local _, err, sent = send_one(chain_station('[ ' .. store ..
+        ', { "kind": "memory", "values": { "' .. SECRET .. '": "v-weaker" } } ]'))
+      if unread[at] then
+        checkeq(type(err) == 'table' and err.code, 'station_secret_error', store)
+        check(err.message:find('provider cannot read', 1, true), err.message)
+      else
+        checkeq(err, nil, store)
+        checkeq(sent.headers.authorization, 'v-weaker', store)
+      end
+    end
+  end
+  os.execute(('chmod 700 "%s/locked"'):format(dir))
+end)
+
 modecase('sekreto', 'a memory store: a list is its text, and a null falls through', function()
   provide()
   local store = '{ "kind": "memory", "values": { "' .. SECRET .. '": %s } }'

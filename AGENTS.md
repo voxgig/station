@@ -154,7 +154,10 @@ omni. When sekreto releases, check station: `npm update @voxgig/sekreto` in
 `SEKRETO_C_COMMIT` and `make vendor-refresh`, and for `dart`, a new
 `SEKRETO_DART_COMMIT` and the same, as for `swift` and its
 `SEKRETO_SWIFT_COMMIT`. The committed lockfiles pin real
-versions, so a new sekreto does **not** arrive on its own.
+versions, so a new sekreto does **not** arrive on its own. java's, php's
+and perl's brokers build their `file` and `dotenv` stores on sekreto's
+classes, since its own take one that cannot be read for an empty one
+(W2.34), so a change to those classes reaches all three.
 
 ### 2. The corpus is hand-written JSON, NOT compiled from aontu
 

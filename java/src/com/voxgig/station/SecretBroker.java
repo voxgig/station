@@ -6,17 +6,29 @@
 
 package com.voxgig.station;
 
+import com.voxgig.sekreto.Builtins;
+import com.voxgig.sekreto.Provider;
 import com.voxgig.sekreto.Sekreto;
 import com.voxgig.sekreto.Sekreto.SekretoError;
+import com.voxgig.sekreto.Support;
 import com.voxgig.sekreto.plugins.Plugins;
 
+import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
+
+import voxgig.plugin.Definition;
 
 public class SecretBroker {
 
@@ -310,6 +322,78 @@ public class SecretBroker {
     return end;
   }
 
+  // Every kind sekreto has. Its Java port reads a store beneath a folder
+  // the process may not enter as an empty one, so a weaker store would
+  // answer (design 5.2); a definition named for a built-in kind replaces it.
+  private static final List<Definition> KINDS = kinds();
+
+  private static List<Definition> kinds() {
+    List<Definition> out = new ArrayList<>(Plugins.ALL);
+    out.add(Support.providerplugin("file", spec -> {
+      String dir = Support.textor(spec.get("dir"), "");
+      String prefix = Support.text(spec.get("prefix"));
+      return new Reached("file", name -> Paths.get(dir, Sekreto.envkey(name, prefix)), false,
+          new Builtins.File(dir, prefix));
+    }));
+    out.add(Support.providerplugin("dotenv", spec -> {
+      String file = Support.textor(spec.get("file"), ".env");
+      return new Reached("dotenv", name -> Paths.get(file), true,
+          new Builtins.Dotenv(file, Support.text(spec.get("prefix"))));
+    }));
+    return out;
+  }
+
+  /** A store in a file, which fails while the system cannot say whether the file is there. */
+  private static final class Reached implements Provider {
+    private final String kind;
+    private final Function<String, Path> file;
+    private final boolean readsonce;
+    private final Provider store;
+    private boolean read = false;
+
+    Reached(String kind, Function<String, Path> file, boolean readsonce, Provider store) {
+      this.kind = kind;
+      this.file = file;
+      this.readsonce = readsonce;
+      this.store = store;
+    }
+
+    @Override
+    public String lookup(String name) {
+      if (!read) {
+        Path at = file.apply(name);
+        IOException why = refusal(at);
+        if (null != why) {
+          throw new SekretoError("sekreto: " + kind + " provider cannot read " + at + ": " + why);
+        }
+      }
+      String value = store.lookup(name);
+      read = readsonce;
+      return value;
+    }
+
+    @Override
+    public String describe() {
+      return store.describe();
+    }
+
+    // Null for a file that is there, and for one that is absent or has a
+    // plain file in its path.
+    private static IOException refusal(Path file) {
+      IOException why = null;
+      for (Path at = file; null != at; at = at.getParent()) {
+        try {
+          return Files.readAttributes(at, BasicFileAttributes.class).isDirectory() ? why : null;
+        } catch (NoSuchFileException err) {
+          return null;
+        } catch (IOException err) {
+          why = null == why ? err : why;
+        }
+      }
+      return why;
+    }
+  }
+
   /**
    * Providers arrive in sekreto's own declarative ProviderSpec form, as
    * the profile resolver gives them (design 5.2) - station neither extends
@@ -325,7 +409,7 @@ public class SecretBroker {
     // the chain. Caching stays on - it is the default, which is what the
     // old `true` asked for.
     //
-    // Plugins.ALL, because a control surface does not get to choose the
+    // Every kind, because a control surface does not get to choose the
     // chain: the profile does, at run time, and station must honour any
     // kind a station.json names. sekreto's split put everything except
     // dotenv/env/file/memory behind a plugin definition the caller passes
@@ -333,7 +417,7 @@ public class SecretBroker {
     // fails at open() with "unknown provider kind". Same call as the go
     // port's plugins.All(), for the same reason.
     this.sekreto = new Sekreto(new Sekreto.Options()
-        .plugins(Plugins.ALL)
+        .plugins(KINDS)
         .providers(providerSpecs));
   }
 

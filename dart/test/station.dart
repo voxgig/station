@@ -565,6 +565,63 @@ void stationCases(void Function(String, FutureOr<void> Function()) testcase) {
         () => SecretBroker([]).value('p', 'stationtest_one.apikey'));
   });
 
+  testcase(
+      'a store that cannot be read fails the lookup, and an absent one is a miss',
+      () async {
+    final dir = Directory.systemTemp.createTempSync('station-unread-').path;
+    void mode(String to) => Process.runSync('chmod', [to, '$dir/locked']);
+    for (final at in [
+      'folder/STATIONTEST_DEEP_APIKEY',
+      'folder/.env',
+      'locked/deep'
+    ]) {
+      Directory('$dir/$at').createSync(recursive: true);
+    }
+    Link('$dir/loop').createSync('$dir/loop');
+    File('$dir/plain').createSync();
+    mode('0');
+    try {
+      final unread = [
+        'loop',
+        'loop/deep',
+        'folder',
+        // Root enters any folder.
+        if (FileSystemEntityType.notFound ==
+            FileStat.statSync('$dir/locked/deep').type) ...[
+          'locked',
+          'locked/deep'
+        ]
+      ];
+      for (final at in [...unread, 'absent/deep', 'plain', 'plain/deep']) {
+        for (final store in [
+          {'kind': 'file', 'dir': '$dir/$at'},
+          {'kind': 'dotenv', 'file': '$dir/$at/.env'},
+          {'kind': 'dotenv', 'file': '$dir/$at'},
+        ]) {
+          final broker = SecretBroker([
+            store,
+            {
+              'kind': 'memory',
+              'values': {'STATIONTEST_DEEP_APIKEY': 'weaker'}
+            }
+          ]);
+          String got;
+          try {
+            got = await broker.value('p', 'stationtest_deep.apikey');
+          } on StationError catch (e) {
+            check(e.message.contains('provider cannot read'), e.message);
+            got = e.code;
+          }
+          eq(got, unread.contains(at) ? 'station_secret_error' : 'weaker',
+              '$store');
+        }
+      }
+    } finally {
+      mode('700');
+      Directory(dir).deleteSync(recursive: true);
+    }
+  });
+
   testcase('dotenv and memory stores answer through sekreto', () async {
     final dir = Directory.systemTemp.createTempSync('station-dotenv-');
     try {

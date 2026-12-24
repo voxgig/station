@@ -146,7 +146,7 @@ Vendoring.
 | `lib/Voxgig/Station/Error.pm` | `StationError` + the pinned code catalog |
 | `lib/Voxgig/Station/Events.pm` | the bounded ring buffer + tap |
 | `lib/Voxgig/Station/Profile.pm` | `station.json` lookup, config scope, profile resolution, on plugin's option ladder |
-| `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto`, a credential per position, and where the transport puts the placeholder when the SDK put none |
+| `lib/Voxgig/Station/Secrets.pm` | the secret broker over `Voxgig::Sekreto`, whose `file` and `dotenv` stores it reads for itself so that a failed read is an error, a credential per position, and where the transport puts the placeholder when the SDK put none |
 | `t/conform.t` | the shared conformance corpus, via voxgig/omni |
 | `t/station.t` | focused unit tests (binding, injection, policy, events, the declarative surface) |
 | `t/attach.t` | attaching, against a fake proxy that speaks the wire (`t/lib/StationAttachKit.pm`), and the wire's framing, against a server written by hand |

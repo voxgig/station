@@ -1313,6 +1313,56 @@ internal static partial class Program
             }
         });
 
+        TestCase("broker: a store that cannot be read fails the lookup, and an absent one is a miss", () =>
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "station-unread-" + Guid.NewGuid());
+            foreach (string at in new[] { "folder/PAD_APIKEY", "folder/.env", "locked/deep" })
+            {
+                Directory.CreateDirectory(Path.Combine(dir, at));
+            }
+            File.CreateSymbolicLink(Path.Combine(dir, "loop"), Path.Combine(dir, "loop"));
+            File.WriteAllText(Path.Combine(dir, "plain"), "");
+            File.SetUnixFileMode(Path.Combine(dir, "locked"), UnixFileMode.None);
+            try
+            {
+                var unread = new List<string> { "loop", "loop/deep", "folder" };
+                if (!Directory.Exists(Path.Combine(dir, "locked/deep"))) // root enters any folder
+                {
+                    unread.AddRange(new[] { "locked", "locked/deep" });
+                }
+                foreach (string at in unread.Concat(new[] { "absent/deep", "plain", "plain/deep" }))
+                {
+                    foreach (var store in new[]
+                    {
+                        Map("kind", "file", "dir", Path.Combine(dir, at)),
+                        Map("kind", "dotenv", "file", Path.Combine(dir, at, ".env")),
+                        Map("kind", "dotenv", "file", Path.Combine(dir, at)),
+                    })
+                    {
+                        string got;
+                        try
+                        {
+                            got = ChainBroker(store, Map("kind", "memory", "values", Map("PAD_APIKEY", "weaker")))
+                                .Value("pad", "pad.apikey");
+                        }
+                        catch (StationError err)
+                        {
+                            Check(err.Message.Contains("provider cannot read"), err.Message);
+                            got = err.Code;
+                        }
+                        Check((unread.Contains(at) ? "station_secret_error" : "weaker") == got,
+                            string.Join(" ", store.Values) + ": " + got);
+                    }
+                }
+            }
+            finally
+            {
+                File.SetUnixFileMode(Path.Combine(dir, "locked"),
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                Directory.Delete(dir, true);
+            }
+        });
+
         TestCase("broker: a memory store reads a map the application fills in after open", () =>
         {
             var values = Map("PAD_APIKEY", null);

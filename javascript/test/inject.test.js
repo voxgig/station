@@ -2,6 +2,11 @@
 
 const { describe, test, beforeEach, afterEach } = require('node:test')
 const { deepStrictEqual, equal, notEqual, ok, rejects } = require('node:assert')
+const {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync,
+} = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
 const { inspect } = require('node:util')
 
 const { Station } = require('../src/Station')
@@ -213,6 +218,39 @@ describe('inject', () => {
     deepStrictEqual(out.sent, [])
     deepStrictEqual(out.events.filter((ev) => 'error' === ev.kind).map((ev) => ev.err.code),
       ['station_secret_no_value'])
+  })
+
+  test('a store that cannot be read fails the lookup, and an absent one is a miss', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'station-unread-'))
+    for (const at of ['folder/PAD_APIKEY', 'folder/.env', 'locked/deep']) {
+      mkdirSync(join(dir, at), { recursive: true })
+    }
+    symlinkSync(join(dir, 'loop'), join(dir, 'loop'))
+    writeFileSync(join(dir, 'plain'), '')
+    chmodSync(join(dir, 'locked'), 0)
+    // Root enters any folder.
+    const locked = existsSync(join(dir, 'locked/deep')) ? [] : ['locked', 'locked/deep']
+    const unread = ['loop', 'loop/deep', 'folder', ...locked]
+    try {
+      for (const at of [...unread, 'absent/deep', 'plain', 'plain/deep']) {
+        for (const store of [
+          { kind: 'file', dir: join(dir, at) },
+          { kind: 'dotenv', file: join(dir, at, '.env') },
+          { kind: 'dotenv', file: join(dir, at) },
+        ]) {
+          const broker = new SecretBroker([store, { kind: 'memory', values: { PAD_APIKEY: 'weaker' } }])
+          const got = await broker.value('pad', 'pad.apikey').catch((err) => {
+            ok(err.message.includes('provider cannot read'), err.message)
+            return err.code
+          })
+          equal(got, unread.includes(at) ? 'station_secret_error' : 'weaker', JSON.stringify(store))
+        }
+      }
+    }
+    finally {
+      chmodSync(join(dir, 'locked'), 0o700)
+      rmSync(dir, { recursive: true })
+    }
   })
 
   test('connect keeps as and instance out of the SDK\'s own options', () => {

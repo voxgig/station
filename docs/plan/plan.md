@@ -336,6 +336,11 @@ every language, and can ship in 0.3.x:
   c's build without sekreto read the environment whatever its chain
   named, a vault among them. Each asks what the chain names now, in its
   order, and nothing else (W2.33).
+- Found by the review of W7.4's swift part and the test written for it,
+  with no issue: in java, php and perl a `file` or `dotenv` store that
+  could not be read passed for an empty one, so a weaker store answered
+  in its place, or an empty credential went out. The lookup fails now,
+  and only a file that is not there is a miss (W2.34).
 
 **Exit:** each issue is closed by a change that carries a corpus case
 or, where the corpus cannot see it, a pin in every port's suite. 0.3.0

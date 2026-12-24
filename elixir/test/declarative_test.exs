@@ -774,6 +774,38 @@ defmodule Voxgig.Station.DeclarativeTest do
     end
   end
 
+  test "a store that cannot be read fails the lookup, and an absent one is a miss" do
+    dir = scratch()
+    locked = Path.join(dir, "locked")
+    for at <- [["folder", @secret], ["folder", ".env"], ["locked", "deep"]], do: File.mkdir_p!(Path.join([dir | at]))
+    File.ln_s!(Path.join(dir, "loop"), Path.join(dir, "loop"))
+    File.write!(Path.join(dir, "plain"), "")
+    File.chmod!(locked, 0)
+    on_exit(fn -> File.chmod(locked, 0o700) end)
+
+    # Root enters any folder.
+    entered = File.exists?(Path.join(locked, "deep"))
+    unread = ["loop", "loop/deep", "folder"] ++ if entered, do: [], else: ["locked", "locked/deep"]
+
+    for at <- unread ++ ["absent/deep", "plain", "plain/deep"],
+        store <- [
+          %{"kind" => "file", "dir" => Path.join(dir, at)},
+          %{"kind" => "dotenv", "file" => Path.join([dir, at, ".env"])},
+          %{"kind" => "dotenv", "file" => Path.join(dir, at)}
+        ] do
+      weaker = %{"kind" => "memory", "values" => %{@secret => "weaker"}}
+      got = Secrets.value(Secrets.broker([store, weaker]), "p", "stationtest_one.apikey")
+
+      if at in unread do
+        assert {:error, err} = got, inspect(store)
+        assert "station_secret_error" == err.code
+        assert Exception.message(err) =~ "provider cannot read"
+      else
+        assert {:ok, "weaker", _broker} = got, inspect(store)
+      end
+    end
+  end
+
   test "a memory store: a number is its text, and a nil falls through" do
     provide()
     weaker = %{"kind" => "memory", "values" => %{@secret => "v-weaker"}}

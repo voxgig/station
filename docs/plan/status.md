@@ -1,6 +1,12 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-24**. `main`'s last code change is W2.33: every port
+Snapshot, **2026-12-24**. `main`'s last code change is W2.34: a `file`
+or `dotenv` store that cannot be read fails the lookup in every port, and
+only a file that is not there is a miss. java passed over a store beneath
+a locked folder, perl took a failed read for an empty file, and php went
+by the wording of a message, so an application's language or error
+handler could change its answer. Before it came W2.33
+(voxgig/station#243): every port
 asks the stores its provider chain names, in their order, and no other.
 dart and elixir read the environment for an empty chain, which names no
 store. c's build without sekreto, which an SDK generated without
@@ -686,6 +692,20 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W2.34, run here on its branch**, with the daemon built, on the
+  toolchains of the parts before it. `make -C <port> test`, or `npm
+  test` in typescript, passes in each of the sixteen ports, and so do
+  the daemon's tests, `make fixtures`, `make fixtures-test`, `make
+  e2e-test`, `make java-install-check` and `make php-install-check`.
+  Those ran as root, who enters any folder, so the new test ran again as
+  an ordinary user, in every port and the daemon. Twenty-two deliberate
+  breaks of the three repairs each fail a suite, and in each other port
+  and the daemon the test fails once its loop of links leads nowhere.
+  java, perl and php answered 92 shapes of a store as typescript does,
+  but those whose path or name each language reads by its own rules, and
+  php answered 77 in German as in English. `make comments comments-test
+  version-check omni-isolation vendor-check` pass, and every pending
+  patch still applies.
 - **W2.33, run here on its branch**, with the daemon built, on the
   toolchains of the parts before it. `make -C <port> test`, or `npm
   test` in typescript, passes in each of the sixteen ports, and so do
@@ -1988,6 +2008,12 @@ as a list.
 refuse a path parameter of `.` or `..`, as a generated SDK does, since a
 server reads the path as another route.
 
+**W2.34 is done**: a `file` or `dotenv` store that cannot be read fails
+the lookup, in every port and the daemon, and only a file that is not
+there is a miss. One difference stays php's own: without PHP's posix
+extension, which gives the system's words for an absent file, one fails
+the lookup in any language but English.
+
 **W2.33 is done**: a provider chain is asked as it is written. An empty
 one has no store, in every port, and c's build without sekreto fails a
 lookup that reaches a store it lacks.
@@ -2051,8 +2077,9 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. **W2.34**, a
-small repair in java, is next, and the rest waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. Nothing is left
+that a session can take up unasked: each row below waits on a choice of
+the owner's or on the maintainer.
 
 1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
@@ -2062,8 +2089,8 @@ small repair in java, is next, and the rest waits on the owner.
    starts it, and what a write scope is (below). csharp's, elixir's
    and dart's parts of W3.8 are done, and so are W3.9, W3.2, W4.8,
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
-   W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W2.33, W8.7, W4.2,
-   W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
+   W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W2.33, W2.34,
+   W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
 2. **W11.7**'s lane, which the maintainer applies from its two
    patches in [`patch/`](patch/README.md).
 
@@ -2519,7 +2546,7 @@ ready before attach, and attach moves to 0.7.0 (D-2026-12-23-2); `make
 release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
 yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sdkgen-41`, `sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-22`,
+`sdkgen-41`, `sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-24`,
 `plugin-14` to `plugin-22`, and `omni-4`.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
@@ -2543,7 +2570,16 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
-- **W2.33: a provider chain is asked as it is written** (2026-12-24).
+- **W2.34: a file store that cannot be read fails the lookup**
+  (2026-12-24). java, php and perl took what sekreto's own stores
+  answered, and three faults there let a store that could not be read
+  pass for an empty one: a weaker store then answered in its place, or an
+  empty credential went out. php failed the other way too: under some
+  error handlers, or in another language, an absent `.env` ended every
+  lookup that reached it. The three brokers tell the two apart for
+  themselves now, and one test holds every port to it.
+- **W2.33: a provider chain is asked as it is written** (2026-12-24,
+  voxgig/station#243).
   dart and elixir took an empty chain for none and read the environment,
   where the canonical asks nothing. c's build without sekreto read the
   environment for every chain, past a vault it could not ask, and left

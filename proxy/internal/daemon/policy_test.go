@@ -90,6 +90,54 @@ func TestAnEmptyChainAsksNoStore(t *testing.T) {
 	}
 }
 
+func TestAStoreThatCannotBeReadFailsTheLookupAndAnAbsentOneIsAMiss(t *testing.T) {
+	dir := t.TempDir()
+	for _, at := range []string{"folder/PAD_APIKEY", "folder/.env", "locked/deep"} {
+		if err := os.MkdirAll(filepath.Join(dir, at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "loop"), filepath.Join(dir, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "locked"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "locked"), 0o700) })
+
+	unread := map[string]bool{"loop": true, "loop/deep": true, "folder": true}
+	if _, err := os.Stat(filepath.Join(dir, "locked/deep")); err != nil { // root enters any folder
+		unread["locked"], unread["locked/deep"] = true, true
+	}
+	places := []string{"absent/deep", "plain", "plain/deep"}
+	for at := range unread {
+		places = append(places, at)
+	}
+	for _, at := range places {
+		for _, store := range []map[string]any{
+			{"kind": "file", "dir": filepath.Join(dir, at)},
+			{"kind": "dotenv", "file": filepath.Join(dir, at, ".env")},
+			{"kind": "dotenv", "file": filepath.Join(dir, at)},
+		} {
+			brk, err := newBroker([]any{store,
+				map[string]any{"kind": "memory", "values": map[string]any{"PAD_APIKEY": "weaker"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, rerr := brk.value("unit", "pad.apikey")
+			if rerr != nil && rerr.code == CodeSecretError && strings.Contains(rerr.message, "provider cannot read") {
+				got = "refused"
+			}
+			if want := map[bool]string{true: "refused", false: "weaker"}[unread[at]]; got != want {
+				t.Errorf("%v gave %q (%+v), want %q", store, got, rerr, want)
+			}
+		}
+	}
+}
+
 func TestConfigWithAnUnpairedSurrogateEscapeIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "station.json")
 	text := `{"station": 1, "profiles": {"default": {"sdk": {` +

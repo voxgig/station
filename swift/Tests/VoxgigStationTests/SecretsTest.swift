@@ -233,34 +233,33 @@ final class SecretsTest: XCTestCase {
     XCTAssertTrue(err.message.contains("dotenv provider cannot read"), err.message)
   }
 
-  // Root enters a folder whatever its mode, but no loop of links.
-  func testAStoreBeneathAFolderThatCannotBeEnteredErrs() throws {
+  func testAStoreThatCannotBeReadErrsAndAnAbsentOneIsAMiss() throws {
     let dir = try folder()
     let files = FileManager.default
+    for at in ["/folder/STATIONTEST_DEEP_APIKEY", "/folder/.env", "/locked/deep"] {
+      try files.createDirectory(atPath: dir + at, withIntermediateDirectories: true)
+    }
     try files.createSymbolicLink(atPath: dir + "/loop", withDestinationPath: dir + "/loop")
-    try files.createDirectory(atPath: dir + "/locked/deep", withIntermediateDirectories: true)
+    try write(dir + "/plain", "")
     XCTAssertEqual(0, chmod(dir + "/locked", 0))
     addTeardownBlock { chmod(dir + "/locked", 0o700) }
 
-    let weaker = memory(["STATIONTEST_DEEP_APIKEY": .str("weaker")])
-    func ask(_ at: String) throws -> [SecretBroker] {
-      return try [
-        broker(.map(["kind": .str("file"), "dir": .str(dir + at)]), weaker),
-        broker(.map(["kind": .str("dotenv"), "file": .str(dir + at + "/.env")]), weaker),
-      ]
-    }
-    for at in ["/loop", "/loop/deep"] + (0 == geteuid() ? [] : ["/locked", "/locked/deep"]) {
-      for broker in try ask(at) {
+    // Root enters any folder.
+    let unread = ["/loop", "/loop/deep", "/folder"] + (0 == geteuid() ? [] : ["/locked", "/locked/deep"])
+    for at in unread + ["/absent/deep", "/plain", "/plain/deep"] {
+      for store in [
+        SJson.map(["kind": .str("file"), "dir": .str(dir + at)]),
+        .map(["kind": .str("dotenv"), "file": .str(dir + at + "/.env")]),
+        .map(["kind": .str("dotenv"), "file": .str(dir + at)]),
+      ] {
+        let broker = try broker(store, memory(["STATIONTEST_DEEP_APIKEY": .str("weaker")]))
+        guard unread.contains(at) else {
+          XCTAssertEqual("weaker", try broker.value("p", "stationtest_deep.apikey"), at)
+          continue
+        }
         let err = try stationError { try broker.value("p", "stationtest_deep.apikey") }
         XCTAssertEqual("station_secret_error", err.code, at)
         XCTAssertTrue(err.message.contains("provider cannot read"), err.message)
-      }
-    }
-
-    try write(dir + "/plain", "")
-    for at in ["/absent/deep", "/plain", "/plain/deep"] {
-      for broker in try ask(at) {
-        XCTAssertEqual("weaker", try broker.value("p", "stationtest_deep.apikey"), at)
       }
     }
   }
