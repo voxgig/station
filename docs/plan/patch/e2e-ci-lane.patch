@@ -1,4 +1,4 @@
-From 41d47e4be69bc4b331b058348f86d45f092da4c0 Mon Sep 17 00:00:00 2001
+From 17dd68922f748446de86581335c97d437f117eb2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 04:28:16 +0000
 Subject: [PATCH] ci: run typescript end to end through the daemon
@@ -27,14 +27,14 @@ any order.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0167vhgRnddZXZJm3gcM7pwk
 ---
- .github/workflows/build.yml | 62 +++++++++++++++++++++++++++++++++++++
- 1 file changed, 62 insertions(+)
+ .github/workflows/build.yml | 63 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 63 insertions(+)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..a311d27 100644
+index b240a16..3747de6 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -73,6 +73,68 @@ jobs:
+@@ -73,6 +73,69 @@ jobs:
        - name: The guard must catch what it claims to
          run: python3 tools/omni_isolation_selftest.py
  
@@ -69,6 +69,7 @@ index b240a16..a311d27 100644
 +      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 +        with:
 +          repository: voxgig/struct
++          ref: 358af9d51c90b589a295a70b2165dbe4629eaf8e # sdk-20261125-1959-0
 +          path: struct
 +      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
 +        with:

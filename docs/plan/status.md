@@ -1,11 +1,12 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-17**. `main`'s last code change is W2.32: where a
-memory store in `station.json` holds a value that is not text, every
-port and the daemon hand on what JavaScript's `String(value)` gives, and
-a null is no value. The canonical raised on a number in a URL's query,
-go refused the chain, rust asked the next store, and for a null go,
-elixir and the daemon sent an empty credential and dart the word `null`.
+Snapshot, **2026-12-17**. `main`'s last code change is W2.32
+(voxgig/station#240): where a memory store in `station.json` holds a
+value that is not text, every port and the daemon hand on what
+JavaScript's `String(value)` gives, and a null is no value. The
+canonical raised on a number in a URL's query, go refused the chain,
+rust asked the next store, and for a null go, elixir and the daemon sent
+an empty credential and dart the word `null`.
 Before it came W2.30 (voxgig/station#239): where a descriptor's text
 field or an envelope's header holds a value that is not text, every port
 writes what JavaScript's `String(value)` gives.
@@ -230,8 +231,8 @@ has no pubspec (`plugin-14`). So the dart package carries both under
 git at the commit CI checks out, plugin's from the checkout, and `make
 vendor-check` compares each with its source. The broker is the
 canonical's, over that copy, and the mini vault, which sekreto's Dart
-port lacks, is refused at `open()` (`sekreto-4`). swift
-follows, and waits on `sekreto-4`. The review of W7.4's third part
+port lacks, is refused at `open()` (`sekreto-4`). swift follows. The
+review of W7.4's third part
 found that a refresh during a lookup can leave a stale value cached,
 in the canonical and in each port whose lookup can overlap a refresh
 (W2.26). Before it came W7.4's third part (voxgig/station#204): the
@@ -663,6 +664,14 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W4.4's patch, run here on `main` at `9b937c9`**, in a copy of CI's
+  directory layout with struct at `358af9d`. The sixteen ports' whole
+  suites, the go, rust and swift builds with no omni, `make
+  vendor-check`, `make fixtures`, `make fixtures-test` and `make
+  e2e-test` pass. The eighteen pending patches apply alone, two at a
+  time in both orders, and all together in 602 orders, each leaving the
+  same tree, and actionlint passes over every workflow file with all of
+  them.
 - **W2.32, run here on its branch**, with the daemon built, on the
   toolchains of the parts before it. `make -C <port> test`, or `npm
   test` in typescript, passes in each of the sixteen ports, and so do
@@ -1935,8 +1944,9 @@ refresh.
 
 **W7.4 is under way**: elixir, lua and cpp resolve through the
 sekreto a generated SDK carries, and dart through the copy of
-sekreto's Dart port its package carries. swift follows once
-`sekreto-4` is done.
+sekreto's Dart port its package carries. swift is what is left, and
+waits on nothing: sekreto has a Swift port, which station can carry as
+dart carries its own.
 
 **W7.2 is under way**: every port with a wire client follows the
 policy long-poll. Its write scopes wait on the owner (below).
@@ -1947,6 +1957,11 @@ replay and mock modes wait on the owner (below).
 **W5.9 waits on the maintainer**: the daemon's release route is
 `proxy-release.patch` in [`patch/`](patch/README.md). Applied before
 0.6.0, it tags the daemon's module with the rest of that release.
+
+**W4.4 waits on the maintainer**: `struct-ci-pin.patch` there pins
+struct in CI to the checkpoint the ports name. Until it is applied each
+run takes struct's `main`, so a change there can turn an unrelated pull
+request red.
 
 **W4.6 is done**: the corpus carries `event`, `inject` and `order`,
 and `scrub` and `solo`, the solo halves of `redact` and `degrade`, and
@@ -1977,8 +1992,8 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. What is left
-waits on the owner.
+The hold of D-2026-11-19-1 lifted with the checkpoint. **W7.4**'s swift
+part is next, and the rest waits on the owner.
 
 1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
@@ -2422,7 +2437,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Seventeen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 and W4.4 when theirs are written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Eighteen are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `struct-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch` and `proxy-release.patch`. They apply in any order: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. `struct-ci-pin.patch` was written on 2026-12-24, with the same pin put into `fixtures-ci-lane.patch` and `e2e-ci-lane.patch`; against `main` at `9b937c9` the eighteen apply alone, two at a time in both orders, and all together in 602 orders, each leaving the same tree. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W4.4, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8 and W5.9 now; W3.11 when its patch is written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. Since W8.4's swift part it builds voxgig/plugin's Swift sources too, which have no manifest anywhere (`plugin-18`), so the route has to carry those as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
@@ -2439,9 +2454,9 @@ Everything here needs the maintainer, and most of it fits one sitting.
 | Merge the three SDKs W9.7 regenerated | [joplin-sdk#5], [notion-sdk#9] and [obsidian-sdk#5]. Their go-cli and go-mcp lanes need the SDK's Go module tagged at `go/v0.0.1`, or a job that builds through `make`, and php needs station on Packagist. A session can neither push a tag nor change a workflow. | W3.13, `sdk-1` |
 
 
-The other `BLOCKED` rows wait on work, not on the owner: W4.4 on
-W4.2, W7.1 on W5 and on the multi-tenancy design that `station.md`
-§18 asks for, and W7.3 on `sdkgen-10` and `sdkgen-11`. Every release
+The other `BLOCKED` rows wait on work, not on the owner: W7.1 on W5 and
+on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
+`sdkgen-10` and `sdkgen-11`. Every release
 is the owner's: the next is 0.6.0, the attach release
 (D-2026-12-04-1), and `make release-plan` shows nothing to do until
 `make version-set` moves `VERSION`. `upstream.md` holds asks not filed
@@ -2469,13 +2484,20 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W4.4: CI's struct pin is written, for the maintainer to apply**
+  (2026-12-24). `build.yml` asked for it once every port had taken Stage
+  5's tranche, which was so from 2026-12-15, while the register went on
+  saying the row was blocked. The other blocked rows were read again at
+  the source: W7.3's stands, on sdkgen, and W7.4's swift part turns out
+  to wait on nothing.
 - **W2.32: a memory store's value is text, whatever `station.json`
-  holds** (2026-12-24). The canonical handed a number on as it was,
-  which no scrub could read; go and the daemon refused the chain; rust
-  went on to the next store; java, csharp and php wrote it in their own
-  way; and a null went out as an empty credential in go, elixir and the
-  daemon, and as the word `null` in dart. The resolver makes text of
-  each value now, before a store is built, and a null is a miss.
+  holds** (2026-12-24, voxgig/station#240). The canonical handed a
+  number on as it was, which no scrub could read; go and the daemon
+  refused the chain; rust went on to the next store; java, csharp and
+  php wrote it in their own way; and a null went out as an empty
+  credential in go, elixir and the daemon, and as the word `null` in
+  dart. The resolver makes text of each value now, before a store is
+  built, and a null is a miss.
 - **W2.30: a descriptor's text fields hold JavaScript's text of any
   value** (2026-12-24, voxgig/station#239). The canonical writes `String(value)` in each,
   and fourteen ports wrote some values otherwise: nothing for a number
