@@ -78,6 +78,10 @@ func fakeFactory(config map[string]any) station.Factory {
 					return inner(opctx, fullurl, fetchdef)
 				},
 				SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+				OpOf: func(opctx any) *station.OpRef {
+					op, _ := opctx.(*station.OpRef)
+					return op
+				},
 			})
 			return client
 		},
@@ -1243,13 +1247,14 @@ func TestPolicyAllowlistIsStationsOwn(t *testing.T) {
 
 	// Station refuses in its transport, in every mode.
 	fake.mode = "test"
-	send := func(method string) error {
-		_, err := fake.fetcher(nil, "http://localhost:8920/api/todo",
+	send := func(op string, method string) error {
+		_, err := fake.fetcher(&station.OpRef{Entity: "todo", Name: op}, "http://localhost:8920/api/todo",
 			map[string]any{"method": method, "headers": map[string]any{}})
 		return err
 	}
-	expectCode(t, "station_method_allow", send("POST"))
-	if err := send("GET"); nil != err {
+	expectCode(t, "station_op_allow", send("load", "GET"))
+	expectCode(t, "station_method_allow", send("list", "POST"))
+	if err := send("list", "GET"); nil != err {
 		t.Fatal(err)
 	}
 }

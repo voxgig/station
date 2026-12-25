@@ -781,15 +781,20 @@ func (st *Station) transport(entry *PluginEntry, mode func() string,
 	// §16: the allowlist, in every mode, before every other check.
 	if policy := asMap(block["policy"])["allow"]; nil != policy {
 		var op *OpRef
+		var err *Error
 		if nil != opOf {
 			op = opOf(opctx)
+		} else {
+			err = unnamedOpRefusal(policy, name)
 		}
 		method := asString(fetchdef["method"])
 		if "" == method {
 			method = "GET"
 		}
-		if code := AllowCheck(policy, op, method); "ok" != code {
-			err := AllowRefusal(code, name, op, method)
+		if code := AllowCheck(policy, op, method); nil == err && "ok" != code {
+			err = AllowRefusal(code, name, op, method)
+		}
+		if nil != err {
 			st.emitErr(name, opctx, err)
 			return nil, err
 		}

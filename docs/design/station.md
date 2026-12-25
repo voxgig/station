@@ -2222,7 +2222,7 @@ well-behaved:
 | `station_secret_error` | a store could not answer — locked vault, refused login, unreachable host; carries sekreto's message verbatim and is never retried against a weaker store (§5.2) |
 | `station_secret_name` | a configured secret name sekreto rejects as malformed, caught at profile load rather than first request |
 | `station_host_allow` | egress denied by the hosts policy |
-| `station_op_allow` | an operation the instance's `allow.op` policy does not admit, refused before its request (§16) |
+| `station_op_allow` | an operation the instance's `allow.op` policy does not admit, refused before its request, or any request of an SDK whose station feature names no operation to check (§16) |
 | `station_method_allow` | a request whose method the instance's `allow.method` policy does not admit (§16) |
 | `station_blocked` | egress refused because the instance's policy mode is `block`, the kill switch (§16). Its own code, so a caller can tell an operator's stop from a host off the list |
 | `station_grant_expired` | grant TTL passed and re-registration failed *(reserved for the proxy)* |
@@ -2338,8 +2338,13 @@ authoritative copy is proxy-side (§8.3).
   check: the operation its context names (`direct` and `graphql`
   admitted only by their own names, as the SDK admits them, and the
   ts and js SDKs send `graphql()` as `direct`), then the method,
-  `station_method_allow`. The proxy enforces it too, from its own
-  profile and ahead of `block`, approved or not: `station_call` meets
+  `station_method_allow`. A go, java, kotlin or csharp SDK whose
+  station feature was generated before 0.6.0 names no operation, so
+  nothing can check `allow.op`: where the policy lists operations,
+  every request it makes is refused with `station_op_allow`, and the
+  message says to generate the SDK again. The proxy enforces the
+  allowlist too, from its own profile and ahead of `block`, approved or
+  not: `station_call` meets
   both lists, by the entity, the op and the canonical point's
   `$action`, and a forward or a replay meets `allow.method` alone,
   since neither the envelope nor a capture names the operation.

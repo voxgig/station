@@ -132,7 +132,10 @@ adapter. `Bind` writes nothing into the SDK's options.
 `BindSpec.OpOf` names the operation an SDK context runs. With it,
 station refuses at `PrePoint` an entity operation its allowlist does
 not admit, which the generated feature hands the SDK as the point's
-error; the transport checks every request, with or without it.
+error, and the transport checks every request. A feature generated
+before 0.6.0 sets no `OpOf`, so nothing can check `allow.op`: where the
+policy lists operations, the transport refuses every request, and its
+error says to generate the SDK again.
 
 `BindSpec.Streams` says whether an operation takes its success body
 raw, which the SDK's fetcher hands on unread. Through the proxy, such

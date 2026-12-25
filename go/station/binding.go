@@ -21,8 +21,8 @@ type BindSpec struct {
 	Fetch        TransportFunc
 	SetFetch     func(TransportFunc)
 	Streams      func(opctx any) bool
-	// OpOf names the operation an SDK context runs; without it the
-	// allowlist checks only the method.
+	// OpOf names the operation an SDK context runs; without it an
+	// `allow.op` list refuses every request (§16).
 	OpOf func(opctx any) *OpRef
 }
 

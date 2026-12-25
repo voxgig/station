@@ -1923,6 +1923,62 @@ internal static partial class Program
             Check(1 == sent, "only the admitted request is sent");
         });
 
+        // An older generated feature calls either shorter Transport.
+        TestCase("binding: an adapter that names no operation is refused where allow.op is set", () =>
+        {
+            foreach (object[] c in new[] {
+                new object[] { Map("op", Vals("list", "load")), "GET", "station_op_allow" },
+                new object[] { Map("op", Vals("*")), "GET", "station_op_allow" },
+                new object[] { Map("op", Vals("list"), "method", Vals("GET")), "POST", "station_op_allow" },
+                new object[] { Map("method", Vals("GET")), "POST", "station_method_allow" },
+                new object[] { Map("method", Vals("GET")), "GET", null },
+                new object[] { Map(), "GET", null } })
+            {
+                foreach (bool streams in new[] { false, true })
+                {
+                    Station st = MemoryStation(Map("TEST_PLUG_APIKEY", "k"), Map(
+                        "test-plug", Map("policy", Map("allow", c[0]))));
+                    Bind(st, new object(), st.Options(Map()));
+                    int sent = 0;
+                    Station.TransportFunc inner = (url, def) =>
+                    {
+                        sent++;
+                        return Map("status", 200);
+                    };
+                    var def = Map("method", c[1], "headers", Map());
+                    StationError refused = null;
+                    try
+                    {
+                        if (streams)
+                        {
+                            st.Transport("test-plug", "http://localhost:8000/api/todo", def, true, "c9", true, inner);
+                        }
+                        else
+                        {
+                            st.Transport("test-plug", "http://localhost:8000/api/todo", def, true, "c9", inner);
+                        }
+                    }
+                    catch (StationError err)
+                    {
+                        refused = err;
+                    }
+                    string what = c[1] + " " + c[2] + " " + streams;
+                    Check(Equals(refused?.Code, c[2]), what + ": " + refused?.Code);
+                    Check((null == c[2] ? 1 : 0) == sent, "a refused request is not sent: " + what);
+                    if ("station_op_allow".Equals(c[2]))
+                    {
+                        Check("station_op_allow: every operation denied: the allow.op policy of plugin "
+                            + "\"test-plug\" cannot be checked, since its SDK was generated before station "
+                            + "0.6.0 and names no operation; generate the SDK again" == refused.Message,
+                            "the message says what to do: " + refused.Message);
+                        var last = st.Events()[st.Events().Count - 1];
+                        Check("error".Equals(last["kind"]), "an error event");
+                        Check("c9".Equals(last["corr"]), "with the operation's corr");
+                    }
+                }
+            }
+        });
+
         TestCase("binding: inert base entries are skipped by the guard", () =>
         {
             // The generated MakeFeature's default case absorbs an unknown
