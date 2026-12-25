@@ -1,6 +1,6 @@
 [project]
 name = "voxgig-station"
-version = "0.5.0"
+version = "0.6.0"
 description = "station: one control surface for outbound integrations"
 requires-python = ">=3.10"
 # sekreto resolves secrets, struct validates the config grammar

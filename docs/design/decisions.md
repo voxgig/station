@@ -1039,3 +1039,35 @@ Consequences:
 Revisit when: sdkgen changes when a feature's init runs relative to
 the option table, or what a constructor reads; a model gives one
 client two credentials in use at once; or the proxy signs.
+
+
+## D-2026-12-25-1 — station 0.6.0 is released now, and the proxy's release is 0.7.0
+
+**Status: ruled by the owner by question on 2026-12-25. Gates: the
+release train (`docs/plan/plan.md` §6), W5.9 and
+`docs/release/0.6.0.md`.**
+
+D-2026-12-23-2 left the release that carries W11 to its timing: 0.6.0 if
+W11 was ready before attach, which would then move to 0.7.0. W11 is on
+`main` in every port. Attach is on `main` in thirteen ports, but the
+proxy has no release route until `proxy-release.patch` is applied, which
+takes a token a session does not have. The owner was asked whether to
+release 0.6.0 now, and said yes.
+
+- **0.6.0 is what is on `main`:** W11, and the rest that landed since
+  0.5.0. The libraries' half of attach ships in it, and works with a
+  proxy built from `proxy/`. A station that finds no proxy runs solo with
+  one warning, as on 0.5.0.
+- **0.7.0 carries attach's release,** as D-2026-12-23-2 has it: the
+  proxy, tagged beside the libraries that attach to it.
+
+Not chosen: holding 0.6.0 for the proxy's route, while an SDK of sdkgen
+4.67.0 or later sends no credential through the station on npm.
+
+Consequences:
+- The release notes say that the proxy is not part of 0.6.0, and that an
+  SDK whose station feature 0.5.0 generated has to be generated again.
+- `proxy-release.patch` gives the proxy no tag at 0.6.0 or before, where
+  it said 0.5.0.
+
+Revisit when: the patch is applied.

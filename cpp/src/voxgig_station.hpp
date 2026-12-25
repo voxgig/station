@@ -149,7 +149,7 @@
 
 namespace vstation {
 
-inline const char* VERSION = "0.5.0";
+inline const char* VERSION = "0.6.0";
 
 // ---------------------------------------------------------------------
 // Jval - the library's own small JSON value. The station core must
