@@ -18,14 +18,14 @@ application's `composer.json`:
 ```json
 {
   "require": {
-    "voxgig/station": "0.5.0"
+    "voxgig/station": "0.6.0"
   },
   "repositories": [
     {
       "type": "package",
       "package": {
         "name": "voxgig/station",
-        "version": "0.5.0",
+        "version": "0.6.0",
         "dist": {
           "type": "zip",
           "url": "https://github.com/voxgig/station/archive/<commit>.zip"

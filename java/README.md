@@ -187,7 +187,7 @@ The application's pom then names it:
 <dependency>
   <groupId>com.voxgig</groupId>
   <artifactId>station</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
 </dependency>
 ```
 
@@ -201,7 +201,7 @@ does:
 | `com.voxgig:struct-java` `0.1.1` | struct's own pom | `STRUCT_HOME` |
 | `com.voxgig:plugin-java` `0.2.0` | `deps/plugin/pom.xml` | `PLUGIN_HOME` |
 | `com.voxgig:sekreto-java` `0.0.0` | `deps/sekreto/pom.xml` | `SEKRETO_HOME` |
-| `com.voxgig:station` `0.5.0` | `pom.xml` | this directory |
+| `com.voxgig:station` `0.6.0` | `pom.xml` | this directory |
 
 Maven Central has `struct-java` `0.1.0`, from before the `$NOF`
 validator the config shape needs. sekreto and plugin have no build file

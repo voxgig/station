@@ -1,6 +1,6 @@
 name: voxgig_station
 description: "station: one control surface for outbound integrations (Dart)"
-version: 0.5.0
+version: 0.6.0
 environment:
   sdk: ">=3.0.0 <4.0.0"
 # struct validates station.json at open() (design 4, 9). pub.dev has no

@@ -230,7 +230,7 @@ and keeps nuget.org for every other:
 and its project names the package:
 
 ```xml
-<PackageReference Include="Voxgig.Station" Version="0.5.0" />
+<PackageReference Include="Voxgig.Station" Version="0.6.0" />
 ```
 
 NuGet reads a relative source from the folder that holds the

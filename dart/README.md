@@ -125,7 +125,7 @@ dependencies:
 ```
 
 A generated SDK names station by the requirement the station feature
-writes into its `pubspec.yaml`, `voxgig_station: '>=0.5.0'`, which pub
+writes into its `pubspec.yaml`, `voxgig_station: '>=0.6.0'`, which pub
 looks for on pub.dev. Beside such an SDK, the application repeats the
 entry under `dependency_overrides`, which every package in its graph
 takes:

@@ -5,7 +5,7 @@
 
   <groupId>com.voxgig</groupId>
   <artifactId>station</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
   <name>voxgig-station-java</name>
   <description>One control surface for outbound integrations (Java port).</description>
   <url>https://github.com/voxgig/station</url>

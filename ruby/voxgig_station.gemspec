@@ -6,7 +6,7 @@
 # orders features and merges blocks.
 Gem::Specification.new do |spec|
   spec.name = 'voxgig_station'
-  spec.version = '0.5.0'
+  spec.version = '0.6.0'
   spec.summary = 'station: one control surface for outbound integrations'
   spec.license = 'MIT'
   spec.authors = ['Voxgig']
