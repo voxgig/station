@@ -699,7 +699,7 @@ No decision is open.
 | **0.3.x** | W3's port packaging, W4. | each item's own exit |
 | **0.4.0** | Released 2026-11-27 from `8639364`: W4.10, every port on struct's `$NOF` (D-2026-11-17-1), with typescript's extension host (W8.6) and its first two extension points (W9.1). | Done |
 | **0.5.0** | Released 2026-11-28 from `b26a62a` (D-2026-11-28-1), carrying W10's work: the typescript Station's `secrets()` and `policies()`, and the SDK's id as an op's `corr`. | Done |
-| **0.6.0** | W11: station in SDKs that read their options once, sdkgen 4.67.0 and later, with what else landed since 0.5.0. It was ready before attach's release, which moves to 0.7.0 (D-2026-12-23-2, D-2026-12-25-1). | W11 items 1–4 and 6 in every port, so CI is green |
+| **0.6.0** | Released 2026-12-25 from `628dfbb` (D-2026-12-25-1), carrying W11: station in SDKs that read their options once, sdkgen 4.67.0 and later, with what else landed since 0.5.0. It was ready before attach's release, which moves to 0.7.0 (D-2026-12-23-2). | Done |
 | **0.7.0** | The proxy, released beside the libraries that attach to it. Phase 1's exit. It was to be 0.4.0, until D-2026-11-17-1 gave that release to the flag day, then 0.5.0, until D-2026-11-28-1 gave that one to W10 (D-2026-12-04-1), then 0.6.0, until W11 was ready first. | W5 items 1–7, and item 9 for the proxy's tag |
 
 Every release moves every port (`make version-set`), and one dispatch
