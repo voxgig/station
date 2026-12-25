@@ -1,6 +1,11 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-24**. `main`'s last code change is W2.34: a `file`
+Snapshot, **2026-12-25**. Sixteen findings of the JSON work were filed
+upstream that day, in struct, omni, sekreto and plugin, and
+`upstream.md` names each issue. `main`'s last code change is W11.8
+(voxgig/station#245): a Basic pair an SDK keeps in its own options is
+held for scrubbing as the composite it sends, as well as its two values.
+Before it came W2.34 (voxgig/station#244): a `file`
 or `dotenv` store that cannot be read fails the lookup in every port, and
 only a file that is not there is a miss. java passed over a store beneath
 a locked folder, perl took a failed read for an empty file, and php went
@@ -1998,7 +2003,9 @@ lowest. Its row lists each.
 machine's language and the locale an application sets, and their suites
 run a second time in Turkish. One case is left to struct
 (`struct-18`): cpp on Windows, where an application that sets a Turkish
-locale still has an ordinary `station.json` refused.
+locale still has an ordinary `station.json` refused. struct's `main`
+maps case in ASCII in c and cpp since 2026-12-22, which reaches station
+when its struct pin moves.
 
 **W2.30 is done**: where a descriptor's text field or an envelope's
 header holds a value that is not text, every port writes what
@@ -2546,10 +2553,11 @@ on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
 is the owner's: the next is 0.6.0, which carries W11, since W11 is
 ready before attach, and attach moves to 0.7.0 (D-2026-12-23-2); `make
 release-plan` shows nothing to do until
-`make version-set` moves `VERSION`. `upstream.md` holds asks not filed
-yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sdkgen-41`, `sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-24`,
-`plugin-14` to `plugin-22`, and `omni-4`.
+`make version-set` moves `VERSION`. `upstream.md` holds 54 asks not
+filed yet, among them `struct-16` and `struct-17`, `sdkgen-32` to
+`sdkgen-38`, `sdkgen-41`, `sekreto-13` to `sekreto-15`, and `plugin-14`
+to `plugin-20`. Sixteen more were filed on 2026-12-25, on the owner's
+instruction, and its "Filed on 2026-12-25" lists them.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
