@@ -1,6 +1,14 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-24**. `main`'s last code change is W2.34: a `file`
+Snapshot, **2026-12-25**. `main`'s last code change is W11.9: a go,
+java, kotlin or csharp SDK whose station feature names no operation, as
+0.5.0's does, is refused every request where its policy lists
+operations, since nothing can check `allow.op` there, and the kotlin
+feature names its operation. Before, each operation went through
+unchecked, without a warning. Before it came W11.8
+(voxgig/station#245): a Basic pair that an SDK keeps is held for
+scrubbing as the composite it sends. Before it came W2.34
+(voxgig/station#244): a `file`
 or `dotenv` store that cannot be read fails the lookup in every port, and
 only a file that is not there is a miss. java passed over a store beneath
 a locked folder, perl took a failed read for an empty file, and php went
@@ -1949,7 +1957,9 @@ sdkgen 4.67.0 and every SDK of 5.0.0 does, ignored what station's init
 wrote into them, so no credential, base or allowlist of station's
 reached a request (`station.md` §3.6). Every port now hands an SDK only
 constructor options and places the credential at its transport (W11.2),
-enforces the allowlist itself (W11.3), and carries Basic through
+enforces the allowlist itself (W11.3), refusing every request of an SDK
+whose feature is too old to name its operation where the policy lists
+operations (W11.9), and carries Basic through
 station, a profile's `secret` naming both credentials as a list, with
 hmac declared unmanaged (W11.4); a Basic pair the SDK keeps in its own
 options is held for scrubbing as the composite it sends, as well as its

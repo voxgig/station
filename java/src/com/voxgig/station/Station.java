@@ -875,16 +875,24 @@ public class Station {
   public Object transport(String name, String fullurl,
       Map<String, Object> fetchdef, boolean live, String corr,
       Transport inner) {
-    return transport(name, fullurl, fetchdef, live, corr, false, null, inner);
+    return transport(name, fullurl, fetchdef, live, corr, false, inner);
   }
 
   /**
    * As above, for an SDK that reads a success body as a stream when
    * `streams` is set: an answer relayed by the proxy comes back as one too.
+   * Neither says which operation the request belongs to, so an `allow.op`
+   * list refuses it (design 16).
    */
   public Object transport(String name, String fullurl,
       Map<String, Object> fetchdef, boolean live, String corr,
       boolean streams, Transport inner) {
+    StationError err = Allow.unnamedOpRefusal(
+        Descriptor.getprop(blockFor(name).get("policy"), "allow"), name);
+    if (null != err) {
+      emitErr(name, corr, err);
+      throw err;
+    }
     return transport(name, fullurl, fetchdef, live, corr, streams, null, inner);
   }
 

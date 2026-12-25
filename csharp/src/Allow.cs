@@ -126,6 +126,19 @@ namespace Voxgig.Station
                     + "\" denied by the allow.method policy of plugin \"" + plugin + "\"");
         }
 
+        // Null where `op` is no list, which leaves nothing unchecked.
+        internal static StationError UnnamedOpRefusal(object policy, string plugin)
+        {
+            if (!(policy is IDictionary<string, object> allow)
+                || !(Descriptor.GetProp(allow, "op") is IList))
+            {
+                return null;
+            }
+            return new StationError("station_op_allow", "every operation denied: the allow.op "
+                + "policy of plugin \"" + plugin + "\" cannot be checked, since its SDK was "
+                + "generated before station 0.6.0 and names no operation; generate the SDK again");
+        }
+
         private static HashSet<string> Entries(IList list)
         {
             var out_ = new HashSet<string>();

@@ -829,18 +829,26 @@ namespace Voxgig.Station
             Dictionary<string, object> fetchdef, bool live, string corr,
             TransportFunc inner)
         {
-            return Transport(slug, fullurl, fetchdef, live, corr, false, null, inner);
+            return Transport(slug, fullurl, fetchdef, live, corr, false, inner);
         }
 
         /// <summary>
         /// As above, for an SDK that reads a success body as a stream when
         /// `streams` is set: an answer relayed by the proxy comes back as one
-        /// too.
+        /// too. Neither says which operation the request belongs to, so an
+        /// `allow.op` list refuses it (design 16).
         /// </summary>
         public object Transport(string slug, string fullurl,
             Dictionary<string, object> fetchdef, bool live, string corr,
             bool streams, TransportFunc inner)
         {
+            StationError err = Allow.UnnamedOpRefusal(
+                Descriptor.GetProp(BlockFor(slug).GetValueOrDefault("policy"), "allow"), slug);
+            if (null != err)
+            {
+                EmitErr(slug, corr, err);
+                throw err;
+            }
             return Transport(slug, fullurl, fetchdef, live, corr, streams, null, inner);
         }
 

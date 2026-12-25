@@ -141,7 +141,10 @@ construction. It writes nothing into the SDK's options: the transport
 puts the placeholder where the SDK put none, and swaps in the value on
 the copy it sends. At `PrePoint` station refuses an entity operation its
 allowlist does not admit, which the feature hands the SDK as the point's
-error; the transport checks every request. `station.plugins()`, `station.instances()`,
+error; the transport checks every request. A feature generated before
+0.6.0, a kotlin SDK's included, names no operation, so where the policy
+lists operations every request is refused, and the error says to
+generate the SDK again. `station.plugins()`, `station.instances()`,
 `station.events()`, `station.tap(fn)` and `station.status()` are the
 observe surface; `station.close()` ends it.
 

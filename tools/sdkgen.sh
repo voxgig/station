@@ -26,6 +26,11 @@ generate() {
   (
     cd "$OUT/$dir/.sdk"
     local from
+    # An older scaffold caps no aontu, and its models call functions that
+    # later releases of aontu lack.
+    if grep -q '"aontu": ">=0.76.3"' package.json; then
+      step "$log" npm install --no-audit --no-fund 'aontu@~0.76.3'
+    fi
     if [ -n "${SDKGEN_HOME:-}" ]; then
       step "$log" link_sdkgen "$SDKGEN_HOME"
       from=" from $SDKGEN_HOME at $(git -C "$SDKGEN_HOME" rev-parse --short HEAD 2>/dev/null || echo 'no commit')"

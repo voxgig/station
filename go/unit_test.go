@@ -656,6 +656,79 @@ func TestPolicyAllowRefusesAtPrePointAndInTheTransport(t *testing.T) {
 	}
 }
 
+// An older generated feature sets no OpOf.
+func TestPolicyAllowWhereTheAdapterNamesNoOperation(t *testing.T) {
+	for _, one := range []struct {
+		allow  map[string]any
+		method string
+		code   string
+	}{
+		{map[string]any{"op": []any{"list", "load"}}, "GET", "station_op_allow"},
+		{map[string]any{"op": []any{"*"}}, "GET", "station_op_allow"},
+		{map[string]any{"op": []any{"list"}, "method": []any{"GET"}}, "POST", "station_op_allow"},
+		{map[string]any{"method": []any{"GET"}}, "POST", "station_method_allow"},
+		{map[string]any{"method": []any{"GET"}}, "GET", ""},
+		{map[string]any{}, "GET", ""},
+	} {
+		st, err := station.New(&station.Options{
+			NoConfig: true,
+			Config: map[string]any{
+				"station": 1,
+				"profiles": map[string]any{
+					"default": map[string]any{
+						"sdk": map[string]any{
+							"fakepad": map[string]any{"policy": map[string]any{"allow": one.allow}},
+						},
+					},
+				},
+			},
+		})
+		if nil != err {
+			t.Fatal(err)
+		}
+		sent := 0
+		client := &fakeClient{mode: "test"}
+		binding := station.Bind(&station.BindSpec{
+			Client: client, Config: fakeConfig("fakepad", "FakeSDK", true),
+			SDKOptions:   map[string]any{"feature": map[string]any{}},
+			FeatureOpts:  map[string]any{"active": true, "station": st},
+			FeatureNames: []string{"station"},
+			Mode:         func() string { return client.mode },
+			Fetch: func(any, string, map[string]any) (any, error) {
+				sent++
+				return map[string]any{"status": 200}, nil
+			},
+			SetFetch: func(next station.TransportFunc) { client.fetcher = next },
+		})
+
+		opctx := &struct{}{}
+		if err := binding.PrePoint(opctx); nil != err {
+			t.Fatalf("PrePoint names no operation to refuse: %v", err)
+		}
+		_, err = client.fetcher(opctx, "http://localhost:8920/api/todo",
+			map[string]any{"method": one.method, "headers": map[string]any{}})
+		if "" == one.code {
+			if nil != err || 1 != sent {
+				t.Fatalf("%v %s: sent %d, %v", one.allow, one.method, sent, err)
+			}
+		} else {
+			refused := expectCode(t, one.code, err)
+			if 0 != sent {
+				t.Fatalf("%v %s: a refused request was sent", one.allow, one.method)
+			}
+			if 1 != len(filterEvents(st.Events(), "error")) {
+				t.Fatalf("expected one refusal recorded: %v", st.Events())
+			}
+			if "station_op_allow" == one.code && `station_op_allow: every operation denied: the `+
+				`allow.op policy of plugin "fakepad" cannot be checked, since its SDK was generated `+
+				`before station 0.6.0 and names no operation; generate the SDK again` != refused.Error() {
+				t.Fatalf("message: %v", refused)
+			}
+		}
+		st.Close()
+	}
+}
+
 func TestHostsPolicy(t *testing.T) {
 	st, err := station.New(&station.Options{
 		NoConfig: true,

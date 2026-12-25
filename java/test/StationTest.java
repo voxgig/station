@@ -2216,6 +2216,51 @@ public final class StationTest {
       checkeq(sent[0], 1, "only the admitted request is sent");
     });
 
+    // An older generated feature calls either shorter transport.
+    testcase("binding: an adapter that names no operation is refused where allow.op is set", () -> {
+      for (Object[] c : new Object[][] {
+          {map("op", List.of("list", "load")), "GET", "station_op_allow"},
+          {map("op", List.of("*")), "GET", "station_op_allow"},
+          {map("op", List.of("list"), "method", List.of("GET")), "POST", "station_op_allow"},
+          {map("method", List.of("GET")), "POST", "station_method_allow"},
+          {map("method", List.of("GET")), "GET", null},
+          {map(), "GET", null}}) {
+        for (boolean streams : new boolean[] {false, true}) {
+          Station st = memoryStation(map("TEST_PLUG_APIKEY", "k"), map(
+              "test-plug", map("policy", map("allow", c[0]))));
+          bind(st, new Object(), st.options(map()));
+          int[] sent = {0};
+          Station.Transport inner = (url, def) -> {
+            sent[0]++;
+            return map("status", 200);
+          };
+          Map<String, Object> def = map("method", c[1], "headers", map());
+          StationError refused = null;
+          try {
+            if (streams) {
+              st.transport("test-plug", "http://localhost:8000/api/todo", def, true, "c9", true, inner);
+            } else {
+              st.transport("test-plug", "http://localhost:8000/api/todo", def, true, "c9", inner);
+            }
+          } catch (StationError err) {
+            refused = err;
+          }
+          String what = c[0] + " " + c[1] + " " + streams;
+          checkeq(null == refused ? null : refused.code, c[2], what);
+          checkeq(sent[0], null == c[2] ? 1 : 0, "a refused request is not sent: " + what);
+          if ("station_op_allow".equals(c[2])) {
+            checkeq(refused.getMessage(), "station_op_allow: every operation denied: the allow.op "
+                + "policy of plugin \"test-plug\" cannot be checked, since its SDK was generated "
+                + "before station 0.6.0 and names no operation; generate the SDK again",
+                "the message says what to do");
+            Map<String, Object> last = st.events().get(st.events().size() - 1);
+            checkeq(last.get("kind"), "error", "an error event");
+            checkeq(last.get("corr"), "c9", "with the operation's corr");
+          }
+        }
+      }
+    });
+
     testcase("transport: copy-on-inject swaps only the sent copy", () -> {
       Station st = memoryStation(map("TEST_PLUG_APIKEY", "real-key-2"), null);
       Map<String, Object> options = st.options(map());

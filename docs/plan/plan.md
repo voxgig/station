@@ -633,6 +633,13 @@ from compiling.
    composite, which the scrub held only as its two values, so a
    transport failure quoting the header put it in station's error
    events. Every port holds the composite as well now.
+9. Found while 0.6.0 was prepared, with no issue: a station feature
+   generated before W11 names no operation in go, java, kotlin and
+   csharp, and item 3's check let every operation of such an SDK
+   through, where on 0.5.0 a go or java SDK refused it. The libraries
+   refuse every request of such an SDK now where the policy lists
+   operations, and the kotlin feature names its operation, as java's
+   does.
 
 Item 1 comes first, alone, so the ports can be written from it. Item 2
 to 4 then go port by port, typescript first; javascript and go follow,
