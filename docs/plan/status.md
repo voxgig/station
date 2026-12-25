@@ -1,7 +1,9 @@
 # Status: where the next session starts
 
 Snapshot, **2026-12-25**. Station 0.6.0 is released (D-2026-12-25-1),
-from `628dfbb`. `main`'s last code change is W11.9
+from `628dfbb`. Sixteen findings of the JSON work were filed upstream
+that day, in struct, omni, sekreto and plugin, and `upstream.md` names
+each issue. `main`'s last code change is W11.9
 (voxgig/station#246): a go,
 java, kotlin or csharp SDK whose station feature names no operation, as
 0.5.0's does, is refused every request where its policy lists
@@ -2010,7 +2012,9 @@ lowest. Its row lists each.
 machine's language and the locale an application sets, and their suites
 run a second time in Turkish. One case is left to struct
 (`struct-18`): cpp on Windows, where an application that sets a Turkish
-locale still has an ordinary `station.json` refused.
+locale still has an ordinary `station.json` refused. struct's `main`
+maps case in ASCII in c and cpp since 2026-12-22, which reaches station
+when its struct pin moves.
 
 **W2.30 is done**: where a descriptor's text field or an envelope's
 header holds a value that is not text, every port writes what
@@ -2558,10 +2562,10 @@ on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
 is the owner's: the next is 0.7.0, which carries the daemon and needs
 `proxy-release.patch` applied first, and `make release-plan` shows
 nothing to do until `make version-set` moves `VERSION`. `upstream.md`
-holds asks not filed
-yet, among them `struct-16` to `struct-20`, `sdkgen-32` to `sdkgen-38`,
-`sdkgen-41`, `sekreto-13` to `sekreto-17`, `sekreto-19` to `sekreto-24`,
-`plugin-14` to `plugin-22`, and `omni-4`.
+holds 54 asks not filed yet, among them `struct-16` and `struct-17`,
+`sdkgen-32` to `sdkgen-38`, `sdkgen-41`, `sekreto-13` to `sekreto-15`,
+and `plugin-14` to `plugin-20`. Sixteen more were filed on 2026-12-25,
+on the owner's instruction, and its "Filed on 2026-12-25" lists them.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
