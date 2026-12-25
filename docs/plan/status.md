@@ -1,9 +1,10 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-25**. `VERSION` is 0.6.0, for the release
-D-2026-12-25-1 rules. Sixteen findings of the JSON work were filed
-upstream that day, in struct, omni, sekreto and plugin, and
-`upstream.md` names each issue. `main`'s last code change is W11.9: a go,
+Snapshot, **2026-12-25**. Station 0.6.0 is released (D-2026-12-25-1),
+from `628dfbb`. Sixteen findings of the JSON work were filed upstream
+that day, in struct, omni, sekreto and plugin, and `upstream.md` names
+each issue. `main`'s last code change is W11.9
+(voxgig/station#246): a go,
 java, kotlin or csharp SDK whose station feature names no operation, as
 0.5.0's does, is refused every request where its policy lists
 operations, since nothing can check `allow.op` there, and the kotlin
@@ -2094,12 +2095,11 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. After the first,
-nothing is left that a session can take up unasked: each row below it
-waits on a choice of the owner's or on the maintainer.
+The hold of D-2026-11-19-1 lifted with the checkpoint. Nothing is left
+that a session can take up unasked: each row below waits on a choice of
+the owner's or on the maintainer.
 
-1. **Station 0.6.0**, released from `main` (D-2026-12-25-1).
-2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -2109,7 +2109,7 @@ waits on a choice of the owner's or on the maintainer.
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
    W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W2.33, W2.34,
    W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
-3. **W11.7**'s lane, which the maintainer applies from its two
+2. **W11.7**'s lane, which the maintainer applies from its two
    patches in [`patch/`](patch/README.md).
 
 Each lands in its own pull request, under D-2026-12-04-1.
@@ -2559,13 +2559,13 @@ Everything here needs the maintainer, and most of it fits one sitting.
 The other `BLOCKED` rows wait on work, not on the owner: W7.1 on W5 and
 on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
 `sdkgen-10` and `sdkgen-11`. Every release
-is the owner's: 0.6.0, which carries W11, is ruled (D-2026-12-25-1), and
-the next after it is 0.7.0, which carries the daemon and needs
-`proxy-release.patch` applied first. `upstream.md` holds 54 asks not
-filed yet, among them `struct-16` and `struct-17`, `sdkgen-32` to
-`sdkgen-38`, `sdkgen-41`, `sekreto-13` to `sekreto-15`, and `plugin-14`
-to `plugin-20`. Sixteen more were filed on 2026-12-25, on the owner's
-instruction, and its "Filed on 2026-12-25" lists them.
+is the owner's: the next is 0.7.0, which carries the daemon and needs
+`proxy-release.patch` applied first, and `make release-plan` shows
+nothing to do until `make version-set` moves `VERSION`. `upstream.md`
+holds 54 asks not filed yet, among them `struct-16` and `struct-17`,
+`sdkgen-32` to `sdkgen-38`, `sdkgen-41`, `sekreto-13` to `sekreto-15`,
+and `plugin-14` to `plugin-20`. Sixteen more were filed on 2026-12-25,
+on the owner's instruction, and its "Filed on 2026-12-25" lists them.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
@@ -2588,6 +2588,25 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **0.6.0 is released on all three routes** (D-2026-12-25-1, 2026-12-25,
+  from `628dfbb`, run 51840174088): both npm packages as `latest`, with
+  provenance, and the three tags. It carries W11, and what else landed
+  since 0.5.0. The proxy has no release in it. Release notes:
+  `docs/release/0.6.0.md`.
+- **W11.9: an SDK whose feature names no operation is refused where
+  `allow.op` is set** (2026-12-25, voxgig/station#246). A go, java,
+  kotlin or csharp SDK generated with 0.5.0's feature sent every
+  operation under such a list, unchecked and unwarned, on `main`'s
+  library. Generated again it is checked, and kotlin's feature, which
+  had never named its operation, does now.
+- **W11.8: a Basic pair an SDK keeps is scrubbed as it is sent**
+  (2026-12-24, voxgig/station#245). Where the two values stayed in the
+  SDK's own options, station's error event could hold the header the SDK
+  made of them.
+- **W11: station works in SDKs that read their options once**
+  (2026-12-24, voxgig/station#235). Every port and the proxy hand such an
+  SDK what its constructor reads, place its credential at its transport,
+  and enforce the allowlist themselves.
 - **W2.34: a file store that cannot be read fails the lookup**
   (2026-12-24). java, php and perl took what sekreto's own stores
   answered, and three faults there let a store that could not be read
