@@ -117,6 +117,16 @@ public final class Allow {
             + "\" denied by the allow.method policy of plugin \"" + plugin + "\"");
   }
 
+  // Null where `op` is no list, which leaves nothing unchecked.
+  static StationError unnamedOpRefusal(Object policy, String plugin) {
+    if (!(policy instanceof Map) || !(((Map<String, Object>) policy).get("op") instanceof List)) {
+      return null;
+    }
+    return new StationError("station_op_allow", "every operation denied: the allow.op policy of "
+        + "plugin \"" + plugin + "\" cannot be checked, since its SDK was generated before "
+        + "station 0.6.0 and names no operation; generate the SDK again");
+  }
+
   private static Set<String> entries(List<Object> list) {
     Set<String> out = new LinkedHashSet<>();
     for (Object entry : list) {

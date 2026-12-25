@@ -633,6 +633,13 @@ from compiling.
    composite, which the scrub held only as its two values, so a
    transport failure quoting the header put it in station's error
    events. Every port holds the composite as well now.
+9. Found while 0.6.0 was prepared, with no issue: a station feature
+   generated before W11 names no operation in go, java, kotlin and
+   csharp, and item 3's check let every operation of such an SDK
+   through, where on 0.5.0 a go or java SDK refused it. The libraries
+   refuse every request of such an SDK now where the policy lists
+   operations, and the kotlin feature names its operation, as java's
+   does.
 
 Item 1 comes first, alone, so the ports can be written from it. Item 2
 to 4 then go port by port, typescript first; javascript and go follow,
@@ -692,8 +699,8 @@ No decision is open.
 | **0.3.x** | W3's port packaging, W4. | each item's own exit |
 | **0.4.0** | Released 2026-11-27 from `8639364`: W4.10, every port on struct's `$NOF` (D-2026-11-17-1), with typescript's extension host (W8.6) and its first two extension points (W9.1). | Done |
 | **0.5.0** | Released 2026-11-28 from `b26a62a` (D-2026-11-28-1), carrying W10's work: the typescript Station's `secrets()` and `policies()`, and the SDK's id as an op's `corr`. | Done |
-| **0.6.0** | Attach in typescript and javascript, with the proxy binary released beside them. Phase 1's exit. It was to be 0.4.0, until D-2026-11-17-1 gave that release to the flag day, and then 0.5.0, until D-2026-11-28-1 gave that one to W10 (D-2026-12-04-1). | W5 items 1–7 |
-| **0.6.0 or 0.7.0** | W11: station in SDKs that read their options once, sdkgen 4.67.0 to 5.0.0. It is 0.6.0 if it is ready before attach, which then moves to 0.7.0, and 0.7.0 otherwise (D-2026-12-23-2). | W11 items 1–4 and 6 in every port, so CI is green |
+| **0.6.0** | W11: station in SDKs that read their options once, sdkgen 4.67.0 and later, with what else landed since 0.5.0. It was ready before attach's release, which moves to 0.7.0 (D-2026-12-23-2, D-2026-12-25-1). | W11 items 1–4 and 6 in every port, so CI is green |
+| **0.7.0** | The proxy, released beside the libraries that attach to it. Phase 1's exit. It was to be 0.4.0, until D-2026-11-17-1 gave that release to the flag day, then 0.5.0, until D-2026-11-28-1 gave that one to W10 (D-2026-12-04-1), then 0.6.0, until W11 was ready first. | W5 items 1–7, and item 9 for the proxy's tag |
 
 Every release moves every port (`make version-set`), and one dispatch
 of `release.yml` on that commit ships every one with a release route.

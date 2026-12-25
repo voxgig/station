@@ -1,4 +1,4 @@
-From 28c63649f3943038e4f764d0b840c8ad9e789b99 Mon Sep 17 00:00:00 2001
+From a652704b17d11014baefb35107edb95cd11bb4ce Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 16 Dec 2026 00:31:05 +0000
 Subject: [PATCH] W5.9: the proxy daemon's module gets a release route
@@ -11,9 +11,9 @@ takes it, as `go get` takes go/v<version>.
 
 tools/release_plan.py plans proxy as it plans go: a tag alone, put on
 the commit the npm release came from, or on a later commit of main
-where proxy/ is still the same tree. 0.5.0 shipped without the route,
-so at 0.5.0 and before the plan gives proxy no tag, and refuses a
-pushed proxy/v0.5.0 as no port tag of that version.
+where proxy/ is still the same tree. 0.6.0 shipped without the route,
+so at 0.6.0 and before the plan gives proxy no tag, and refuses a
+pushed proxy/v0.6.0 as no port tag of that version.
 
 release.yml gains a proxy job, which checks the module as the go job
 checks go's, since the module proxy keeps whatever a tag names for
@@ -27,6 +27,8 @@ released and installed.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0167vhgQpr46b7DryQFu8ia1
 ---
  .github/workflows/release.yml |  76 +++++++++++++++++++++---
  AGENTS.md                     |  37 +++++++-----
@@ -37,7 +39,7 @@ Claude-Session: https://claude.ai/code/session_01D35vdadQD4sLxVvRQ4MHcz
  6 files changed, 246 insertions(+), 53 deletions(-)
 
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index c3d1033..5772cee 100644
+index c3d10337..5772cee6 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
 @@ -8,11 +8,12 @@
@@ -178,10 +180,10 @@ index c3d1033..5772cee 100644
      runs-on: ubuntu-latest
      timeout-minutes: 10
 diff --git a/AGENTS.md b/AGENTS.md
-index 89b6b55..8555cb6 100644
+index 3a52c1e4..a3840fbb 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -139,13 +139,18 @@ that differ; CI runs it in the `versions` job, and every release runs it
+@@ -215,13 +215,18 @@ that differ; CI runs it in the `versions` job, and every release runs it
  before it plans. `make version-set V=X.Y.Z` rewrites them all in one diff. **Never
  bump one port alone.**
  
@@ -196,12 +198,12 @@ index 89b6b55..8555cb6 100644
  | `go/` | the tag itself: `go get github.com/voxgig/station/go@v<version>` | `go/v<version>` |
 +| `proxy/` | the tag itself: `go install github.com/voxgig/station/proxy/cmd/voxgig-station@v<version>` | `proxy/v<version>` |
 +
-+The daemon's route begins after 0.5.0, which shipped without it, so the plan
-+gives `proxy/` no tag at 0.5.0 or before.
++The daemon's route begins after 0.6.0, which shipped without it, so the plan
++gives `proxy/` no tag at 0.6.0 or before.
  
  The other thirteen ports ship no package and have no publish flow; they are
  consumed from this repository, and their declarations still follow `VERSION`.
-@@ -179,11 +184,12 @@ reads as "the package does not exist" and costs an hour if you have not met it.
+@@ -255,11 +260,12 @@ reads as "the package does not exist" and costs an hour if you have not met it.
     commit the diff.
  2. **Once it merges, Actions → release → Run workflow** on `main`. One run
     releases every port at `VERSION` from that commit: typescript and
@@ -219,7 +221,7 @@ index 89b6b55..8555cb6 100644
  3. `make release-plan` then reports every port `done`.
  
  `allow_removals` exists because a release that would *remove* files from the
-@@ -191,13 +197,14 @@ published package fails unless you declare it deliberate: adding files is
+@@ -267,13 +273,14 @@ published package fails unless you declare it deliberate: adding files is
  ordinary, silently dropping some is how a patch release breaks consumers.
  `make pack-diff` is the same check by hand.
  
@@ -235,7 +237,7 @@ index 89b6b55..8555cb6 100644
  | `publish` | `id-token: write`, `contents: read` | per npm port: downloads that tarball and publishes it. **No checkout at all.** |
  | `tag` | `contents: write` | git, and nothing else. |
  
-@@ -233,16 +240,16 @@ git tag <port>/v<version> <that commit>
+@@ -309,16 +316,16 @@ git tag <port>/v<version> <that commit>
  git push origin <port>/v<version>
  ```
  
@@ -261,7 +263,7 @@ index 89b6b55..8555cb6 100644
  Never publish locally over a token — that bypasses OIDC and its provenance
  attestation.
 diff --git a/README.md b/README.md
-index 56be1f1..af282d3 100644
+index 2efde4c1..269ab221 100644
 --- a/README.md
 +++ b/README.md
 @@ -19,7 +19,8 @@ The solo-mode library is written in sixteen languages and is green in
@@ -270,35 +272,35 @@ index 56be1f1..af282d3 100644
  release route: `@voxgig/station` and `@voxgig/station-js` on npm, and
 -the Go module by tag. The others are consumed from this repository.
 +the Go module by tag, as the proxy daemon's module is from the first
-+release after 0.5.0. The others are consumed from this repository.
++release after 0.6.0. The others are consumed from this repository.
  
  The proxy (D2) is written, in [`proxy/`](./proxy/), with
  `voxgig-station testkit`, the same daemon in deterministic mode, for
 diff --git a/proxy/README.md b/proxy/README.md
-index 7fb70e5..818e58d 100644
+index f9f1a19a..e3445e74 100644
 --- a/proxy/README.md
 +++ b/proxy/README.md
-@@ -71,6 +71,18 @@ traffic. The authoritative design is
+@@ -110,6 +110,18 @@ traffic. The authoritative design is
    within the capture body bound of its body, text or bytes, degrades
    to `headers` and says so in status.
  
 +## Install
 +
-+Each release after 0.5.0 tags the daemon's module, `proxy/v<version>`,
++Each release after 0.6.0 tags the daemon's module, `proxy/v<version>`,
 +which `go install` takes:
 +
 +```
 +go install github.com/voxgig/station/proxy/cmd/voxgig-station@v<version>
 +```
 +
-+0.5.0 and earlier shipped without that tag: build those from a
++0.6.0 and earlier shipped without that tag: build those from a
 +checkout, with `make build` (see Develop, below).
 +
  ## Run, approve, tap
  
  ```
 diff --git a/tools/release_plan.py b/tools/release_plan.py
-index 9c91af8..9f11088 100644
+index 9c91af8c..c66f0009 100644
 --- a/tools/release_plan.py
 +++ b/tools/release_plan.py
 @@ -7,10 +7,11 @@
@@ -326,8 +328,8 @@ index 9c91af8..9f11088 100644
  PORTS = NPM_PORTS + TAG_PORTS
  
 +# The last version each later route did not ship with: proxy, the daemon's
-+# module, has no tag at 0.5.0 or before.
-+SHIPPED_WITHOUT = {'proxy': '0.5.0'}
++# module, has no tag at 0.6.0 or before.
++SHIPPED_WITHOUT = {'proxy': '0.6.0'}
 +
  PUBLISH = ('publish', 'publish+tag')
  TAG = ('tag', 'publish+tag')
@@ -428,7 +430,7 @@ index 9c91af8..9f11088 100644
  
  
 diff --git a/tools/release_plan_test.py b/tools/release_plan_test.py
-index a7aae8d..51f70b6 100644
+index a7aae8df..49ecc91d 100644
 --- a/tools/release_plan_test.py
 +++ b/tools/release_plan_test.py
 @@ -1,8 +1,13 @@
@@ -527,17 +529,17 @@ index a7aae8d..51f70b6 100644
              self.run_plan(tags=elsewhere, registry=released)
  
 +    def test_proxy_has_no_route_at_a_version_shipped_without_it(self):
-+        tags = {'%s/v0.5.0' % p: OLD for p in ('typescript', 'javascript', 'go')}
++        tags = {'%s/v0.6.0' % p: OLD for p in ('typescript', 'javascript', 'go')}
 +        registry = {p: (True, OLD) for p in RP.NPM_PORTS}
 +        states = self.run_plan(tags=tags, registry=registry, changed=('proxy',),
-+                               on_main=False, version='0.5.0')
++                               on_main=False, version='0.6.0')
 +        self.assertEqual({'typescript': 'done', 'javascript': 'done', 'go': 'done',
 +                          'proxy': 'none'}, states)
 +        with self.assertRaisesRegex(RP.Refusal, 'not a port tag'):
-+            self.run_plan(pushed='proxy/v0.5.0', version='0.5.0')
-+        self.assertEqual('none', self.run_plan(version='0.4.2')['proxy'])
-+        self.assertEqual('tag', self.run_plan(version='0.5.1')['proxy'])
-+        self.assertEqual('tag', self.run_plan(version='0.6.0-beta.1')['proxy'])
++            self.run_plan(pushed='proxy/v0.6.0', version='0.6.0')
++        self.assertEqual('none', self.run_plan(version='0.5.0')['proxy'])
++        self.assertEqual('tag', self.run_plan(version='0.6.1')['proxy'])
++        self.assertEqual('tag', self.run_plan(version='0.7.0-beta.1')['proxy'])
 +
      def test_everything_released(self):
          tags = {'%s/v1.0.0' % p: HEAD for p in RP.PORTS}
@@ -588,10 +590,10 @@ index a7aae8d..51f70b6 100644
 +                         out['tags'])
 +
 +    def test_no_route_means_no_check_and_no_tag(self):
-+        tags = {'%s/v0.5.0' % p: HEAD for p in ('typescript', 'javascript', 'go')}
++        tags = {'%s/v0.6.0' % p: HEAD for p in ('typescript', 'javascript', 'go')}
 +        registry = {p: (True, HEAD) for p in RP.NPM_PORTS}
-+        out = self.run_main('0.5.0', tags, registry)
-+        self.assertEqual({'version': '0.5.0', 'publish': '[]', 'tags': '',
++        out = self.run_main('0.6.0', tags, registry)
++        self.assertEqual({'version': '0.6.0', 'publish': '[]', 'tags': '',
 +                          'go': 'false', 'proxy': 'false'}, out)
 +
 +

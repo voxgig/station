@@ -44,7 +44,7 @@ require_once __DIR__ . '/Factory.php';
 require_once __DIR__ . '/Loader.php';
 require_once __DIR__ . '/Adapter.php';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 
 /**
  * Validate a ref against the joint grammar and return its CANONICAL

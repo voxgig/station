@@ -94,9 +94,11 @@ construction. It writes nothing into the SDK's options: the transport
 puts the placeholder where the SDK put none, and swaps in the value on
 the copy it sends. At `PrePoint` station refuses an entity operation its
 allowlist does not admit, which the feature hands the SDK as the point's
-error; the transport checks every request. `st.Plugins()`,
-`st.Events()`, `st.Tap(fn)` and `st.Status()` are the observe surface;
-`st.Close()` ends it.
+error; the transport checks every request. A feature generated before
+0.6.0 names no operation, so where the policy lists operations every
+request is refused, and the error says to generate the SDK again.
+`st.Plugins()`, `st.Events()`, `st.Tap(fn)` and `st.Status()` are the
+observe surface; `st.Close()` ends it.
 
 There is no `Connect(SDK)`/`Adopt(SDK)` sugar here: a library-carried
 adapter cannot derive from a generated SDK's `BaseFeature` without
@@ -228,7 +230,7 @@ and keeps nuget.org for every other:
 and its project names the package:
 
 ```xml
-<PackageReference Include="Voxgig.Station" Version="0.5.0" />
+<PackageReference Include="Voxgig.Station" Version="0.6.0" />
 ```
 
 NuGet reads a relative source from the folder that holds the

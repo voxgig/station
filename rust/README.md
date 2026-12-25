@@ -34,7 +34,7 @@ points that name at this repository:
 
 ```toml
 [dependencies]
-voxgig_station = "0.5.0"
+voxgig_station = "0.6.0"
 
 [patch.crates-io]
 voxgig_station = { git = "https://github.com/voxgig/station", rev = "<commit>" }

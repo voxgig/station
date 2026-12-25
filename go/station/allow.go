@@ -65,6 +65,16 @@ func AllowRefusal(code string, plugin string, op *OpRef, method string) *Error {
 		"\" denied by the allow.method policy of plugin \""+plugin+"\"")
 }
 
+// nil where `op` is no list, which leaves nothing unchecked.
+func unnamedOpRefusal(policy any, plugin string) *Error {
+	if _, listed := listItems(asMap(policy)["op"]); !listed {
+		return nil
+	}
+	return fail("station_op_allow", "every operation denied: the allow.op policy of plugin \""+
+		plugin+"\" cannot be checked, since its SDK was generated before station 0.6.0 and "+
+		"names no operation; generate the SDK again")
+}
+
 func entries(list []any) map[string]bool {
 	out := map[string]bool{}
 	for _, one := range list {

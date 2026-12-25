@@ -23,11 +23,11 @@ the Go module by tag. The others are consumed from this repository.
 
 The proxy (D2) is written, in [`proxy/`](./proxy/), with
 `voxgig-station testkit`, the same daemon in deterministic mode, for
-the libraries' tests. On `main`, TypeScript, JavaScript, Go, Python,
-Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua attach to it;
-0.6.0 is the release planned to carry that. CI does not build it yet,
-so the suites that need the daemon skip there. Every other port runs
-in-process.
+the libraries' tests. Since 0.6.0, TypeScript, JavaScript, Go, Python,
+Ruby, Java, Perl, Swift, Dart, C#, Elixir, Rust and Lua attach to it.
+It has no release of its own yet, which 0.7.0 is planned to carry, so
+build it from `proxy/`. CI does not build it either, so the suites that
+need the daemon skip there. Every other port runs in-process.
 
 **The plan, the per-item register and the current status are in
 [`docs/plan/`](./docs/plan/README.md).** The table below is for

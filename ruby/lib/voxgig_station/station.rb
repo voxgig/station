@@ -26,7 +26,7 @@ require_relative 'secrets'
 require_relative 'shape'
 
 module VoxgigStation
-  VERSION = '0.5.0'
+  VERSION = '0.6.0'
 
   NAME_RULE = 'a name starts with a letter or `@` and uses ' \
     '`[a-zA-Z0-9.~_-/]`, max 1024'

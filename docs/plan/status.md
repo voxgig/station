@@ -1,11 +1,17 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-25**. Sixteen findings of the JSON work were filed
+Snapshot, **2026-12-25**. `VERSION` is 0.6.0, for the release
+D-2026-12-25-1 rules. Sixteen findings of the JSON work were filed
 upstream that day, in struct, omni, sekreto and plugin, and
-`upstream.md` names each issue. `main`'s last code change is W11.8
-(voxgig/station#245): a Basic pair an SDK keeps in its own options is
-held for scrubbing as the composite it sends, as well as its two values.
-Before it came W2.34 (voxgig/station#244): a `file`
+`upstream.md` names each issue. `main`'s last code change is W11.9: a go,
+java, kotlin or csharp SDK whose station feature names no operation, as
+0.5.0's does, is refused every request where its policy lists
+operations, since nothing can check `allow.op` there, and the kotlin
+feature names its operation. Before, each operation went through
+unchecked, without a warning. Before it came W11.8
+(voxgig/station#245): a Basic pair that an SDK keeps is held for
+scrubbing as the composite it sends. Before it came W2.34
+(voxgig/station#244): a `file`
 or `dotenv` store that cannot be read fails the lookup in every port, and
 only a file that is not there is a miss. java passed over a store beneath
 a locked folder, perl took a failed read for an empty file, and php went
@@ -1954,7 +1960,9 @@ sdkgen 4.67.0 and every SDK of 5.0.0 does, ignored what station's init
 wrote into them, so no credential, base or allowlist of station's
 reached a request (`station.md` §3.6). Every port now hands an SDK only
 constructor options and places the credential at its transport (W11.2),
-enforces the allowlist itself (W11.3), and carries Basic through
+enforces the allowlist itself (W11.3), refusing every request of an SDK
+whose feature is too old to name its operation where the policy lists
+operations (W11.9), and carries Basic through
 station, a profile's `secret` naming both credentials as a list, with
 hmac declared unmanaged (W11.4); a Basic pair the SDK keeps in its own
 options is held for scrubbing as the composite it sends, as well as its
@@ -2050,7 +2058,7 @@ replay and mock modes wait on the owner (below).
 
 **W5.9 waits on the maintainer**: the daemon's release route is
 `proxy-release.patch` in [`patch/`](patch/README.md). Applied before
-0.6.0, it tags the daemon's module with the rest of that release.
+0.7.0, it tags the daemon's module with the rest of that release.
 
 **W4.4 waits on the maintainer**: `struct-ci-pin.patch` there pins
 struct in CI to the checkpoint the ports name. Until it is applied each
@@ -2086,11 +2094,12 @@ on sdkgen's side.
 
 ## Pick this up first
 
-The hold of D-2026-11-19-1 lifted with the checkpoint. Nothing is left
-that a session can take up unasked: each row below waits on a choice of
-the owner's or on the maintainer.
+The hold of D-2026-11-19-1 lifted with the checkpoint. After the first,
+nothing is left that a session can take up unasked: each row below it
+waits on a choice of the owner's or on the maintainer.
 
-1. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
+1. **Station 0.6.0**, released from `main` (D-2026-12-25-1).
+2. **W3.8**'s swift part, **W5.8**'s php part, **W6.1**'s modes,
    **W6.3**, **W6.4**'s config reload and **W7.2**'s write scopes,
    once the owner chooses where the Swift manifest lives, how php
    attaches between requests, what the record, replay and mock modes
@@ -2100,7 +2109,7 @@ the owner's or on the maintainer.
    W2.17, W2.18, W2.19, W2.20, W2.21, W2.22, W2.23, W2.24, W2.25,
    W2.26, W2.27, W2.28, W2.29, W2.30, W2.31, W2.32, W2.33, W2.34,
    W8.7, W4.2, W3.12, W4.6, W6.2 and all of W6.4 but its config reload.
-2. **W11.7**'s lane, which the maintainer applies from its two
+3. **W11.7**'s lane, which the maintainer applies from its two
    patches in [`patch/`](patch/README.md).
 
 Each lands in its own pull request, under D-2026-12-04-1.
@@ -2530,7 +2539,7 @@ Everything here needs the maintainer, and most of it fits one sitting.
 
 | what | why a human | rows |
 |---|---|---|
-| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Twenty are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `struct-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch`, `proxy-release.patch`, `generations-ci-lane.patch` and `generations-5.0-ci-lane.patch`. They apply in any order, except that `generations-5.0-ci-lane.patch` goes on top of `generations-ci-lane.patch`: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. `struct-ci-pin.patch` was written on 2026-12-24, with the same pin put into `fixtures-ci-lane.patch` and `e2e-ci-lane.patch`; against `main` at `9b937c9` the eighteen apply alone, two at a time in both orders, and all together in 602 orders, each leaving the same tree. `generations-ci-lane.patch`, written for W11.7 on 2026-12-23, adds a workflow of its own, `generations.yml`, which `generations-5.0-ci-lane.patch` extends and no other patch touches; against `954138f`, where W11 merged `main` at `ac31e95`, the twenty apply together in the order `patch/README.md` lists them. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.6.0 is released, so that release tags the daemon. | W5.1, W4.3, W4.4, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8, W5.9 and W11.7 now; W3.11 when its patch is written |
+| Apply a workflow patch, when one is on `main` in [`patch/`](patch/README.md) | A token with the `workflow` scope. A session cannot push a change under `.github/workflows/`, so it commits a patch to `main` instead. Twenty are pending, all on `main`: `proxy-ci-lane.patch`, `fixtures-ci-lane.patch`, `plugin-ci-pin.patch`, `struct-ci-pin.patch`, `e2e-ci-lane.patch`, `javascript-plugin-link.patch`, `python-install-check.patch`, `ruby-install-check.patch`, `php-install-check.patch`, `java-install-check.patch`, `rust-install-check.patch`, `csharp-install-check.patch`, `elixir-install-check.patch`, `dart-install-check.patch`, `ruby-ci-lane.patch`, `ruby-attach-lane.patch`, `lua-attach-lane.patch`, `proxy-release.patch`, `generations-ci-lane.patch` and `generations-5.0-ci-lane.patch`. They apply in any order, except that `generations-5.0-ci-lane.patch` goes on top of `generations-ci-lane.patch`: all 1,307,674,368,000 orders of the first fifteen were checked against `main` at `6838550` on 2026-12-09, and each leaves the same tree. W8.7 rewrote `plugin-ci-pin.patch` on 2026-12-14 to pin `typescript/v0.3.0`; against `main` at `780ee80` it applies with each of the others in both orders, and with all fourteen in three orders, each leaving the same tree. `lua-attach-lane.patch`, written on 2026-12-15, and `proxy-release.patch`, written on 2026-12-16, were each checked the same way against the others on `main` that day. `struct-ci-pin.patch` was written on 2026-12-24, with the same pin put into `fixtures-ci-lane.patch` and `e2e-ci-lane.patch`; against `main` at `9b937c9` the eighteen apply alone, two at a time in both orders, and all together in 602 orders, each leaving the same tree. `generations-ci-lane.patch`, written for W11.7 on 2026-12-23, adds a workflow of its own, `generations.yml`, which `generations-5.0-ci-lane.patch` extends and no other patch touches; against `954138f`, where W11 merged `main` at `ac31e95`, the twenty apply together in the order `patch/README.md` lists them. `proxy-release.patch` was cut again on 2026-12-25, for a release that goes out without it, and each of the twenty passes `git apply --check` on the tree of 0.6.0. javascript's half of W8.3 waits on `javascript-plugin-link.patch`, and `proxy-release.patch` is best applied before 0.7.0 is released, so that release tags the daemon. | W5.1, W4.3, W4.4, W8.2, W8.7, W5.7, W8.3, W3.3, W3.4, W3.5, W3.6, W3.7, W3.8, W4.8, W5.8, W5.9 and W11.7 now; W3.11 when its patch is written |
 | Choose where station's Swift manifest lives | SwiftPM reads a manifest only at a repository's root, so an application cannot name `swift/Package.swift`, and only the owner can say where station's Swift package lives. The choices are a repository of the port's own, which the feature model already names (`voxgig/station-swift`, which is not a public repository), a manifest at the root of this repository, taken at a commit as the dart and elixir parts take theirs, or a registry. The root manifest is the one that needs nothing outside this repository. Since W4.2's swift part the port also names voxgig/struct, whose Swift manifest sits in its repository's `swift/` too, so whichever route is chosen has to carry struct as well. Since W8.4's swift part it builds voxgig/plugin's Swift sources too, which have no manifest anywhere (`plugin-18`), so the route has to carry those as well. | W3.8 |
 | Choose how php attaches between requests | php starts afresh for each request, so attaching each time would cost a registration per request, which `station.md` §3.4 rules out. It caches the proxy's answer to a registration across requests instead, but that answer holds a grant, and the design does not say where the cache lives: a file beside the proxy's token, a shared memory cache where php has one, or a store the application passes in. The ruling also says whether php attaches whenever the proxy is found, as the other ports do, or only when asked, since §3.4 runs it solo by default. | W5.8 |
 | Choose what the `record`, `replay` and `mock` modes do | `station.md` names the modes (§16) and the CLI that drives them, `mock --record` and `--replay`, whose transcript CI commits (§11), but not what each does at the proxy. The choices: the transcript's format, the testkit's (`station-testkit.md` §3) being the one already built; how a request finds its recorded answer, when a recording holds its credentials redacted, and whether a miss is refused or goes live; how `replay` differs from `mock`, a recorded transcript against a written one, say; and whether a recording outlives the daemon, which W6.2's persistence touches. | W6.1 |
@@ -2550,10 +2559,9 @@ Everything here needs the maintainer, and most of it fits one sitting.
 The other `BLOCKED` rows wait on work, not on the owner: W7.1 on W5 and
 on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
 `sdkgen-10` and `sdkgen-11`. Every release
-is the owner's: the next is 0.6.0, which carries W11, since W11 is
-ready before attach, and attach moves to 0.7.0 (D-2026-12-23-2); `make
-release-plan` shows nothing to do until
-`make version-set` moves `VERSION`. `upstream.md` holds 54 asks not
+is the owner's: 0.6.0, which carries W11, is ruled (D-2026-12-25-1), and
+the next after it is 0.7.0, which carries the daemon and needs
+`proxy-release.patch` applied first. `upstream.md` holds 54 asks not
 filed yet, among them `struct-16` and `struct-17`, `sdkgen-32` to
 `sdkgen-38`, `sdkgen-41`, `sekreto-13` to `sekreto-15`, and `plugin-14`
 to `plugin-20`. Sixteen more were filed on 2026-12-25, on the owner's
