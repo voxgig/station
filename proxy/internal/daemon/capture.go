@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -492,20 +493,22 @@ func scrubText(text string, values []string) (string, bool) {
 	return formsOf(values).redact(text)
 }
 
-// scrubForms holds each value as it is and percent-encoded, by first byte.
+// scrubForms holds each value as it is, percent-encoded and with a `+` for each
+// space, by first byte and sorted.
 type scrubForms [256][]string
 
 func formsOf(values []string) *scrubForms {
-	forms := new(scrubForms)
+	forms, known := new(scrubForms), map[string]bool{"": true}
 	for _, value := range values {
-		if value == "" {
-			continue
-		}
-		for _, form := range []string{value, encodeQueryValue(value)} {
-			if known := &forms[form[0]]; !slices.Contains(*known, form) {
-				*known = append(*known, form)
+		for _, form := range []string{value, encodeQueryValue(value), strings.ReplaceAll(value, " ", "+")} {
+			if !known[form] {
+				known[form] = true
+				forms[form[0]] = append(forms[form[0]], form)
 			}
 		}
+	}
+	for _, alike := range forms {
+		slices.Sort(alike)
 	}
 	return forms
 }
@@ -532,35 +535,59 @@ func (forms *scrubForms) redact(text string) (string, bool) {
 	return out.String() + text[kept:], true
 }
 
-// match is how much of the start of text spells a form, as it is or as a
-// JSON string escapes it.
+// match is how much of the start of text spells a form: as it is, as a JSON
+// string escapes it, or with any part of it percent-encoded.
 func (forms *scrubForms) match(text string) int {
 	size := 0
-	for _, form := range forms[text[0]] {
-		if strings.HasPrefix(text, form) {
-			size = max(size, len(form))
-		}
-	}
-	first, _ := jsonChar(text)
-	for _, form := range forms[first[0]] {
-		size = max(size, escaped(text, form))
+	for _, char := range []func(string) (string, int){rawChar, jsonChar, percentChar} {
+		first, _ := char(text)
+		size = max(size, longest(forms[first[0]], text, char))
 	}
 	return size
 }
 
-func escaped(text string, form string) int {
-	at := 0
-	for form != "" {
-		if at == len(text) {
-			return 0
+// longest is how much of the start of text spells the longest of these forms. It
+// narrows them byte by byte, as thousands of cookies may start alike.
+func longest(forms []string, text string, read func(string) (string, int)) int {
+	size, depth := 0, 0
+	for at := 0; at < len(text) && len(forms) > 0; {
+		if len(forms) == 1 && len(text)-at < len(forms[0])-depth {
+			break
 		}
-		char, size := jsonChar(text[at:])
-		if !strings.HasPrefix(form, char) {
-			return 0
+		char, step := read(text[at:])
+		at += step
+		for i := range len(char) {
+			if len(forms) > 0 && len(forms[0]) == depth {
+				forms = forms[1:]
+			}
+			forms = having(forms, depth, char[i])
+			depth++
 		}
-		form, at = form[len(char):], at+size
+		if len(forms) > 0 && len(forms[0]) == depth {
+			size = at
+		}
 	}
-	return at
+	return size
+}
+
+// having is those of some sorted forms, alike before depth, with b there.
+func having(forms []string, depth int, b byte) []string {
+	count := len(forms)
+	if count == 0 || forms[0][depth] == b && forms[count-1][depth] == b {
+		return forms
+	}
+	low := sort.Search(count, func(i int) bool { return forms[i][depth] >= b })
+	high := sort.Search(count, func(i int) bool { return forms[i][depth] > b })
+	return forms[low:high]
+}
+
+func rawChar(text string) (string, int) { return text[:1], 1 }
+
+func percentChar(text string) (string, int) {
+	if b, size := queryUnit(text, 0); size == 3 {
+		return string([]byte{b}), size
+	}
+	return jsonChar(text)
 }
 
 // jsonChar is what the start of text stands for in a JSON string, and how
@@ -600,6 +627,7 @@ func scrubHeaders(headers map[string][]string, names map[string]bool, values []s
 	if headers == nil {
 		return nil
 	}
+	forms := formsOf(values)
 	out := make(map[string][]string, len(headers))
 	for k, vs := range headers {
 		lk := strings.ToLower(k)
@@ -609,7 +637,7 @@ func scrubHeaders(headers map[string][]string, names map[string]bool, values []s
 				cp[i] = redactedMarker
 				continue
 			}
-			cp[i], _ = scrubText(v, values)
+			cp[i], _ = forms.redact(v)
 		}
 		out[k] = cp
 	}

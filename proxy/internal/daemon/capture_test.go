@@ -2,8 +2,13 @@ package daemon
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,6 +118,13 @@ func TestCaptureScrubStationRedact(t *testing.T) {
 	// them through the credential path, so this capture is replayable.
 	if !last.Replayable {
 		t.Errorf("replayable = false (%s), want true - header redaction is the exception", last.Reason)
+	}
+
+	// A scheme with no key after it leaves nothing to scrub.
+	forward(t, ts, session, map[string]string{"Station-Redact": "Authorization"},
+		envelope(t, up.ts.URL+"/lib?type=Bearer", "GET", map[string]any{"Authorization": "Bearer "}, ""))
+	if bare := srv.captures.Snapshot()[1]; !bare.Replayable || !strings.HasSuffix(bare.ReqURL, "?type=Bearer") {
+		t.Errorf("replayable = %v, URL %s", bare.Replayable, bare.ReqURL)
 	}
 
 	// And the value was held transiently: it never joined the broker's
@@ -246,6 +258,361 @@ func TestCaptureDegrade(t *testing.T) {
 	st := decode(t, call(t, ts, http.MethodGet, "/v1/status", "", nil, ""))
 	if got := st["captures"].(map[string]any)["degraded"].(float64); got != 1 {
 		t.Errorf("status captures.degraded = %v, want 1", got)
+	}
+}
+
+// registerWithAuth registers voxgig-solardemo with a descriptor whose auth
+// block is given, and answers the session and its grant, if any.
+func registerWithAuth(t *testing.T, ts *httptest.Server, base string, auth string) (string, string) {
+	t.Helper()
+	if auth == "" {
+		auth = "null"
+	}
+	resp := call(t, ts, http.MethodPost, "/v1/register", fmt.Sprintf(
+		`{"descriptor":{"station":1,"name":"Solardemo","slug":"voxgig-solardemo","base":%q,"auth":%s},`+
+			`"process":{"pid":7,"lang":"go","app":"t"},"instance":"voxgig-solardemo"}`, base, auth), nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("register: status %d", resp.StatusCode)
+	}
+	m := decode(t, resp)
+	grant, _ := m["binding"].(map[string]any)["grant"].(string)
+	return m["session"].(string), grant
+}
+
+// A header where the descriptor puts the credential names one only where the
+// request holds a value there: another instance's placeholder is not.
+func TestCredentialHeaderNames(t *testing.T) {
+	x := &exchange{auth: &mcpAuth{Active: true, Name: "X-Acme-Key"}}
+	takes := takesPlaceholder("acme", func(string) bool { return true })
+	for value, want := range map[string][]string{
+		"k7":              {"X-Acme-Key"},
+		"[station:acme]":  {"X-Acme-Key"},
+		"[station:other]": nil,
+		"":                nil,
+	} {
+		headers := http.Header{"X-Acme-Key": {value}, "X-Trace": {"t1"}}
+		if got := x.credentialHeaderNames(headers, takes); !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", value, got, want)
+		}
+	}
+}
+
+// §15: a capture keeps no credential its own request carries, wherever the
+// SDK or the library put it and however the upstream echoes it, at any depth.
+func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
+	const key = "sk+own/77=="
+	const quoted = `open "sesame", {77}`
+	const token = "0f1e2d3c4b5a6978"
+	const account = "AC0f1e2d3c4b5a69"
+	const address = "jane.doe77@example.com"
+	shop := url.QueryEscape("ショッピングセンターニュータウン")
+	base := func(pair string) string { return base64.StdEncoding.EncodeToString([]byte(pair)) }
+	basic := func(pair string) map[string]any { return map[string]any{"Authorization": "Basic " + base(pair)} }
+	bare := func(v any) string {
+		text, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	lowerHex := regexp.MustCompile("%..")
+	acmeQuery := `{"active":true,"in":"query","name":"acme"}`
+	sidCookie := `{"active":true,"in":"cookie","name":"sid"}`
+	for _, tc := range []struct {
+		name    string
+		auth    string
+		resolve string
+		redact  string
+		pair    string
+		query   string
+		headers map[string]any
+		body    string
+		secrets []string
+		stays   string
+		whole   bool
+	}{
+		{name: "a listed header", headers: map[string]any{"Authorization": "Bearer " + key}},
+		{name: "a listed header under a grant", resolve: "proxy",
+			headers: map[string]any{"Authorization": "Bearer " + key}},
+		{name: "a key with a space after it", headers: map[string]any{"X-Api-Key": key + " "}},
+		{name: "a key after two spaces", headers: map[string]any{"Authorization": "Bearer  " + key}},
+		{name: "a key after a second scheme", headers: map[string]any{"Authorization": "Bearer Bearer " + key}},
+		{name: "a key that holds a colon", headers: map[string]any{"Authorization": "DeepL-Auth-Key " + key + ":fx"},
+			secrets: []string{key + ":fx"}},
+		{name: "a key with percent signs", headers: map[string]any{"X-Api-Key": "a7%4f%2Cz9"}, secrets: []string{"a7%4f%2Cz9"}},
+		{name: "a marked one", redact: "Authorization", whole: true, headers: map[string]any{"Authorization": "Bearer " + key + " "}},
+		{name: "a short marked one", redact: "Authorization", whole: true,
+			headers: map[string]any{"Authorization": "Bearer k7 "}, secrets: []string{"k7"}},
+		{name: "a key after its name", headers: map[string]any{"Authorization": `Token token="` + key + `"`}},
+		{name: "a marked one after its name", redact: "Authorization", whole: true,
+			headers: map[string]any{"Authorization": "key=" + key}},
+		{name: "a key of words after its name", headers: map[string]any{"Authorization": `key="open sesame 77"`},
+			secrets: []string{"open sesame 77"}},
+		{name: "a key after its user", stays: "page=2", headers: map[string]any{"X-Api-Key": "page:" + key}},
+		{name: "a key of digits after its user", stays: "page=2", headers: map[string]any{"X-Api-Key": "page:" + token},
+			secrets: []string{token}},
+		{name: "a key among parameters", stays: "of=" + account, headers: map[string]any{
+			"Authorization": `MediaBrowser Client="Acme", DeviceId="` + account + `", Token="` + key + `"`}},
+		{name: "one among them with no space between", stays: "of=" + address, headers: map[string]any{
+			"Authorization": `Token token="` + key + `",email="` + address + `"`}},
+		{name: "one among them with no scheme before", stays: "of=" + address, headers: map[string]any{
+			"X-Api-Key": `token="` + key + `", email="` + address + `"`}},
+		{name: "one before a semicolon", stays: "of=" + address, headers: map[string]any{
+			"Authorization": "Token token=" + key + "; email=" + address}},
+		{name: "one before a name of two words", stays: "of=Lovelace-20261226", headers: map[string]any{
+			"Authorization": "Token token=" + key + "; user=Ada Lovelace-20261226"}},
+		{name: "one after a colon", stays: "of=" + address, headers: map[string]any{
+			"Authorization": "Token token:" + key + ", email:" + address}},
+		{name: "a marked one among them", redact: "Authorization", whole: true, headers: map[string]any{
+			"Authorization": `Token token="` + key + `", email="jane@example.com"`}},
+		{name: "a list of parameters", stays: "page=2", headers: map[string]any{
+			"Authorization": `Digest username="page", realm="api", uri="/p?page=2"`}, secrets: []string{}},
+		{name: "a dummy key", stays: "page=2", headers: map[string]any{"Authorization": "Bearer 2"}, secrets: []string{}},
+		{name: "a scheme and no key", headers: map[string]any{"Authorization": "Bearer "}, secrets: []string{}},
+		{name: "a Basic pair", stays: "page=2", headers: basic("page:" + key), secrets: []string{key, base("page:" + key)}},
+		{name: "one after a second scheme", stays: "page=2", headers: map[string]any{
+			"Authorization": "Basic Basic " + base("page:"+key)}, secrets: []string{key, base("page:" + key)}},
+		{name: "a marked Basic pair", redact: "Authorization", whole: true, stays: "page=2",
+			headers: basic("page:" + key), secrets: []string{key, base("page:" + key)}},
+		{name: "a Basic pair with the key for a user name", stays: "page=2",
+			headers: basic(key + ":2"), secrets: []string{key, base(key + ":2")}},
+		{name: "a marked Basic pair with one", redact: "Authorization", whole: true, stays: "page=2",
+			headers: basic(key + ":2"), secrets: []string{key, base(key + ":2")}},
+		{name: "a Basic pair with some x's for a password", headers: basic(key + ":xxx")},
+		{name: "a Basic pair another encoder writes", headers: map[string]any{
+			"Authorization": "Basic " + strings.TrimRight(base("me:"+url.QueryEscape(key)), "=")}},
+		{name: "a Basic user name", stays: "page=2", headers: basic("page:"), secrets: []string{}},
+		{name: "a Basic pair with a word for a password", stays: "of=api_token",
+			headers: basic(token + ":api_token"), secrets: []string{token}},
+		{name: "a Basic pair with some words for one", headers: basic(token + ":no-password-is-needed"), secrets: []string{token}},
+		{name: "a login name and its password", stays: "of=maximilian.mustermann",
+			headers: basic("maximilian.mustermann:Sommer2026!"), secrets: []string{"Sommer2026!"}},
+		{name: "a login name of 16 or more and a dummy", stays: "of=maximilian.mustermann",
+			headers: basic("maximilian.mustermann:test"), secrets: []string{}},
+		{name: "a numbered login name and its password", stays: "of=service-account-12",
+			headers: basic("service-account-12:Tr0ub4dor+3"), secrets: []string{"Tr0ub4dor+3"}},
+		{name: "a numbered login name and a short password", stays: "of=service-account-12",
+			headers: basic("service-account-12:1234"), secrets: []string{base("service-account-12:1234")}},
+		{name: "a short numbered login name and a dummy", stays: "of=testuser1", headers: basic("testuser1:pass"), secrets: []string{}},
+		{name: "two dummies", stays: "of=postgres", headers: basic("postgres:postgres"), secrets: []string{}},
+		{name: "a key that was never set", stays: "of=undefined",
+			headers: map[string]any{"Authorization": "Bearer undefined"}, secrets: []string{}},
+		{name: "a Basic pair of an account and its key", stays: "of=" + account,
+			headers: basic(account + ":" + token), secrets: []string{token}},
+		{name: "a marked Basic pair of the two", redact: "Authorization", whole: true, stays: "of=" + account,
+			headers: basic(account + ":" + token), secrets: []string{token}},
+		{name: "a Basic pair of an address and its password", stays: "of=" + address, headers: basic(address + ":" + key)},
+		{name: "an address and a dummy", stays: "of=" + address,
+			headers: basic(address + ":x"), secrets: []string{base(address + ":x")}},
+		{name: "a Basic pair of two words", stays: "of=cats",
+			headers: map[string]any{"Authorization": "basic " + base("annie:cats")}, secrets: []string{"annie:cats"}},
+		{name: "the descriptor's header", auth: `{"active":true,"prefix":"","name":"X-Acme-Key"}`,
+			headers: map[string]any{"x-acme-key": key}},
+		{name: "the descriptor's header with a prefix", auth: `{"active":true,"prefix":"Token","name":"X-Acme-Key"}`,
+			headers: map[string]any{"X-Acme-Key": "Token " + key}},
+		{name: "a key of two words", auth: `{"active":true,"prefix":"Token","name":"X-Acme-Key"}`,
+			headers: map[string]any{"X-Acme-Key": "Token open sesame 77"}, secrets: []string{"open sesame 77"}},
+		{name: "a short key", auth: `{"active":true,"prefix":"","name":"X-Acme-Key"}`, stays: "page=2",
+			headers: map[string]any{"X-Acme-Key": "2"}, secrets: []string{}},
+		{name: "a pair before the URL's host", pair: "page:sk+own%2F77==@", stays: "page=2", secrets: []string{key, base("page:" + key)}},
+		{name: "one there with the key for a user name", pair: "sk%2Bown%2F77%3D%3D:2@", stays: "page=2",
+			secrets: []string{key, base(key + ":2")}},
+		{name: "a key alone there", pair: "sk%2Bown%2F77%3D%3D@", stays: "page=2"},
+		{name: "a short key there and no password", pair: "k7:@", stays: "page=2", secrets: []string{"k7:"}},
+		{name: "a pair of two letters there", pair: "a:b@", stays: "page=2", secrets: []string{"a:b"}},
+		{name: "a user name there", pair: "page@", stays: "page=2", secrets: []string{}, whole: true},
+		{name: "the descriptor's query parameter", auth: `{"active":true,"in":"query","name":"acme key"}`,
+			query: "&acme+key=" + url.QueryEscape(key) + "#top", stays: "page=2&acme+key=" + redactedMarker + "#top"},
+		{name: "the same as another encoder writes it", auth: acmeQuery,
+			query: "&acme=sk%2bown/77%3d%3d", secrets: []string{key, "sk%2bown/77%3d%3d"}},
+		{name: "the second of two query values", auth: acmeQuery,
+			query: "&acme=%5Bstation%3Avoxgig-solardemo%5D&acme=" + url.QueryEscape(key)},
+		{name: "a parameter whose name differs by case", auth: acmeQuery, query: "&Acme=" + token, secrets: []string{},
+			stays: "page=2&Acme=" + token, whole: true},
+		{name: "one after a second question mark", auth: acmeQuery, query: "?acme=" + token, secrets: []string{token}},
+		{name: "one after a bare hash", auth: acmeQuery, query: "&color=#fff&acme=" + token, secrets: []string{token}},
+		{name: "one that holds a question mark", auth: acmeQuery, query: "&acme=open?sesame", secrets: []string{"open?sesame"}},
+		{name: "a short one", auth: acmeQuery, query: "&my.acme=2nd&acme=2", secrets: []string{},
+			stays: "page=2&my.acme=2nd" + redactedMarker},
+		{name: "a word there", auth: acmeQuery, query: "&acme=undefined&of=undefined", secrets: []string{},
+			stays: "page=2" + redactedMarker + "&of=undefined"},
+		{name: "the descriptor's cookie", auth: sidCookie, headers: map[string]any{"Cookie": `page=2; sid="` + key + `"; b=2`}},
+		{name: "a cookie whose name differs by case", auth: sidCookie, stays: "of=2026-12-26",
+			headers: map[string]any{"Cookie": "Sid=2026-12-26"}, secrets: []string{}},
+		{name: "a short cookie", auth: sidCookie, stays: "page=2", headers: map[string]any{"Cookie": "sid=2; b=2"}, secrets: []string{}},
+		{name: "the descriptor's cookie, marked", auth: sidCookie, redact: "cookie", whole: true,
+			headers: map[string]any{"Cookie": "page=2; sid=" + key}},
+		{name: "a marked cookie the descriptor does not name", redact: "cookie", whole: true,
+			headers: map[string]any{"Cookie": "page=2; sid=" + key}, secrets: []string{"sid=" + key}},
+		{name: "a cookie beside the proxy's", auth: sidCookie, resolve: "proxy",
+			headers: map[string]any{"Cookie": "sid=[station:voxgig-solardemo]; session=" + token}, secrets: []string{token}},
+		{name: "a word beside the proxy's", auth: sidCookie, resolve: "proxy", stays: "page=2",
+			headers: map[string]any{"Cookie": "sid=[station:voxgig-solardemo]; b=2"}, secrets: []string{}, whole: true},
+		{name: "words beside the proxy's", auth: sidCookie, resolve: "proxy", stays: "of=America/Los_Angeles",
+			headers: map[string]any{"Cookie": "sid=[station:voxgig-solardemo]; tz=America%2FLos_Angeles"}, secrets: []string{}, whole: true},
+		{name: "a cookie nothing names", headers: map[string]any{"Cookie": "page=2; session=s%3a0f1e2d3c4b5a69"},
+			secrets: []string{"s:0f1e2d3c4b5a69", "s%3a0f1e2d3c4b5a69"}},
+		{name: "one with a bare percent sign", headers: map[string]any{"Cookie": "page=2; session=100%sure-key-0f1e2d"},
+			secrets: []string{"100%sure-key-0f1e2d"}},
+		{name: "a word nothing names", stays: "of=light-mode-2026", headers: map[string]any{"Cookie": "theme=light-mode-2026"}, secrets: []string{}},
+		{name: "a name nothing names", stays: "of=J%C3%BCrgen+M%C3%BCller-L%C3%BCdenscheid",
+			headers: map[string]any{"Cookie": "name=J%C3%BCrgen+M%C3%BCller-L%C3%BCdenscheid"}, secrets: []string{}},
+		{name: "a short one in percent-encodings", stays: "of=M%C3%BCller+2026",
+			headers: map[string]any{"Cookie": "name=M%C3%BCller+2026"}, secrets: []string{}},
+		{name: "a word of another script", stays: "of=" + shop, headers: map[string]any{"Cookie": "store=" + shop}, secrets: []string{}},
+		{name: "an idempotency key", stays: "of=" + token, headers: map[string]any{"Idempotency-Key": token}, secrets: []string{}, whole: true},
+		{name: "a form field", headers: map[string]any{"Content-Type": "application/x-www-form-urlencoded"},
+			body: "page=2&client_secret=" + url.QueryEscape(key)},
+		{name: "a JSON field", headers: map[string]any{"Content-Type": "application/json"},
+			body: `{"page":2,"password":` + bare(quoted) + `}`, secrets: []string{quoted}},
+		{name: "a JSON number", headers: map[string]any{"Content-Type": "application/json"},
+			body: `{"page":2,"passcode":4711471147}`, secrets: []string{"4711471147"}},
+		{name: "a field of a connection string", body: `{"dsn":"Server=db; Password=` + key + `; Database=page"}`},
+		{name: "a field with more before its name", headers: map[string]any{"Content-Type": "application/yaml"},
+			body: "db-user: page\ndb-password: " + key + "\n"},
+		{name: "a word in a body's prose", stays: "of=messages",
+			body: `{"content":"{ token: string, secret: messages }"}`, secrets: []string{}},
+		{name: "a number in a body's prose", stays: "of=order-20261226-42",
+			body: `{"text":"The customer lost the password: order-20261226-42"}`, secrets: []string{}},
+		{name: "one after a sentence there", stays: "of=order-20261226-42",
+			body: `{"text":"It is lost. Password: order-20261226-42"}`, secrets: []string{}},
+		{name: "a number in a body's code", stays: "of=order-20261226-42",
+			body: `{"sql":"UPDATE t SET token=order-20261226-42;"}`, secrets: []string{}},
+		{name: "a body field too short to scrub", stays: "page=2", body: `{"token":"2"}`, secrets: []string{}},
+	} {
+		if tc.secrets == nil {
+			tc.secrets = []string{key}
+		}
+		if tc.resolve == "" {
+			tc.resolve = "library"
+		}
+		if strings.HasPrefix(tc.stays, "of=") {
+			tc.query = "&" + tc.stays
+		}
+		for _, depth := range []string{"meta", "headers", "full"} {
+			for _, answered := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s at %s, answered %v", tc.name, depth, answered), func(t *testing.T) {
+					up := newUpstream(t)
+					cfgPath := stationJSONFor(t, `"127.0.0.1"`, tc.resolve, depth)
+					ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+					if tc.resolve == "proxy" {
+						call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, "")
+					}
+					id, grant := registerWithAuth(t, ts, up.ts.URL, tc.auth)
+					forms := func(secret string) []string {
+						strict, escaped := encodeQueryValue(secret), strings.Trim(bare(secret), `"`)
+						return []string{secret, strict, lowerHex.ReplaceAllStringFunc(strict, strings.ToLower), url.User(secret).String(),
+							strings.ReplaceAll(secret, " ", "+"), escaped, strings.ReplaceAll(escaped, "/", `\/`), strings.Trim(bare(escaped), `"`)}
+					}
+					plain := map[string]string{"X-Request-Id": "r-2", "Www-Authenticate": `Bearer realm="api"`}
+					up.respond = func(w http.ResponseWriter, r *http.Request) {
+						for name, value := range plain {
+							w.Header().Set(name, value)
+						}
+						for _, secret := range tc.secrets {
+							for _, form := range forms(secret) {
+								w.Header().Add("X-Echo", "seen "+form)
+							}
+						}
+						fmt.Fprintf(w, "seen %s", strings.Join(tc.secrets, " and "))
+					}
+					if !answered {
+						up.ts.Close()
+					}
+					sent := map[string]string{"Station-Redact": tc.redact}
+					if grant != "" {
+						sent["Station-Grant"] = grant
+					}
+					method := http.MethodGet
+					if tc.body != "" {
+						method = http.MethodPost
+					}
+					forward(t, ts, id, sent, envelope(t, strings.Replace(up.ts.URL, "//", "//"+tc.pair, 1)+"/p?page=2"+tc.query,
+						method, tc.headers, tc.body))
+
+					entries := srv.captures.Snapshot()
+					last := entries[len(entries)-1]
+					stored := bare(last) + srv.captures.DumpForScan()
+					for _, secret := range tc.secrets {
+						for _, form := range append(forms(secret), forms(encodeQueryValue(secret))...) {
+							if strings.Contains(stored, form) {
+								t.Errorf("the capture holds %s: %s", form, bare(last))
+							}
+						}
+					}
+					if len(tc.secrets) > 0 && tc.pair != "" && strings.Contains(stored, tc.pair) {
+						t.Errorf("the capture holds %s: %s", tc.pair, bare(last))
+					}
+					want := depth
+					if depth == "full" && !tc.whole {
+						want = "headers"
+					}
+					if last.Depth != want || last.Degraded != (want != depth) {
+						t.Errorf("depth = %q, degraded = %v, want %q, %v", last.Depth, last.Degraded, want, want != depth)
+					}
+					var named []string
+					for name := range tc.headers {
+						if name == "Content-Type" {
+							continue
+						}
+						if depth == "meta" && !isOneTimeHeader(name) {
+							named = append(named, http.CanonicalHeaderKey(name))
+						}
+						if got := http.Header(last.ReqHeaders).Values(name); depth != "meta" && !slices.Equal(got, []string{redactedMarker}) {
+							t.Errorf("%s = %q, want it redacted", name, got)
+						}
+					}
+					if !slices.Equal(last.CredentialHeaders, named) {
+						t.Errorf("credential headers = %v, want %v", last.CredentialHeaders, named)
+					}
+					kept := []string{last.ReqURL}
+					if !answered {
+						kept = append(kept, last.Reason)
+					}
+					for _, text := range kept {
+						if !strings.Contains(text, tc.stays) {
+							t.Errorf("the scrub took more than the credential from %s", text)
+						}
+					}
+					lossy := strings.Contains(last.ReqURL, redactedMarker)
+					if answered && tc.body == "" && (last.Replayable == lossy || lossy != (last.Reason == lossyURL)) {
+						t.Errorf("replayable = %v, reason %q, URL %s", last.Replayable, last.Reason, last.ReqURL)
+					}
+					if answered && depth != "meta" {
+						for name, value := range plain {
+							if got := last.ResHeaders[name][0]; got != value {
+								t.Errorf("the scrub took more than the credential from %s, %q", name, got)
+							}
+						}
+						for _, echo := range last.ResHeaders["X-Echo"] {
+							if echo != "seen "+redactedMarker {
+								t.Errorf("the scrub took less than the credential from %q", echo)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// §8.5: a header the scrub changed is no auth header, so no replay restores it.
+func TestCaptureReplayableHeaderScrub(t *testing.T) {
+	const key = "0f1e2d3c4b5a6978"
+	up := newUpstream(t)
+	cfgPath := stationJSONFor(t, `"127.0.0.1"`, "library", "headers")
+	ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+	id, _ := registerWithAuth(t, ts, up.ts.URL, "")
+	const lossy = "its X-Trace header was redacted at capture"
+	for _, tc := range []struct{ trace, redact, want string }{
+		{"r-1", "", ""}, {key, "", lossy}, {"for " + key, "", lossy}, {key, "X-Trace", ""},
+	} {
+		headers := map[string]any{"Authorization": "Bearer " + key, "X-Trace": tc.trace}
+		forward(t, ts, id, map[string]string{"Station-Redact": tc.redact}, envelope(t, up.ts.URL+"/p", http.MethodGet, headers, ""))
+		entries := srv.captures.Snapshot()
+		if last := entries[len(entries)-1]; last.Reason != tc.want || last.Replayable != (tc.want == "") {
+			t.Errorf("%+v: replayable = %v, reason %q", tc, last.Replayable, last.Reason)
+		}
 	}
 }
 

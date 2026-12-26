@@ -463,6 +463,14 @@ attach.
     javascript alike: a stalled answer, an IPv6 address, the backoff
     after a failed reprobe, a caller's cancellation, and a token file
     written after construction.
+13. Found by the review of W11.8, with no issue: a capture keeps a
+    credential the SDK places itself, which no marker names, where the
+    API echoes it in a response header, or where it goes in the URL or
+    in a header off the redact-list.
+14. Found during item 13, with no issue: the daemon stores the password
+    of an approved instance's base URL, and gives it to an agent.
+15. Found by the review of item 13, with no issue: a capture at depth
+    `full` keeps a token that the API's answer issues.
 
 **Exit:** Phase 1's exit, as the design states it.
 

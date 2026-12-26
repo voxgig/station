@@ -20,6 +20,8 @@ import (
 // sees a new request rather than a retry of the captured one.
 var oneTimeHeaders = []string{"Idempotency-Key"}
 
+const lossyURL = "its URL was redacted at capture"
+
 func isOneTimeHeader(name string) bool {
 	for _, one := range oneTimeHeaders {
 		if strings.EqualFold(name, one) {
@@ -175,7 +177,7 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 	}
 	x := &exchange{
 		sess: Session{ID: "agent", Plugin: ref}, corr: fmt.Sprintf("replay:%d", id),
-		eff: eff, redactNames: redactNames, transient: transient, injected: injected,
+		eff: eff, redactNames: redactNames, transient: transient, injected: injected, auth: auth,
 		env:        &forwardEnvelope{URL: capURL, Method: req.method, Body: envelopeBody{bytes: req.body}},
 		envHeaders: shown,
 	}
@@ -242,7 +244,7 @@ func rebuild(c *CaptureEntry, auth *mcpAuth, takes func(string) bool) (*replayRe
 			Message: fmt.Sprintf("capture %d cannot be reconstructed: %s", c.ID, why)}
 	}
 	if strings.Contains(c.ReqURL, redactedMarker) {
-		return nil, lossy("its URL was redacted at capture")
+		return nil, lossy(lossyURL)
 	}
 	r := &replayRequest{
 		method:  c.ReqMethod,
