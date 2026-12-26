@@ -121,7 +121,8 @@ traffic. The authoritative design is
   is any of 16 characters or more, and one of eight or more that is not
   words alone, as `undefined` and `api_token` are. A shorter one could be
   any common text there, so it stays, and so does a password of letters
-  alone under 16 characters, such as `correcthorse`.
+  alone under 16 characters, such as `correcthorse`. The pair before a
+  URL's host is scrubbed whole at any length.
 - **Of a value in parts, the part that is the key is scrubbed too**
   (§15), marked or not, by the same rule: the key in `ApiKey user:…`, one
   among a header's parameters under a credential's name, as in
@@ -271,9 +272,10 @@ where the library would have left the placeholder.
 
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or
-redaction replaced part of the URL, of the body or of a header —
-redacted *auth headers* excepted, since replay restores them through
-the credential path (§8.5). A capture's `reason` also names an
+redaction replaced part of the URL, of the body or of a header
+(§8.5). A header redacted whole, by the redact-list or by
+`Station-Redact`, does not count: replay restores the credential's own,
+and refuses a capture with any other. A capture's `reason` also names an
 upstream body that failed, `upstream body failed: <error>`, as the
 answer to the client was cut short; replay re-issues the request, so
 `replayable` stays as it was. A capture records `injected` when the

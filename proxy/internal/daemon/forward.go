@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/voxgig/station/proxy/internal/jsjson"
 )
@@ -447,7 +448,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	auth := descriptorAuth(sess.Descriptor)
 	for name := range redactNames {
 		for _, v := range upHeaders.Values(name) {
-			transient = append(append(transient, v, lastWord(v)), headerSecrets(name, v, auth)...)
+			transient = append(append(transient, v, afterScheme(v)), headerSecrets(name, v, auth)...)
 		}
 	}
 
@@ -663,19 +664,28 @@ const (
 	dummyLength      = 4
 )
 
-var wordsRe = regexp.MustCompile(`^(?:(?:^|[-_./@ ]+)(?:[A-Z]?[a-z]+|[A-Z]+))+[-_./@ ]*$`)
+var wordsRe = regexp.MustCompile(`^(?:(?:^|[-_./@ ]+)(?:\p{Lu}?[\p{Ll}\p{Lo}\p{M}]+|\p{Lu}+))+[-_./@ ]*$`)
+
+func queryText(written string) string {
+	if read, err := url.QueryUnescape(written); err == nil {
+		return read
+	}
+	return written
+}
 
 // guesses is each value that reads as a key, as written and as a URL reads it.
 func guesses(written ...string) (secrets []string) {
 	for _, text := range written {
 		inPath, _ := url.PathUnescape(text)
-		inQuery, _ := url.QueryUnescape(text)
-		least := guessedLength
+		inQuery, least := queryText(text), guessedLength
 		if wordsRe.MatchString(inQuery) {
 			least = guessedKeyLength
 		}
+		if utf8.RuneCountInString(inQuery) < least {
+			continue
+		}
 		for _, secret := range []string{text, inPath, inQuery} {
-			if len(secret) >= least && !slices.Contains(secrets, secret) {
+			if secret != "" && !slices.Contains(secrets, secret) {
 				secrets = append(secrets, secret)
 			}
 		}
@@ -683,9 +693,13 @@ func guesses(written ...string) (secrets []string) {
 	return secrets
 }
 
-func lastWord(value string) string {
+// afterScheme is the last word of a header's value, if a scheme is before it.
+func afterScheme(value string) string {
 	value = strings.TrimSpace(value)
-	return value[strings.LastIndexByte(value, ' ')+1:]
+	if at := strings.LastIndexByte(value, ' '); at >= 0 {
+		return value[at+1:]
+	}
+	return ""
 }
 
 func headerSecrets(name string, value string, auth *mcpAuth) []string {
@@ -693,19 +707,18 @@ func headerSecrets(name string, value string, auth *mcpAuth) []string {
 		return cookieSecrets(value, auth)
 	}
 	value = strings.TrimSpace(value)
-	scheme, rest, _ := strings.Cut(value, " ")
+	scheme, rest, schemed := strings.Cut(value, " ")
 	rest = strings.TrimSpace(rest)
-	secrets, word := guesses(value, rest), lastWord(value)
-	if word == rest || word == value {
-		// `key="KEY"` and `ApiKey user:KEY`.
-		at := strings.IndexAny(word, "=:")
-		secrets = append(secrets, guesses(strings.Trim(word[at+1:], `"`))...)
-	} else {
-		named, _ := namedCredentials(value, nil)
-		secrets = append(secrets, named...)
+	if !schemed || strings.Contains(scheme, "=") {
+		rest = value
 	}
+	// `key="KEY"` and `ApiKey user:KEY`.
+	at := strings.IndexAny(rest, "=:")
+	secrets := guesses(value, rest, strings.Trim(rest[at+1:], `"`))
+	named, _ := namedCredentials(value, nil)
+	secrets = append(secrets, named...)
 	if strings.EqualFold(scheme, "Basic") {
-		if pair, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(word, "=")); err == nil {
+		if pair, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(rest, "=")); err == nil {
 			user, password, _ := strings.Cut(string(pair), ":")
 			secrets = append(secrets, pairSecrets(user, password)...)
 		}
@@ -732,9 +745,9 @@ func cookieSecrets(value string, auth *mcpAuth) []string {
 	for _, pair := range strings.Split(value, ";") {
 		key, written, _ := strings.Cut(strings.TrimSpace(pair), "=")
 		written = strings.Trim(written, `"`)
-		read, _ := url.QueryUnescape(written)
-		likely := len(written) >= guessedKeyLength && !wordsRe.MatchString(read)
-		if (strings.EqualFold(key, place) || likely) && !placeholderRe.MatchString(written) {
+		read := queryText(written)
+		likely := utf8.RuneCountInString(read) >= guessedKeyLength && !wordsRe.MatchString(read)
+		if (key == place || likely) && !placeholderRe.MatchString(written) {
 			secrets = append(secrets, guesses(written)...)
 		}
 	}
@@ -757,7 +770,7 @@ func queryPairs(rawURL string, name string) []string {
 			continue
 		}
 		written, value, _ := strings.Cut(until(rawURL[at+1:], "?&#"), "=")
-		if key, err := url.QueryUnescape(written); err == nil && strings.EqualFold(key, name) && value != "" {
+		if key, err := url.QueryUnescape(written); err == nil && key == name && value != "" {
 			end := at + 1 + len(until(rawURL[at+1:], "&#"))
 			pairs = append(pairs, rawURL[at:end])
 			at = end - 1
@@ -796,8 +809,7 @@ func (x *exchange) unmarkedCredentials(headers http.Header) (secrets []string, f
 	if where, name := credentialPlace(x.auth); where == "query" {
 		for _, pair := range queryPairs(x.env.URL, name) {
 			_, written, _ := strings.Cut(pair, "=")
-			read, _ := url.QueryUnescape(written)
-			if placeholderRe.MatchString(read) {
+			if placeholderRe.MatchString(queryText(written)) {
 				continue
 			}
 			held := guesses(written)
@@ -815,28 +827,34 @@ func (x *exchange) unmarkedCredentials(headers http.Header) (secrets []string, f
 // in JSON, which §15's header rule cannot see. It tests the shape, as the
 // proxy cannot know the value. A body cut at its bound may not close a string.
 var bodyCredentialRe = regexp.MustCompile(
-	`(?i)(?:\b|%5B)(?:client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
+	`(?i)(\n[ \t-]*)?(?:\b|%5B)(?:client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
 		`access[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|` +
 		`api[_-]?key|apikey|password|passwd|passcode|credential|assertion|` +
-		`secret|token|bearer)(?:"|\]|%5D)?\s*[:=]\s*` +
-		`(?:"((?:[^"\\]|\\.)*)|([^"'&,\s}\]][^"&,\s}\]]*))`)
+		`secret|token|bearer)("|\]|%5D)?\s*` +
+		`(?:[:=]\s*"((?:[^"\\]|\\.)*)|([:=])\s*([^"'&,\s}\]][^"&,\s}\]]*))`)
 
 // namedCredentials is what to scrub of those the values do not wholly cover, in
 // a body or a header's parameters, and whether there are any.
 func namedCredentials(text string, values []string) (secrets []string, found bool) {
 	forms := formsOf(values)
-	for _, m := range bodyCredentialRe.FindAllStringSubmatch(text, -1) {
-		value, read := m[1]+m[2], ""
+	for _, m := range bodyCredentialRe.FindAllStringSubmatch("\n"+text, -1) {
+		line, closed, quoted, sign, bare := m[1], m[2], m[3], m[4], m[5]
+		value, read := quoted+bare, until(bare, ";")
 		if value == "" || placeholderRe.MatchString(value) {
 			continue
 		}
 		if left, _ := forms.redact(value); left == redactedMarker {
 			continue
 		}
-		if m[1] != "" {
-			_ = jsjson.Unmarshal([]byte(`"`+m[1]+`"`), &read)
+		found = true
+		// A bare `name: value` that does not start its line may be prose.
+		if sign == ":" && line+closed == "" {
+			continue
 		}
-		secrets, found = append(secrets, guesses(value, read)...), true
+		if quoted != "" {
+			_ = jsjson.Unmarshal([]byte(`"`+quoted+`"`), &read)
+		}
+		secrets = append(secrets, guesses(value, read)...)
 	}
 	return secrets, found
 }

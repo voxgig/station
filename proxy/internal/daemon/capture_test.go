@@ -120,6 +120,13 @@ func TestCaptureScrubStationRedact(t *testing.T) {
 		t.Errorf("replayable = false (%s), want true - header redaction is the exception", last.Reason)
 	}
 
+	// A scheme with no key after it leaves nothing to scrub.
+	forward(t, ts, session, map[string]string{"Station-Redact": "Authorization"},
+		envelope(t, up.ts.URL+"/lib?type=Bearer", "GET", map[string]any{"Authorization": "Bearer "}, ""))
+	if bare := srv.captures.Snapshot()[1]; !bare.Replayable || !strings.HasSuffix(bare.ReqURL, "?type=Bearer") {
+		t.Errorf("replayable = %v, URL %s", bare.Replayable, bare.ReqURL)
+	}
+
 	// And the value was held transiently: it never joined the broker's
 	// persistent scrub set (§15: discarded unwritten after the exchange).
 	for _, v := range srv.broker.heldValues() {
@@ -334,9 +341,19 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		{name: "a key after its name", headers: map[string]any{"Authorization": `Token token="` + key + `"`}},
 		{name: "a marked one after its name", redact: "Authorization", whole: true,
 			headers: map[string]any{"Authorization": "key=" + key}},
+		{name: "a key of words after its name", headers: map[string]any{"Authorization": `key="open sesame 77"`},
+			secrets: []string{"open sesame 77"}},
 		{name: "a key after its user", stays: "page=2", headers: map[string]any{"X-Api-Key": "page:" + key}},
+		{name: "a key of digits after its user", stays: "page=2", headers: map[string]any{"X-Api-Key": "page:" + token},
+			secrets: []string{token}},
 		{name: "a key among parameters", stays: "of=" + account, headers: map[string]any{
 			"Authorization": `MediaBrowser Client="Acme", DeviceId="` + account + `", Token="` + key + `"`}},
+		{name: "one among them with no space between", stays: "of=" + address, headers: map[string]any{
+			"Authorization": `Token token="` + key + `",email="` + address + `"`}},
+		{name: "one among them with no scheme before", stays: "of=" + address, headers: map[string]any{
+			"X-Api-Key": `token="` + key + `", email="` + address + `"`}},
+		{name: "one before a semicolon", stays: "of=" + address, headers: map[string]any{
+			"Authorization": "Token token=" + key + "; email=" + address}},
 		{name: "a marked one among them", redact: "Authorization", whole: true, headers: map[string]any{
 			"Authorization": `Token token="` + key + `", email="jane@example.com"`}},
 		{name: "a list of parameters", stays: "page=2", headers: map[string]any{
@@ -398,15 +415,21 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		{name: "the same as another encoder writes it", auth: acmeQuery,
 			query: "&acme=sk%2bown/77%3d%3d", secrets: []string{key, "sk%2bown/77%3d%3d"}},
 		{name: "the second of two query values", auth: acmeQuery,
-			query: "&acme=%5Bstation%3Avoxgig-solardemo%5D&Acme=" + url.QueryEscape(key)},
+			query: "&acme=%5Bstation%3Avoxgig-solardemo%5D&acme=" + url.QueryEscape(key)},
+		{name: "a parameter whose name differs by case", auth: acmeQuery, query: "&Acme=" + token, secrets: []string{},
+			stays: "page=2&Acme=" + token, whole: true},
 		{name: "one after a second question mark", auth: acmeQuery, query: "?acme=" + token, secrets: []string{token}},
 		{name: "one after a bare hash", auth: acmeQuery, query: "&color=#fff&acme=" + token, secrets: []string{token}},
 		{name: "one that holds a question mark", auth: acmeQuery, query: "&acme=open?sesame", secrets: []string{"open?sesame"}},
 		{name: "a short one", auth: acmeQuery, query: "&my.acme=2nd&acme=2", secrets: []string{},
 			stays: "page=2&my.acme=2nd" + redactedMarker},
+		{name: "a short one in percent-encodings", auth: acmeQuery, query: "&acme=%C3%BC%C3%BC7&of=%C3%BC%C3%BC7", secrets: []string{},
+			stays: "page=2" + redactedMarker + "&of=%C3%BC%C3%BC7"},
 		{name: "a word there", auth: acmeQuery, query: "&acme=undefined&of=undefined", secrets: []string{},
 			stays: "page=2" + redactedMarker + "&of=undefined"},
-		{name: "the descriptor's cookie", auth: sidCookie, headers: map[string]any{"Cookie": `page=2; Sid="` + key + `"; b=2`}},
+		{name: "the descriptor's cookie", auth: sidCookie, headers: map[string]any{"Cookie": `page=2; sid="` + key + `"; b=2`}},
+		{name: "a cookie whose name differs by case", auth: sidCookie, stays: "of=2026-12-26",
+			headers: map[string]any{"Cookie": "Sid=2026-12-26"}, secrets: []string{}},
 		{name: "a short cookie", auth: sidCookie, stays: "page=2", headers: map[string]any{"Cookie": "sid=2; b=2"}, secrets: []string{}},
 		{name: "the descriptor's cookie, marked", auth: sidCookie, redact: "cookie", whole: true,
 			headers: map[string]any{"Cookie": "page=2; sid=" + key}},
@@ -421,6 +444,10 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		{name: "a cookie nothing names", headers: map[string]any{"Cookie": "page=2; session=s%3a0f1e2d3c4b5a69"},
 			secrets: []string{"s:0f1e2d3c4b5a69", "s%3a0f1e2d3c4b5a69"}},
 		{name: "a word nothing names", stays: "of=light-mode-2026", headers: map[string]any{"Cookie": "theme=light-mode-2026"}, secrets: []string{}},
+		{name: "a name nothing names", stays: "of=J%C3%BCrgen+M%C3%BCller-L%C3%BCdenscheid",
+			headers: map[string]any{"Cookie": "name=J%C3%BCrgen+M%C3%BCller-L%C3%BCdenscheid"}, secrets: []string{}},
+		{name: "a short one in percent-encodings nothing names", stays: "of=M%C3%BCller+2026",
+			headers: map[string]any{"Cookie": "name=M%C3%BCller+2026"}, secrets: []string{}},
 		{name: "an idempotency key", stays: "of=" + token, headers: map[string]any{"Idempotency-Key": token}, secrets: []string{}, whole: true},
 		{name: "a form field", headers: map[string]any{"Content-Type": "application/x-www-form-urlencoded"},
 			body: "page=2&client_secret=" + url.QueryEscape(key)},
@@ -430,6 +457,8 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 			body: `{"page":2,"passcode":4711471147}`, secrets: []string{"4711471147"}},
 		{name: "a word in a body's prose", stays: "of=messages",
 			body: `{"content":"{ token: string, secret: messages }"}`, secrets: []string{}},
+		{name: "a number in a body's prose", stays: "of=order-20261226-42",
+			body: `{"text":"The customer lost the password: order-20261226-42"}`, secrets: []string{}},
 		{name: "a body field too short to scrub", stays: "page=2", body: `{"token":"2"}`, secrets: []string{}},
 	} {
 		if tc.secrets == nil {
