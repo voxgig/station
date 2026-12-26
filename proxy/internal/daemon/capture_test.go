@@ -294,8 +294,8 @@ func TestCredentialHeaderNames(t *testing.T) {
 func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 	const key = "sk+own/77=="
 	const quoted = `open "sesame", {77}`
-	const session = "0f1e2d3c4b5a6978"
-	basic := base64.StdEncoding.EncodeToString([]byte("ann:" + key))
+	const token = "0f1e2d3c4b5a6978"
+	base := func(pair string) string { return base64.StdEncoding.EncodeToString([]byte(pair)) }
 	bare := func(v any) string {
 		text, err := json.Marshal(v)
 		if err != nil {
@@ -313,21 +313,35 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		headers map[string]any
 		body    string
 		secrets []string
-		marked  bool
+		whole   bool
 	}{
 		{name: "a listed header", headers: map[string]any{"Authorization": "Bearer " + key}},
 		{name: "a listed header under a grant", resolve: "proxy",
 			headers: map[string]any{"Authorization": "Bearer " + key}},
-		{name: "a Basic pair", headers: map[string]any{"Authorization": "Basic " + basic},
-			secrets: []string{key, basic, "ann"}},
-		{name: "a marked Basic pair", redact: "Authorization", marked: true,
-			headers: map[string]any{"Authorization": "Basic " + basic}, secrets: []string{key, basic, "ann"}},
+		{name: "a Basic pair", query: "?page=2", secrets: []string{key, base("page:" + key)},
+			headers: map[string]any{"Authorization": "Basic " + base("page:"+key)}},
+		{name: "a marked Basic pair", redact: "Authorization", whole: true, query: "?page=2",
+			headers: map[string]any{"Authorization": "Basic " + base("page:"+key)}, secrets: []string{key, base("page:" + key)}},
+		{name: "a Basic pair with the key for a user name", query: "?page=2", secrets: []string{key, base(key + ":2")},
+			headers: map[string]any{"Authorization": "Basic " + base(key+":2")}},
+		{name: "a marked one", redact: "Authorization", whole: true, query: "?page=2",
+			headers: map[string]any{"Authorization": "Basic " + base(key+":2")}, secrets: []string{key, base(key + ":2")}},
+		{name: "a Basic pair of two that may be the key", secrets: []string{token, "api_token"},
+			headers: map[string]any{"Authorization": "Basic " + base(token+":api_token")}},
+		{name: "a Basic pair of short halves", secrets: []string{"bob:cat"},
+			headers: map[string]any{"Authorization": "basic " + base("bob:cat")}},
 		{name: "the descriptor's header", auth: `{"active":true,"prefix":"","name":"X-Acme-Key"}`,
 			headers: map[string]any{"x-acme-key": key}},
 		{name: "the descriptor's header with a prefix", auth: `{"active":true,"prefix":"Token","name":"X-Acme-Key"}`,
 			headers: map[string]any{"X-Acme-Key": "Token " + key}},
-		{name: "a pair before the URL's host", pair: "ann:sk+own%2F77==@", query: "?page=2",
-			secrets: []string{key, "sk+own%2F77==", basic, "ann"}},
+		{name: "a key of two words", auth: `{"active":true,"prefix":"Token","name":"X-Acme-Key"}`,
+			headers: map[string]any{"X-Acme-Key": "Token open sesame"}, secrets: []string{"open sesame"}},
+		{name: "a pair before the URL's host", pair: "page:sk+own%2F77==@", query: "?page=2",
+			secrets: []string{key, "sk+own%2F77==", base("page:" + key)}},
+		{name: "one there with the key for a user name", pair: "sk+own%2F77==:2@", query: "?page=2",
+			secrets: []string{key, "sk+own%2F77==", base(key + ":2")}},
+		{name: "a pair of two letters", pair: "a:b@", query: "?page=2", secrets: []string{"a:b"}},
+		{name: "a letter before the URL's host", pair: "a@", query: "?page=2", secrets: []string{}, whole: true},
 		{name: "the descriptor's query parameter", auth: `{"active":true,"in":"query","name":"acme key"}`,
 			query: "?page=2&acme+key=" + url.QueryEscape(key) + "#top"},
 		{name: "the same as another encoder writes it", auth: `{"active":true,"in":"query","name":"acme"}`,
@@ -339,8 +353,17 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		{name: "a short one", auth: `{"active":true,"in":"cookie","name":"sid"}`,
 			headers: map[string]any{"Cookie": "sid=k7; page=2"}, secrets: []string{"k7"}},
 		{name: "the descriptor's cookie, marked", auth: `{"active":true,"in":"cookie","name":"sid"}`,
-			redact: "cookie", marked: true, headers: map[string]any{"Cookie": "page=2; sid=" + key}},
-		{name: "a cookie the descriptor does not name", headers: map[string]any{"Cookie": "page=2; session=" + session}, secrets: []string{session}},
+			redact: "cookie", whole: true, headers: map[string]any{"Cookie": "page=2; sid=" + key}},
+		{name: "a marked cookie the descriptor does not name", redact: "cookie", whole: true,
+			headers: map[string]any{"Cookie": "page=2; sid=" + key}, secrets: []string{"sid=" + key}},
+		{name: "a cookie beside the proxy's", auth: `{"active":true,"in":"cookie","name":"sid"}`, resolve: "proxy",
+			headers: map[string]any{"Cookie": "sid=[station:voxgig-solardemo]; session=" + token}, secrets: []string{token}},
+		{name: "a word beside the proxy's", auth: `{"active":true,"in":"cookie","name":"sid"}`, resolve: "proxy",
+			query: "?page=2", headers: map[string]any{"Cookie": "sid=[station:voxgig-solardemo]; b=2"}, secrets: []string{}, whole: true},
+		{name: "a cookie nothing names", headers: map[string]any{"Cookie": "page=2; session=s%3a0f1e2d3c4b5a69"},
+			secrets: []string{"s:0f1e2d3c4b5a69", "s%3a0f1e2d3c4b5a69"}},
+		{name: "a cookie too short to scrub", query: "?page=2", headers: map[string]any{"Cookie": "page=2"}, secrets: []string{}},
+		{name: "an idempotency key", query: "?page=2", headers: map[string]any{"Idempotency-Key": "2"}, secrets: []string{}},
 		{name: "a form field", headers: map[string]any{"Content-Type": "application/x-www-form-urlencoded"},
 			body: "page=2&client_secret=" + url.QueryEscape(key)},
 		{name: "a JSON field", headers: map[string]any{"Content-Type": "application/json"},
@@ -399,7 +422,7 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 						}
 					}
 					want := depth
-					if depth == "full" && !tc.marked {
+					if depth == "full" && !tc.whole {
 						want = "headers"
 					}
 					if last.Depth != want || last.Degraded != (want != depth) {
@@ -407,7 +430,7 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 					}
 					var named []string
 					for name := range tc.headers {
-						if name != "Content-Type" && depth == "meta" {
+						if name != "Content-Type" && !isOneTimeHeader(name) && depth == "meta" {
 							named = append(named, http.CanonicalHeaderKey(name))
 						}
 					}
@@ -417,8 +440,15 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 					if tc.query != "" && !strings.Contains(last.ReqURL, "page=2") {
 						t.Errorf("the scrub took more than the credential from %s", last.ReqURL)
 					}
-					if answered && depth != "meta" && last.ResHeaders["X-Request-Id"][0] != "r-2" {
-						t.Errorf("the scrub took more than the credential from %v", last.ResHeaders)
+					if answered && depth != "meta" {
+						if last.ResHeaders["X-Request-Id"][0] != "r-2" {
+							t.Errorf("the scrub took more than the credential from %v", last.ResHeaders)
+						}
+						for _, echo := range last.ResHeaders["X-Echo"] {
+							if echo != "seen "+redactedMarker {
+								t.Errorf("the scrub took less than the credential from %q", echo)
+							}
+						}
 					}
 				})
 			}

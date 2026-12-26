@@ -108,17 +108,19 @@ traffic. The authoritative design is
   `a\/b`.
 - **A credential nothing names is looked for** (§15): an SDK that keeps
   its own key places it itself, and no `Station-Redact` says where. The
-  proxy finds one in a header on the redact-list; in the header, query
-  parameter or cookie where the descriptor's `auth` puts it; in any
-  other cookie of 16 characters or more; before a URL's host, as
-  `user:password@`; and, at depths `headers` and `full`, in a body field
-  with a credential's name, such as `client_secret`, whose value has
-  four characters or more. Each is scrubbed as above, the halves of a
-  Basic pair too, from the URL, the headers and the `reason`. What the
-  proxy does not find is kept as sent: a key in another header or query
-  parameter, such as the second of an API that takes two, and, at
-  `full`, one in a body field of another name or in a body of another
-  form, such as XML.
+  proxy finds one in a header on the redact-list, but for
+  `Idempotency-Key`, which holds none; in the header, query parameter or
+  cookie where the descriptor's `auth` puts it; in any other cookie of
+  16 characters or more; before a URL's host, as `user:password@`; and,
+  at depths `headers` and `full`, in a body field with a credential's
+  name, such as `client_secret`, whose value has four characters or
+  more. Each is scrubbed as above from the URL, the headers and the
+  `reason`. So are the halves of a Basic pair, as either may be the key:
+  a password of four characters or more, and a user name of 16 or more,
+  or of four beside a shorter password. What the proxy does not find is
+  kept as sent: a key in another header or query parameter, such as the
+  second of an API that takes two, and, at `full`, one in a body field
+  of another name or in a body of another form, such as XML.
 - **A body that may hold a credential unseen is not stored** (§15): a
   `full`-depth exchange with an unnamed one in its URL, in a header or
   within the capture body bound of its body, text or bytes, degrades
