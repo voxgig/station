@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -347,6 +348,19 @@ func TestReplayAtDepthMeta(t *testing.T) {
 			original.ReqHeaders, original.CredentialHeaders)
 	}
 
+	t.Run("an account id stays in the path, where the key beside it is Basic", func(t *testing.T) {
+		const account = "AC0f1e2d3c4b5a69"
+		original := rig.forward(t, map[string]string{"Station-Redact": "Authorization"},
+			envelope(t, rig.up.ts.URL+"/planet/"+account, "GET", map[string]any{
+				"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(account+":0f1e2d3c4b5a6978")),
+			}, ""))
+		if payload, isErr := rig.replay(t, map[string]any{"id": original.ID}); isErr {
+			t.Fatalf("replay errored: %v", payload)
+		}
+		if got := rig.up.last(t); got.Path != "/planet/"+account || got.Headers.Get("Authorization") != "Bearer "+testSecret {
+			t.Errorf("upstream got %s with %v", got.Path, got.Headers)
+		}
+	})
 	t.Run("a credential the application resolved is refused, as at depth full", func(t *testing.T) {
 		rig := newReplayRig(t, "library", "meta", "", fullDescriptor)
 		original := rig.forward(t, map[string]string{"Station-Redact": "Authorization"},

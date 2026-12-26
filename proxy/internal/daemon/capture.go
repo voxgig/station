@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -496,14 +495,12 @@ func scrubText(text string, values []string) (string, bool) {
 type scrubForms [256][]string
 
 func formsOf(values []string) *scrubForms {
-	forms := new(scrubForms)
+	forms, known := new(scrubForms), map[string]bool{"": true}
 	for _, value := range values {
-		if value == "" {
-			continue
-		}
 		for _, form := range []string{value, encodeQueryValue(value)} {
-			if known := &forms[form[0]]; !slices.Contains(*known, form) {
-				*known = append(*known, form)
+			if !known[form] {
+				known[form] = true
+				forms[form[0]] = append(forms[form[0]], form)
 			}
 		}
 	}
@@ -532,8 +529,8 @@ func (forms *scrubForms) redact(text string) (string, bool) {
 	return out.String() + text[kept:], true
 }
 
-// match is how much of the start of text spells a form, as it is or as a
-// JSON string escapes it.
+// match is how much of the start of text spells a form: as it is, as a JSON
+// string escapes it, or with any part of it percent-encoded.
 func (forms *scrubForms) match(text string) int {
 	size := 0
 	for _, form := range forms[text[0]] {
@@ -541,26 +538,35 @@ func (forms *scrubForms) match(text string) int {
 			size = max(size, len(form))
 		}
 	}
-	first, _ := jsonChar(text)
-	for _, form := range forms[first[0]] {
-		size = max(size, escaped(text, form))
+	for _, char := range []func(string) (string, int){jsonChar, percentChar} {
+		first, _ := char(text)
+		for _, form := range forms[first[0]] {
+			size = max(size, escaped(text, form, char))
+		}
 	}
 	return size
 }
 
-func escaped(text string, form string) int {
+func escaped(text string, form string, read func(string) (string, int)) int {
 	at := 0
 	for form != "" {
 		if at == len(text) {
 			return 0
 		}
-		char, size := jsonChar(text[at:])
+		char, size := read(text[at:])
 		if !strings.HasPrefix(form, char) {
 			return 0
 		}
 		form, at = form[len(char):], at+size
 	}
 	return at
+}
+
+func percentChar(text string) (string, int) {
+	if b, size := queryUnit(text, 0); size == 3 {
+		return string([]byte{b}), size
+	}
+	return jsonChar(text)
 }
 
 // jsonChar is what the start of text stands for in a JSON string, and how
@@ -600,6 +606,7 @@ func scrubHeaders(headers map[string][]string, names map[string]bool, values []s
 	if headers == nil {
 		return nil
 	}
+	forms := formsOf(values)
 	out := make(map[string][]string, len(headers))
 	for k, vs := range headers {
 		lk := strings.ToLower(k)
@@ -609,7 +616,7 @@ func scrubHeaders(headers map[string][]string, names map[string]bool, values []s
 				cp[i] = redactedMarker
 				continue
 			}
-			cp[i], _ = scrubText(v, values)
+			cp[i], _ = forms.redact(v)
 		}
 		out[k] = cp
 	}

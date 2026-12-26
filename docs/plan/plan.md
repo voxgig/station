@@ -469,6 +469,8 @@ attach.
     in a header off the redact-list.
 14. Found during item 13, with no issue: the daemon stores the password
     of an approved instance's base URL, and gives it to an agent.
+15. Found by the review of item 13, with no issue: a capture at depth
+    `full` keeps a token that the API's answer issues.
 
 **Exit:** Phase 1's exit, as the design states it.
 

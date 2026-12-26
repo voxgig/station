@@ -103,9 +103,9 @@ traffic. The authoritative design is
   `Station-Credential` value (held transiently, discarded unwritten),
   and every broker-resolved value —
   exact match, no length floor — are scrubbed before an entry is
-  stored. A value is found as it is and percent-encoded, and either way
-  with JSON's escapes too, since an upstream's body may echo `a/b` as
-  `a\/b`.
+  stored. A value is found as it is and percent-encoded, whichever of
+  its characters the encoder left alone, and either way with JSON's
+  escapes too, since an upstream's body may echo `a/b` as `a\/b`.
 - **A credential nothing names is looked for** (§15): an SDK that keeps
   its own key places it itself, and no `Station-Redact` says where. The
   proxy finds one in a header on the redact-list, but for
@@ -113,14 +113,21 @@ traffic. The authoritative design is
   cookie where the descriptor's `auth` puts it; in any other cookie of
   16 characters or more; before a URL's host, as `user:password@`; and,
   at depths `headers` and `full`, in a body field with a credential's
-  name, such as `client_secret`, whose value has four characters or
-  more. Each is scrubbed as above from the URL, the headers and the
-  `reason`. So are the halves of a Basic pair, as either may be the key:
-  a password of four characters or more, and a user name of 16 or more,
-  or of four beside a shorter password. What the proxy does not find is
-  kept as sent: a key in another header or query parameter, such as the
-  second of an API that takes two, and, at `full`, one in a body field
-  of another name or in a body of another form, such as XML.
+  name, such as `client_secret`. Each is taken out of its own place
+  whatever its length, and one of eight characters or more is scrubbed
+  as above from the rest of the URL, the headers and the `reason`. A
+  shorter one could be any common word there, so it stays.
+- **Of a value in parts, the part that is the key is scrubbed too**
+  (§15), marked or not, from eight characters: the key in
+  `Token token="…"` or `ApiKey user:…`, and of a Basic pair the password
+  and, where it can be the key, the user name. That is one of eight
+  characters or more beside a password of fewer than eight, or of 16 or
+  more beside one of fewer than 16. An account id beside its key is no
+  secret, nor is an e-mail address, and a URL often holds one.
+- **What the proxy does not find is kept as sent**: a key in another
+  header or query parameter, such as the second of an API that takes
+  two; at `full`, one in a body field of another name, or in a body of
+  another form, such as XML; and a token that the API's answer issues.
 - **A body that may hold a credential unseen is not stored** (§15): a
   `full`-depth exchange with an unnamed one in its URL, in a header or
   within the capture body bound of its body, text or bytes, degrades
@@ -255,8 +262,8 @@ instance's placeholder gets the value of the instance it goes through,
 where the library would have left the placeholder.
 
 Captures record `replayable`: false when the request body was
-truncated, was bytes (recorded by size alone, `reqBinary`), or body
-redaction replaced bytes the request needs —
+truncated, was bytes (recorded by size alone, `reqBinary`), or
+redaction replaced part of the URL or of the body —
 redacted *auth headers* excepted, since replay restores them through
 the credential path (§8.5). A capture's `reason` also names an
 upstream body that failed, `upstream body failed: <error>`, as the
