@@ -664,7 +664,7 @@ const (
 	dummyLength      = 4
 )
 
-var wordsRe = regexp.MustCompile(`^(?:(?:^|[-_./@ ]+)(?:\p{Lu}?[\p{Ll}\p{Lo}\p{M}]+|\p{Lu}+))+[-_./@ ]*$`)
+var wordsRe = regexp.MustCompile(`^(?:(?:^|[-_./@ ]+)(?:\p{Lu}?[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|\p{Lu}+))+[-_./@ ]*$`)
 
 func queryText(written string) string {
 	if read, err := url.QueryUnescape(written); err == nil {
@@ -677,15 +677,12 @@ func queryText(written string) string {
 func guesses(written ...string) (secrets []string) {
 	for _, text := range written {
 		inPath, _ := url.PathUnescape(text)
-		inQuery, least := queryText(text), guessedLength
-		if wordsRe.MatchString(inQuery) {
-			least = guessedKeyLength
-		}
-		if utf8.RuneCountInString(inQuery) < least {
+		inQuery := queryText(text)
+		if wordsRe.MatchString(inQuery) && utf8.RuneCountInString(inQuery) < guessedKeyLength {
 			continue
 		}
 		for _, secret := range []string{text, inPath, inQuery} {
-			if secret != "" && !slices.Contains(secrets, secret) {
+			if utf8.RuneCountInString(secret) >= guessedLength && !slices.Contains(secrets, secret) {
 				secrets = append(secrets, secret)
 			}
 		}
@@ -708,17 +705,20 @@ func headerSecrets(name string, value string, auth *mcpAuth) []string {
 	}
 	value = strings.TrimSpace(value)
 	scheme, rest, schemed := strings.Cut(value, " ")
-	rest = strings.TrimSpace(rest)
+	rest, last := strings.TrimSpace(rest), ""
+	if !strings.ContainsAny(strings.TrimRight(rest, "="), "=:") {
+		last = afterScheme(value)
+	}
 	if !schemed || strings.Contains(scheme, "=") {
 		rest = value
 	}
-	// `key="KEY"` and `ApiKey user:KEY`.
+	// `key="KEY"`, `ApiKey user:KEY` and `Bearer Bearer KEY`.
 	at := strings.IndexAny(rest, "=:")
-	secrets := guesses(value, rest, strings.Trim(rest[at+1:], `"`))
-	named, _ := namedCredentials(value, nil)
+	secrets := guesses(value, rest, strings.Trim(rest[at+1:], `"`), last)
+	named, _ := namedCredentials(value, nil, true)
 	secrets = append(secrets, named...)
 	if strings.EqualFold(scheme, "Basic") {
-		if pair, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(rest, "=")); err == nil {
+		if pair, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(last, "=")); err == nil {
 			user, password, _ := strings.Cut(string(pair), ":")
 			secrets = append(secrets, pairSecrets(user, password)...)
 		}
@@ -827,7 +827,7 @@ func (x *exchange) unmarkedCredentials(headers http.Header) (secrets []string, f
 // in JSON, which §15's header rule cannot see. It tests the shape, as the
 // proxy cannot know the value. A body cut at its bound may not close a string.
 var bodyCredentialRe = regexp.MustCompile(
-	`(?i)(\n[ \t-]*)?(?:\b|%5B)(?:client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
+	`(?i)([^\s{,;-][ \t]+)?(?:\b|%5B)(?:client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
 		`access[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|` +
 		`api[_-]?key|apikey|password|passwd|passcode|credential|assertion|` +
 		`secret|token|bearer)("|\]|%5D)?\s*` +
@@ -835,11 +835,11 @@ var bodyCredentialRe = regexp.MustCompile(
 
 // namedCredentials is what to scrub of those the values do not wholly cover, in
 // a body or a header's parameters, and whether there are any.
-func namedCredentials(text string, values []string) (secrets []string, found bool) {
+func namedCredentials(text string, values []string, header bool) (secrets []string, found bool) {
 	forms := formsOf(values)
-	for _, m := range bodyCredentialRe.FindAllStringSubmatch("\n"+text, -1) {
-		line, closed, quoted, sign, bare := m[1], m[2], m[3], m[4], m[5]
-		value, read := quoted+bare, until(bare, ";")
+	for _, m := range bodyCredentialRe.FindAllStringSubmatch(text, -1) {
+		before, closed, quoted, sign, bare := m[1], m[2], m[3], m[4], m[5]
+		value, read := quoted+bare, ""
 		if value == "" || placeholderRe.MatchString(value) {
 			continue
 		}
@@ -847,12 +847,14 @@ func namedCredentials(text string, values []string) (secrets []string, found boo
 			continue
 		}
 		found = true
-		// A bare `name: value` that does not start its line may be prose.
-		if sign == ":" && line+closed == "" {
-			continue
-		}
-		if quoted != "" {
+		switch {
+		case quoted != "":
 			_ = jsjson.Unmarshal([]byte(`"`+quoted+`"`), &read)
+		case header || before == "":
+			read = until(bare, ";")
+		case closed == "" && sign == ":":
+			// A body's `the token: abc` may be prose.
+			continue
 		}
 		secrets = append(secrets, guesses(value, read)...)
 	}
@@ -886,7 +888,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 
 	unmarked, carries := x.unmarkedCredentials(envHdr)
 	if depth != "meta" {
-		secrets, found := namedCredentials(string(sentReqBody), values)
+		secrets, found := namedCredentials(string(sentReqBody), values, false)
 		unmarked, carries = append(unmarked, secrets...), carries || found
 	}
 	degraded := false

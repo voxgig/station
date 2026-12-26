@@ -273,18 +273,19 @@ where the library would have left the placeholder.
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or
 redaction replaced part of the URL, of the body or of a header
-(§8.5). A header redacted whole, by the redact-list or by
-`Station-Redact`, does not count: replay restores the credential's own,
-and refuses a capture with any other. A capture's `reason` also names an
-upstream body that failed, `upstream body failed: <error>`, as the
-answer to the client was cut short; replay re-issues the request, so
+(§8.5). A header redacted for its name, which the redact-list,
+`Station-Redact` or the descriptor's `auth` gives, does not count:
+replay restores the credential's own, mints an `Idempotency-Key`
+afresh, and refuses a capture with any other. A capture's `reason` also
+names an upstream body that failed, `upstream body failed: <error>`, as
+the answer to the client was cut short; replay re-issues the request, so
 `replayable` stays as it was. A capture records `injected` when the
 proxy placed the instance's credential, which the captured request
 holds only as a placeholder or redacted, so that a replay places it
 again. A capture at depth `meta`, which keeps no request headers,
 names in `credentialHeaders` the ones that carried a credential or the
 instance's placeholder, and any other on the redact-list, but for
-`Idempotency-Key`, which a replay mints afresh.
+`Idempotency-Key`.
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
 filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`

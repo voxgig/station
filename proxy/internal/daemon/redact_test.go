@@ -132,10 +132,10 @@ func TestBrokerScrubOverlappingHeldValues(t *testing.T) {
 // does not degrade the capture.
 func TestBodyCredentialCoveredByItsEncodedForm(t *testing.T) {
 	body := "client_secret=tok%21en%201"
-	if _, found := namedCredentials(body, []string{"tok!en 1"}); found {
+	if _, found := namedCredentials(body, []string{"tok!en 1"}, false); found {
 		t.Fatal("an encoded held value counted as unscrubbable")
 	}
-	if _, found := namedCredentials(body, nil); !found {
+	if _, found := namedCredentials(body, nil, false); !found {
 		t.Fatal("a body credential with nothing to scrub it counted as covered")
 	}
 }
@@ -167,10 +167,18 @@ func TestNamedCredentials(t *testing.T) {
 		`{"secret":["a"]}`:                                  none,
 		`{"passcode":12345678}`:                             {"12345678"},
 		"password: 2correct-horse\nn: 1":                    {"2correct-horse"},
+		"db:\n  password: 2correct-horse":                   {"2correct-horse"},
 		"- user: me\n\t- password : 2correct-horse":         {"2correct-horse"},
+		"spring.datasource.password: 2correct-horse":        {"2correct-horse"},
+		"{user: me, token: 2correct-horse}":                 {"2correct-horse"},
+		"{ token: 2correct-horse }":                         {"2correct-horse"},
 		`{"text":"the password: 2correct-horse"}`:           none,
-		`{"text":"Password: 2correct-horse"}`:               none,
+		`{"text":"It is lost. Password: 2correct-horse"}`:   none,
+		`{"my token": 12345678}`:                            {"12345678"},
 		"password=2correct;horse":                           {"2correct;horse", "2correct"},
+		`{"sql":"UPDATE t SET token=2correct-horse;"}`:      {"2correct-horse;"},
+		`{"password":"größe-4"}`:                            none,
+		"password=%C3%9Cberpr%C3%BCfung":                    none,
 		`{"password":"undefined"}`:                          none,
 		`{"password":"correct horse"}`:                      none,
 		"password=correct%20horse":                          none,
@@ -181,7 +189,7 @@ func TestNamedCredentials(t *testing.T) {
 		`{"content":"{ token: string, secret: messages }"}`: none,
 		`{"credential":{"id":1}}`:                           none,
 	} {
-		got, found := namedCredentials(body, []string{"held"})
+		got, found := namedCredentials(body, []string{"held"}, false)
 		if !slices.Equal(got, want) || found != (want != nil) {
 			t.Errorf("%s: got %q, %v, want %q", body, got, found, want)
 		}

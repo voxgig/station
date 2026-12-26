@@ -1558,11 +1558,12 @@ Truncation and redaction make some captures lossy, and a lossy
 capture is not a replayable one: each capture records `replayable`,
 false when the request body was truncated, was bytes, which a capture
 records by size alone, or redaction replaced part of the URL, of the
-body or of a header (one redacted whole is the exception — replay
-restores the credential's own through the credential path, §6, and
-refuses a capture with another), and `replay` refuses a
-`replayable: false` capture with `station_replay_lossy` rather than
-silently re-issuing a corrupt request.
+body or of a header (one redacted for its name is the exception —
+replay restores the credential's own through the credential path, §6,
+mints an `Idempotency-Key` afresh, and refuses a capture with another),
+and `replay` refuses a `replayable: false` capture with
+`station_replay_lossy` rather than silently re-issuing a corrupt
+request.
 In-memory by default; the optional SQLite capture store (for
 replay/record across restarts) carries age/size retention config;
 secret values live in memory only — every sekreto provider is a

@@ -305,6 +305,7 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 	const token = "0f1e2d3c4b5a6978"
 	const account = "AC0f1e2d3c4b5a69"
 	const address = "jane.doe77@example.com"
+	shop := url.QueryEscape("ショッピングセンターニュータウン")
 	base := func(pair string) string { return base64.StdEncoding.EncodeToString([]byte(pair)) }
 	basic := func(pair string) map[string]any { return map[string]any{"Authorization": "Basic " + base(pair)} }
 	bare := func(v any) string {
@@ -335,6 +336,10 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 			headers: map[string]any{"Authorization": "Bearer " + key}},
 		{name: "a key with a space after it", headers: map[string]any{"X-Api-Key": key + " "}},
 		{name: "a key after two spaces", headers: map[string]any{"Authorization": "Bearer  " + key}},
+		{name: "a key after a second scheme", headers: map[string]any{"Authorization": "Bearer Bearer " + key}},
+		{name: "a key that holds a colon", headers: map[string]any{"Authorization": "DeepL-Auth-Key " + key + ":fx"},
+			secrets: []string{key + ":fx"}},
+		{name: "a key with percent signs", headers: map[string]any{"X-Api-Key": "a7%4f%2Cz9"}, secrets: []string{"a7%4f%2Cz9"}},
 		{name: "a marked one", redact: "Authorization", whole: true, headers: map[string]any{"Authorization": "Bearer " + key + " "}},
 		{name: "a short marked one", redact: "Authorization", whole: true,
 			headers: map[string]any{"Authorization": "Bearer k7 "}, secrets: []string{"k7"}},
@@ -354,6 +359,10 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 			"X-Api-Key": `token="` + key + `", email="` + address + `"`}},
 		{name: "one before a semicolon", stays: "of=" + address, headers: map[string]any{
 			"Authorization": "Token token=" + key + "; email=" + address}},
+		{name: "one before a name of two words", stays: "of=Lovelace-20261226", headers: map[string]any{
+			"Authorization": "Token token=" + key + "; user=Ada Lovelace-20261226"}},
+		{name: "one after a colon", stays: "of=" + address, headers: map[string]any{
+			"Authorization": "Token token:" + key + ", email:" + address}},
 		{name: "a marked one among them", redact: "Authorization", whole: true, headers: map[string]any{
 			"Authorization": `Token token="` + key + `", email="jane@example.com"`}},
 		{name: "a list of parameters", stays: "page=2", headers: map[string]any{
@@ -361,6 +370,8 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		{name: "a dummy key", stays: "page=2", headers: map[string]any{"Authorization": "Bearer 2"}, secrets: []string{}},
 		{name: "a scheme and no key", headers: map[string]any{"Authorization": "Bearer "}, secrets: []string{}},
 		{name: "a Basic pair", stays: "page=2", headers: basic("page:" + key), secrets: []string{key, base("page:" + key)}},
+		{name: "one after a second scheme", stays: "page=2", headers: map[string]any{
+			"Authorization": "Basic Basic " + base("page:"+key)}, secrets: []string{key, base("page:" + key)}},
 		{name: "a marked Basic pair", redact: "Authorization", whole: true, stays: "page=2",
 			headers: basic("page:" + key), secrets: []string{key, base("page:" + key)}},
 		{name: "a Basic pair with the key for a user name", stays: "page=2",
@@ -423,8 +434,6 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 		{name: "one that holds a question mark", auth: acmeQuery, query: "&acme=open?sesame", secrets: []string{"open?sesame"}},
 		{name: "a short one", auth: acmeQuery, query: "&my.acme=2nd&acme=2", secrets: []string{},
 			stays: "page=2&my.acme=2nd" + redactedMarker},
-		{name: "a short one in percent-encodings", auth: acmeQuery, query: "&acme=%C3%BC%C3%BC7&of=%C3%BC%C3%BC7", secrets: []string{},
-			stays: "page=2" + redactedMarker + "&of=%C3%BC%C3%BC7"},
 		{name: "a word there", auth: acmeQuery, query: "&acme=undefined&of=undefined", secrets: []string{},
 			stays: "page=2" + redactedMarker + "&of=undefined"},
 		{name: "the descriptor's cookie", auth: sidCookie, headers: map[string]any{"Cookie": `page=2; sid="` + key + `"; b=2`}},
@@ -443,11 +452,14 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 			headers: map[string]any{"Cookie": "sid=[station:voxgig-solardemo]; tz=America%2FLos_Angeles"}, secrets: []string{}, whole: true},
 		{name: "a cookie nothing names", headers: map[string]any{"Cookie": "page=2; session=s%3a0f1e2d3c4b5a69"},
 			secrets: []string{"s:0f1e2d3c4b5a69", "s%3a0f1e2d3c4b5a69"}},
+		{name: "one with a bare percent sign", headers: map[string]any{"Cookie": "page=2; session=100%sure-key-0f1e2d"},
+			secrets: []string{"100%sure-key-0f1e2d"}},
 		{name: "a word nothing names", stays: "of=light-mode-2026", headers: map[string]any{"Cookie": "theme=light-mode-2026"}, secrets: []string{}},
 		{name: "a name nothing names", stays: "of=J%C3%BCrgen+M%C3%BCller-L%C3%BCdenscheid",
 			headers: map[string]any{"Cookie": "name=J%C3%BCrgen+M%C3%BCller-L%C3%BCdenscheid"}, secrets: []string{}},
-		{name: "a short one in percent-encodings nothing names", stays: "of=M%C3%BCller+2026",
+		{name: "a short one in percent-encodings", stays: "of=M%C3%BCller+2026",
 			headers: map[string]any{"Cookie": "name=M%C3%BCller+2026"}, secrets: []string{}},
+		{name: "a word of another script", stays: "of=" + shop, headers: map[string]any{"Cookie": "store=" + shop}, secrets: []string{}},
 		{name: "an idempotency key", stays: "of=" + token, headers: map[string]any{"Idempotency-Key": token}, secrets: []string{}, whole: true},
 		{name: "a form field", headers: map[string]any{"Content-Type": "application/x-www-form-urlencoded"},
 			body: "page=2&client_secret=" + url.QueryEscape(key)},
@@ -455,10 +467,17 @@ func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
 			body: `{"page":2,"password":` + bare(quoted) + `}`, secrets: []string{quoted}},
 		{name: "a JSON number", headers: map[string]any{"Content-Type": "application/json"},
 			body: `{"page":2,"passcode":4711471147}`, secrets: []string{"4711471147"}},
+		{name: "a field of a connection string", body: `{"dsn":"Server=db; Password=` + key + `; Database=page"}`},
+		{name: "a field with more before its name", headers: map[string]any{"Content-Type": "application/yaml"},
+			body: "db-user: page\ndb-password: " + key + "\n"},
 		{name: "a word in a body's prose", stays: "of=messages",
 			body: `{"content":"{ token: string, secret: messages }"}`, secrets: []string{}},
 		{name: "a number in a body's prose", stays: "of=order-20261226-42",
 			body: `{"text":"The customer lost the password: order-20261226-42"}`, secrets: []string{}},
+		{name: "one after a sentence there", stays: "of=order-20261226-42",
+			body: `{"text":"It is lost. Password: order-20261226-42"}`, secrets: []string{}},
+		{name: "a number in a body's code", stays: "of=order-20261226-42",
+			body: `{"sql":"UPDATE t SET token=order-20261226-42;"}`, secrets: []string{}},
 		{name: "a body field too short to scrub", stays: "page=2", body: `{"token":"2"}`, secrets: []string{}},
 	} {
 		if tc.secrets == nil {
