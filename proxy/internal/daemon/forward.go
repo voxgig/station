@@ -643,21 +643,39 @@ func (x *exchange) unmarked(name string, value string) bool {
 	return listed && value != "" && !x.redactNames[strings.ToLower(name)] && !placeholderRe.MatchString(value)
 }
 
-// A guessed credential leaves its own place whatever its length, and the rest of
-// the capture only from the first length, as a shorter one may be a common word.
-// A cookie nothing names is one from the second.
+// lossyHeader names a header the scrub changed and no replay restores, if any.
+func (x *exchange) lossyHeader(sent http.Header, kept http.Header) string {
+	for _, name := range sortedKeysOf(sent) {
+		lk := strings.ToLower(name)
+		if !redactHeaderList[lk] && !x.redactNames[lk] && !slices.Equal(sent[name], kept[name]) {
+			return name
+		}
+	}
+	return ""
+}
+
+// A guessed credential leaves its own place whatever it is, and the rest of the
+// capture only where it reads as a key: from the first length unless it is words
+// alone, as `undefined` is, and from the second in any case.
 const (
 	guessedLength    = 8
 	guessedKeyLength = 16
+	dummyLength      = 4
 )
 
-// guesses is each value to scrub, as written and as a URL reads it.
+var wordsRe = regexp.MustCompile(`^(?:(?:^|[-_./@ ]+)(?:[A-Z]?[a-z]+|[A-Z]+))+[-_./@ ]*$`)
+
+// guesses is each value that reads as a key, as written and as a URL reads it.
 func guesses(written ...string) (secrets []string) {
 	for _, text := range written {
 		inPath, _ := url.PathUnescape(text)
 		inQuery, _ := url.QueryUnescape(text)
+		least := guessedLength
+		if wordsRe.MatchString(inQuery) {
+			least = guessedKeyLength
+		}
 		for _, secret := range []string{text, inPath, inQuery} {
-			if len(secret) >= guessedLength && !slices.Contains(secrets, secret) {
+			if len(secret) >= least && !slices.Contains(secrets, secret) {
 				secrets = append(secrets, secret)
 			}
 		}
@@ -678,9 +696,13 @@ func headerSecrets(name string, value string, auth *mcpAuth) []string {
 	scheme, rest, _ := strings.Cut(value, " ")
 	rest = strings.TrimSpace(rest)
 	secrets, word := guesses(value, rest), lastWord(value)
-	// `Token token="KEY"` and `ApiKey user:KEY`, but no list of parameters.
-	if at := strings.IndexAny(word, "=:"); word == rest || word == value {
+	if word == rest || word == value {
+		// `key="KEY"` and `ApiKey user:KEY`.
+		at := strings.IndexAny(word, "=:")
 		secrets = append(secrets, guesses(strings.Trim(word[at+1:], `"`))...)
+	} else {
+		named, _ := namedCredentials(value, nil)
+		secrets = append(secrets, named...)
 	}
 	if strings.EqualFold(scheme, "Basic") {
 		if pair, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(word, "=")); err == nil {
@@ -692,13 +714,13 @@ func headerSecrets(name string, value string, auth *mcpAuth) []string {
 }
 
 // pairSecrets is a user:password pair, also as Basic sends it, and each half that
-// may be the key: a user name but no address, beside a password too short for one.
+// may be the key: the user name only beside a dummy password, and if it is no name.
 func pairSecrets(user string, password string) []string {
 	pair, key := user+":"+password, ""
-	for _, length := range []int{guessedLength, guessedKeyLength} {
-		if len(user) >= length && len(password) < length && !strings.Contains(user, "@") {
-			key = user
-		}
+	dummy := len(password) < dummyLength || len(user) >= guessedKeyLength && wordsRe.MatchString(password)
+	named := wordsRe.MatchString(user) || strings.Contains(user, "@")
+	if dummy && !named {
+		key = user
 	}
 	return guesses(pair, base64.StdEncoding.EncodeToString([]byte(pair)), password, key)
 }
@@ -710,7 +732,9 @@ func cookieSecrets(value string, auth *mcpAuth) []string {
 	for _, pair := range strings.Split(value, ";") {
 		key, written, _ := strings.Cut(strings.TrimSpace(pair), "=")
 		written = strings.Trim(written, `"`)
-		if (key == place || len(written) >= guessedKeyLength) && !placeholderRe.MatchString(written) {
+		read, _ := url.QueryUnescape(written)
+		likely := len(written) >= guessedKeyLength && !wordsRe.MatchString(read)
+		if (strings.EqualFold(key, place) || likely) && !placeholderRe.MatchString(written) {
 			secrets = append(secrets, guesses(written)...)
 		}
 	}
@@ -724,17 +748,19 @@ func until(text string, stops string) string {
 	return text
 }
 
-// queryPairs is each name=value of a parameter in the URL, as written, also
+// queryPairs is each `&name=value` of a parameter in the URL, as written, also
 // where an SDK wrote a second `?` or a bare `#` before it.
 func queryPairs(rawURL string, name string) []string {
 	var pairs []string
-	for at := range len(rawURL) {
+	for at := 0; at < len(rawURL); at++ {
 		if strings.IndexByte("?&#", rawURL[at]) < 0 {
 			continue
 		}
 		written, value, _ := strings.Cut(until(rawURL[at+1:], "?&#"), "=")
-		if key, err := url.QueryUnescape(written); err == nil && key == name && value != "" {
-			pairs = append(pairs, until(rawURL[at+1:], "&#"))
+		if key, err := url.QueryUnescape(written); err == nil && strings.EqualFold(key, name) && value != "" {
+			end := at + 1 + len(until(rawURL[at+1:], "&#"))
+			pairs = append(pairs, rawURL[at:end])
+			at = end - 1
 		}
 	}
 	return pairs
@@ -747,20 +773,23 @@ var urlPairRe = regexp.MustCompile(`^[^/?#]*//([^/?#]+)@`)
 // blanks, and in the URL, and whether there are any.
 func (x *exchange) unmarkedCredentials(headers http.Header) (secrets []string, found bool) {
 	for k, vs := range headers {
+		cookie := strings.EqualFold(k, "Cookie") && !x.redactNames["cookie"]
 		for i, v := range vs {
-			held := headerSecrets(k, v, x.auth)
-			beside := strings.EqualFold(k, "Cookie") && !x.redactNames["cookie"] && len(held) > 0
-			if x.unmarked(k, v) || beside {
+			unmarked := x.unmarked(k, v)
+			if !unmarked && !cookie {
+				continue
+			}
+			if held := headerSecrets(k, v, x.auth); unmarked || len(held) > 0 {
 				secrets, found = append(secrets, held...), true
 				vs[i] = redactedMarker
 			}
 		}
 	}
 	if m := urlPairRe.FindStringSubmatch(x.env.URL); m != nil {
-		user, password, _ := strings.Cut(m[1], ":")
+		user, password, paired := strings.Cut(m[1], ":")
 		user, _ = url.PathUnescape(user)
 		password, _ = url.PathUnescape(password)
-		if held := pairSecrets(user, password); password != "" || slices.Contains(held, user) {
+		if held := pairSecrets(user, password); paired || slices.Contains(held, user) {
 			secrets, found = append(append(secrets, m[1]), held...), true
 		}
 	}
@@ -771,10 +800,11 @@ func (x *exchange) unmarkedCredentials(headers http.Header) (secrets []string, f
 			if placeholderRe.MatchString(read) {
 				continue
 			}
-			if len(written) < guessedLength {
-				secrets = append(secrets, pair)
+			held := guesses(written)
+			if !slices.Contains(held, written) {
+				held = append(held, pair)
 			}
-			secrets, found = append(secrets, guesses(written)...), true
+			secrets, found = append(secrets, held...), true
 		}
 	}
 	return secrets, found
@@ -783,21 +813,20 @@ func (x *exchange) unmarkedCredentials(headers http.Header) (secrets []string, f
 // bodyCredentialRe finds credential-shaped assignments in a request
 // body, `client_secret=...` in a form post or `"refresh_token": "..."`
 // in JSON, which §15's header rule cannot see. It tests the shape, as the
-// proxy cannot know the value. A body cut at its bound may not close a string,
-// and a bare `name: value`, the last group, may be prose.
+// proxy cannot know the value. A body cut at its bound may not close a string.
 var bodyCredentialRe = regexp.MustCompile(
 	`(?i)(?:\b|%5B)(?:client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
 		`access[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|` +
 		`api[_-]?key|apikey|password|passwd|passcode|credential|assertion|` +
-		`secret|token|bearer)(?:"|\]|%5D)?\s*(?:[:=]\s*"((?:[^"\\]|\\.)*)|` +
-		`=\s*([^"'&,\s}\]][^"&,\s}\]]*)|:\s*([^"'&,\s}\]]+))`)
+		`secret|token|bearer)(?:"|\]|%5D)?\s*[:=]\s*` +
+		`(?:"((?:[^"\\]|\\.)*)|([^"'&,\s}\]][^"&,\s}\]]*))`)
 
-// unmarkedBodyCredentials is what to scrub of those the values do not wholly
-// cover, and whether there are any.
-func unmarkedBodyCredentials(body string, values []string) (secrets []string, found bool) {
+// namedCredentials is what to scrub of those the values do not wholly cover, in
+// a body or a header's parameters, and whether there are any.
+func namedCredentials(text string, values []string) (secrets []string, found bool) {
 	forms := formsOf(values)
-	for _, m := range bodyCredentialRe.FindAllStringSubmatch(body, -1) {
-		value, read := m[1]+m[2]+m[3], ""
+	for _, m := range bodyCredentialRe.FindAllStringSubmatch(text, -1) {
+		value, read := m[1]+m[2], ""
 		if value == "" || placeholderRe.MatchString(value) {
 			continue
 		}
@@ -807,7 +836,7 @@ func unmarkedBodyCredentials(body string, values []string) (secrets []string, fo
 		if m[1] != "" {
 			_ = jsjson.Unmarshal([]byte(`"`+m[1]+`"`), &read)
 		}
-		secrets, found = append(secrets, guesses(m[1]+m[2], read)...), true
+		secrets, found = append(secrets, guesses(value, read)...), true
 	}
 	return secrets, found
 }
@@ -839,7 +868,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 
 	unmarked, carries := x.unmarkedCredentials(envHdr)
 	if depth != "meta" {
-		secrets, found := unmarkedBodyCredentials(string(sentReqBody), values)
+		secrets, found := namedCredentials(string(sentReqBody), values)
 		unmarked, carries = append(unmarked, secrets...), carries || found
 	}
 	degraded := false
@@ -882,6 +911,9 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 	}
 	if depth == "headers" || depth == "full" {
 		entry.ReqHeaders = scrubHeaders(envHdr, x.redactNames, values)
+		if name := x.lossyHeader(envHdr, entry.ReqHeaders); name != "" {
+			replayable, reason = false, "its "+name+" header was redacted at capture"
+		}
 		if x.resHeaders != nil {
 			entry.ResHeaders = scrubHeaders(x.resHeaders, nil, values)
 		}

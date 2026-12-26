@@ -1557,9 +1557,9 @@ limit is the envelope's, so a body carried as base64 holds about
 Truncation and redaction make some captures lossy, and a lossy
 capture is not a replayable one: each capture records `replayable`,
 false when the request body was truncated, was bytes, which a capture
-records by size alone, or redaction replaced part of the URL or of the
-body (redacted *auth headers* are the exception — replay restores those
-through the credential path, §6), and `replay` refuses a
+records by size alone, or redaction replaced part of the URL, of the
+body or of a header (redacted *auth headers* are the exception — replay
+restores those through the credential path, §6), and `replay` refuses a
 `replayable: false` capture with `station_replay_lossy` rather than
 silently re-issuing a corrupt request.
 In-memory by default; the optional SQLite capture store (for
@@ -2281,12 +2281,12 @@ section.
   names a credential the SDK keeps in its own options (§3.6), nor one
   that an older library sends a newer proxy. The proxy looks for it
   instead: in the listed headers, where the descriptor's `auth` puts
-  it, before the URL's host, and in a body field with a credential's
-  name. It takes what it finds out of its own place, scrubs all but
-  one short enough to be a common word from the rest of the capture, and
-  degrades that plugin's capture to `headers` rather than storing a
-  body that may hold the credential in a form it cannot find, and says
-  so in `status`. The
+  it, before the URL's host, and, past depth `meta`, in a body field with
+  a credential's name. It takes what it finds out of its own place,
+  scrubs from the rest of the capture what reads as a key rather than as
+  words, and degrades that plugin's capture to `headers` rather than
+  storing a body that may hold the credential in a form it cannot find,
+  and says so in `status`. The
   `redact` corpus section carries the library's half of the case:
   which headers the credential went into, and so which names
   `Station-Redact` lists, and whether `Station-Credential` carries it. The proxy's half, that a credential echoed

@@ -104,30 +104,38 @@ traffic. The authoritative design is
   and every broker-resolved value —
   exact match, no length floor — are scrubbed before an entry is
   stored. A value is found as it is and percent-encoded, whichever of
-  its characters the encoder left alone, and either way with JSON's
-  escapes too, since an upstream's body may echo `a/b` as `a\/b`.
+  its characters the encoder left alone, a space as `+` too, and either
+  way with JSON's escapes, since an upstream's body may echo `a/b` as
+  `a\/b`.
 - **A credential nothing names is looked for** (§15): an SDK that keeps
   its own key places it itself, and no `Station-Redact` says where. The
   proxy finds one in a header on the redact-list, but for
   `Idempotency-Key`, which holds none; in the header, query parameter or
   cookie where the descriptor's `auth` puts it; in any other cookie of
-  16 characters or more; before a URL's host, as `user:password@`; and,
-  at depths `headers` and `full`, in a body field with a credential's
-  name, such as `client_secret`. Each is taken out of its own place
-  whatever its length, and one of eight characters or more is scrubbed
-  as above from the rest of the URL, the headers and the `reason`. A
-  shorter one could be any common word there, so it stays.
+  16 characters or more that is not words alone; before a URL's host, as
+  `user:password@`; and, at depths `headers` and `full`, in a body field
+  with a credential's name, such as `client_secret` or `token`. Each is
+  taken out of its own place whatever it is.
+- **From the rest of the capture it is scrubbed where it reads as a
+  key** (§15): from the URL, the headers and the `reason`, as above. That
+  is any of 16 characters or more, and one of eight or more that is not
+  words alone, as `undefined` and `api_token` are. A shorter one could be
+  any common text there, so it stays, and so does a password of letters
+  alone under 16 characters, such as `correcthorse`.
 - **Of a value in parts, the part that is the key is scrubbed too**
-  (§15), marked or not, from eight characters: the key in
-  `Token token="…"` or `ApiKey user:…`, and of a Basic pair the password
-  and, where it can be the key, the user name. That is one of eight
-  characters or more beside a password of fewer than eight, or of 16 or
-  more beside one of fewer than 16. An account id beside its key is no
-  secret, nor is an e-mail address, and a URL often holds one.
+  (§15), marked or not, by the same rule: the key in `ApiKey user:…`, one
+  among a header's parameters under a credential's name, as in
+  `Token token="…", email="…"`, and the password of a Basic pair. Where
+  that is a dummy the user name is the key, unless it is words alone or
+  an e-mail address: one of eight characters or more beside a password of
+  three or fewer, such as `x`, and one of 16 or more beside words, such
+  as `api_token`. An account id beside its key is no secret, and a URL
+  often holds one.
 - **What the proxy does not find is kept as sent**: a key in another
   header or query parameter, such as the second of an API that takes
-  two; at `full`, one in a body field of another name, or in a body of
-  another form, such as XML; and a token that the API's answer issues.
+  two, or in the URL's path; at `full`, one in a body field of another
+  name, or in a body of another form, such as XML or multipart; and a
+  token that the API's answer issues.
 - **A body that may hold a credential unseen is not stored** (§15): a
   `full`-depth exchange with an unnamed one in its URL, in a header or
   within the capture body bound of its body, text or bytes, degrades
@@ -263,7 +271,7 @@ where the library would have left the placeholder.
 
 Captures record `replayable`: false when the request body was
 truncated, was bytes (recorded by size alone, `reqBinary`), or
-redaction replaced part of the URL or of the body —
+redaction replaced part of the URL, of the body or of a header —
 redacted *auth headers* excepted, since replay restores them through
 the credential path (§8.5). A capture's `reason` also names an
 upstream body that failed, `upstream body failed: <error>`, as the
@@ -272,8 +280,9 @@ answer to the client was cut short; replay re-issues the request, so
 proxy placed the instance's credential, which the captured request
 holds only as a placeholder or redacted, so that a replay places it
 again. A capture at depth `meta`, which keeps no request headers,
-names in `credentialHeaders` the ones that carried a credential, which
-another instance's placeholder is not.
+names in `credentialHeaders` the ones that carried a credential or the
+instance's placeholder, and any other on the redact-list, but for
+`Idempotency-Key`, which a replay mints afresh.
 
 Two agent-era additions: `GET /v1/traffic` (cursor/limit, plugin/corr
 filters, oldest first — the query skin over the capture store) and `POST /v1/mcp`

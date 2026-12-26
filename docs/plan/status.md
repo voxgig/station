@@ -2598,10 +2598,10 @@ git push origin --delete chore/comment-policy \
   (2026-12-26). The library marks only what it places, so the daemon
   stored a key the SDK kept in its own options wherever the API echoed
   it, and in the URL. It looks for such a key now, where the
-  descriptor's `auth` and the redact-list say one goes, scrubs what it
-  finds, and degrades `full` to `headers`. A key nothing names, such as
-  the second of an API that takes two, is still kept as sent, and so is
-  a token that the API's answer issues (W5.15).
+  descriptor's `auth` and the redact-list say one goes, scrubs what of it
+  reads as a key, and degrades `full` to `headers`. A key nothing names,
+  such as the second of an API that takes two, is still kept as sent, and
+  so is a token that the API's answer issues (W5.15).
 - **0.6.0 is released on all three routes** (D-2026-12-25-1, 2026-12-25,
   from `628dfbb`, run 51840174088): both npm packages as `latest`, with
   provenance, and the three tags. It carries W11, and what else landed
