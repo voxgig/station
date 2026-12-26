@@ -175,7 +175,7 @@ func (s *Server) toolReplay(raw json.RawMessage) (any, *toolError) {
 	}
 	x := &exchange{
 		sess: Session{ID: "agent", Plugin: ref}, corr: fmt.Sprintf("replay:%d", id),
-		eff: eff, redactNames: redactNames, transient: transient, injected: injected,
+		eff: eff, redactNames: redactNames, transient: transient, injected: injected, auth: auth,
 		env:        &forwardEnvelope{URL: capURL, Method: req.method, Body: envelopeBody{bytes: req.body}},
 		envHeaders: shown,
 	}

@@ -727,7 +727,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	ures, err := s.upstream.Do(ureq)
 	if err != nil {
 		s.recordCapture(&exchange{
-			sess: sess, corr: "agent", eff: eff, injected: injected,
+			sess: sess, corr: "agent", eff: eff, injected: injected, auth: desc.Auth,
 			env: env, envHeaders: shown, status: 0,
 			duration: s.cfg.Now().Sub(start), upstreamErr: err.Error(),
 		})
@@ -743,7 +743,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	duration := s.cfg.Now().Sub(start)
 
 	s.recordCapture(&exchange{
-		sess: sess, corr: "agent", eff: eff, injected: injected,
+		sess: sess, corr: "agent", eff: eff, injected: injected, auth: desc.Auth,
 		env: env, envHeaders: shown, status: ures.StatusCode,
 		resHeaders: ures.Header, resBody: capBody, duration: duration,
 		bodyErr: bodyErr,

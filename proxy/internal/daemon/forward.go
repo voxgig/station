@@ -443,15 +443,10 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	if hasCredential {
 		transient = append(transient, credential)
 	}
+	auth := descriptorAuth(sess.Descriptor)
 	for name := range redactNames {
 		for _, v := range upHeaders.Values(name) {
-			if v == "" {
-				continue
-			}
-			transient = append(transient, v)
-			if i := strings.LastIndexByte(v, ' '); i >= 0 && i+1 < len(v) {
-				transient = append(transient, v[i+1:])
-			}
+			transient = append(transient, headerSecrets(name, v, auth)...)
 		}
 	}
 
@@ -467,7 +462,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, CodeGrantExpired, reason)
 			return
 		}
-		if auth := descriptorAuth(sess.Descriptor); !placesNone(grant.Kind, auth) {
+		if !placesNone(grant.Kind, auth) {
 			value, rerr := s.broker.credential(ref, grant.Secrets, grant.Kind)
 			if rerr != nil {
 				writeError(w, http.StatusBadGateway, rerr.code, rerr.message)
@@ -514,7 +509,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.recordCapture(&exchange{
 			sess: sess, corr: corr, eff: eff, redactNames: redactNames,
-			transient: transient, injected: injected, env: &env,
+			transient: transient, injected: injected, auth: auth, env: &env,
 			envHeaders: env.Headers, status: 0,
 			duration: s.cfg.Now().Sub(start), upstreamErr: err.Error(),
 		})
@@ -545,7 +540,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 
 	s.recordCapture(&exchange{
 		sess: sess, corr: corr, eff: eff, redactNames: redactNames,
-		transient: transient, injected: injected, env: &env,
+		transient: transient, injected: injected, auth: auth, env: &env,
 		envHeaders: env.Headers, status: ures.StatusCode,
 		resHeaders: ures.Header, resBody: capBody,
 		duration: s.cfg.Now().Sub(start), bodyErr: bodyErr,
@@ -605,6 +600,7 @@ type exchange struct {
 	redactNames map[string]bool
 	transient   []string
 	injected    bool
+	auth        *mcpAuth
 	env         *forwardEnvelope
 	envHeaders  map[string]any
 	status      int
@@ -618,7 +614,7 @@ type exchange struct {
 // credentialHeaderNames names the headers a capture at depth headers would
 // show redacted or holding a placeholder that takes the instance's value,
 // but for the one-time headers a replay mints afresh.
-func credentialHeaderNames(headers http.Header, redactNames map[string]bool, takes func(string) bool) []string {
+func (x *exchange) credentialHeaderNames(headers http.Header, takes func(string) bool) []string {
 	var names []string
 	for k, vs := range headers {
 		lk := strings.ToLower(k)
@@ -627,7 +623,7 @@ func credentialHeaderNames(headers http.Header, redactNames map[string]bool, tak
 		}
 		for _, v := range vs {
 			_, holds := swapHeader(v, takes, "")
-			if v != "" && (redactHeaderList[lk] || redactNames[lk] || holds) {
+			if v != "" && (redactHeaderList[lk] || x.redactNames[lk] || holds || x.unmarked(k, v)) {
 				names = append(names, http.CanonicalHeaderKey(k))
 				break
 			}
@@ -637,50 +633,121 @@ func credentialHeaderNames(headers http.Header, redactNames map[string]bool, tak
 	return names
 }
 
-func hasUnscrubbableCredential(headers http.Header, redactNames map[string]bool, injected bool) bool {
-	for k, vs := range headers {
-		lk := strings.ToLower(k)
-		if !redactHeaderList[lk] || redactNames[lk] {
-			continue
-		}
-		for _, v := range vs {
-			if v == "" || placeholderRe.MatchString(v) {
-				continue
-			}
-			if injected && lk == "authorization" {
-				continue
-			}
-			return true
+// unmarked is whether a listed header, or the one the descriptor names, holds a
+// credential no Station-Redact marks, as one an SDK keeps and places itself.
+func (x *exchange) unmarked(name string, value string) bool {
+	where, place := credentialPlace(x.auth)
+	listed := redactHeaderList[strings.ToLower(name)] || where == "header" && strings.EqualFold(name, place)
+	return listed && value != "" && !x.redactNames[strings.ToLower(name)] && !placeholderRe.MatchString(value)
+}
+
+// Where only a guess makes a value a credential, scrubbing one of a letter or
+// two would shred the capture.
+const (
+	guessedCookieLength = 16
+	guessedFieldLength  = 4
+)
+
+// headerSecrets is a credential header's value, its last word, which follows a
+// scheme's name, both halves of a Basic pair and its credential cookies.
+func headerSecrets(name string, value string, auth *mcpAuth) []string {
+	last := value[strings.LastIndexByte(value, ' ')+1:]
+	secrets := []string{value, last}
+	if scheme, _, _ := strings.Cut(value, " "); strings.EqualFold(scheme, "Basic") {
+		if pair, err := base64.StdEncoding.DecodeString(last); err == nil {
+			first, second, _ := strings.Cut(string(pair), ":")
+			secrets = append(secrets, first, second)
 		}
 	}
-	return false
+	if strings.EqualFold(name, "Cookie") {
+		_, place := credentialPlace(auth)
+		for _, pair := range strings.Split(value, ";") {
+			key, v, _ := strings.Cut(strings.TrimSpace(pair), "=")
+			if v = strings.Trim(v, `"`); key == place || len(v) >= guessedCookieLength {
+				secrets = append(secrets, v)
+			}
+		}
+	}
+	return secrets
+}
+
+// queryValues is each value the URL's query gives a parameter, as written.
+func queryValues(rawURL string, name string) []string {
+	rawURL, _, _ = strings.Cut(rawURL, "#")
+	_, query, _ := strings.Cut(rawURL, "?")
+	var values []string
+	for _, part := range strings.Split(query, "&") {
+		key, value, _ := strings.Cut(part, "=")
+		if key, err := url.QueryUnescape(key); err == nil && key == name && value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// urlPairRe finds a URL's user:password@, which Go's client sends as Basic.
+var urlPairRe = regexp.MustCompile(`^[^/?#]*//([^/?#]+)@`)
+
+// unmarkedCredentials is what to scrub of those in the headers and the URL.
+func (x *exchange) unmarkedCredentials(headers http.Header) []string {
+	var found []string
+	for k, vs := range headers {
+		for _, v := range vs {
+			if x.unmarked(k, v) {
+				found = append(found, headerSecrets(k, v, x.auth)...)
+			}
+		}
+	}
+	if m := urlPairRe.FindStringSubmatch(x.env.URL); m != nil {
+		user, password, _ := strings.Cut(m[1], ":")
+		found = append(found, user, password)
+		user, _ = url.PathUnescape(user)
+		password, _ = url.PathUnescape(password)
+		found = append(found, user, password, base64.StdEncoding.EncodeToString([]byte(user+":"+password)))
+	}
+	if where, name := credentialPlace(x.auth); where == "query" {
+		for _, written := range queryValues(x.env.URL, name) {
+			if read, _ := url.QueryUnescape(written); !placeholderRe.MatchString(read) {
+				found = append(found, written, read)
+			}
+		}
+	}
+	return found
 }
 
 // bodyCredentialRe finds credential-shaped assignments in a request
 // body, `client_secret=...` in a form post or `"refresh_token": "..."`
 // in JSON, which §15's header rule cannot see. It tests the shape, as the
-// proxy cannot know the value.
+// proxy cannot know the value. A body cut at its bound may not close a string.
 var bodyCredentialRe = regexp.MustCompile(
-	`(?i)"?\b(client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
+	`(?i)"?\b(?:client[_-]?secret|client[_-]?assertion|refresh[_-]?token|` +
 		`access[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|` +
 		`api[_-]?key|apikey|password|passwd|passcode|credential|assertion|` +
-		`secret|token|bearer)"?\s*[:=]\s*"?([^"'&,\s}\]]+)"?`)
+		`secret|token|bearer)"?\s*[:=]\s*(?:"((?:[^"\\]|\\.)*)|([^"'&,\s}\]]+))`)
 
-func hasUnscrubbableBodyCredential(body string, values []string) bool {
-	if body == "" {
-		return false
-	}
+// unmarkedBodyCredentials is what to scrub of those the values do not wholly
+// cover, as written and as it reads, and whether there are any.
+func unmarkedBodyCredentials(body string, values []string) (secrets []string, found bool) {
 	forms := formsOf(values)
 	for _, m := range bodyCredentialRe.FindAllStringSubmatch(body, -1) {
-		value := m[2]
-		if value == "" || placeholderRe.MatchString(value) {
+		written, read := m[1]+m[2], ""
+		if written == "" || placeholderRe.MatchString(written) {
 			continue
 		}
-		if _, covered := forms.redact(value); !covered {
-			return true
+		if left, _ := forms.redact(written); left == redactedMarker {
+			continue
+		}
+		if m[1] != "" {
+			_ = jsjson.Unmarshal([]byte(`"`+m[1]+`"`), &read)
+		} else {
+			read, _ = url.QueryUnescape(m[2])
+		}
+		found = true
+		if len(read) >= guessedFieldLength && read != "true" && read != "false" && read != "null" {
+			secrets = append(secrets, written, read)
 		}
 	}
-	return false
+	return secrets, found
 }
 
 func (s *Server) recordCapture(x *exchange) uint64 {
@@ -708,17 +775,21 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 		storedReqBody = string(sentReqBody)
 	}
 
+	unmarked := x.unmarkedCredentials(envHdr)
+	carries := len(unmarked) > 0
+	if depth != "meta" {
+		secrets, found := unmarkedBodyCredentials(string(sentReqBody), values)
+		unmarked = append(unmarked, secrets...)
+		carries = carries || found
+	}
 	degraded := false
-	if depth == "full" &&
-		(hasUnscrubbableCredential(envHdr, x.redactNames, x.injected) ||
-			hasUnscrubbableBodyCredential(string(sentReqBody), values)) {
-		// §15: the library sent no Station-Redact marker for a real
-		// credential, in a header or in the body - degrade this plugin's
-		// capture to headers rather than store bytes the proxy cannot
-		// scrub, and say so in status.
+	if depth == "full" && carries {
+		// §15: a body may hold the credential in a form the proxy cannot
+		// find, so store none, and say so in status.
 		depth = "headers"
 		degraded = true
 	}
+	values = append(values, unmarked...)
 
 	entry := &CaptureEntry{
 		Session:  x.sess.ID,
@@ -744,7 +815,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 	replayable := true
 	reason := ""
 	if depth == "meta" {
-		entry.CredentialHeaders = credentialHeaderNames(envHdr, x.redactNames, s.placeholders(x.sess.Plugin))
+		entry.CredentialHeaders = x.credentialHeaderNames(envHdr, s.placeholders(x.sess.Plugin))
 	}
 	if depth == "headers" || depth == "full" {
 		entry.ReqHeaders = scrubHeaders(envHdr, x.redactNames, values)

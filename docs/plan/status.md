@@ -1,10 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-25**. Station 0.6.0 is released (D-2026-12-25-1),
+Snapshot, **2026-12-26**. Station 0.6.0 is released (D-2026-12-25-1),
 from `628dfbb`. Sixteen findings of the JSON work were filed upstream
-that day, in struct, omni, sekreto and plugin, and `upstream.md` names
-each issue. `main`'s last code change is W11.9
-(voxgig/station#246): a go,
+on 2026-12-25, in struct, omni, sekreto and plugin, and `upstream.md`
+names each issue. `main`'s last code change is W5.13: the daemon finds
+a credential that an SDK placed itself, which no marker names, and
+scrubs it from all a capture keeps. Before, one the API echoed in a
+header stayed there, and one in the URL stayed at every depth. No
+release has carried the daemon. W5.14, found beside it, is not started:
+the daemon stores the password of an approved base URL, and gives it to
+an agent. Before it came W11.9 (voxgig/station#246): a go,
 java, kotlin or csharp SDK whose station feature names no operation, as
 0.5.0's does, is refused every request where its policy lists
 operations, since nothing can check `allow.op` there, and the kotlin
@@ -2588,6 +2593,13 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.13: a capture keeps no credential the SDK placed itself**
+  (2026-12-26). The library marks only what it places, so the daemon
+  stored a key the SDK kept in its own options wherever the API echoed
+  it, and in the URL. It looks for such a key now, where the
+  descriptor's `auth` and the redact-list say one goes, scrubs what it
+  finds, and degrades `full` to `headers`. A key nothing names, such as
+  the second of an API that takes two, is still kept as sent.
 - **0.6.0 is released on all three routes** (D-2026-12-25-1, 2026-12-25,
   from `628dfbb`, run 51840174088): both npm packages as `latest`, with
   provenance, and the three tags. It carries W11, and what else landed

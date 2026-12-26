@@ -2,8 +2,12 @@ package daemon
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -246,6 +250,179 @@ func TestCaptureDegrade(t *testing.T) {
 	st := decode(t, call(t, ts, http.MethodGet, "/v1/status", "", nil, ""))
 	if got := st["captures"].(map[string]any)["degraded"].(float64); got != 1 {
 		t.Errorf("status captures.degraded = %v, want 1", got)
+	}
+}
+
+// registerWithAuth registers voxgig-solardemo with a descriptor whose auth
+// block is given, and answers the session and its grant, if any.
+func registerWithAuth(t *testing.T, ts *httptest.Server, base string, auth string) (string, string) {
+	t.Helper()
+	if auth == "" {
+		auth = "null"
+	}
+	resp := call(t, ts, http.MethodPost, "/v1/register", fmt.Sprintf(
+		`{"descriptor":{"station":1,"name":"Solardemo","slug":"voxgig-solardemo","base":%q,"auth":%s},`+
+			`"process":{"pid":7,"lang":"go","app":"t"},"instance":"voxgig-solardemo"}`, base, auth), nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("register: status %d", resp.StatusCode)
+	}
+	m := decode(t, resp)
+	grant, _ := m["binding"].(map[string]any)["grant"].(string)
+	return m["session"].(string), grant
+}
+
+// A header where the descriptor puts the credential names one only where the
+// request holds a value there: another instance's placeholder is not.
+func TestCredentialHeaderNames(t *testing.T) {
+	x := &exchange{auth: &mcpAuth{Active: true, Name: "X-Acme-Key"}}
+	takes := takesPlaceholder("acme", func(string) bool { return true })
+	for value, want := range map[string][]string{
+		"k7":              {"X-Acme-Key"},
+		"[station:acme]":  {"X-Acme-Key"},
+		"[station:other]": nil,
+		"":                nil,
+	} {
+		headers := http.Header{"X-Acme-Key": {value}, "X-Trace": {"t1"}}
+		if got := x.credentialHeaderNames(headers, takes); !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", value, got, want)
+		}
+	}
+}
+
+// §15: a capture keeps no credential its own request carries, wherever the
+// SDK or the library put it and however the upstream echoes it, at any depth.
+func TestCaptureScrubsTheRequestsOwnCredential(t *testing.T) {
+	const key = "sk+own/77=="
+	const quoted = `open "sesame", {77}`
+	const session = "0f1e2d3c4b5a6978"
+	basic := base64.StdEncoding.EncodeToString([]byte("ann:" + key))
+	bare := func(v any) string {
+		text, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	for _, tc := range []struct {
+		name    string
+		auth    string
+		resolve string
+		redact  string
+		pair    string
+		query   string
+		headers map[string]any
+		body    string
+		secrets []string
+		marked  bool
+	}{
+		{name: "a listed header", headers: map[string]any{"Authorization": "Bearer " + key}},
+		{name: "a listed header under a grant", resolve: "proxy",
+			headers: map[string]any{"Authorization": "Bearer " + key}},
+		{name: "a Basic pair", headers: map[string]any{"Authorization": "Basic " + basic},
+			secrets: []string{key, basic, "ann"}},
+		{name: "a marked Basic pair", redact: "Authorization", marked: true,
+			headers: map[string]any{"Authorization": "Basic " + basic}, secrets: []string{key, basic, "ann"}},
+		{name: "the descriptor's header", auth: `{"active":true,"prefix":"","name":"X-Acme-Key"}`,
+			headers: map[string]any{"x-acme-key": key}},
+		{name: "the descriptor's header with a prefix", auth: `{"active":true,"prefix":"Token","name":"X-Acme-Key"}`,
+			headers: map[string]any{"X-Acme-Key": "Token " + key}},
+		{name: "a pair before the URL's host", pair: "ann:sk+own%2F77==@", query: "?page=2",
+			secrets: []string{key, "sk+own%2F77==", basic, "ann"}},
+		{name: "the descriptor's query parameter", auth: `{"active":true,"in":"query","name":"acme key"}`,
+			query: "?page=2&acme+key=" + url.QueryEscape(key) + "#top"},
+		{name: "the same as another encoder writes it", auth: `{"active":true,"in":"query","name":"acme"}`,
+			query: "?acme=sk%2bown/77%3d%3d&page=2", secrets: []string{key, "sk%2bown/77%3d%3d"}},
+		{name: "the second of two query values", auth: `{"active":true,"in":"query","name":"acme"}`,
+			query: "?acme=%5Bstation%3Avoxgig-solardemo%5D&page=2&acme=" + url.QueryEscape(key)},
+		{name: "the descriptor's cookie", auth: `{"active":true,"in":"cookie","name":"sid"}`,
+			headers: map[string]any{"Cookie": `page=2; sid="` + key + `"; b=2`}},
+		{name: "a short one", auth: `{"active":true,"in":"cookie","name":"sid"}`,
+			headers: map[string]any{"Cookie": "sid=k7; page=2"}, secrets: []string{"k7"}},
+		{name: "the descriptor's cookie, marked", auth: `{"active":true,"in":"cookie","name":"sid"}`,
+			redact: "cookie", marked: true, headers: map[string]any{"Cookie": "page=2; sid=" + key}},
+		{name: "a cookie the descriptor does not name", headers: map[string]any{"Cookie": "page=2; session=" + session}, secrets: []string{session}},
+		{name: "a form field", headers: map[string]any{"Content-Type": "application/x-www-form-urlencoded"},
+			body: "page=2&client_secret=" + url.QueryEscape(key)},
+		{name: "a JSON field", headers: map[string]any{"Content-Type": "application/json"},
+			body: `{"page":2,"password":` + bare(quoted) + `}`, secrets: []string{quoted}},
+		{name: "a body field too short to scrub", query: "?page=2", body: `{"token":"2"}`, secrets: []string{}},
+	} {
+		if tc.secrets == nil {
+			tc.secrets = []string{key}
+		}
+		if tc.resolve == "" {
+			tc.resolve = "library"
+		}
+		for _, depth := range []string{"meta", "headers", "full"} {
+			for _, answered := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s at %s, answered %v", tc.name, depth, answered), func(t *testing.T) {
+					up := newUpstream(t)
+					cfgPath := stationJSONFor(t, `"127.0.0.1"`, tc.resolve, depth)
+					ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+					if tc.resolve == "proxy" {
+						call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, "")
+					}
+					id, grant := registerWithAuth(t, ts, up.ts.URL, tc.auth)
+					up.respond = func(w http.ResponseWriter, r *http.Request) {
+						w.Header().Set("X-Request-Id", "r-2")
+						for _, secret := range tc.secrets {
+							w.Header().Add("X-Echo", "seen "+secret)
+							w.Header().Add("Location", "https://h/cb?k="+encodeQueryValue(secret))
+							w.Header().Add("X-Error", `{"key":`+strings.ReplaceAll(bare(secret), "/", `\/`)+`}`)
+						}
+						fmt.Fprintf(w, "seen %s", strings.Join(tc.secrets, " and "))
+					}
+					if !answered {
+						up.ts.Close()
+					}
+					sent := map[string]string{"Station-Redact": tc.redact}
+					if grant != "" {
+						sent["Station-Grant"] = grant
+					}
+					method := http.MethodGet
+					if tc.body != "" {
+						method = http.MethodPost
+					}
+					forward(t, ts, id, sent, envelope(t, strings.Replace(up.ts.URL, "//", "//"+tc.pair, 1)+"/p"+tc.query,
+						method, tc.headers, tc.body))
+
+					entries := srv.captures.Snapshot()
+					last := entries[len(entries)-1]
+					stored := bare(last) + srv.captures.DumpForScan()
+					for _, secret := range tc.secrets {
+						escaped := strings.Trim(bare(secret), `"`)
+						for _, form := range []string{secret, encodeQueryValue(secret), escaped,
+							strings.ReplaceAll(escaped, "/", `\/`), strings.Trim(bare(escaped), `"`)} {
+							if strings.Contains(stored, form) {
+								t.Errorf("the capture holds %s: %s", form, bare(last))
+							}
+						}
+					}
+					want := depth
+					if depth == "full" && !tc.marked {
+						want = "headers"
+					}
+					if last.Depth != want || last.Degraded != (want != depth) {
+						t.Errorf("depth = %q, degraded = %v, want %q, %v", last.Depth, last.Degraded, want, want != depth)
+					}
+					var named []string
+					for name := range tc.headers {
+						if name != "Content-Type" && depth == "meta" {
+							named = append(named, http.CanonicalHeaderKey(name))
+						}
+					}
+					if !slices.Equal(last.CredentialHeaders, named) {
+						t.Errorf("credential headers = %v, want %v", last.CredentialHeaders, named)
+					}
+					if tc.query != "" && !strings.Contains(last.ReqURL, "page=2") {
+						t.Errorf("the scrub took more than the credential from %s", last.ReqURL)
+					}
+					if answered && depth != "meta" && last.ResHeaders["X-Request-Id"][0] != "r-2" {
+						t.Errorf("the scrub took more than the credential from %v", last.ResHeaders)
+					}
+				})
+			}
+		}
 	}
 }
 

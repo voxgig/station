@@ -285,6 +285,16 @@ func TestReplayPlacesAQueryCredential(t *testing.T) {
 			t.Errorf("upstream query = %q", got.Query)
 		}
 	})
+	t.Run("a key an older capture holds is not captured again", func(t *testing.T) {
+		id := rig.srv.captures.Add(&CaptureEntry{Plugin: "voxgig-solardemo", ReqMethod: "GET", Depth: "full",
+			ReqURL: rig.up.ts.URL + "/planet?api_key=kept-key-3&x=1", Replayable: true})
+		if payload, isErr := rig.replay(t, map[string]any{"id": id}); isErr {
+			t.Fatalf("replay errored: %v", payload)
+		}
+		if got := rig.last().ReqURL; !strings.HasSuffix(got, "/planet?api_key="+redactedMarker+"&x=1") {
+			t.Errorf("captured URL = %q", got)
+		}
+	})
 	t.Run("a placeholder the application filled is refused", func(t *testing.T) {
 		r1 := newReplayRig(t, "library", "full", "", queryAuthDescriptor)
 		original := r1.forward(t, map[string]string{"Station-Credential": "lib-key-1"},

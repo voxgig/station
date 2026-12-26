@@ -2278,10 +2278,15 @@ section.
   URL query crosses the same way, in `Station-Credential`: the proxy
   places it as it sends, so the captured URL keeps the placeholder,
   and holds it transiently to scrub an echo. No new exposure (the proxy
-  handled the value anyway), and no unredactable capture. If the
-  marker is absent — an older library against a newer proxy — the
-  proxy degrades that plugin's capture to `headers` rather than
-  storing a body it cannot scrub, and says so in `status`. The
+  handled the value anyway), and no unredactable capture. No marker
+  names a credential the SDK keeps in its own options (§3.6), nor one
+  that an older library sends a newer proxy. The proxy looks for it
+  instead: in the listed headers, where the descriptor's `auth` puts
+  it, before the URL's host, and in a body field with a credential's
+  name. It scrubs what it finds from all the capture keeps, and
+  degrades that plugin's capture to `headers` rather than storing a
+  body that may hold the credential in a form it cannot find, and says
+  so in `status`. The
   `redact` corpus section carries the library's half of the case:
   which headers the credential went into, and so which names
   `Station-Redact` lists, and whether `Station-Credential` carries it. The proxy's half, that a credential echoed

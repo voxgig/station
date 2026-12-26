@@ -215,6 +215,30 @@ func TestStationCallPlacesTheCredentialAsTheDescriptorSays(t *testing.T) {
 	}
 }
 
+// Where the application resolves the credential, an agent may pass a key of
+// its own as a query value, and the capture keeps no more of it than the SDK's.
+func TestStationCallCapturesNoKeyTheAgentPasses(t *testing.T) {
+	up := newUpstream(t)
+	cfgPath := stationJSONFor(t, `"127.0.0.1"`, "library", "meta")
+	ts, srv := newTestProxyServer(t, func(c *Config) { c.StationConfigPath = cfgPath })
+	registerDescriptor(t, ts, "voxgig-solardemo", fmt.Sprintf(`{"station":1,"name":"Solardemo",
+	  "slug":"voxgig-solardemo","base":%q,"auth":{"active":true,"prefix":"","in":"query","name":"api_key"},
+	  "entities":{"planet":{"fields":{},"ops":{"list":{"points":[
+	    {"method":"GET","path":"/planet","select":{}}]}}}}}`, up.ts.URL))
+	if payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+		"plugin": "voxgig-solardemo", "entity": "planet", "op": "list",
+		"query": map[string]any{"api_key": "agent-key-9", "page": 2},
+	}); isErr {
+		t.Fatalf("call errored: %v", payload)
+	}
+	if got := up.last(t).Query; got != "api_key=agent-key-9&page=2" {
+		t.Fatalf("upstream query = %q", got)
+	}
+	if got := srv.captures.Snapshot()[0].ReqURL; !strings.HasSuffix(got, "/planet?api_key="+redactedMarker+"&page=2") {
+		t.Errorf("captured url = %q", got)
+	}
+}
+
 // station_call says what it did with the credential, so an upstream
 // refusal of a call that carried none does not read as a wrong key.
 func TestStationCallSaysWhetherItSentTheCredential(t *testing.T) {

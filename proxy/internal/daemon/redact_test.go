@@ -1,6 +1,9 @@
 package daemon
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // --- §5.3/§7: one pass over every form of every held value -------------
 
@@ -96,11 +99,41 @@ func TestBrokerScrubOverlappingHeldValues(t *testing.T) {
 // does not degrade the capture.
 func TestBodyCredentialCoveredByItsEncodedForm(t *testing.T) {
 	body := "client_secret=tok%21en%201"
-	if hasUnscrubbableBodyCredential(body, []string{"tok!en 1"}) {
+	if _, found := unmarkedBodyCredentials(body, []string{"tok!en 1"}); found {
 		t.Fatal("an encoded held value counted as unscrubbable")
 	}
-	if !hasUnscrubbableBodyCredential(body, nil) {
+	if _, found := unmarkedBodyCredentials(body, nil); !found {
 		t.Fatal("a body credential with nothing to scrub it counted as covered")
+	}
+}
+
+// A credential-shaped field is read whole, as written and as it reads. Only a
+// value the scrub removes entirely needs no degrade, and one that would shred
+// the capture is found but not scrubbed.
+func TestUnmarkedBodyCredentials(t *testing.T) {
+	none := []string{}
+	for body, want := range map[string][]string{
+		`{"password":"open, \"sesame\" {7}","n":1}`:     {`open, \"sesame\" {7}`, `open, "sesame" {7}`},
+		`{"api_key" : "one\/two"}`:                      {`one\/two`, "one/two"},
+		`{"token":"cut at the bound`:                    {"cut at the bound", "cut at the bound"},
+		"client_id=x&client_secret=a%2Fb+c&page=2":      {"a%2Fb+c", "a/b c"},
+		`{"token":"held"}`:                              nil,
+		`{"token":"held and more"}`:                     {"held and more", "held and more"},
+		`{"token":"[station:voxgig-solardemo]"}`:        nil,
+		`{"token":"","password":"","page":2}`:           nil,
+		`{"name":"secretary","tokens":"none of these"}`: nil,
+		`{"passcode":1234}`:                             {"1234", "1234"},
+		`{"passcode":123}`:                              none,
+		`{"secret":null}`:                               none,
+		`{"secret":true}`:                               none,
+		`{"secret":false}`:                              none,
+		`{"secret":["a"]}`:                              none,
+		`{"credential":{"id":1}}`:                       none,
+	} {
+		got, found := unmarkedBodyCredentials(body, []string{"held"})
+		if !slices.Equal(got, want) || found != (want != nil) {
+			t.Errorf("%s: got %q, %v, want %q", body, got, found, want)
+		}
 	}
 }
 
