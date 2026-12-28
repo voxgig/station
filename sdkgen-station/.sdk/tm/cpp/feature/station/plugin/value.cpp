@@ -194,19 +194,115 @@ V clone(const V& v) {
 
 /* --- json ----------------------------------------------------------- */
 
+/* mant * 10^scale: text with no decimal point, so that strtod reads it
+   the same in every locale. */
+static double scaled(unsigned long long mant, int scale) {
+  return std::strtod((std::to_string(mant) + "e" + std::to_string(scale)).c_str(), nullptr);
+}
+
+/* The fewest digits that read back as n, laid out as JavaScript's
+   String(n) lays them out, with '.' for the point whatever the locale. */
+static std::string shortest(double n) {
+  double mag = std::fabs(n);
+  unsigned long long mant = 0;
+  int scale = 0;
+
+  for (int prec = 0; prec < 17; prec++) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.*e", prec, mag);
+
+    const char* at = text;
+    mant = 0;
+    for (; 'e' != *at; at++) {
+      if ('0' <= *at && '9' >= *at) mant = mant * 10 + static_cast<unsigned long long>(*at - '0');
+    }
+    scale = std::atoi(at + 1) - prec;
+
+    double read = scaled(mant, scale);
+    if (read == mag) break;
+    /* The nearest text of this length is not always one that reads back:
+       the doubles below a power of two lie closer than those above it, so
+       the text one step the other way may, where the nearest does not. */
+    unsigned long long other = read < mag ? mant + 1 : mant - 1;
+    if (scaled(other, scale) == mag) {
+      mant = other;
+      break;
+    }
+  }
+
+  std::string digits = std::to_string(mant);
+  int point = scale + static_cast<int>(digits.size());
+  while (1 < digits.size() && '0' == digits.back()) digits.pop_back();
+  int ndigits = static_cast<int>(digits.size());
+
+  std::string out = n < 0 ? "-" : "";
+
+  if (ndigits <= point && 21 >= point) {
+    out += digits + std::string(static_cast<size_t>(point - ndigits), '0');
+  }
+  else if (0 < point && 21 >= point) {
+    out += digits.substr(0, static_cast<size_t>(point)) + "." +
+           digits.substr(static_cast<size_t>(point));
+  }
+  else if (-6 < point && 0 >= point) {
+    out += "0." + std::string(static_cast<size_t>(-point), '0') + digits;
+  }
+  else {
+    out += digits.substr(0, 1);
+    if (1 < ndigits) out += "." + digits.substr(1);
+    out += (1 > point ? "e-" : "e+") + std::to_string(std::abs(point - 1));
+  }
+
+  return out;
+}
+
+/* strtod takes the decimal point from the process's locale, so it is given
+   the digits with no point and an exponent that makes up for it. The text
+   is a JSON number, which the reader has checked. */
+static double numread(const std::string& text) {
+  /* Past every double in either direction, and small enough to add to. */
+  const long long EXPONENT_MAX = 100000000;
+
+  std::string digits;
+  size_t i = 0;
+  long long part = 0;
+  long long power = 0;
+  bool frac = false;
+
+  for (; i < text.size() && 'e' != text[i] && 'E' != text[i]; i++) {
+    if ('.' == text[i]) {
+      frac = true;
+      continue;
+    }
+    digits += text[i];
+    part += frac ? 1 : 0;
+  }
+
+  if (i < text.size()) {
+    bool less = '-' == text[++i];
+    if (less || '+' == text[i]) i++;
+    for (; i < text.size(); i++) {
+      if (EXPONENT_MAX > power) power = power * 10 + (text[i] - '0');
+    }
+    power = less ? -power : power;
+  }
+
+  return std::strtod((digits + "e" + std::to_string(power - part)).c_str(), nullptr);
+}
+
 std::string numstr(double n) {
   char tmp[64];
+  if (!std::isfinite(n)) return "null";
   /* An integral double renders as an integer: the corpus's expected
    * values are written `1`, not `1.0`, and a port that emits the latter
    * fails every comparison for a reason that has nothing to do with the
    * behaviour under test. */
-  if (std::isfinite(n) && n == static_cast<double>(static_cast<long long>(n))) {
+  if (9007199254740992.0 > std::fabs(n) &&
+      n == static_cast<double>(static_cast<long long>(n))) {
     std::snprintf(tmp, sizeof(tmp), "%lld", static_cast<long long>(n));
+    return tmp;
   }
-  else {
-    std::snprintf(tmp, sizeof(tmp), "%.17g", n);
-  }
-  return tmp;
+  return shortest(n);
 }
 
 static void escape(const std::string& s, std::string& out) {
@@ -312,6 +408,23 @@ struct Parser {
     return acc;
   }
 
+  /* The rest of a \u escape as one code point, or -1. A high surrogate
+   * joins the low one escaped after it; a half on its own is U+FFFD. */
+  int unicode() {
+    int cp = hex4();
+    if (0xD800 > cp || 0xDFFF < cp) return cp;
+
+    size_t after = i;
+    if (0xDBFF >= cp && lit("\\u")) {
+      int lo = hex4();
+      if (0xDC00 <= lo && 0xDFFF >= lo) {
+        return 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00);
+      }
+    }
+    i = after;
+    return 0xFFFD;
+  }
+
   static void utf8(unsigned cp, std::string& out) {
     if (0x80 > cp) {
       out += static_cast<char>(cp);
@@ -352,18 +465,9 @@ struct Parser {
         case 'b': out += '\b'; break;
         case 'f': out += '\f'; break;
         case 'u': {
-          int hi = hex4();
-          if (0 > hi) { err = "bad \\u escape"; return false; }
-          unsigned cp = static_cast<unsigned>(hi);
-          if (0xD800 <= cp && 0xDBFF >= cp && i + 1 < text.size() &&
-              '\\' == text[i] && 'u' == text[i + 1]) {
-            i += 2;
-            int lo = hex4();
-            if (0 > lo) { err = "bad \\u escape"; return false; }
-            cp = 0x10000 + ((cp - 0xD800) << 10) +
-                 (static_cast<unsigned>(lo) - 0xDC00);
-          }
-          utf8(cp, out);
+          int cp = unicode();
+          if (0 > cp) { err = "bad \\u escape"; return false; }
+          utf8(static_cast<unsigned>(cp), out);
           break;
         }
         default: err = "bad escape"; return false;
@@ -469,11 +573,7 @@ struct Parser {
       if (!digit()) { err = "bad number"; return nullptr; }
       while (digit()) i++;
     }
-    std::string piece = text.substr(start, i - start);
-    char* end = nullptr;
-    double n = std::strtod(piece.c_str(), &end);
-    if (nullptr == end || '\0' != *end) { err = "bad number"; return nullptr; }
-    return vnum(n);
+    return vnum(numread(text.substr(start, i - start)));
   }
 };
 
