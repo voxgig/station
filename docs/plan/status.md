@@ -10,7 +10,14 @@ commit station pins, so station's own repairs stand until the pins
 move. plugin's `main` moved that day in two files the c and cpp
 payloads copy, so both copies were read again, and
 `plugin-ci-pin.patch` now pins the commit they came from. It moved
-again with three of the six, in no file station copies. The last
+again with three of the six, in no file station copies. What those six
+left was filed that day as twenty issues, and three pull requests
+upstream answer nineteen of them and wait for the owner's word:
+voxgig/plugin#65, voxgig/omni#96 and voxgig/sekreto#80. **When
+voxgig/plugin#65 merges, station follows at once**: CI takes plugin's
+`main`, and the change retypes go's `OrderBlock.Band` and alters twelve
+files station copies, so go's lane and `make vendor-check` fail until
+station's one change lands (`upstream.md`, `plugin-15`). The last
 change to station's own code is W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and
 scrubs it from all a capture keeps. Before, one the API echoed in a
@@ -2576,10 +2583,11 @@ on the multi-tenancy design that `station.md` §18 asks for, and W7.3 on
 is the owner's: the next is 0.7.0, which carries the daemon and needs
 `proxy-release.patch` applied first, and `make release-plan` shows
 nothing to do until `make version-set` moves `VERSION`. `upstream.md`
-holds 54 asks not filed yet, among them `struct-16` and `struct-17`,
+holds 53 asks not filed yet, among them `struct-16` and `struct-17`,
 `sdkgen-32` to `sdkgen-38`, `sdkgen-41`, `sekreto-13` to `sekreto-15`,
-and `plugin-14` to `plugin-20`. Sixteen more were filed on 2026-12-25,
-on the owner's instruction, and its "Filed on 2026-12-25" lists them.
+`plugin-14`, and `plugin-16` to `plugin-20`. Sixteen more were filed on
+2026-12-25, on the owner's instruction, and its "Filed on 2026-12-25"
+lists them, and `plugin-15` on 2026-12-28.
 Filing one is outward-facing, so ask the owner first. voxgig/station#67
 is still open, and tracks work W4.2 finished.
 
