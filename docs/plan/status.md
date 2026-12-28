@@ -1,9 +1,15 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-26**. Station 0.6.0 is released (D-2026-12-25-1),
-from `628dfbb`. Sixteen findings of the JSON work were filed upstream
-on 2026-12-25, in struct, omni, sekreto and plugin, and `upstream.md`
-names each issue. `main`'s last code change is W5.13: the daemon finds
+Snapshot, **2026-12-28**. Station 0.6.0 is released (D-2026-12-25-1),
+from `628dfbb`. The sixteen findings of the JSON work that were filed
+upstream on 2026-12-25 were fixed there on 2026-12-28, in struct, omni,
+sekreto and plugin, and `upstream.md` names each pull request. One
+issue stays open, for what is left of `sekreto-20`. No fix is at a
+commit station pins, so station's own repairs stand until the pins
+move. plugin's `main` moved that day in two files the c and cpp
+payloads copy, so both copies were read again, and
+`plugin-ci-pin.patch` now pins the commit they came from. The last
+change to station's own code is W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and
 scrubs it from all a capture keeps. Before, one the API echoed in a
 header stayed there, and one in the URL stayed at every depth. No

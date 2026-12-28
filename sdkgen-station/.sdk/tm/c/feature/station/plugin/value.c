@@ -327,17 +327,90 @@ static void bufputc(Buf *b, char c) { bufputn(b, &c, 1); }
 
 /* --- json out ------------------------------------------------------- */
 
+/* mant * 10^scale: text with no decimal point, so that strtod reads it
+ * the same in every locale. */
+static double scaled(unsigned long long mant, int scale) {
+  char text[48];
+  snprintf(text, sizeof(text), "%llue%d", mant, scale);
+  return strtod(text, NULL);
+}
+
+/* The fewest digits that read back as n, laid out as JavaScript's
+ * String(n) lays them out, with '.' for the point whatever the locale. */
+static void shortest(char *out, size_t size, double n) {
+  double mag = fabs(n);
+  char text[48];
+  char digits[24];
+  unsigned long long mant = 0;
+  int scale = 0;
+  int len = 0;
+
+  for (int prec = 0; prec < 17; prec++) {
+    const char *at;
+    snprintf(text, sizeof(text), "%.*e", prec, mag);
+    mant = 0;
+    for (at = text; 'e' != *at; at++) {
+      if ('0' <= *at && '9' >= *at) mant = mant * 10 + (unsigned long long)(*at - '0');
+    }
+    scale = atoi(at + 1) - prec;
+
+    double read = scaled(mant, scale);
+    if (read == mag) break;
+    /* The nearest text of this length is not always one that reads back:
+     * the doubles below a power of two lie closer than those above it, so
+     * the text one step the other way may, where the nearest does not. */
+    if (scaled(read < mag ? mant + 1 : mant - 1, scale) == mag) {
+      mant = read < mag ? mant + 1 : mant - 1;
+      break;
+    }
+  }
+
+  int ndigits = snprintf(digits, sizeof(digits), "%llu", mant);
+  int point = scale + ndigits;
+  while (1 < ndigits && '0' == digits[ndigits - 1]) ndigits--;
+
+  if (n < 0) out[len++] = '-';
+
+  if (ndigits <= point && 21 >= point) {
+    for (int i = 0; i < point; i++) out[len++] = i < ndigits ? digits[i] : '0';
+  }
+  else if (0 < point && 21 >= point) {
+    for (int i = 0; i < ndigits; i++) {
+      if (i == point) out[len++] = '.';
+      out[len++] = digits[i];
+    }
+  }
+  else if (-6 < point && 0 >= point) {
+    out[len++] = '0';
+    out[len++] = '.';
+    for (int i = point; i < 0; i++) out[len++] = '0';
+    for (int i = 0; i < ndigits; i++) out[len++] = digits[i];
+  }
+  else {
+    out[len++] = digits[0];
+    if (1 < ndigits) {
+      out[len++] = '.';
+      for (int i = 1; i < ndigits; i++) out[len++] = digits[i];
+    }
+    len += snprintf(out + len, size - (size_t)len, "e%c%d", 1 > point ? '-' : '+',
+                    abs(point - 1));
+  }
+
+  out[len] = '\0';
+}
+
 const char *vnumstr(double n) {
   char tmp[64];
+  if (!isfinite(n)) return "null";
   /* An integral double renders as an integer: the corpus's expected
    * values are written `1`, not `1.0`, and a port that emits the latter
    * fails every comparison for a reason that has nothing to do with the
    * behaviour under test. */
-  if (isfinite(n) && n == (double)(long long)n) {
+  if (9007199254740992.0 > fabs(n) && n == (double)(long long)n) {
     snprintf(tmp, sizeof(tmp), "%lld", (long long)n);
   }
   else {
-    snprintf(tmp, sizeof(tmp), "%.17g", n);
+    shortest(tmp, sizeof(tmp), n);
   }
   return arena_strdup(tmp);
 }
@@ -409,6 +482,42 @@ const char *vjson(const Value *v) {
 
 /* --- json in -------------------------------------------------------- */
 
+/* Past every double in either direction, and small enough to add to. */
+#define EXPONENT_MAX 100000000
+
+/* strtod takes the decimal point from the process's locale, so it is given
+ * the digits with no point and an exponent that makes up for it. The text
+ * is a JSON number, which the reader has checked. */
+static double numread(const char *text, size_t n) {
+  char *digits = (char *)arena_alloc(n + 32);
+  size_t len = 0;
+  size_t i = 0;
+  long long part = 0;
+  long long power = 0;
+  int frac = 0;
+
+  for (; i < n && 'e' != text[i] && 'E' != text[i]; i++) {
+    if ('.' == text[i]) {
+      frac = 1;
+      continue;
+    }
+    digits[len++] = text[i];
+    part += frac;
+  }
+
+  if (i < n) {
+    int less = '-' == text[++i];
+    if (less || '+' == text[i]) i++;
+    for (; i < n; i++) {
+      if (EXPONENT_MAX > power) power = power * 10 + (text[i] - '0');
+    }
+    power = less ? -power : power;
+  }
+
+  snprintf(digits + len, 32, "e%lld", power - part);
+  return strtod(digits, NULL);
+}
+
 typedef struct {
   const char *s;
   size_t i;
@@ -435,9 +544,7 @@ static bool lit(Parser *p, const char *word) {
   return false;
 }
 
-/* One UTF-16 code unit as UTF-8, surrogate pairs included — the corpus
- * is ASCII today, and a parser that mangles the first non-ASCII string
- * anyone adds is a trap rather than a simplification. */
+/* One code point as UTF-8. */
 static void pututf8(Buf *b, unsigned int cp) {
   if (0x80 > cp) {
     bufputc(b, (char)cp);
@@ -475,6 +582,23 @@ static int hex4(Parser *p) {
   return out;
 }
 
+/* The rest of a \u escape as one code point, or -1. A high surrogate joins
+ * the low one escaped after it; a half on its own is U+FFFD. */
+static int unicode(Parser *p) {
+  int cp = hex4(p);
+  if (0xD800 > cp || 0xDFFF < cp) return cp;
+
+  size_t after = p->i;
+  if (0xDBFF >= cp && lit(p, "\\u")) {
+    int lo = hex4(p);
+    if (0xDC00 <= lo && 0xDFFF >= lo) {
+      return 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00);
+    }
+  }
+  p->i = after;
+  return 0xFFFD;
+}
+
 static const char *parsestr(Parser *p) {
   if (p->i >= p->n || '"' != p->s[p->i]) { p->err = "expected string"; return NULL; }
   p->i++;
@@ -497,17 +621,9 @@ static const char *parsestr(Parser *p) {
         case 'b': bufputc(&b, '\b'); break;
         case 'f': bufputc(&b, '\f'); break;
         case 'u': {
-          int hi = hex4(p);
-          if (0 > hi) { p->err = "bad \\u escape"; return NULL; }
-          unsigned int cp = (unsigned int)hi;
-          if (0xD800 <= cp && 0xDBFF >= cp && p->i + 1 < p->n &&
-              '\\' == p->s[p->i] && 'u' == p->s[p->i + 1]) {
-            p->i += 2;
-            int lo = hex4(p);
-            if (0 > lo) { p->err = "bad \\u escape"; return NULL; }
-            cp = 0x10000 + ((cp - 0xD800) << 10) + ((unsigned int)lo - 0xDC00);
-          }
-          pututf8(&b, cp);
+          int cp = unicode(p);
+          if (0 > cp) { p->err = "bad \\u escape"; return NULL; }
+          pututf8(&b, (unsigned int)cp);
           break;
         }
         default: p->err = "bad escape"; return NULL;
@@ -620,8 +736,7 @@ static Value *parseval(Parser *p) {
       while (p->i < p->n && '0' <= p->s[p->i] && '9' >= p->s[p->i]) p->i++;
       if (d == p->i) { p->err = "bad number"; return NULL; }
     }
-    char *text = arena_strndup(p->s + start, p->i - start);
-    return vnum(strtod(text, NULL));
+    return vnum(numread(p->s + start, p->i - start));
   }
 
   p->err = "unexpected character";
