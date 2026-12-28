@@ -801,7 +801,10 @@ case('an auto station reattaches once the proxy is back', function()
   must(h, 'http://api.test/x')
   eq(station:status().mode, 'solo', 'solo once the proxy is lost')
 
-  local back = K.start_fake(nil, fake.port)
+  -- A probe answered inside the call that starts it would carry that operation.
+  local back = K.start_fake([[
+    return { delay = function(path) return path == '/v1/health' and 300 or 0 end }
+  ]], fake.port)
   K.sleep(1100)
   must(h, 'http://api.test/x')
   K.attached(station)
