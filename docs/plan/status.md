@@ -3,12 +3,14 @@
 Snapshot, **2026-12-28**. Station 0.6.0 is released (D-2026-12-25-1),
 from `628dfbb`. The sixteen findings of the JSON work that were filed
 upstream on 2026-12-25 were fixed there on 2026-12-28, in struct, omni,
-sekreto and plugin, and `upstream.md` names each pull request. One
-issue stays open, for what is left of `sekreto-20`. No fix is at a
+sekreto and plugin, and `upstream.md` names each pull request. The one
+issue that stayed open, for what was left of `sekreto-20`, closed later
+that day, when six more pull requests merged there. No fix is at a
 commit station pins, so station's own repairs stand until the pins
 move. plugin's `main` moved that day in two files the c and cpp
 payloads copy, so both copies were read again, and
-`plugin-ci-pin.patch` now pins the commit they came from. The last
+`plugin-ci-pin.patch` now pins the commit they came from. It moved
+again with three of the six, in no file station copies. The last
 change to station's own code is W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and
 scrubs it from all a capture keeps. Before, one the API echoed in a
