@@ -48,9 +48,9 @@ next release.
 its `resolveoptions`; the header keeps no implementation of its own.
 Station hands plugin each feature as its position, and each band as
 its rank, and reads back places: a feature's name need be no ref, and
-plugin's ports differ on a band that is no integer. A block crosses
-into plugin's value as its maps alone. Every other value goes as its
-place in a table, and comes back from there as it was given.
+an older plugin's ports differ on a band that is no integer. A block
+crosses into plugin's value as its maps alone. Every other value goes
+as its place in a table, and comes back from there as it was given.
 
 plugin's C++ port is `.cpp` sources with no dependency of their own,
 so **a program that includes the header links plugin**: five of its

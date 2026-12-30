@@ -152,7 +152,7 @@ says the rest.
 - **The feature order** is plugin's `resolve_order`. plugin orders
   refs, and a feature's name need not be one, so each feature goes as
   its position. Each band goes as its rank among the bands, counted by
-  value: plugin reads a band as an integer, so 0.5 is 0. A feature keeps
+  value, which is whole and small whatever the band. A feature keeps
   the band it declared. A cycle is still `station_feature_order`, with
   the names sorted.
 - **The option ladder** is plugin's `resolve_options`: each `api`

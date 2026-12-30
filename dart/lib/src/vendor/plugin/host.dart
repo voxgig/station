@@ -142,7 +142,7 @@ class Inst {
     if (!host.hasPoint(point)) {
       t.fail('plugin_point_unknown', 'no such point: $point', {'point': point});
     }
-    _entry.bindings.add(pt.Binding(ref, point, fn, t.asInt(band) ?? 0));
+    _entry.bindings.add(pt.Binding(ref, point, fn, t.bandOf(band)));
   }
 
   /// Published for other plugins and for the application (section 11).
@@ -821,7 +821,7 @@ class Host {
       // The band is the INSTANCE's ordering block (section 7), stamped by
       // the host. A plugin passing its own would be ranking itself above the
       // order its document declared.
-      final band = t.asInt(t.get(entry.order ?? {}, 'band')) ?? 0;
+      final band = t.bandOf(t.get(entry.order ?? {}, 'band'));
       for (final b in entry.bindings) {
         if (b.point == point) out.add(b.withBand(band));
       }

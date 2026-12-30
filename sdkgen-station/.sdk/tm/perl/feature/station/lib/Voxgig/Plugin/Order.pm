@@ -22,7 +22,7 @@ use Voxgig::Plugin::Types qw(fail_with jsontype ismap islist sortedkeys stable_s
 use Voxgig::Plugin::Ref qw(refname);
 
 use Exporter 'import';
-our @EXPORT_OK = qw(resolve_order order_band order_declared order_targets applypin);
+our @EXPORT_OK = qw(resolve_order order_band band_of order_declared order_targets applypin);
 
 sub resolve_order {
     my ($bindings, $pin) = @_;
@@ -83,11 +83,17 @@ sub resolve_order {
 sub order_band {
     my ($binding) = @_;
     my $block = ismap($binding->{order}) ? $binding->{order} : {};
-    my $value = $block->{band};
-    # A JSON number, not a numeric string and not a boolean: perl would read
-    # `"3"` and `!!1` as 3 and 1 in arithmetic, and section 7's band is an
-    # integer the document wrote as one.
-    return 'num' eq jsontype($value) ? int($value) : 0;
+    return band_of($block->{band});
+}
+
+# Any JSON number, as the canonical takes it, and not a numeric string or
+# a boolean: perl would read `"3"` and `!!1` as 3 and 1 in arithmetic.
+sub band_of {
+    my ($value) = @_;
+    return 0 if 'num' ne jsontype($value);
+
+    # A whole number past 2^53 is the double nearest it, as in the canonical.
+    return abs($value) > 9007199254740992 ? unpack('d', pack('d', $value)) : $value;
 }
 
 # Was a constraint stated? An absent value and an EMPTY LIST are both

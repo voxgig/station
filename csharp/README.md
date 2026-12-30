@@ -339,8 +339,8 @@ The summary counts a skipped case apart from the ones that pass.
 ## Notes
 
 - **What plugin reads, and what it hands back.** plugin's C# port reads
-  a map only as its own `SortedDictionary<string, object>`, and a band
-  only as a `double` with no fraction. Station's maps are the
+  a map only as its own `SortedDictionary<string, object>`. An older one
+  reads a band only as a `double` with no fraction. Station's maps are the
   `Dictionary<string, object>` sekreto's `Json.cs` parses. So a feature
   goes to plugin as its position and a band as its rank among the bands
   in use, and each keeps its own name and band. A block goes laid in

@@ -54,8 +54,8 @@ defmodule Voxgig.Station.Feature do
 
   defp order_at(ref), do: ref |> binary_part(1, byte_size(ref) - 1) |> String.to_integer()
 
-  # plugin reads a band as an integer, and one with a fraction as 0, so
-  # each goes as its rank, counted by value: `0` and `0.0` are one band.
+  # Each band goes as its rank, counted by value: `0` and `0.0` are one
+  # band, and a rank is whole and small whatever the band.
   defp rank(bands, band) do
     bands
     |> Enum.filter(&(&1 < band))

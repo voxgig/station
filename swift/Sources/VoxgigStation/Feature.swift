@@ -109,8 +109,8 @@ public enum Feature {
     }
 
     // plugin orders refs, and a feature's name need not be one, so each
-    // goes as its position. plugin reads a band as a whole number, so each
-    // goes as its rank.
+    // goes as its position. An older plugin reads a band as a whole
+    // number, so each goes as its rank.
     var nodes: [OrderNode] = []
     for (at, name) in names.enumerated() {
       let order = (entries[name] ?? .null).get("order")

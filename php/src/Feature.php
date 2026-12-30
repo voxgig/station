@@ -173,8 +173,8 @@ function resolve_order(mixed $merged): array
     }
 
     // Plugin orders refs and a feature name need not be one: send
-    // positions. Its band is an integer, so each band goes as its rank,
-    // the number of bands below it.
+    // positions. An older plugin's band is an integer, so each band goes
+    // as its rank, the number of bands below it.
     $bands = array_values($band);
     $refs = function (mixed $v) use ($pos): array {
         $out = [];

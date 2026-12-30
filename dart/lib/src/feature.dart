@@ -87,9 +87,8 @@ String _orderRef(int at) => 'f' + at.toString();
 
 int _orderAt(dynamic ref) => int.parse(ref.toString().substring(1));
 
-// plugin reads a band as an int: a fraction is 0, a whole double past an
-// int's range clamps, and an infinite one throws. So each goes as its
-// rank, counted by value: `0` and `0.0` are one band.
+// Each band goes as its rank, counted by value: `0` and `0.0` are one
+// band, and a rank is whole and small whatever the band.
 int _rank(List<num> bands, num band) {
   final below = <num>[];
   for (final other in bands) {

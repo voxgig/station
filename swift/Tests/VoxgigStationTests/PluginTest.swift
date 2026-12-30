@@ -123,8 +123,8 @@ final class PluginTest: XCTestCase {
         + "retry:0.5 whole:7 station:100 test:200 far:1000000000000")
   }
 
-  // plugin's Swift port turns a whole band into an `Int`, which stops the
-  // process past an `Int`'s range. A rank is never past it.
+  // An older plugin's Swift port turns a whole band into an `Int`, which
+  // stops the process past an `Int`'s range. A rank is never past it.
   func testABandPastAnIntegersRangeOrdersAndKeepsIt() throws {
     let rows = try Feature.resolveOrder(
       .map([

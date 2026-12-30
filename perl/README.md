@@ -249,8 +249,8 @@ something rather than the design:
   hands plugin each name and tag as a string, since `as => 1` is the tag
   `1` to a perl caller, and each feature's position and band as a number
   made for the call. A band goes as its rank among the bands present,
-  counted by value: plugin's band is an integer, and station's is any
-  number.
+  counted by value: an older plugin's band is an integer, and station's
+  is any number.
 - **Plugin returns a merged block's maps as plain hashes**, so a resolved
   block carries no declared order. `features_of` reads the features from
   the config as written, and never from the resolved block.

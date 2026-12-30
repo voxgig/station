@@ -219,8 +219,8 @@ fn position(eref: &str) -> Option<usize> {
     eref[1..].parse().ok()
 }
 
-// Plugin's band is an integer and station's is any number, so each band
-// goes as its place among the distinct bands, counted by value.
+// An older plugin's band is an integer and station's is any number, so
+// each band goes as its place among the distinct bands, counted by value.
 fn ranks(band: &[f64]) -> Vec<f64> {
     let mut levels: Vec<f64> = Vec::new();
     for one in band {

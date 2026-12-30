@@ -8,7 +8,7 @@
 /// the tiers are in this order for a reason:
 ///
 ///   1 constraints   before/after edges, by ref or by name
-///   2 bands         integer, lower first, default 0
+///   2 bands         a number, lower first, default 0
 ///   3 declaration   ties break by `pos`
 ///
 /// CONSTRAINTS BEAT BANDS precisely so the correct tool wins when both are
@@ -28,7 +28,7 @@ class OrderNode {
   OrderNode(this.ref, this.pos, this.order);
 }
 
-int orderBand(OrderNode b) => t.asInt(t.get(b.order ?? {}, 'band')) ?? 0;
+double orderBand(OrderNode b) => t.bandOf(t.get(b.order ?? {}, 'band'));
 
 /// Was a constraint stated? An absent value and an EMPTY LIST are both
 /// no-constraint - and an empty list is TRUTHY in most languages, which is

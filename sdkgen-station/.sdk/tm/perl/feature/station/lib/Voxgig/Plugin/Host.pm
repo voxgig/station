@@ -23,11 +23,11 @@ package Voxgig::Plugin::Host;
 use strict;
 use warnings;
 use sort 'stable';
-use Voxgig::Plugin::Types qw(fail_with codeof jsontype ismap islist truthy
+use Voxgig::Plugin::Types qw(fail_with codeof ismap islist truthy
                              sortstrings sortedkeys stable_sort_by);
 use Voxgig::Plugin::Ref qw(canon canon_ref format_ref parse_ref refname);
 use Voxgig::Plugin::Catalog qw(make_catalog);
-use Voxgig::Plugin::Order qw(resolve_order);
+use Voxgig::Plugin::Order qw(resolve_order band_of);
 use Voxgig::Plugin::Point qw(point_emit compose point_provider);
 use Voxgig::Plugin::Export qw(resolve_export);
 use Voxgig::Plugin::Capability qw(resolve_capability);
@@ -879,7 +879,7 @@ sub bound {
         # the host. A plugin passing its own would be ranking itself above
         # the order its document declared.
         my $block = ismap($entry->{order}) ? $entry->{order} : {};
-        my $band = 'num' eq jsontype($block->{band}) ? int($block->{band}) : 0;
+        my $band = band_of($block->{band});
         for my $b (@{ $entry->{bindings} }) {
             push @out, { %$b, band => $band } if $b->{point} eq $point;
         }

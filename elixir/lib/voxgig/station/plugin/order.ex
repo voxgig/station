@@ -10,7 +10,7 @@ defmodule Voxgig.Station.Plugin.Order do
   the tiers are in this order for a reason:
 
     1 constraints   before/after edges, by ref or by name
-    2 bands         integer, lower first, default 0
+    2 bands         a number, lower first, default 0
     3 declaration   ties break by `pos`
 
   CONSTRAINTS BEAT BANDS precisely so the correct tool wins when both are
@@ -22,13 +22,26 @@ defmodule Voxgig.Station.Plugin.Order do
   alias Voxgig.Station.Plugin.Ref
   alias Voxgig.Station.Plugin.Types
 
-  @doc """
-  An integer, and only an integer: `true` and `"2"` are not bands, and
-  elixir's `is_integer` excludes both.
-  """
   def order_band(binding) do
-    Types.asint(Types.get(binding.order || %{}, "band")) || 0
+    band_of(Types.get(binding.order || %{}, "band"))
   end
+
+  @exact 9_007_199_254_740_992
+
+  @doc """
+  Any number, as the canonical takes it: `true` and `"2"` are not bands,
+  and elixir's `is_number` excludes both.
+  """
+  # A whole number past 2^53 is the double nearest it, as in the canonical.
+  # One past every double stays an integer, which sorts past every float.
+  def band_of(value) when is_integer(value) and (value > @exact or value < -@exact) do
+    :erlang.float(value)
+  rescue
+    ArgumentError -> value
+  end
+
+  def band_of(value) when is_number(value), do: value
+  def band_of(_), do: 0
 
   @doc """
   Was a constraint stated? An absent value and an EMPTY LIST are both

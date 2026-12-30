@@ -21,8 +21,7 @@ use strict;
 use warnings;
 use sort 'stable';
 use JSON::PP ();
-use Scalar::Util qw(looks_like_number);
-use Voxgig::Plugin::Types qw(fail_with ismap jsontype sortstrings sortedkeys stable_sort_by);
+use Voxgig::Plugin::Types qw(fail_with ismap sortstrings sortedkeys stable_sort_by);
 use Voxgig::Plugin::Ref qw(canon_ref refname);
 
 use Exporter 'import';
@@ -152,22 +151,28 @@ sub env_parsevalue {
     my ($value) = @_;
     return $value if ref $value;
     my $parsed = eval {
-        JSON::PP->new->allow_nonref->decode(defined $value ? $value : '')
+        JSON::PP->new->allow_nonref->decode(defined $value ? env_doubles($value) : '')
     };
-    return $value if $@;
+    return $@ ? $value : $parsed;
+}
 
-    # A JSON INTEGER WIDER THAN PERL'S IV COMES BACK AS A STRING. JSON::PP
-    # cannot hold `922337203685477580812345` in an IV or an NV without
-    # loss, so it hands back the digits as a plain scalar - and `jsontype`
-    # then reads `str` where the canonical's `JSON.parse` publishes a
-    # number. Numify it: javascript loses the same precision at 2**53 and
-    # still calls the result a number, so this agrees with the canonical
-    # on the TYPE, which is what the ladder and every capability
-    # comparison actually read.
-    if ('str' eq jsontype($parsed) && $value =~ /\A\s*-?[0-9]/ && looks_like_number($value)) {
-        return 0 + $parsed;
-    }
-    return $parsed;
+# Beyond this a double no longer holds every whole number.
+my $EXACT = '9007199254740992';
+
+# `JSON.parse` reads every number as a double. JSON::PP keeps a whole
+# number exactly where an IV holds it and as TEXT where none does, so a
+# long one outside any string is given a fraction, which it reads as a
+# double.
+sub env_doubles {
+    my ($text) = @_;
+    $text =~ s{("(?:[^"\\]|\\.)*")|(?<![0-9.eE+\-])(-?)([0-9]{16,})(?![0-9.eE])}
+              {defined $1 ? $1 : $2 . $3 . (inexact($3) ? '.0' : '')}ge;
+    return $text;
+}
+
+sub inexact {
+    my ($digits) = @_;
+    return 16 < length($digits) || $digits gt $EXACT;
 }
 
 1;

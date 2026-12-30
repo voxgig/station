@@ -78,12 +78,10 @@ our @DETAIL_ORDER = qw(
 # blessed booleans to native ones on the way in, so both spellings answer
 # 'bool' here.
 #
-# THE NUMBER TEST HAS A KNOWN LIMIT, and it is perl's rather than this
-# port's: using a numeric scalar in STRING context sets its POK flag
-# permanently, after which it reads as a string. JSON::PP's encoder has
-# exactly the same limit for exactly the same reason. Nothing in this port
-# interpolates a corpus value before comparing it, and `same` would report
-# a loud disagreement rather than a quiet pass if something ever did.
+# THE NUMBER TEST READS THE PUBLIC STRING FLAG. Since 5.36 a number used
+# as text keeps only a private copy of its text, so it still reads as the
+# number it was made as; text used as a number keeps the public flag, and
+# still reads as text.
 sub jsontype {
     my ($v) = @_;
     return 'null' if !defined $v;
@@ -99,7 +97,7 @@ sub jsontype {
     my $flags = B::svref_2object(\$v)->FLAGS;
     return 'num'
         if ($flags & (B::SVp_IOK() | B::SVp_NOK()))
-        && !($flags & B::SVp_POK());
+        && !($flags & B::SVf_POK());
     return 'str';
 }
 
