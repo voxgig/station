@@ -227,8 +227,9 @@ static places placesof(const vxstn_val* named, const char** names, size_t n) {
   return found;
 }
 
-/* Plugin's band is an integer and station's is any number, so each band
- * goes as its place among the distinct bands, counted by value. */
+/* An older plugin's band is an integer and station's is any number, so
+ * each band goes as its place among the distinct bands, counted by
+ * value. */
 static size_t rankof(const double* band, size_t n, size_t at) {
   size_t below = 0, i, j;
   for (i = 0; i < n; i++) {

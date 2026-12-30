@@ -83,11 +83,9 @@ each:
 - **The feature order** is plugin's `resolveOrder`. plugin orders
   refs, and a feature's name need not be one, so each feature goes as
   its position. Each band goes as its rank among the bands, counted by
-  value: plugin's Dart port reads a band as an `int`, so 0.5 is 0, and
-  turns a whole `double` into one, which Dart clamps past an `int`'s
-  range and refuses for an infinite one. A feature keeps the band it
-  declared. A cycle is still `station_feature_order`, with the names
-  sorted.
+  value, which is whole and small whatever the band. A feature keeps
+  the band it declared. A cycle is still `station_feature_order`, with
+  the names sorted.
 - **The option ladder** is plugin's `resolveOptions`: each `api`
   block is a definition default and each `sdk` block an instance, in
   the base profile and then in the selected one. plugin merges maps

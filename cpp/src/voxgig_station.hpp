@@ -2826,8 +2826,8 @@ inline plugin::V targets(const Jval& named, const std::map<std::string, size_t>&
   return out;
 }
 
-// Plugin's ports differ on a band that is no integer, so a band goes as
-// its rank among the bands present, counted by value.
+// An older plugin's ports differ on a band that is no integer, so a band
+// goes as its rank among the bands present, counted by value.
 inline double rankof(const std::vector<double>& bands, double band) {
   std::vector<double> below;
   for (double b : bands) {

@@ -65,16 +65,6 @@ defmodule Voxgig.Station.Plugin.Types do
   def truthy(value), do: not (is_nil(value) or false == value)
 
   @doc """
-  An INTEGER, and only when the value is one. Section 7's band is an
-  integer the document wrote as one; `true` and `"2"` are not bands.
-  """
-  def asint(value) when is_integer(value), do: value
-  def asint(value) when is_float(value) do
-    if value == Float.floor(value), do: trunc(value), else: nil
-  end
-  def asint(_), do: nil
-
-  @doc """
   A STABLE sort by a key function.
 
   Stability is load-bearing, not tidiness: the canonical's comparators fall
@@ -141,6 +131,8 @@ defmodule Voxgig.Station.Plugin.Types do
   def message(error) when is_exception(error), do: Exception.message(error)
   def message(other), do: inspect(other)
 
+  @past Integer.pow(2, 1024)
+
   @doc """
   Compact JSON, map keys in sorted order.
 
@@ -151,6 +143,8 @@ defmodule Voxgig.Station.Plugin.Types do
   def encode(true), do: "true"
   def encode(false), do: "false"
 
+  # An integer past every double stands for an infinite one.
+  def encode(value) when is_integer(value) and (value >= @past or value <= -@past), do: "null"
   def encode(value) when is_integer(value), do: Integer.to_string(value)
 
   def encode(value) when is_float(value) do

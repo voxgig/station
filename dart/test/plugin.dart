@@ -97,9 +97,7 @@ void pluginCases(void Function(String, FutureOr<void> Function()) testcase) {
         'bands');
   });
 
-  // plugin's Dart port turns a whole band into an `int`, which clamps a
-  // double past an int's range and throws on an infinite one. A rank is
-  // never either.
+  // A rank is small whatever the band.
   testcase('plugin: a band past an integer\'s range orders and keeps it', () {
     final rows = resolveorder(<String, dynamic>{
       'huge': _banded(1e300),

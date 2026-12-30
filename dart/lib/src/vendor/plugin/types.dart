@@ -48,14 +48,10 @@ List<String> sortedKeys(dynamic m) {
 /// the model's rule is written down.
 bool truthy(dynamic v) => !(v == null || v == false);
 
-/// An INTEGER, and only when the value is one. Section 7's band is an
-/// integer the document wrote as one; `true` and `'2'` are not bands, and
-/// dart's `is int` excludes both.
-int? asInt(dynamic v) {
-  if (v is int) return v;
-  if (v is double && v == v.floorToDouble()) return v.toInt();
-  return null;
-}
+/// Any number, as the double the canonical takes it for: `true` and `'2'`
+/// are not bands, and dart's `is num` excludes both. Adding zero leaves no
+/// negative zero, which `compareTo` would put below zero.
+double bandOf(dynamic v) => v is num ? v.toDouble() + 0.0 : 0.0;
 
 /// A STABLE sort by a comparable key.
 ///

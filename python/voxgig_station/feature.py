@@ -122,7 +122,8 @@ def resolve_order(merged):
         band[n] = b if _isnum(b) else default_band(n)
 
     # Plugin orders refs and a feature name need not be one: send
-    # positions. Its band is an integer, so each band goes as its rank.
+    # positions. An older plugin's band is an integer, so each band goes
+    # as its rank.
     def refs(v):
         return ['f' + str(pos[o]) for o in _listof(v) if o in pos]
 

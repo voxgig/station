@@ -153,7 +153,8 @@ module VoxgigStation
     end
 
     # Plugin orders refs and a feature name need not be one: send
-    # positions. Its band is an integer, so each band goes as its rank.
+    # positions. An older plugin's band is an integer, so each band goes
+    # as its rank.
     levels = band.values.sort.chunk_while { |a, b| a == b }.map(&:first)
     refs = ->(v) { list_of(v).filter_map { |o| pos.key?(o) ? 'f' + pos[o].to_s : nil } }
     bindings = names.each_with_index.map do |n, i|

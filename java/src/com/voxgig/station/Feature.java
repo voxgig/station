@@ -181,7 +181,8 @@ public final class Feature {
     Arrays.sort(sorted);
 
     // Plugin orders refs and a feature name need not be one: send positions.
-    // Its band is an integral Double, so each band goes as its rank.
+    // An older plugin's band is an integral Double, so each band goes as its
+    // rank.
     List<Order.Binding> bindings = new ArrayList<>();
     for (int index = 0; index < names.size(); index++) {
       Object order = orderof(merged.get(names.get(index)));

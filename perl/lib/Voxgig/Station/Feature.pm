@@ -235,8 +235,8 @@ sub _bandof {
     return _isnumber($band) ? 0 + $band : defaultband($name);
 }
 
-# Plugin's band is an integer and station's is any number, so each band
-# goes as its place among the distinct bands, counted by value.
+# An older plugin's band is an integer and station's is any number, so
+# each band goes as its place among the distinct bands, counted by value.
 sub _ranks {
     my @band = @_;
     my @levels;

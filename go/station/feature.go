@@ -203,22 +203,18 @@ func ResolveOrder(merged map[string]any, declared []string) (
 		return names[at]
 	}
 
-	// Plugin's band is an integer, so each band goes as its rank.
+	// An older plugin's band is an integer, so each band goes as its rank.
 	ranks := bandRanks(band)
 
 	bindings := make([]plugin.Binding, len(names))
 	for i, n := range names {
 		order := orderOf(merged[n])
-		rank := ranks[band[n]]
-		bindings[i] = plugin.Binding{
-			Ref: "f" + strconv.Itoa(i),
-			Pos: i,
-			Order: &plugin.OrderBlock{
-				Band:   &rank,
-				After:  plugin.NewOrderRef(refs(order["after"])),
-				Before: plugin.NewOrderRef(refs(order["before"])),
-			},
+		block := &plugin.OrderBlock{
+			After:  plugin.NewOrderRef(refs(order["after"])),
+			Before: plugin.NewOrderRef(refs(order["before"])),
 		}
+		block.Band = bandOf(block.Band, ranks[band[n]])
+		bindings[i] = plugin.Binding{Ref: "f" + strconv.Itoa(i), Pos: i, Order: block}
 	}
 
 	order, err := plugin.ResolveOrder(bindings, nil)
@@ -264,6 +260,13 @@ func bandRanks(band map[string]float64) map[float64]int {
 		}
 	}
 	return ranks
+}
+
+// OrderBlock.Band is a *int in an older plugin and a *float64 in a newer,
+// and an application may resolve either: the field gives the type.
+func bandOf[T int | float64](_ *T, rank int) *T {
+	band := T(rank)
+	return &band
 }
 
 func CheckPin(ordered []OrderedFeature) error {

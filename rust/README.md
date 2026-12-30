@@ -237,11 +237,11 @@ and it is the only one: constraints, bands, the pin and the cycle check
 are all exact.
 
 The sort is plugin's `resolve_order`. A feature name need not be a ref,
-so each feature goes as its position in that list. plugin's rust port
-reads a band only when it has no fraction, and station's is any number,
-so each band goes as its rank among the bands present, counted by
-value, and each row keeps its own band. A cycle comes back as
-`station_feature_order`, naming the features.
+so each feature goes as its position in that list. An older plugin's
+rust port reads a band only when it has no fraction, and station's is
+any number, so each band goes as its rank among the bands present,
+counted by value, and each row keeps its own band. A cycle comes back
+as `station_feature_order`, naming the features.
 
 The same map type is why `build()` hands the constructor
 `options.feature` as a **map**: the order is resolved there — so a cycle

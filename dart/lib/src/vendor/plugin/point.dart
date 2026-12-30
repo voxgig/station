@@ -24,9 +24,9 @@ class Binding {
   final String ref;
   final String point;
   final BindingFn fn;
-  int band;
+  double band;
   Binding(this.ref, this.point, this.fn, this.band);
-  Binding withBand(int b) => Binding(ref, point, fn, b);
+  Binding withBand(double b) => Binding(ref, point, fn, b);
 }
 
 /// Section 6.1: "fan-out" is not one answer but four. In a language with
@@ -112,6 +112,7 @@ Picked pointProvider(List<Binding> bindings, dynamic spec) {
         {'refs': refs});
   }
 
-  final ranked = t.stableSortBy(bindings, (b) => [-b.band, b.ref]);
+  // Zero less the band, not its negation, which gives zero two signs.
+  final ranked = t.stableSortBy(bindings, (b) => [0.0 - b.band, b.ref]);
   return Picked(ranked[0], ranked.sublist(1).map((b) => b.ref).toList());
 }

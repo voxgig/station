@@ -37,10 +37,24 @@ String encodeRef(String ref) =>
 /// list, which this port does not have.
 dynamic _parseValue(dynamic value) {
   try {
-    return jsonDecode(value as String);
+    return _doubles(jsonDecode(value as String));
   } catch (_) {
     return value;
   }
+}
+
+/// Beyond this a double no longer holds every whole number.
+const int _exact = 9007199254740992;
+
+/// `JSON.parse` reads every number as a double, so a whole number an `int`
+/// would keep exactly is rounded as one.
+dynamic _doubles(dynamic value) {
+  if (value is int) {
+    return value > _exact || value < -_exact ? value.toDouble() : value;
+  }
+  if (value is List) return value.map(_doubles).toList();
+  if (value is Map) return value.map((k, v) => MapEntry(k, _doubles(v)));
+  return value;
 }
 
 List<String> _split(dynamic value) => '$value'

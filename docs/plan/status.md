@@ -1,6 +1,6 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-28**. Station 0.6.0 is released (D-2026-12-25-1),
+Snapshot, **2026-12-30**. Station 0.6.0 is released (D-2026-12-25-1),
 from `628dfbb`. The sixteen findings of the JSON work that were filed
 upstream on 2026-12-25 were fixed there on 2026-12-28, in struct, omni,
 sekreto and plugin, and `upstream.md` names each pull request. The one
@@ -12,13 +12,16 @@ payloads copy, so both copies were read again, and
 `plugin-ci-pin.patch` now pins the commit they came from. It moved
 again with three of the six, in no file station copies. What those six
 left was filed that day as twenty issues, and three pull requests
-upstream answer nineteen of them and wait for the owner's word:
-voxgig/plugin#65, voxgig/omni#96 and voxgig/sekreto#80. **When
-voxgig/plugin#65 merges, station follows at once**: CI takes plugin's
-`main`, and the change retypes go's `OrderBlock.Band` and alters twelve
-files station copies, so go's lane and `make vendor-check` fail until
-station's one change lands (`upstream.md`, `plugin-15`). The last
-change to station's own code is W5.13: the daemon finds
+upstream answered nineteen of them and merged on 2026-12-30:
+voxgig/plugin#65, voxgig/omni#96 and voxgig/sekreto#80. plugin's
+retyped go's `OrderBlock.Band` and altered twelve files station
+copies, and CI takes plugin's `main`, so station followed the same
+day: go gives the band in the type the field has, the copies were
+read again, and `plugin-ci-pin.patch` pins plugin's `bc3a393`
+(`upstream.md`, `plugin-15`). Every port but typescript still sends
+a band as its rank. That follow-up is the last change to station's
+own code, in go's `ResolveOrder` alone. Before it came W5.13: the
+daemon finds
 a credential that an SDK placed itself, which no marker names, and
 scrubs it from all a capture keeps. Before, one the API echoed in a
 header stayed there, and one in the URL stayed at every depth. No

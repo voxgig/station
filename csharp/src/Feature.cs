@@ -138,8 +138,8 @@ namespace Voxgig.Station
             }
 
             // Plugin orders refs and a feature name need not be one, so each
-            // goes as its position. Its band is a whole number, so each goes
-            // as its rank among the bands in use.
+            // goes as its position. An older plugin's band is a whole number,
+            // so each goes as its rank among the bands in use.
             var ranks = new List<double>(new SortedSet<double>(bands));
             var bindings = new List<PluginOrder.Binding>();
             for (int i = 0; i < count; i++)

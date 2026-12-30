@@ -92,8 +92,7 @@ defmodule Voxgig.Station.PluginTest do
              Enum.map_join(rows, " ", &(&1.name <> ":" <> inspect(&1.band)))
   end
 
-  # plugin turns a whole band into an integer, exactly. A rank is small
-  # whatever the band.
+  # A rank is small whatever the band.
   test "plugin: a band of any size orders and keeps it" do
     rows =
       Feature.resolve_order(%{

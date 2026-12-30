@@ -85,9 +85,9 @@ piece each:
 - **The feature order** is plugin's `Order.resolveOrder`. plugin orders
   refs, and a feature's name need not be one, so each feature goes as
   its position. Each band goes as its rank among the bands, counted by
-  value: plugin's Swift port turns a whole band into an `Int`, which
-  stops the process past an `Int`'s range, and reads a band with a
-  fraction as 0. A feature keeps the band it declared. A cycle is still
+  value: an older plugin's Swift port turns a whole band into an `Int`,
+  which stops the process past an `Int`'s range, and reads a band with
+  a fraction as 0. A feature keeps the band it declared. A cycle is still
   `station_feature_order`, with the names sorted.
 - **The option ladder** is plugin's `Config.resolveOptions`: each `api`
   block is a definition default and each `sdk` block an instance, in
