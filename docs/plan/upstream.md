@@ -85,6 +85,21 @@ register's rows were not read against. Every port's suite was run
 against the tree `bc3a393` holds and struct's `378f435`, with omni and
 sekreto at their pins: all sixteen pass.
 
+What those three left was filed the same day, as thirteen issues:
+[plugin#66] to [plugin#69], [sekreto#81] to [sekreto#84] and [omni#97]
+to [omni#101]. Three pull requests answer twelve of them, and wait for
+the owner's word: [plugin#70], [sekreto#85] and [omni#102]. The
+thirteenth, [sekreto#84], stays open past them: how sekreto's manifests
+name plugin is the owner's choice. None of the thirteen is an ask of
+station's. [plugin#70] alone reaches station when it merges. It alters
+ten files station copies: two each in the perl, c and cpp payloads, two
+of dart's, one of elixir's, and the region in lua's module. CI takes
+plugin's `main`, so `make vendor-check` fails from that merge until
+`make vendor-refresh` has read the copies again (run against that pull
+request's head, `dcdcd1e`, with struct's `dc70b4d`, and omni and
+sekreto at their pins: `make vendor-check` names the ten; with the
+copies read again it passes, and so does each of the sixteen suites).
+
 States: `DONE`, `OPEN` (an issue or pull request exists upstream),
 `ACCEPTED` (the upstream maintainer has taken the ask and said when,
 and nothing upstream tracks it yet),
@@ -572,3 +587,12 @@ struct's and 14 of plugin's. Each is marked `NOT FILED` in its row.
 [sekreto#79]: https://github.com/voxgig/sekreto/issues/79
 [sekreto#80]: https://github.com/voxgig/sekreto/pull/80
 [#254]: https://github.com/voxgig/station/issues/254
+[plugin#66]: https://github.com/voxgig/plugin/issues/66
+[plugin#69]: https://github.com/voxgig/plugin/issues/69
+[plugin#70]: https://github.com/voxgig/plugin/pull/70
+[sekreto#81]: https://github.com/voxgig/sekreto/issues/81
+[sekreto#84]: https://github.com/voxgig/sekreto/issues/84
+[sekreto#85]: https://github.com/voxgig/sekreto/pull/85
+[omni#97]: https://github.com/voxgig/omni/issues/97
+[omni#101]: https://github.com/voxgig/omni/issues/101
+[omni#102]: https://github.com/voxgig/omni/pull/102
