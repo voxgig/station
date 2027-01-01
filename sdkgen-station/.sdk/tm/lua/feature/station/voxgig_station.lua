@@ -1812,7 +1812,7 @@ plugin.order = (function()
 -- the tiers are in this order for a reason:
 --
 --   1 constraints   before/after edges, by ref or by name
---   2 bands         integer, lower first, default 0
+--   2 bands         a number, lower first, default 0
 --   3 declaration   ties break by `pos`
 --
 -- CONSTRAINTS BEAT BANDS precisely so the correct tool wins when both are
@@ -1832,10 +1832,11 @@ function M.order_band(binding)
 end
 
 -- Any number, as the canonical takes it: `true` and `'2'` are not bands,
--- and lua would coerce the string in a comparison.
+-- and lua would coerce the string in a comparison. NaN is no band: it has
+-- no place in a sort.
 function M.band_of(value)
   local kind = math.type(value)
-  if not kind then return 0 end
+  if not kind or value ~= value then return 0 end
   -- A whole number past 2^53 is the double nearest it, as in the canonical.
   if 'integer' == kind and (value > 2 ^ 53 or value < -(2 ^ 53)) then
     return value + 0.0

@@ -28,16 +28,18 @@ defmodule Voxgig.Station.Plugin.Order do
 
   @exact 9_007_199_254_740_992
 
+  @past Integer.pow(2, 1024)
+
   @doc """
   Any number, as the canonical takes it: `true` and `"2"` are not bands,
   and elixir's `is_number` excludes both.
   """
   # A whole number past 2^53 is the double nearest it, as in the canonical.
-  # One past every double stays an integer, which sorts past every float.
+  # One past every double is the infinite number, so that two of them tie.
   def band_of(value) when is_integer(value) and (value > @exact or value < -@exact) do
     :erlang.float(value)
   rescue
-    ArgumentError -> value
+    ArgumentError -> if 0 < value, do: @past, else: -@past
   end
 
   def band_of(value) when is_number(value), do: value

@@ -50,8 +50,9 @@ bool truthy(dynamic v) => !(v == null || v == false);
 
 /// Any number, as the double the canonical takes it for: `true` and `'2'`
 /// are not bands, and dart's `is num` excludes both. Adding zero leaves no
-/// negative zero, which `compareTo` would put below zero.
-double bandOf(dynamic v) => v is num ? v.toDouble() + 0.0 : 0.0;
+/// negative zero, which `compareTo` would put below zero. NaN is no band:
+/// it has no place in a sort.
+double bandOf(dynamic v) => v is num && !v.isNaN ? v.toDouble() + 0.0 : 0.0;
 
 /// A STABLE sort by a comparable key.
 ///

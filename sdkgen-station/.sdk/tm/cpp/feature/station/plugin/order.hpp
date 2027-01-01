@@ -17,6 +17,12 @@ namespace plugin {
 /* [{ref, pos, order?}] plus an optional host pin -> [ref] */
 V resolveorder(const V& bindings, const V& pin);
 
+/* The band a value states: a number, and 0 for anything else. */
+double orderband(const V& band);
+
+/* NaN is no band: it has no place in a sort. */
+double asband(double band);
+
 }  // namespace plugin
 
 #endif

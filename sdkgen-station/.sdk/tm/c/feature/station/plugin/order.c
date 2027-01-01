@@ -8,7 +8,7 @@
  * replacement, and the tiers are in this order for a reason:
  *
  *   1 constraints   before/after edges, by ref or by name
- *   2 bands         integer, lower first, default 0
+ *   2 bands         a number, lower first, default 0
  *   3 declaration   ties break by `pos`
  *
  * CONSTRAINTS BEAT BANDS precisely so the correct tool wins when both
@@ -17,6 +17,7 @@
  * a band chosen by trial and error to fix an ordering bug is a bug
  * wearing a number. */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +32,15 @@ static double bandof(Value *b) {
    * surviving mutation in more than one port: the corpus pins the type
    * because two ports disagreeing about whether "1" is a band is
    * exactly the divergence a shared corpus exists to remove. */
-  return visnum(band) ? vasnum(band) : 0.0;
+  return orderband(band);
+}
+
+double orderband(Value *band) {
+  return visnum(band) ? asband(vasnum(band)) : 0.0;
+}
+
+double asband(double band) {
+  return isnan(band) ? 0.0 : band;
 }
 
 static double posof(Value *b) {
