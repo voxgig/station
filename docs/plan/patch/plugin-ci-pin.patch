@@ -1,6 +1,6 @@
-From f673ccf9073f568a46609f8bc1bd925a6259bc09 Mon Sep 17 00:00:00 2001
+From d4ce4f665559769e1a965022baac845f4f373f11 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 30 Dec 2026 13:05:38 +0000
+Date: Fri, 1 Jan 2027 14:16:45 +0000
 Subject: [PATCH] CI: pin plugin to the commit station's copies of it were read
  from
 
@@ -8,10 +8,11 @@ Station carries copies of plugin's sources in six places, and `make
 vendor-check` compares each with the plugin checkout as it stands. The
 checkout floats on plugin's main, so a change there to a copied file
 turns this job red with no change to station: plugin's main changed two
-such files on 2026-12-28, and twelve more on 2026-12-30.
+such files on 2026-12-28, twelve more on 2026-12-30, and ten on
+2027-01-01.
 
 Pin the checkout to the commit the copies were last read from, and move
-the pin when `make vendor-refresh` reads them again. It is seven
+the pin when `make vendor-refresh` reads them again. It is eight
 merges past typescript/v0.3.0, the release the typescript port installs,
 whose commit an earlier form of this patch pinned. C4 reads plugin's
 corpus from the same checkout, and passes at this commit against that
@@ -24,7 +25,7 @@ Claude-Session: https://claude.ai/code/session_01MCLq6Q1yMNy7PTvQ4zwDJs
  1 file changed, 6 insertions(+), 3 deletions(-)
 
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index b240a16..8091b83 100644
+index b240a16..8db60ca 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
 @@ -6,9 +6,11 @@
@@ -46,7 +47,7 @@ index b240a16..8091b83 100644
        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
          with:
            repository: voxgig/plugin
-+          ref: bc3a393821b2313500fb65d09e2a24735fa345a9 # plugin#65
++          ref: 9e7c60020b89ddbecac82a0222f6a6e1c185d01b # plugin#70
            path: plugin
        # struct is the validation dependency Stage 5's tranches take
        # (declarative §9): each port consumes its own language's port
