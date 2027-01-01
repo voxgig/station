@@ -20,12 +20,12 @@ day: go gives the band in the type the field has, the copies were
 read again, and `plugin-ci-pin.patch` pins plugin's `bc3a393`
 (`upstream.md`, `plugin-15`). Every port but typescript still sends a
 band as its rank. What those three left was filed that day as thirteen
-issues, and three pull requests upstream answer twelve of them and wait
-for the owner's word: voxgig/plugin#70, voxgig/sekreto#85 and
-voxgig/omni#102. **When voxgig/plugin#70 merges, station follows at
-once**: CI takes plugin's `main`, and the change alters ten files
-station copies, so `make vendor-check` fails until `make vendor-refresh`
-has read them again (`upstream.md`). The follow-up to voxgig/plugin#65
+issues, and three pull requests upstream answered twelve of them and
+merged on 2027-01-01: voxgig/plugin#70, voxgig/sekreto#85 and
+voxgig/omni#102. plugin's altered ten files station copies, where a band
+that is NaN is now none given, so station followed the same day: the
+copies were read again, and `plugin-ci-pin.patch` pins plugin's
+`9e7c600` (`upstream.md`). The follow-up to voxgig/plugin#65
 is the last change to station's own code, in go's `ResolveOrder` alone.
 Before it came W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and

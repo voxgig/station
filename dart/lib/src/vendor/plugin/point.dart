@@ -113,6 +113,7 @@ Picked pointProvider(List<Binding> bindings, dynamic spec) {
   }
 
   // Zero less the band, not its negation, which gives zero two signs.
-  final ranked = t.stableSortBy(bindings, (b) => [0.0 - b.band, b.ref]);
+  final ranked =
+      t.stableSortBy(bindings, (b) => [0.0 - t.bandOf(b.band), b.ref]);
   return Picked(ranked[0], ranked.sublist(1).map((b) => b.ref).toList());
 }

@@ -13,6 +13,7 @@ use strict;
 use warnings;
 use sort 'stable';
 use Voxgig::Plugin::Types qw(fail_with truthy sortstrings stable_sort_by);
+use Voxgig::Plugin::Order qw(band_of);
 
 use Exporter 'import';
 our @EXPORT_OK = qw(point_emit compose point_provider);
@@ -89,7 +90,7 @@ sub point_provider {
     }
 
     my $ranked = stable_sort_by($bindings,
-        sub { [ -$_[0]->{band}, $_[0]->{ref} ] });
+        sub { [ -band_of($_[0]->{band}), $_[0]->{ref} ] });
     return { winner => $ranked->[0],
              shadowed => [ map { $_->{ref} } @{$ranked}[1 .. $#$ranked] ] };
 }

@@ -15,4 +15,10 @@
 /* [{ref, pos, order?}] plus an optional host pin -> [ref] */
 Value *resolveorder(Value *bindings, Value *pin);
 
+/* The band a value states: a number, and 0 for anything else. */
+double orderband(Value *band);
+
+/* NaN is no band: it has no place in a sort. */
+double asband(double band);
+
 #endif

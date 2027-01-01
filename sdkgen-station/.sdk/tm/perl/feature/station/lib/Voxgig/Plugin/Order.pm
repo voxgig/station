@@ -7,7 +7,7 @@ package Voxgig::Plugin::Order;
 # the tiers are in this order for a reason:
 #
 #   1 constraints   before/after edges, by ref or by name
-#   2 bands         integer, lower first, default 0
+#   2 bands         a number, lower first, default 0
 #   3 declaration   ties break by `pos`
 #
 # CONSTRAINTS BEAT BANDS precisely so the correct tool wins when both are
@@ -88,9 +88,11 @@ sub order_band {
 
 # Any JSON number, as the canonical takes it, and not a numeric string or
 # a boolean: perl would read `"3"` and `!!1` as 3 and 1 in arithmetic.
+# NaN is no band: it has no place in a sort.
 sub band_of {
     my ($value) = @_;
     return 0 if 'num' ne jsontype($value);
+    return 0 if $value != $value;
 
     # A whole number past 2^53 is the double nearest it, as in the canonical.
     return abs($value) > 9007199254740992 ? unpack('d', pack('d', $value)) : $value;
