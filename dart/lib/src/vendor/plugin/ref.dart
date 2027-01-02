@@ -69,10 +69,11 @@ Map<String, dynamic> parseRef(dynamic str) {
 String formatRef(dynamic name, [dynamic tag]) {
   final t2 = tag ?? '';
   if (!checkName(name)) {
-    t.fail('plugin_bad_name', 'invalid plugin name: $name', {'name': name});
+    t.fail('plugin_bad_name', 'invalid plugin name: ${t.joined(name)}',
+        {'name': name});
   }
   if (!checkTag(t2)) {
-    t.fail('plugin_bad_tag', 'invalid plugin tag: $t2',
+    t.fail('plugin_bad_tag', 'invalid plugin tag: ${t.joined(t2)}',
         {'name': name, 'tag': t2});
   }
   return (t2 as String).isEmpty ? name as String : '$name\$$t2';

@@ -16,7 +16,7 @@ package Voxgig::Plugin::Version;
 
 use strict;
 use warnings;
-use Voxgig::Plugin::Types qw(fail_with jsontype);
+use Voxgig::Plugin::Types qw(fail_with jsontype joined);
 
 use Exporter 'import';
 our @EXPORT_OK = qw(parse_range parse_version satisfies satisfiesq version_cmp);
@@ -50,7 +50,7 @@ sub component {
 sub parse_range {
     my ($range) = @_;
     if ('str' ne jsontype($range) || '' eq $range) {
-        my $shown = defined $range && !ref $range ? $range : '(not a range)';
+        my $shown = defined $range && !ref $range ? joined($range) : '(not a range)';
         fail_with('plugin_bad_range', "invalid range: $shown", { range => $range });
     }
 
@@ -73,7 +73,7 @@ sub parse_range {
 sub parse_version {
     my ($version) = @_;
     if ('str' ne jsontype($version)) {
-        my $shown = defined $version && !ref $version ? $version : '(not a version)';
+        my $shown = defined $version && !ref $version ? joined($version) : '(not a version)';
         fail_with('plugin_bad_range', "invalid version: $shown",
                   { version => $version });
     }

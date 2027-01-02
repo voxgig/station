@@ -46,7 +46,8 @@ List<Object> rankKey(dynamic cand) {
     version == null
         ? <Object>[0, 0, 0]
         : v.versionParts(version as String).map((n) => -n).toList().cast<Object>(),
-    (t.get(prov, 'priority') ?? 0) as Object,
+    // Read as a band is: what is no number is none given.
+    t.bandOf(t.get(prov, 'priority')),
     (t.get(cand, 'pos') ?? 0) as Object,
   ];
 }

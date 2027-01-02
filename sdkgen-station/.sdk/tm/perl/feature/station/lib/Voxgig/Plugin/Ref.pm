@@ -7,7 +7,7 @@ package Voxgig::Plugin::Ref;
 
 use strict;
 use warnings;
-use Voxgig::Plugin::Types qw(fail_with jsontype);
+use Voxgig::Plugin::Types qw(fail_with jsontype joined);
 
 use Exporter 'import';
 our @EXPORT_OK = qw(check_name check_tag parse_ref format_ref canon_ref canon refname);
@@ -78,12 +78,12 @@ sub format_ref {
     my ($name, $tag) = @_;
     $tag = '' if !defined $tag;
     if (!check_name($name)) {
-        my $shown = defined $name && !ref $name ? $name : '(not a name)';
+        my $shown = defined $name && !ref $name ? joined($name) : '(not a name)';
         fail_with('plugin_bad_name', "invalid plugin name: $shown",
                   { name => $name });
     }
     if (!check_tag($tag)) {
-        my $shown = defined $tag && !ref $tag ? $tag : '(not a tag)';
+        my $shown = defined $tag && !ref $tag ? joined($tag) : '(not a tag)';
         fail_with('plugin_bad_tag', "invalid plugin tag: $shown",
                   { name => $name, tag => $tag });
     }

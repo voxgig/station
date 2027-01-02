@@ -131,10 +131,11 @@ defmodule Voxgig.Station.Plugin.Types do
   def message(error) when is_exception(error), do: Exception.message(error)
   def message(other), do: inspect(other)
 
-  @past Integer.pow(2, 1024)
+  @exact 9_007_199_254_740_992
 
   @doc """
-  Compact JSON, map keys in sorted order.
+  Compact JSON, map keys in sorted order. A number is written as
+  `JSON.stringify` writes it.
 
   Written here rather than in `Json` so that `formaterror` - which every
   module reaches - does not pull the parser in behind it.
@@ -143,20 +144,19 @@ defmodule Voxgig.Station.Plugin.Types do
   def encode(true), do: "true"
   def encode(false), do: "false"
 
-  # An integer past every double stands for an infinite one.
-  def encode(value) when is_integer(value) and (value >= @past or value <= -@past), do: "null"
-  def encode(value) when is_integer(value), do: Integer.to_string(value)
+  def encode(value) when is_integer(value) and value <= @exact and -@exact <= value,
+    do: Integer.to_string(value)
 
-  def encode(value) when is_float(value) do
-    # An integral float prints without a fractional part, so a `pos` of 3
-    # renders as `3` and not `3.0` - JSON has one number type and the
-    # corpus writes them as it means them.
-    if value == Float.floor(value) and abs(value) < 1.0e15 do
-      Integer.to_string(trunc(value))
-    else
-      Float.to_string(value)
-    end
+  # A whole number past 2^53 is written as the double nearest it. It goes
+  # through its decimal text: `:erlang.float/1` is a step off for some. One
+  # past every double stands for an infinite one.
+  def encode(value) when is_integer(value) do
+    number_text(String.to_float(Integer.to_string(value) <> ".0"))
+  rescue
+    ArgumentError -> "null"
   end
+
+  def encode(value) when is_float(value), do: number_text(value)
 
   def encode(value) when is_binary(value) do
     escaped =
@@ -181,4 +181,46 @@ defmodule Voxgig.Station.Plugin.Types do
   # A host object published through `exports` (section 11) - the library
   # never inspects one and nothing in the corpus compares one.
   def encode(_), do: "\"(opaque)\""
+
+  # The fewest digits that read back, plain from 1e-6 up to 1e21 and with
+  # an exponent outside that. `Float.to_string` has those digits, laid out
+  # as 1.0e-7 and 1.0e21.
+  defp number_text(value) when value == 0, do: "0"
+
+  defp number_text(value) do
+    {mantissa, exp} =
+      case String.split(Float.to_string(abs(value)), "e") do
+        [mantissa, exp] -> {mantissa, String.to_integer(exp)}
+        [mantissa] -> {mantissa, 0}
+      end
+
+    {whole, frac} =
+      case String.split(mantissa, ".") do
+        [whole, frac] -> {whole, frac}
+        [whole] -> {whole, ""}
+      end
+
+    all = whole <> frac
+    digits = String.trim_leading(all, "0")
+    point = byte_size(whole) + exp - (byte_size(all) - byte_size(digits))
+    digits = String.trim_trailing(digits, "0")
+    count = byte_size(digits)
+    sign = if value < 0, do: "-", else: ""
+
+    cond do
+      count <= point and point <= 21 ->
+        sign <> digits <> String.duplicate("0", point - count)
+
+      0 < point and point <= 21 ->
+        sign <> binary_part(digits, 0, point) <> "." <> binary_part(digits, point, count - point)
+
+      -6 < point and point <= 0 ->
+        sign <> "0." <> String.duplicate("0", -point) <> digits
+
+      true ->
+        rest = if 1 < count, do: "." <> binary_part(digits, 1, count - 1), else: ""
+        mark = if point < 1, do: "e-", else: "e+"
+        sign <> binary_part(digits, 0, 1) <> rest <> mark <> Integer.to_string(abs(point - 1))
+    end
+  end
 end
