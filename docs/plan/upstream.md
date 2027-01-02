@@ -111,6 +111,25 @@ the lua payload copies lua's module, and nothing else changed. struct's
 port's suite was run against plugin's `9e7c600` and struct's `e69161d`,
 with omni and sekreto at their pins: all sixteen pass.
 
+What those three left was filed the same day, as twenty-seven issues:
+[plugin#71] to [plugin#75], [sekreto#86] to [sekreto#90] and [omni#103]
+to [omni#119]. Three pull requests answer all but two of them, and wait
+for the owner's word: [plugin#76], [sekreto#91] and [omni#120].
+[sekreto#91] goes before [plugin#76], or with it: without it, six of
+sekreto's ports would take an infinite `kv` for version 2 once plugin
+writes an infinity as `null`. The other two, [sekreto#90] and
+[omni#108], stay open past them: how sekreto's suites take omni, and how
+a text expectation folds letter case, are the owner's choices. None of
+the twenty-seven is an ask of station's. [plugin#76] alone reaches
+station when it merges. It alters thirteen files station copies: five in
+the perl payload, five of dart's, two of elixir's, and the region in
+lua's module. CI takes plugin's `main`, so `make vendor-check` fails
+from that merge until `make vendor-refresh` has read the copies again
+(run against that pull request's head, `b8f8563`, with struct's
+`e69161d`, and omni and sekreto at their pins: `make vendor-check` names
+the thirteen; with the copies read again it passes, and so does each of
+the sixteen suites).
+
 States: `DONE`, `OPEN` (an issue or pull request exists upstream),
 `ACCEPTED` (the upstream maintainer has taken the ask and said when,
 and nothing upstream tracks it yet),
@@ -607,3 +626,13 @@ struct's and 14 of plugin's. Each is marked `NOT FILED` in its row.
 [omni#97]: https://github.com/voxgig/omni/issues/97
 [omni#101]: https://github.com/voxgig/omni/issues/101
 [omni#102]: https://github.com/voxgig/omni/pull/102
+[plugin#71]: https://github.com/voxgig/plugin/issues/71
+[plugin#75]: https://github.com/voxgig/plugin/issues/75
+[plugin#76]: https://github.com/voxgig/plugin/pull/76
+[sekreto#86]: https://github.com/voxgig/sekreto/issues/86
+[sekreto#90]: https://github.com/voxgig/sekreto/issues/90
+[sekreto#91]: https://github.com/voxgig/sekreto/pull/91
+[omni#103]: https://github.com/voxgig/omni/issues/103
+[omni#108]: https://github.com/voxgig/omni/issues/108
+[omni#119]: https://github.com/voxgig/omni/issues/119
+[omni#120]: https://github.com/voxgig/omni/pull/120
