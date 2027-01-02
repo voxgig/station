@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCredentialNamed(t *testing.T) {
@@ -100,14 +101,84 @@ func TestCaptureHidesTheCredentialsAnAnswerNames(t *testing.T) {
 	}
 }
 
-// A URL in an escaped string is read twice, the second time with its marker.
-func TestAMarkerIsNoCredentialOfAnAnswer(t *testing.T) {
-	var answer answerScan
-	if got, want := answer.text(`{"a":"https:\/\/x.test\/?token=tok-Zx81"}`), `{"a":"https://x.test/?token=[redacted]"}`; got != want {
-		t.Errorf("the answer reads %s, want %s", got, want)
+// A credential's value is hidden whole, and what is around it stays.
+func TestAnAnswersValueIsHiddenWhole(t *testing.T) {
+	for _, c := range []struct{ name, text, shown string }{
+		{"a comma in a form", "access_token=Zx81,Zx82&scope=read", "access_token=[redacted]&scope=read"},
+		{"any mark in a form", `n=1&password=Zx81;b=Zx82#Zx83'}&m=2`, `n=1&password=[redacted]&m=2`},
+		{"any mark in the first of a form", `password=Zx81;b=Zx82#Zx83'}&m=2`, `password=[redacted]&m=2`},
+		{"a quote first in a form", `n=1&password=');Zx81&m=2`, `n=1&password=[redacted]&m=2`},
+		{"one inside a form's value", "n=a,token=Zx81,b=2&m=3", "n=a,token=[redacted],b=2&m=3"},
+		{"the end of a form's line", "n=1&password=Zx81\r\n", "n=1&password=[redacted]\r\n"},
+		{"the last of a URL's query", "https://x.test/?n=1&password=Zx81'#n", "https://x.test/?n=1&password=[redacted]#n"},
+		{"a URL's fragment", "https://x.test/?n=1#token=Zx81#a,b=Zx82&m=2", "https://x.test/?n=1#token=[redacted]&m=2"},
+		{"a URL in text", "see https://x.test/?token=Zx81,a=Zx82&n=1#m, now", "see https://x.test/?token=[redacted]&n=1#m, now"},
+		{"the end of a URL in text", "(https://x.test/?token=Zx81), <https://x.test/?token=Zx82#n>", "(https://x.test/?token=[redacted]), <https://x.test/?token=[redacted]#n>"},
+		{"a space in quotes", `password="Zx81 Zx82" n`, `password="[redacted]" n`},
+		{"a space in single quotes", `password='Zx81 Zx82'; n`, `password='[redacted]'; n`},
+		{"a header's parameters", `Bearer realm="a b", token="Zx81 Zx82", error="n"`, `Bearer realm="a b", token="[redacted]", error="n"`},
+		{"an escaped quote", `password="Zx81\" Zx82" n`, `password="[redacted]" n`},
+		{"a doubled quote", `password='Zx81'' Zx82' and token="Zx83""Zx84 a" n`, `password='[redacted]' and token="[redacted]" n`},
+		{"two quotes around it", `"token=""Zx81"" n"`, `"token=[redacted]"" n"`},
+		{"quotes that are cut short", `n "token='Zx81 Zx82`, `n "token='[redacted]`},
+		{"an escape that is cut short", `password="Zx81 Zx82\`, `password="[redacted]\`},
+		{"more than its quotes", `password="Zx81 a"Zx82 n`, `password=[redacted] n`},
+		{"quotes at the end of a sentence", `it is password="Zx81 a". And password='Zx82 a'?`, `it is password="[redacted]". And password='[redacted]'?`},
+		{"quotes in a string", `{"a":"n\" password=\"Zx81 Zx82\" n"}`, `{"a":"n\" password=\"[redacted]\" n"}`},
+		{"quotes after an odd one", `5" n token="Zx81 Zx82" n`, `5" n token="[redacted]" n`},
+		{"quotes that a string does not escape", `{"a":"n token="Zx81 Zx82" n"}`, `{"a":"n token="[redacted]" n"}`},
+		{"a backslash", `PASSWORD=Zx81\Zx82 n`, `PASSWORD=[redacted] n`},
+		{"the marks after it", `{access_token=Zx81, scope=a} [token=Zx82]; n`, `{access_token=[redacted], scope=a} [token=[redacted]]; n`},
+		{"a parameter after it", `token=Zx81,scope=a;n="b" sid=1;token=Zx82;n=1`, `token=[redacted],scope=a;n="b" sid=1;token=[redacted];n=1`},
+		{"a quoted parameter after it", `['token=Zx81','n=1']`, `['token=[redacted]','n=1']`},
+		{"several that end as a parameter does", `tokens=tok-Zx81=,tok-Zx82= n`, `tokens=[redacted] n`},
+		{"none in a page", `<a href="https://x.test/?token=">n</a><a href='https://x.test/?token='>n</a> "n" 'n'`, `<a href="https://x.test/?token=">n</a><a href='https://x.test/?token='>n</a> "n" 'n'`},
+		{"none in code", `fetch('https://x.test/?token=',{a:'n'})`, `fetch('https://x.test/?token=',{a:'n'})`},
+		{"none in JSON", `{"a":"?token=","b":"token=","c":"password=''","d":"it's"}`, `{"a":"?token=","b":"token=","c":"password=''","d":"it's"}`},
+		{"none of a list", `x=1,token=,n=a`, `x=1,token=,n=a`},
+		{"a string at a time", `{"a":"password='Zx81","b":"n'"}`, `{"a":"password='[redacted]","b":"n'"}`},
+		{"the name of a field", `{"https://x.test/?token=Zx81":{"n":1}}`, `{"https://x.test/?token=[redacted]":{"n":1}}`},
+		{"a string that JSON would escape", "{\"a\":\"n=1\n&token=Zx81\"}", "{\"a\":\"n=1\n&token=[redacted]\"}"},
+		{"a placeholder in text", `see token=[station:a], "token=[station:a]" and token=Zx81`, `see token=[station:a], "token=[station:a]" and token=[redacted]`},
+		{"a placeholder in quotes", `secret='n [station:a] token=Zx81' n`, `secret='n [station:a] token=[redacted]' n`},
+		{"a marker in text", `see token=[redacted], "token=[redacted]" and token=Zx81`, `see token=[redacted], "token=[redacted]" and token=[redacted]`},
+	} {
+		if got := new(answerScan).text(c.text); got != c.shown {
+			t.Errorf("%s:\n%s reads\n%s, want\n%s", c.name, c.text, got, c.shown)
+		}
 	}
-	if !slices.Contains(answer.secrets, "tok-Zx81") || slices.Contains(answer.secrets, redactedMarker) {
-		t.Errorf("its secrets are %q", answer.secrets)
+}
+
+func TestWhatIsScrubbedOfAnAnswersValue(t *testing.T) {
+	for text, want := range map[string][]string{
+		"access_token=abc-1234,def-5678&scope=read":      {"abc-1234,def-5678", "abc-1234"},
+		`{"a":"use token=abc-1234. Or not"}`:             {"abc-1234"},
+		`token="abc\"1234 d"`:                            {`abc"1234 d`, "abc"},
+		`token='abc-1234'd`:                              {"'abc-1234'd", "abc-1234"},
+		`{"a":"https:\/\/x.test\/?token=abc-1234"}`:      {"abc-1234"},
+		`{"token":"[redacted]","a":"?token=[redacted]"}`: nil,
+	} {
+		var answer answerScan
+		answer.text(text)
+		for _, secret := range want {
+			if len(secret) >= guessedLength && !slices.Contains(answer.secrets, secret) {
+				t.Errorf("%s: its secrets are %q, want %q", text, answer.secrets, secret)
+			}
+		}
+		if len(want) == 0 && len(answer.secrets) > 0 {
+			t.Errorf("%s: its secrets are %q, want none", text, answer.secrets)
+		}
+	}
+}
+
+// An answer is read in a time that grows with its size, not with its square.
+func TestACraftedAnswerIsReadInTime(t *testing.T) {
+	for _, c := range []struct{ unit, end string }{{"token=", "[station:a]"}, {"tokens=a,", ""}} {
+		start := time.Now()
+		new(answerScan).text(strings.Repeat(c.unit, 2<<20/len(c.unit)) + c.end)
+		if took := time.Since(start); took > 30*time.Second {
+			t.Errorf("2 MB of %s take %v", c.unit, took)
+		}
 	}
 }
 

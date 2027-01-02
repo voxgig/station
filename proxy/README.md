@@ -143,19 +143,22 @@ traffic. The authoritative design is
   at depths `headers` and `full`, and the rest of the answer stays. It
   is the value of a header, a JSON field or a `name=value` parameter
   whose name ends as a credential's does, such as `access_token`,
-  `clientSecret`, `password` or `X-Api-Key`, whatever it is. Of a list
-  or an object so named it is what reads as a key: an item, or a field
-  such as `value` or `refresh`. What reads as a key is scrubbed from the
-  rest of the capture too, the request's URL included, and such a
-  request is not replayed. A place in a list, as `next_page_token`
+  `clientSecret`, `password` or `X-Api-Key`, whatever it is. A
+  parameter's value is hidden to its closing quote, to the next `&` of
+  a form or a URL, or, in other text, to the next parameter or space. Of
+  a list or an object so named it is what reads as a key: an item, or a
+  field such as `value` or `refresh`. What reads as a key is scrubbed
+  from the rest of the capture too, the request's URL included, and such
+  a request is not replayed. A place in a list, as `next_page_token`
   holds, stays.
 - **What the proxy does not find is kept as sent**: a key in another
   header or query parameter, such as the second of an API that takes
   two, or in the URL's path; at `full`, one in a body field of another
   name, or in a body of another form, such as XML or multipart; and in
   an answer, a token under another name, such as `sessionId`, in a
-  signed link, or in another form, such as XML. A capture file that an
-  older daemon wrote keeps what it held.
+  signed link, in a URL that is percent-encoded in another, or in
+  another form, such as XML. A capture file that an older daemon wrote
+  keeps what it held.
 - **A body that may hold a credential unseen is not stored** (§15): a
   `full`-depth exchange with an unnamed one in its URL, in a header or
   within the capture body bound of its body, text or bytes, degrades

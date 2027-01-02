@@ -2641,8 +2641,9 @@ git push origin --delete chore/comment-policy \
   answer as received, and one at `headers` a token in its headers, and
   gave both to an agent. The daemon goes by the names in the answer now,
   hides the value of each that names a credential, and keeps the rest,
-  which is what a `full` capture is for. A token under another name, or
-  in another form, such as XML, is still kept.
+  which is what a `full` capture is for. A token under another name, in
+  a URL that is percent-encoded in another, or in another form, such as
+  XML, is still kept.
 - **W5.14: an approval holds no password of its base URL** (2027-01-02).
   The daemon wrote the `user:password@` of an approved base to its state
   file and showed it in the policy view, to an agent as well. It keeps

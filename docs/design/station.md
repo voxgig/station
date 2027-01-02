@@ -2301,8 +2301,8 @@ section.
   holds: a login's token, a new API key. The proxy goes by its name, in
   the answer's headers, JSON fields and `name=value` parameters, and hides
   that value alone, since the rest of the answer is what a `full` capture
-  is for. One under a name that is no credential's, or in another form,
-  such as XML, is kept.
+  is for. One under a name that is no credential's, in a URL that is
+  percent-encoded in another, or in another form, such as XML, is kept.
 - **"By construction", scoped truthfully:** §5's placement makes the
   *injected credential* absent from request headers in captures,
   events, `options()`, `prepare()`, MCP tools, and CLI output
