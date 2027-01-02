@@ -7,7 +7,7 @@
 # Each case has its own HOME.
 
 defmodule Voxgig.Station.AttachTest do
-  use ExUnit.Case, async: false
+  use Voxgig.Station.TestCase, async: false
   @compile {:no_warn_undefined, Voxgig.Struct}
 
   alias Voxgig.Station

@@ -33,6 +33,22 @@ defmodule Voxgig.Station.TestHome do
   end
 end
 
+# A station's state dies with the process that made the first one, here a
+# test's, and ExUnit starts the next test while that process may still be
+# ending. So a test of these suites is over once its process is.
+defmodule Voxgig.Station.TestCase do
+  use ExUnit.CaseTemplate
+
+  setup do
+    test = self()
+
+    on_exit(fn ->
+      ref = Process.monitor(test)
+      receive do: ({:DOWN, ^ref, :process, ^test, _} -> :ok)
+    end)
+  end
+end
+
 # The carried adapter is built of Voxgig.Struct nodes, which a generated SDK
 # supplies. A suite that drives it compiles the struct port from its sibling
 # checkout, the way conform_test.exs compiles omni.

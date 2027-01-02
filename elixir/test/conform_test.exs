@@ -13,7 +13,7 @@
 # workspace locations (the other ports' idiom).
 
 defmodule Voxgig.Station.ConformTest do
-  use ExUnit.Case, async: false
+  use Voxgig.Station.TestCase, async: false
 
   alias Voxgig.Station.Adapter
   alias Voxgig.Station.Allow

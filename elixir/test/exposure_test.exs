@@ -7,7 +7,7 @@
 # The options are Voxgig.Struct nodes; test_helper.exs loads them.
 
 defmodule Voxgig.Station.ExposureTest do
-  use ExUnit.Case, async: false
+  use Voxgig.Station.TestCase, async: false
   @compile {:no_warn_undefined, Voxgig.Struct}
 
   alias Voxgig.Station

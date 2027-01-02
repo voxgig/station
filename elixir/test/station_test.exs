@@ -8,7 +8,7 @@
 # Voxgig.Struct from its sibling checkout first (test_helper.exs).
 
 defmodule Voxgig.StationTest do
-  use ExUnit.Case, async: false
+  use Voxgig.Station.TestCase, async: false
   @compile {:no_warn_undefined, Voxgig.Struct}
 
   alias Voxgig.Station

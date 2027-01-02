@@ -1,6 +1,6 @@
 # Status: where the next session starts
 
-Snapshot, **2026-12-30**. Station 0.6.0 is released (D-2026-12-25-1),
+Snapshot, **2027-01-02**. Station 0.6.0 is released (D-2026-12-25-1),
 from `628dfbb`. The sixteen findings of the JSON work that were filed
 upstream on 2026-12-25 were fixed there on 2026-12-28, in struct, omni,
 sekreto and plugin, and `upstream.md` names each pull request. The one
@@ -25,8 +25,15 @@ merged on 2027-01-01: voxgig/plugin#70, voxgig/sekreto#85 and
 voxgig/omni#102. plugin's altered ten files station copies, where a band
 that is NaN is now none given, so station followed the same day: the
 copies were read again, and `plugin-ci-pin.patch` pins plugin's
-`9e7c600` (`upstream.md`). The follow-up to voxgig/plugin#65
-is the last change to station's own code, in go's `ResolveOrder` alone.
+`9e7c600` (`upstream.md`). What those three left was filed that day as
+twenty-seven issues, and three pull requests upstream answer all but two
+of them and wait for the owner's word: voxgig/plugin#76,
+voxgig/sekreto#91, which goes before it or with it, and voxgig/omni#120.
+**When voxgig/plugin#76 merges, station follows at once**: CI takes
+plugin's `main`, and the change alters thirteen files station copies, so
+`make vendor-check` fails until `make vendor-refresh` has read them
+again (`upstream.md`). The follow-up to voxgig/plugin#65 is the last
+change to station's own code, in go's `ResolveOrder` alone.
 Before it came W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and
 scrubs it from all a capture keeps. Before, one the API echoed in a

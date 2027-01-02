@@ -8,7 +8,7 @@
 # Voxgig.Struct nodes; test_helper.exs loads them.
 
 defmodule Voxgig.Station.ConstructTest do
-  use ExUnit.Case, async: false
+  use Voxgig.Station.TestCase, async: false
   @compile {:no_warn_undefined, Voxgig.Struct}
   @moduletag :eitherbroker
 
