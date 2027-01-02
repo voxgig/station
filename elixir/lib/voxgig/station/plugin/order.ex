@@ -35,9 +35,10 @@ defmodule Voxgig.Station.Plugin.Order do
   and elixir's `is_number` excludes both.
   """
   # A whole number past 2^53 is the double nearest it, as in the canonical.
-  # One past every double is the infinite number, so that two of them tie.
+  # It goes through its decimal text: `:erlang.float/1` is a step off for
+  # some. One past every double is the infinite number, so that two tie.
   def band_of(value) when is_integer(value) and (value > @exact or value < -@exact) do
-    :erlang.float(value)
+    String.to_float(Integer.to_string(value) <> ".0")
   rescue
     ArgumentError -> if 0 < value, do: @past, else: -@past
   end

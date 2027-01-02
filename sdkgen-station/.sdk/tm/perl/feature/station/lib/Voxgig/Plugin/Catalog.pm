@@ -9,7 +9,7 @@ package Voxgig::Plugin::Catalog;
 
 use strict;
 use warnings;
-use Voxgig::Plugin::Types qw(fail_with ismap truthy sortedkeys);
+use Voxgig::Plugin::Types qw(fail_with ismap joined truthy sortedkeys);
 use Voxgig::Plugin::Ref qw(check_name);
 use Voxgig::Plugin::Config qw(check_shape);
 
@@ -25,7 +25,7 @@ sub add {
     my ($self, $definition) = @_;
     if (!ismap($definition) || !check_name($definition->{name})) {
         my $name = ismap($definition) ? $definition->{name} : $definition;
-        $name = defined $name && !ref $name ? $name : '(not a name)';
+        $name = defined $name && !ref $name ? joined($name) : '(not a name)';
         fail_with('plugin_definition_name', "invalid definition name: $name");
     }
     # Validate the shape HERE. Deferring it to resolution time means a

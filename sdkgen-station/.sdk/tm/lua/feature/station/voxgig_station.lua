@@ -1646,22 +1646,64 @@ function M.details(pairs_)
   return M.map(pairs_)
 end
 
+-- The digits times ten to the scale, as tonumber reads it. The text has no
+-- decimal point, so the locale has no say in it.
+local function numread(mant, scale)
+  return tonumber(mant .. 'e' .. scale)
+end
+
+-- A number as JSON.stringify writes it: the fewest digits that read back,
+-- plain from 1e-6 up to 1e21 and with an exponent outside that. NaN and
+-- the infinities are null, and a whole number is the double nearest it.
+local function number(v)
+  local val = v + 0.0
+  if val ~= val or math.huge == val or -math.huge == val then return 'null' end
+  if 0 == val then return '0' end
+
+  local mag = math.abs(val)
+  local mant, scale
+  for prec = 0, 16 do
+    local head, exp = string.format('%.' .. prec .. 'e', mag):match('^(.-)e([-+]%d+)$')
+    mant = math.tointeger(tonumber((head:gsub('[^0-9]', ''))))
+    scale = math.tointeger(tonumber(exp)) - prec
+
+    local read = numread(mant, scale)
+    if read == mag then break end
+    -- The doubles below a power of two lie closer than those above it, so
+    -- the text one step the other way may read back where the nearest
+    -- does not.
+    local near = read < mag and mant + 1 or mant - 1
+    if numread(near, scale) == mag then
+      mant = near
+      break
+    end
+  end
+
+  local digits = string.format('%d', mant)
+  local point = scale + #digits
+  digits = digits:gsub('0+$', '')
+
+  local out
+  if #digits <= point and 21 >= point then
+    out = digits .. string.rep('0', point - #digits)
+  elseif 0 < point and 21 >= point then
+    out = digits:sub(1, point) .. '.' .. digits:sub(point + 1)
+  elseif -6 < point and 0 >= point then
+    out = '0.' .. string.rep('0', -point) .. digits
+  else
+    out = digits:sub(1, 1) .. (1 < #digits and '.' .. digits:sub(2) or '')
+        .. (1 > point and 'e-' or 'e+') .. math.abs(point - 1)
+  end
+  return (0 > val and '-' or '') .. out
+end
+
 -- Compact JSON. Set here rather than in json.lua so that `formaterror` -
 -- which every module reaches - does not pull the parser in behind it.
 function M.encode(v)
   if nil == v or M.NULL == v then return 'null' end
   local t = type(v)
   if 'boolean' == t then return v and 'true' or 'false' end
-  if 'number' == t then
-    if math.type(v) == 'integer' then return tostring(v) end
-    -- An integral float prints without a fractional part, so a `pos` of 3
-    -- renders as `3` and not `3.0` - JSON has one number type and the
-    -- corpus writes them as it means them.
-    if v == math.floor(v) and math.abs(v) < 1e15 then
-      return string.format('%d', v)
-    end
-    return tostring(v)
-  end
+  if 'number' == t then return number(v) end
   if 'string' == t then
     local out = v:gsub('[\\"]', '\\%0'):gsub('\n', '\\n'):gsub('\r', '\\r')
         :gsub('\t', '\\t')

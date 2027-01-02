@@ -15,6 +15,7 @@ use warnings;
 use sort 'stable';
 use Voxgig::Plugin::Types qw(jsontype ismap islist stable_sort_by);
 use Voxgig::Plugin::Version qw(satisfiesq);
+use Voxgig::Plugin::Order qw(band_of);
 
 use Exporter 'import';
 our @EXPORT_OK = qw(resolve_capability matches matchvalue samescalar rank_key);
@@ -49,7 +50,8 @@ sub rank_key {
     return [
         defined $version ? 0 : 1,
         [ map { -$_ } @$parts ],
-        $prov->{priority} // 0,
+        # Read as a band is: what is no number is none given.
+        band_of($prov->{priority}),
         $cand->{pos} // 0,
     ];
 }

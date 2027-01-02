@@ -44,7 +44,8 @@ int _component(String digits, String whole, String field) {
 ///   '~2.1'   >= 2.1.0 and < 2.2.0
 Map<String, dynamic> parseRange(dynamic range) {
   if (range is! String || range.isEmpty) {
-    t.fail('plugin_bad_range', 'invalid range: $range', {'range': range});
+    t.fail('plugin_bad_range', 'invalid range: ${t.joined(range)}',
+        {'range': range});
   }
   final tilde = range.startsWith('~');
   final body = tilde ? range.substring(1) : range;
@@ -63,7 +64,7 @@ Map<String, dynamic> parseRange(dynamic range) {
 
 List<int> parseVersion(dynamic version) {
   if (version is! String) {
-    t.fail('plugin_bad_range', 'invalid version: $version',
+    t.fail('plugin_bad_range', 'invalid version: ${t.joined(version)}',
         {'version': version});
   }
   final m = _versionRe.firstMatch(version);

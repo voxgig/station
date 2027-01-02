@@ -20,7 +20,8 @@ class Catalog {
     final name = t.get(definition, 'name');
     if (definition is! Map || !r.checkName(name)) {
       final shown = definition is Map ? name : definition;
-      t.fail('plugin_definition_name', 'invalid definition name: $shown');
+      t.fail('plugin_definition_name',
+          'invalid definition name: ${t.joined(shown)}');
     }
     // Validate the shape HERE. Deferring it to resolution time means a
     // malformed shape surfaces at a different moment in every host that

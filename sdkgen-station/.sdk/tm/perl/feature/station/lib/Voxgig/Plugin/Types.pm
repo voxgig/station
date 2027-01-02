@@ -48,7 +48,7 @@ no warnings 'experimental::builtin';
 
 use Exporter 'import';
 our @EXPORT_OK = qw(
-    fail_with codeof formaterror jsontype truthy ismap islist
+    fail_with codeof formaterror jsontype joined truthy ismap islist
     sortstrings sortedkeys stable_sort_by clone_value
     STATUSES DETAIL_ORDER
 );
@@ -189,7 +189,7 @@ sub _json {
     my $type = jsontype($v);
     return 'null' if 'null' eq $type;
     return $v ? 'true' : 'false' if 'bool' eq $type;
-    return "$v" if 'num' eq $type;
+    return _number($v) if 'num' eq $type;
     if ('list' eq $type) {
         return '[' . join(',', map { _json($_) } @$v) . ']';
     }
@@ -210,6 +210,95 @@ sub _json {
     # being the parseable JSON section 12 pins it as.
     $s =~ s/([\x00-\x1f])/sprintf('\\u%04x', ord($1))/ge;
     return '"' . $s . '"';
+}
+
+# A scalar where text was wanted, as the canonical's `+` joins it into a
+# message: a number as JavaScript's `String` writes it, which names NaN and
+# an infinity, and any other scalar as perl writes it.
+sub joined {
+    my ($v) = @_;
+    return $v if 'num' ne jsontype($v);
+    my $text = _number($v);
+    return $text if 'null' ne $text;
+    my $num = unpack 'd', pack 'd', $v;
+    return 'NaN' if $num != $num;
+    return 0 < $num ? 'Infinity' : '-Infinity';
+}
+
+# A number as JSON.stringify writes it: the fewest digits that read back,
+# plain from 1e-6 up to 1e21 and with an exponent outside that. NaN and the
+# infinities are null, and a whole number is the double nearest it. The
+# point is '.' whatever the locale, and the digits stay text: seventeen of
+# them overflow a 32-bit integer.
+sub _number {
+    my ($v) = @_;
+    my $num = unpack 'd', pack 'd', $v;
+
+    # Neither an infinity nor NaN has a zero multiple.
+    return 'null' if $num * 0 != 0;
+    return '0' if 0 == $num;
+
+    my $mag = abs($num);
+    my ($digits, $scale);
+    for my $prec (0 .. 16) {
+        my ($head, $exp) = sprintf('%.*e', $prec, $mag) =~ /^(.*)e([-+]\d+)$/;
+        ($digits = $head) =~ s/\D//g;
+        $scale = $exp - $prec;
+
+        my $read = _numread($digits, $scale);
+        last if $read == $mag;
+
+        # The doubles below a power of two lie closer than those above it,
+        # so the text one step the other way may read back where the
+        # nearest does not.
+        my $near = _step($digits, $read < $mag ? 1 : -1);
+        if (_numread($near, $scale) == $mag) {
+            $digits = $near;
+            last;
+        }
+    }
+
+    my $point = $scale + length $digits;
+    $digits =~ s/0+$//;
+    my $count = length $digits;
+
+    my $out;
+    if ($count <= $point && $point <= 21) {
+        $out = $digits . ('0' x ($point - $count));
+    }
+    elsif (0 < $point && $point <= 21) {
+        $out = substr($digits, 0, $point) . '.' . substr($digits, $point);
+    }
+    elsif (-6 < $point && $point <= 0) {
+        $out = '0.' . ('0' x -$point) . $digits;
+    }
+    else {
+        $out = substr($digits, 0, 1) . (1 < $count ? '.' . substr($digits, 1) : '')
+            . (1 > $point ? 'e-' : 'e+') . abs($point - 1);
+    }
+    return ($num < 0 ? '-' : '') . $out;
+}
+
+# The digits times ten to the scale, as perl reads it. The text has no
+# decimal point, so the locale has no say in it.
+sub _numread {
+    my ($digits, $scale) = @_;
+    return '' eq $digits ? 0 : 0 + "${digits}e${scale}";
+}
+
+# A string of digits, one more or one less.
+sub _step {
+    my ($digits, $by) = @_;
+    for (my $at = length($digits) - 1; 0 <= $at; $at--) {
+        my $digit = substr($digits, $at, 1) + $by;
+        if (0 <= $digit && $digit <= 9) {
+            substr($digits, $at, 1) = $digit;
+            $digits =~ s/^0+//;
+            return $digits;
+        }
+        substr($digits, $at, 1) = 0 > $digit ? '9' : '0';
+    }
+    return '1' . $digits;
 }
 
 # Every error carries a section 12 code. Ports compare by CODE and never by

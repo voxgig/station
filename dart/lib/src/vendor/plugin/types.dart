@@ -112,23 +112,42 @@ bool same(dynamic a, dynamic b) {
   return a == b;
 }
 
-/// COMPACT JSON. A whole double renders without its fraction, so `1.0` and
-/// `1` spell the same - the corpus writes both and a message quoting one
-/// must not depend on which. Written here rather than taken from
-/// `dart:convert` because `jsonEncode` walks a map in insertion order and
-/// throws on a value it does not know, and this needs sorted keys and
-/// `"(opaque)"`.
+/// COMPACT JSON. A number is written as `JSON.stringify` writes it.
+/// Written here rather than taken from `dart:convert` because `jsonEncode`
+/// walks a map in insertion order and throws on a value it does not know,
+/// and this needs sorted keys and `"(opaque)"`.
 String encode(dynamic v) {
   if (v == null) return 'null';
   if (v is bool) return v ? 'true' : 'false';
-  if (v is int) return '$v';
-  if (v is double) return v == v.floorToDouble() ? '${v.toInt()}' : '$v';
+  if (v is num) return encodeNumber(v);
   if (v is String) return encodeString(v);
   if (v is List) return '[${v.map(encode).join(',')}]';
   if (v is Map) {
     return '{${sortedKeys(v).map((k) => '${encodeString(k)}:${encode(v[k])}').join(',')}}';
   }
   return '"(opaque)"';
+}
+
+/// NaN and the infinities are `null`, and a whole number is the double
+/// nearest it, as `JSON.parse` would have read it.
+String encodeNumber(num v) {
+  final n = v.toDouble();
+  if (n.isNaN || n.isInfinite) return 'null';
+  if (n == n.truncateToDouble() && n.abs() < 9007199254740992.0) return '${n.toInt()}';
+  // Dart's text is JavaScript's, but for the `.0` that ends a whole number.
+  final text = '$n';
+  return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+}
+
+/// A value where text was wanted, as the canonical's `+` joins it into a
+/// message: a number as JavaScript's `String` writes it, which names NaN
+/// and an infinity, and any other value as Dart writes it.
+String joined(dynamic v) {
+  if (v is! num) return '$v';
+  final n = v.toDouble();
+  if (n.isNaN) return 'NaN';
+  if (n.isInfinite) return 0 < n ? 'Infinity' : '-Infinity';
+  return encodeNumber(n);
 }
 
 String encodeString(String s) {
