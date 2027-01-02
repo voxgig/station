@@ -33,19 +33,23 @@ defmodule Voxgig.Station.TestHome do
   end
 end
 
-# A station's state dies with the process that made the first one, here a
-# test's, and ExUnit starts the next test while that process may still be
-# ending. So a test of these suites is over once its process is.
+# A station, and its link to a proxy, would outlive the test that made it.
+# Each test of these suites has a state table of its own, whose end ends both.
 defmodule Voxgig.Station.TestCase do
   use ExUnit.CaseTemplate
 
   setup do
-    test = self()
+    on_exit(&end_table/0)
+  end
 
-    on_exit(fn ->
-      ref = Process.monitor(test)
-      receive do: ({:DOWN, ^ref, :process, ^test, _} -> :ok)
-    end)
+  def end_table do
+    holder = :ets.info(:voxgig_station_state, :owner)
+
+    if is_pid(holder) do
+      ref = Process.monitor(holder)
+      Process.exit(holder, :kill)
+      receive do: ({:DOWN, ^ref, :process, ^holder, _} -> :ok)
+    end
   end
 end
 
