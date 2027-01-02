@@ -26,13 +26,15 @@ voxgig/omni#102. plugin's altered ten files station copies, where a band
 that is NaN is now none given, so station followed the same day: the
 copies were read again, and `plugin-ci-pin.patch` pins plugin's
 `9e7c600` (`upstream.md`). What those three left was filed that day as
-twenty-seven issues, and three pull requests upstream answer all but two
-of them and wait for the owner's word: voxgig/plugin#76,
-voxgig/sekreto#91, which goes before it or with it, and voxgig/omni#120.
-**When voxgig/plugin#76 merges, station follows at once**: CI takes
-plugin's `main`, and the change alters thirteen files station copies, so
-`make vendor-check` fails until `make vendor-refresh` has read them
-again (`upstream.md`). The follow-up to voxgig/plugin#65 is the last
+twenty-seven issues, and three pull requests upstream answered all but
+two of them and merged on 2027-01-02: voxgig/sekreto#91, voxgig/plugin#76
+and voxgig/omni#120. plugin's altered thirteen files station copies,
+where a priority, a band and a number's text are now the canonical's, so
+station followed the same day: the copies were read again, and
+`plugin-ci-pin.patch` pins plugin's `f3b9526` (`upstream.md`). The owner
+has settled the two that stay open, voxgig/sekreto#90 and
+voxgig/omni#108, and voxgig/sekreto#84 with them; `upstream.md` says how.
+The follow-up to voxgig/plugin#65 is the last
 change to station's own code, in go's `ResolveOrder` alone.
 Before it came W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and
