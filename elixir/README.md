@@ -295,11 +295,14 @@ bind.
 - **Secrets go through the sekreto the SDK carries** (design station.md
   2.2), and are env-only, saying so, in an SDK without it
   ([Secrets](#secrets)).
-- A station instance is a tagged reference whose state lives in a public
-  named ETS table - deliberately the generated SDKs' vendored
-  `Voxgig.Struct` heap arrangement, hazards included (the table dies
-  with the first process that touched the module; a dead ambient handle
-  reads as "no station open").
+- **A station outlives the process that made it.** An instance is a
+  tagged reference whose state is a row in a public named ETS table, and
+  a process that does nothing else holds the table. That process belongs
+  to the application that made the first station, so once that
+  application stops, every station is gone: a handle raises, and the
+  ambient station reads as none open. No call frees a row, `close/1`
+  included, so make a station once and share it, rather than one for
+  each request.
 - `Voxgig.Struct` ships inside each generated SDK, not on hex, so only
   `Voxgig.Station.Adapter` and `Voxgig.Station.Shape` reference it,
   resolved at run time: the core and the pure modules compile with no
@@ -313,9 +316,9 @@ bind.
   the heartbeats and the event batches run there, so none holds the
   caller, and an operation that needs the proxy waits for the probe, up
   to 3 seconds. A forward runs in the operation's own process. The link
-  ends with the process that owns station's state table, and when the
-  VM halts, so a program that ends without `close/1` drops what is
-  queued, as the canonical's does.
+  ends at `close/1`, when the application that made the station stops,
+  and when the VM halts, so a program that ends without `close/1` drops
+  what is queued, as the canonical's does.
 - **A connection per call.** Each call to the proxy opens a connection
   of its own, asks the proxy to close it, and closes it once the answer
   is read. Its deadline covers the connection as well as the answer,
