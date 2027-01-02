@@ -11,6 +11,8 @@ defmodule Voxgig.StationTest do
   use Voxgig.Station.TestCase, async: false
   @compile {:no_warn_undefined, Voxgig.Struct}
 
+  import Voxgig.Station.TestCase, only: [end_table: 0]
+
   alias Voxgig.Station
   alias Voxgig.Station.Adapter
   alias Voxgig.Station.Attach
@@ -278,6 +280,36 @@ defmodule Voxgig.StationTest do
     assert true == Station.closed?(st)
     Station.close(st)
     assert nil == Station.current()
+  end
+
+  # --- a station's life ---
+
+  @off %{"config" => nil, "proxy" => "off"}
+
+  test "every station outlives the process that made the first one" do
+    test = self()
+
+    {maker, ref} =
+      spawn_monitor(fn ->
+        send(test, {:made, Station.open(@off)})
+        receive do: (:stop -> :ok)
+      end)
+
+    assert_receive {:made, first}
+    second = Station.new(@off)
+    send(maker, :stop)
+    assert_receive {:DOWN, ^ref, :process, ^maker, :normal}
+    assert [false, false] == Enum.map([first, second], &Station.closed?/1)
+    assert first == Station.current()
+  end
+
+  test "stations made at once by many processes all live" do
+    for _ <- 1..20 do
+      end_table()
+      makers = for _ <- 1..40, do: Task.async(fn -> receive do: (:go -> Station.new(@off)) end)
+      Enum.each(makers, &send(&1.pid, :go))
+      assert Enum.all?(Task.await_many(makers), &Station.alive?/1)
+    end
   end
 
   # --- construction events ---

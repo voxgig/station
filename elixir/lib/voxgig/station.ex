@@ -15,17 +15,15 @@
 # runtime inside a generated SDK.
 #
 # STATE. A station instance is a tagged reference `{:station, id}` whose
-# state lives in a public named ETS table - deliberately the exact
-# arrangement of the SDKs' vendored Voxgig.Struct heap, because it has
-# the same reasons: hooks are synchronous closures run in whatever
-# process performed the operation, so instance state must be mutable and
-# reference-stable across processes with no server round-trip. It also
-# inherits the same documented hazard: the table is owned by the first
-# process to touch this module, and dies with it (the generated SDKs'
-# config.ex documents the identical failure mode for struct handles). A
-# dead handle raises on use; current() treats a dead ambient instance as
-# "no station open", which per design station.md 3.1 makes bound
-# features inert no-ops rather than failures.
+# state lives in a public named ETS table: hooks are synchronous closures
+# run in whatever process performed the operation, so instance state must
+# be mutable and reference-stable across processes with no server
+# round-trip. A process of its own holds the table, so a station outlives
+# the process that made it. That process ends when the application of the
+# first station's maker stops, and every station with it. A dead handle
+# raises on use; current() treats a dead ambient instance as "no station
+# open", which per design station.md 3.1 makes bound features inert no-ops
+# rather than failures.
 #
 # SECRETS. The broker resolves through the `Sekreto` a generated SDK
 # carries for its own `secrets` feature, and is env-only without it
@@ -78,8 +76,8 @@ defmodule Voxgig.Station do
   # The ambient instance, or nil - never creates one. The generated
   # station feature binds through this when no explicit handle rides its
   # options (design station.md 3.1: binding is never implicit; only
-  # open() creates the ambient instance). A dead handle (heap table gone
-  # with its owner) reads as "no station open".
+  # open() creates the ambient instance). A dead handle reads as "no
+  # station open".
   def current do
     case ambient() do
       nil -> nil
@@ -1328,7 +1326,7 @@ defmodule Voxgig.Station do
     end
   end
 
-  # --- state cell (the struct-heap arrangement; see the module doc) ---
+  # --- state cell (see STATE above) ---
 
   @doc false
   def alive?({:station, id}) do
@@ -1337,20 +1335,33 @@ defmodule Voxgig.Station do
 
   def alive?(_), do: false
 
+  # The holder sleeps in a tail call: a process that is still inside this
+  # module's code is killed when the module is loaded twice more.
   defp ensure_table do
-    case :ets.whereis(@table) do
-      :undefined ->
-        try do
-          :ets.new(@table, [:set, :public, :named_table])
-        rescue
-          ArgumentError -> :ok
-        end
+    if :undefined == :ets.whereis(@table) do
+      caller = self()
 
-        :ok
+      {holder, ref} =
+        spawn_monitor(fn ->
+          if new_table?() do
+            send(caller, {:held, self()})
+            Process.sleep(:infinity)
+          end
+        end)
 
-      _ ->
-        :ok
+      receive do
+        {:held, ^holder} -> Process.demonitor(ref, [:flush])
+        {:DOWN, ^ref, _, _, _} -> :ok
+      end
     end
+  end
+
+  # False where another caller's holder came first.
+  defp new_table? do
+    :ets.new(@table, [:set, :public, :named_table])
+    true
+  rescue
+    ArgumentError -> false
   end
 
   defp state!({:station, id} = station) do
@@ -1375,9 +1386,8 @@ defmodule Voxgig.Station do
     raise ArgumentError,
           "Voxgig.Station: station handle " <>
             inspect(station) <>
-            " is not alive - the state table died with the process that " <>
-            "owned it (the vendored struct heap's documented failure mode), " <>
-            "or the handle belongs to another VM"
+            " is not alive - the application that made the first " <>
+            "station has stopped, or the handle belongs to another VM"
   end
 
   # The caller and the process the link emits a background warning from

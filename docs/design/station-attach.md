@@ -214,7 +214,7 @@ fail or delay an operation (§14). The canonical's batch timer is
 unreferenced, so a program that ends without `close()` drops what is
 still queued. csharp's timer and threads are background ones, so such
 a program drops it too, and so does elixir's, whose link ends when the
-VM halts, or when the process that owns station's state table ends,
+VM halts, or when the application that made the station stops,
 and rust's, whose threads end with the program.
 dart's is an ordinary timer, as a Dart timer
 cannot be unreferenced, so such a program sends its last batch before
