@@ -340,7 +340,7 @@ func providersOf(profile map[string]any) []any {
 // empty where none did; Secrets is absent from an older daemon's state.
 type Approval struct {
 	Ref        string   `json:"ref"`
-	Base       string   `json:"base,omitempty"`
+	Base       string   `json:"base,omitempty"` // as publicBase gives it
 	Hosts      []string `json:"hosts"`
 	Secret     string   `json:"secret"` // sekreto NAME, never a value
 	Secrets    []string `json:"secrets,omitempty"`
@@ -363,9 +363,10 @@ type Effective struct {
 	Secrets    []string // sekreto names by position, Secret first
 	Kind       string   // the approval's kind; empty unless approved with one
 	Allow      any      // the §16 allowlist, nil where the profile has none
-	Base       string
-	Resolve    string // library | proxy
-	Capture    string // meta | headers | full
+	Base       string   // as publicBase gives it, for a view
+	ownBase    string   // the profile's as declared, for a call
+	Resolve    string   // library | proxy
+	Capture    string   // meta | headers | full
 	Mode       string
 	AgentWrite bool // the instance's §16 agent.write opt-in
 	Version    int
@@ -400,6 +401,19 @@ func NewPolicyStore(cfg *stationConfig, statePath string, now func() time.Time) 
 			}
 			if state.Approvals != nil {
 				p.approvals = state.Approvals
+			}
+			// An older daemon kept each base as it was declared.
+			aged := false
+			for ref, approval := range p.approvals {
+				base := publicBase(approval.Base)
+				aged = aged || base != approval.Base
+				approval.Base = base
+				p.approvals[ref] = approval
+			}
+			if aged {
+				if err := p.saveLocked(); err != nil {
+					return nil, fmt.Errorf("station: cannot rewrite approval state %s: %w", statePath, err)
+				}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("station: cannot read approval state %s: %w", statePath, err)
@@ -469,7 +483,7 @@ func (p *PolicyStore) approvedLocked(ref string) *Approval {
 		return nil
 	}
 	if entry, covered := p.entryFor(ref); covered {
-		if base := entry.str("base"); base != "" && base != approval.Base {
+		if base := entry.str("base"); base != "" && publicBase(base) != approval.Base {
 			return nil
 		}
 		if hosts := entry.hosts(); len(hosts) > 0 && !equalStrings(hosts, approval.Hosts) {
@@ -523,7 +537,8 @@ func (p *PolicyStore) effectiveLocked(ref string) Effective {
 		if m := entry.mode(); m != "" {
 			eff.Mode = m
 		}
-		eff.Base = entry.str("base")
+		eff.ownBase = entry.str("base")
+		eff.Base = publicBase(eff.ownBase)
 		eff.AgentWrite = entry.agentWrite()
 		eff.Allow = entry.allow()
 	}
@@ -568,7 +583,7 @@ func (p *PolicyStore) Approve(ref string, descriptorBase string, descriptorKind 
 	names := p.secretNamesFor(ref)
 	approval := Approval{
 		Ref:        ref,
-		Base:       base,
+		Base:       publicBase(base),
 		Hosts:      hosts,
 		Secret:     names[0],
 		Secrets:    names,
@@ -591,6 +606,33 @@ func credentialKind(kind string) string {
 		return kind
 	}
 	return ""
+}
+
+// callBase is where an agent's call goes. A registered base lends its pair to itself alone.
+func (eff Effective) callBase(registered string) string {
+	if eff.ownBase != "" {
+		return eff.ownBase
+	}
+	if eff.Base == "" || publicBase(registered) == eff.Base {
+		return registered
+	}
+	return eff.Base
+}
+
+// publicBase is a base without its user:password@, "" where no host tells the two apart.
+func publicBase(base string) string {
+	base = withoutPair(base)
+	if hostOfURL(base) == "" {
+		return ""
+	}
+	return base
+}
+
+func withoutPair(rawURL string) string {
+	if pair := urlPairRe.FindStringSubmatchIndex(rawURL); pair != nil {
+		return rawURL[:pair[2]] + rawURL[pair[3]+1:]
+	}
+	return rawURL
 }
 
 // hostOfURL extracts the lowercased hostname of a base URL, "" when it

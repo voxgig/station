@@ -887,9 +887,16 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 	}
 
 	unmarked, carries := x.unmarkedCredentials(envHdr)
+	var answer answerScan
+	var resHeaders http.Header
+	resBody := ""
 	if depth != "meta" {
 		secrets, found := namedCredentials(string(sentReqBody), values, false)
 		unmarked, carries = append(unmarked, secrets...), carries || found
+		resHeaders = answer.headers(x.resHeaders)
+		if x.resBody != nil {
+			resBody = answer.text(x.resBody.buf.String())
+		}
 	}
 	degraded := false
 	if depth == "full" && carries {
@@ -898,7 +905,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 		depth = "headers"
 		degraded = true
 	}
-	values = append(values, unmarked...)
+	values = append(append(values, unmarked...), answer.secrets...)
 
 	entry := &CaptureEntry{
 		Session:  x.sess.ID,
@@ -935,7 +942,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 			replayable, reason = false, "its "+name+" header was redacted at capture"
 		}
 		if x.resHeaders != nil {
-			entry.ResHeaders = scrubHeaders(x.resHeaders, nil, values)
+			entry.ResHeaders = scrubHeaders(resHeaders, nil, values)
 		}
 	}
 	if depth == "full" {
@@ -957,8 +964,7 @@ func (s *Server) recordCapture(x *exchange) uint64 {
 		}
 
 		if x.resBody != nil {
-			resBody, _ := scrubText(x.resBody.buf.String(), values)
-			entry.ResBody = resBody
+			entry.ResBody, _ = scrubText(resBody, values)
 			entry.ResTruncated = x.resBody.truncated()
 		}
 	} else if len(x.env.Body.bytes) > 0 {
