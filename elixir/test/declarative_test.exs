@@ -5,7 +5,7 @@
 # that need a constructor to call. The pure halves are the corpus's.
 
 defmodule Voxgig.Station.DeclarativeTest do
-  use ExUnit.Case, async: false
+  use Voxgig.Station.TestCase, async: false
   @compile {:no_warn_undefined, [Voxgig.Struct, Sekreto, Sekreto.Plugins.Minivault]}
 
   alias Voxgig.Station
