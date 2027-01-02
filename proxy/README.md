@@ -21,8 +21,9 @@ traffic. The authoritative design is
 - **In-memory stores**: sessions, the event ring, grants, and the
   capture store live in process memory. The only persisted state is
   the approval file — blessed base/hosts/name **triples, never secret
-  values** — beside the token file, and, when `--capture-file` names
-  one, a SQLite file that keeps the scrubbed captures as well (below).
+  values**, so a base without its `user:password@` — beside the token
+  file, and, when `--capture-file` names one, a SQLite file that keeps
+  the scrubbed captures as well (below).
   Secret values live in memory only (§8.5); sekreto providers are readers and the proxy writes no copy
   of a credential anywhere on disk.
 - **Local only**: loopback TCP, default `127.0.0.1:8299`, and a unix
@@ -76,6 +77,12 @@ traffic. The authoritative design is
   Off-allowlist egress is `station_host_allow`, and egress for an
   instance in policy mode `block`, the kill switch, is
   `station_blocked`, whatever its hosts allowlist says.
+- **An approval holds no password** (§8.3): the `user:password@` of a
+  base URL is in neither the approval file nor a policy view, and a new
+  one re-enters nothing. An agent's call still sends it: the profile's,
+  or else the one in the app's live registration of that same base. A
+  file in which an older daemon kept one is rewritten without it as the
+  daemon starts. A key in a base's path is kept and shown.
 - **R2 grants are per instance** (D-2026-08-24-1): issued at
   registration for approved `resolve: proxy` instances, session-bound,
   15m TTL, renewed only by re-registration, revoked per instance. The
@@ -132,11 +139,23 @@ traffic. The authoritative design is
   three or fewer, such as `x`, and one of 16 or more beside words, such
   as `api_token`. An account id beside its key is no secret, and a URL
   often holds one.
+- **A credential that the API's answer hands out is hidden too** (§15),
+  at depths `headers` and `full`, and the rest of the answer stays. It
+  is the value of a header, a JSON field or a `name=value` parameter
+  whose name ends as a credential's does, such as `access_token`,
+  `clientSecret`, `password` or `X-Api-Key`, whatever it is. Of a list
+  or an object so named it is what reads as a key: an item, or a field
+  such as `value` or `refresh`. What reads as a key is scrubbed from the
+  rest of the capture too, the request's URL included, and such a
+  request is not replayed. A place in a list, as `next_page_token`
+  holds, stays.
 - **What the proxy does not find is kept as sent**: a key in another
   header or query parameter, such as the second of an API that takes
   two, or in the URL's path; at `full`, one in a body field of another
-  name, or in a body of another form, such as XML or multipart; and a
-  token that the API's answer issues.
+  name, or in a body of another form, such as XML or multipart; and in
+  an answer, a token under another name, such as `sessionId`, in a
+  signed link, or in another form, such as XML. A capture file that an
+  older daemon wrote keeps what it held.
 - **A body that may hold a credential unseen is not stored** (§15): a
   `full`-depth exchange with an unnamed one in its URL, in a header or
   within the capture body bound of its body, text or bytes, degrades

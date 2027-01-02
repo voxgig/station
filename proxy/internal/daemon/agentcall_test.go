@@ -328,6 +328,40 @@ func TestForwardR2FallbackFollowsTheDescriptor(t *testing.T) {
 	}
 }
 
+// §15: what a failed call says holds no part of a base's user:password@.
+func TestAFailedCallSaysNoPasswordOfItsBase(t *testing.T) {
+	up := newUpstream(t)
+	up.ts.Close()
+	host := strings.TrimPrefix(up.ts.URL, "http://")
+	for _, c := range []struct{ name, base, code, says string }{
+		{"a pair", "http://svc-user-31:s3cret-31@" + host, CodeUpstream, `Get "` + up.ts.URL + `/planet"`},
+		{"a key for a user name", "http://s3cret-31@" + host, CodeUpstream, `Get "` + up.ts.URL + `/planet"`},
+		{"a percent sign that encodes nothing", "http://svc-user-31:s3cret-31%zz@" + host, CodeForwardInvalid, "make no absolute http(s) URL"},
+		{"no scheme", "svc-user-31:s3cret-31@" + host, CodeForwardInvalid, "make no absolute http(s) URL"},
+		{"another scheme", "ftp://svc-user-31:s3cret-31@" + host, CodeForwardInvalid, "make no absolute http(s) URL"},
+		{"no host", "http://svc-user-31:s3cret-31@/v1", CodeForwardInvalid, "make no absolute http(s) URL"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ts, srv := newTestProxyServer(t, nil)
+			registerDescriptor(t, ts, "voxgig-solardemo", fullDescriptor(c.base))
+			payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+				"plugin": "voxgig-solardemo", "entity": "planet", "op": "list"})
+			if !isErr {
+				t.Fatalf("the call answered %v", payload)
+			}
+			said := fmt.Sprint(payload)
+			if code, _ := toolErrCode(t, payload); code != c.code || !strings.Contains(said, c.says) {
+				t.Errorf("the call said %s, want %s and %s", said, c.code, c.says)
+			}
+			for _, secret := range []string{"svc-user-31", "s3cret-31"} {
+				if strings.Contains(said+srv.captures.DumpForScan(), secret) {
+					t.Errorf("the call or its capture holds %s: %s", secret, said)
+				}
+			}
+		})
+	}
+}
+
 // A body that fails is the call's failure: the agent is not handed part of
 // one under the status it came with.
 func TestStationCallFailsOnABodyThatFails(t *testing.T) {

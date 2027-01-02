@@ -1528,7 +1528,10 @@ registered, visible in `status`, capture and library-resolved traffic
 working — but proxy-side resolution and its hosts default stay
 unusable until `voxgig-station approve <plugin>` explicitly blesses
 the base/hosts/name triple, and any later change to that triple
-re-enters pending. A registered descriptor can only *narrow* what
+re-enters pending. The triple's base has no `user:password@`: that is a
+credential, which the proxy neither stores nor shows, and an agent's
+call takes it from the profile, or from the live registration of that
+same base. A registered descriptor can only *narrow* what
 approved proxy-side policy allows, never widen it, and never selects
 which secret is resolved. Plugins resolving in-process (R1) don't
 route secrets through the proxy, so registration for them is
@@ -2294,6 +2297,12 @@ section.
   `Station-Redact` lists, and whether `Station-Credential` carries it. The proxy's half, that a credential echoed
   in the response body never reaches the capture, is pinned by the
   proxy's own contract tests, since the corpus runs libraries.
+- **A credential the answer issues** is one that no part of the request
+  holds: a login's token, a new API key. The proxy goes by its name, in
+  the answer's headers, JSON fields and `name=value` parameters, and hides
+  that value alone, since the rest of the answer is what a `full` capture
+  is for. One under a name that is no credential's, or in another form,
+  such as XML, is kept.
 - **"By construction", scoped truthfully:** §5's placement makes the
   *injected credential* absent from request headers in captures,
   events, `options()`, `prepare()`, MCP tools, and CLI output

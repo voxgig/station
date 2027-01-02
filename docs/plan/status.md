@@ -34,16 +34,16 @@ station followed the same day: the copies were read again, and
 `plugin-ci-pin.patch` pins plugin's `f3b9526` (`upstream.md`). The owner
 has settled the two that stay open, voxgig/sekreto#90 and
 voxgig/omni#108, and voxgig/sekreto#84 with them; `upstream.md` says how.
-The follow-up to voxgig/plugin#65 is the last
-change to station's own code, in go's `ResolveOrder` alone.
-Before it came W5.13: the daemon finds
+W5.14 and W5.15 are the last change to station's own code, and the
+daemon's alone. An approval and the policy view hold a base URL without
+its `user:password@`, which an agent could read before, and a capture
+hides the token that an API's answer hands out and keeps the rest of
+the answer. Before them came the follow-up to voxgig/plugin#65, in go's
+`ResolveOrder` alone, and before it W5.13: the daemon finds
 a credential that an SDK placed itself, which no marker names, and
 scrubs it from all a capture keeps. Before, one the API echoed in a
 header stayed there, and one in the URL stayed at every depth. No
-release has carried the daemon. W5.14 and W5.15, found beside it, are
-not started: the daemon stores the password of an approved base URL, and
-gives it to an agent, and a `full` capture keeps a token that the API's
-answer issues. Before it came W11.9 (voxgig/station#246): a go,
+release has carried the daemon. Before it came W11.9 (voxgig/station#246): a go,
 java, kotlin or csharp SDK whose station feature names no operation, as
 0.5.0's does, is refused every request where its policy lists
 operations, since nothing can check `allow.op` there, and the kotlin
@@ -743,6 +743,14 @@ wrong status file is worse than none.**
 
 ## How this snapshot was checked
 
+- **W5.14 and W5.15, run here on their branch.** The daemon's tests
+  pass, also under the race detector and with no workspace, and the new
+  ones fail on `main`'s daemon. Against the new daemon, `make e2e-test`
+  passes on SDKs of sdkgen 4.60 and 5.0, and so does the suite of every
+  port that attaches but dart's, for want of a toolchain. `make comments
+  comments-test version-check omni-isolation vendor-check` pass, and
+  nineteen of the twenty pending patches apply alone, the twentieth
+  being one for on top of another.
 - **W2.34, run here on its branch**, with the daemon built, on the
   toolchains of the parts before it. `make -C <port> test`, or `npm
   test` in typescript, passes in each of the sixteen ports, and so do
@@ -2628,14 +2636,26 @@ git push origin --delete chore/comment-policy \
 
 ## Recently settled
 
+- **W5.15: a capture hides the token that an API's answer hands out**
+  (2027-01-02). A `full` capture stored a login's or a token exchange's
+  answer as received, and one at `headers` a token in its headers, and
+  gave both to an agent. The daemon goes by the names in the answer now,
+  hides the value of each that names a credential, and keeps the rest,
+  which is what a `full` capture is for. A token under another name, or
+  in another form, such as XML, is still kept.
+- **W5.14: an approval holds no password of its base URL** (2027-01-02).
+  The daemon wrote the `user:password@` of an approved base to its state
+  file and showed it in the policy view, to an agent as well. It keeps
+  and shows the base without one now, and takes the older ones out as it
+  starts. An agent's call still sends it, from the profile or from the
+  app's live registration of that same base.
 - **W5.13: a capture keeps no credential the SDK placed itself**
   (2026-12-26). The library marks only what it places, so the daemon
   stored a key the SDK kept in its own options wherever the API echoed
   it, and in the URL. It looks for such a key now, where the
   descriptor's `auth` and the redact-list say one goes, scrubs what of it
   reads as a key, and degrades `full` to `headers`. A key nothing names,
-  such as the second of an API that takes two, is still kept as sent, and
-  so is a token that the API's answer issues (W5.15).
+  such as the second of an API that takes two, is still kept as sent.
 - **0.6.0 is released on all three routes** (D-2026-12-25-1, 2026-12-25,
   from `628dfbb`, run 51840174088): both npm packages as `latest`, with
   provenance, and the three tags. It carries W11, and what else landed

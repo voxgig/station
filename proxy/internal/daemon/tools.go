@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -621,10 +622,7 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 		}
 	}
 
-	base := eff.Base
-	if base == "" {
-		base = desc.Base
-	}
+	base := eff.callBase(desc.Base)
 	if base == "" {
 		return nil, &toolError{Code: CodeForwardInvalid,
 			Message: fmt.Sprintf("no base URL known for %q: neither approved policy nor the descriptor names one", ref)}
@@ -661,9 +659,9 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	}
 
 	target, err := url.Parse(strings.TrimRight(base, "/") + path)
-	if err != nil || !target.IsAbs() {
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" {
 		return nil, &toolError{Code: CodeForwardInvalid,
-			Message: fmt.Sprintf("cannot build an absolute URL from base %q and path %q", base, point.Path)}
+			Message: fmt.Sprintf("the base of %q and the path %q make no absolute http(s) URL", ref, point.Path)}
 	}
 	if len(query) > 0 {
 		values := target.Query()
@@ -726,6 +724,10 @@ func (s *Server) toolCall(raw json.RawMessage) (any, *toolError) {
 	start := s.cfg.Now()
 	ures, err := s.upstream.Do(ureq)
 	if err != nil {
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			failed.URL = withoutPair(failed.URL)
+		}
 		s.recordCapture(&exchange{
 			sess: sess, corr: "agent", eff: eff, injected: injected, auth: desc.Auth,
 			env: env, envHeaders: shown, status: 0,

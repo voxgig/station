@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -387,6 +390,225 @@ func TestApprovalPersistence(t *testing.T) {
 	_, binding = registerInstance(t, ts3, "voxgig-solardemo", up.ts.URL)
 	if binding["state"] != StatePending {
 		t.Fatalf("changed-triple state = %v, want pending", binding["state"])
+	}
+}
+
+// stationJSONWithBase is a config whose one instance has this base.
+func stationJSONWithBase(t *testing.T, base string, hosts string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "station.json")
+	text := fmt.Sprintf(`{"station":1,"profiles":{"default":{"sdk":{"voxgig-solardemo":{
+	  "base":%q,"capture":"full","policy":{"hosts":[%s]}}}}}}`, base, hosts)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// §15: the user:password@ of a base URL reaches neither the state file nor a
+// view, and an agent's call still sends it.
+func TestAnApprovalHoldsNoPasswordOfItsBase(t *testing.T) {
+	const user, password = "svc-user-31", "pa+ss w0rd"
+	pair := url.UserPassword(user, password).String()
+	for _, declared := range []string{"by the profile", "by the registration"} {
+		t.Run("declared "+declared, func(t *testing.T) {
+			up := newUpstream(t)
+			public := up.ts.URL + "/v1"
+			private := strings.Replace(public, "//", "//"+pair+"@", 1)
+			statePath := filepath.Join(t.TempDir(), "approvals.json")
+			configure := func(c *Config) {
+				c.StatePath = statePath
+				if declared == "by the profile" {
+					c.StationConfigPath = stationJSONWithBase(t, private, "")
+				}
+			}
+			registered := public
+			if declared == "by the registration" {
+				registered = private
+			}
+			started := func() (*httptest.Server, *Server) {
+				ts, srv := newTestProxyServer(t, configure)
+				registerDescriptor(t, ts, "voxgig-solardemo", fullDescriptor(registered))
+				return ts, srv
+			}
+			checked := func(ts *httptest.Server, srv *Server, when string) {
+				t.Helper()
+				text, err := os.ReadFile(statePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				one, _ := agentTool(t, ts, "station_policy", map[string]any{"plugin": "voxgig-solardemo"})
+				all, _ := agentTool(t, ts, "station_policy", nil)
+				wire := decode(t, call(t, ts, http.MethodGet, "/v1/policy/voxgig-solardemo", "", nil, ""))
+				for where, shown := range map[string]string{
+					"the state file": string(text), "the policy": fmt.Sprint(wire),
+					"station_policy": fmt.Sprint(one), "station_policy of all": fmt.Sprint(all),
+				} {
+					if !strings.Contains(shown, public) || strings.Contains(shown, user) || strings.Contains(shown, "w0rd") {
+						t.Errorf("%s, %s: %s, want the base %s alone", when, where, shown, public)
+					}
+				}
+				payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+					"plugin": "voxgig-solardemo", "entity": "planet", "op": "list"})
+				if isErr {
+					t.Fatalf("%s, the call errored: %v", when, payload)
+				}
+				sent := up.last(t)
+				if got, want := sent.Headers.Get("Authorization"), "Basic "+base64.StdEncoding.EncodeToString(
+					[]byte(user+":"+password)); got != want || sent.Path != "/v1/planet" {
+					t.Errorf("%s, a call sent %q to %s, want %q to /v1/planet", when, got, sent.Path, want)
+				}
+				for _, secret := range []string{user, "w0rd"} {
+					if strings.Contains(srv.captures.DumpForScan(), secret) {
+						t.Errorf("%s, the capture of a call holds %s", when, secret)
+					}
+				}
+			}
+
+			ts, srv := started()
+			resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, "")
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("approve: %d", resp.StatusCode)
+			}
+			if got := decode(t, resp)["approval"].(map[string]any)["base"]; got != public {
+				t.Errorf("the approval answered base %v, want %s", got, public)
+			}
+			checked(ts, srv, "approved")
+
+			ts, srv = started()
+			if eff := srv.policy.EffectiveFor("voxgig-solardemo"); eff.State != StateApproved {
+				t.Fatalf("restarted, state = %s, want approved", eff.State)
+			}
+			checked(ts, srv, "restarted")
+
+			// An older daemon kept the base as it was declared.
+			text, err := os.ReadFile(statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			older := strings.Replace(string(text), public, private, 1)
+			if older == string(text) {
+				t.Fatalf("the state file has no base to age: %s", text)
+			}
+			if err := os.WriteFile(statePath, []byte(older), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ts, srv = started()
+			if eff := srv.policy.EffectiveFor("voxgig-solardemo"); eff.State != StateApproved {
+				t.Fatalf("after an older daemon, state = %s, want approved", eff.State)
+			}
+			checked(ts, srv, "after an older daemon")
+			if now, err := os.ReadFile(statePath); err != nil || string(now) != string(text) {
+				t.Errorf("the state file was rewritten as %s, %v, want %s", now, err, text)
+			}
+		})
+	}
+}
+
+// A base that names no host may hold a password in any part of its text.
+func TestAnApprovalHoldsNoBaseThatNamesNoHost(t *testing.T) {
+	for _, base := range []string{"svc-user-31:s3cret-31@api.example.com/v1", "https://svc-user-31:s3/cret-31@api.example.com/v1"} {
+		statePath := filepath.Join(t.TempDir(), "approvals.json")
+		ts, _ := newTestProxyServer(t, func(c *Config) {
+			c.StatePath, c.StationConfigPath = statePath, stationJSONWithBase(t, base, `"api.example.com"`)
+		})
+		resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("approve: %d", resp.StatusCode)
+		}
+		registerDescriptor(t, ts, "voxgig-solardemo", fullDescriptor("https://api.example.com/v1"))
+		answered := fmt.Sprint(decode(t, resp))
+		shown, _ := agentTool(t, ts, "station_policy", nil)
+		kept, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for where, text := range map[string]string{
+			"the approval": answered, "station_policy": fmt.Sprint(shown), "the state file": string(kept),
+		} {
+			if !strings.Contains(text, "approvedAt") || strings.Contains(text, "svc-user-31") || strings.Contains(text, "cret-31") {
+				t.Errorf("with base %s, %s holds %s", base, where, text)
+			}
+		}
+	}
+}
+
+// §8.3: a registration lends its user:password@ to its own base alone.
+func TestALaterRegistrationLendsNoPasswordToTheApprovedBase(t *testing.T) {
+	up := newUpstream(t)
+	approved := strings.Replace(up.ts.URL, "//", "//svc:first-31@", 1) + "/v1"
+	ts, _ := newTestProxyServer(t, nil)
+	registerDescriptor(t, ts, "voxgig-solardemo", fullDescriptor(approved))
+	if resp := call(t, ts, http.MethodPost, "/v1/approve/voxgig-solardemo", "", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve: %d", resp.StatusCode)
+	}
+	for _, c := range []struct{ name, pair, base, want string }{
+		{"its own base, with another password", "svc:second-31@", "/v1", "svc:second-31"},
+		{"its own base, with none", "", "/v1", ""},
+		{"another base on the same host", "svc:third-31@", "/v2", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			registerDescriptor(t, ts, "voxgig-solardemo",
+				fullDescriptor(strings.Replace(up.ts.URL, "//", "//"+c.pair, 1)+c.base))
+			if payload, isErr := agentTool(t, ts, "station_call", map[string]any{
+				"plugin": "voxgig-solardemo", "entity": "planet", "op": "list"}); isErr {
+				t.Fatalf("the call errored: %v", payload)
+			}
+			want := ""
+			if c.want != "" {
+				want = "Basic " + base64.StdEncoding.EncodeToString([]byte(c.want))
+			}
+			if sent := up.last(t); sent.Headers.Get("Authorization") != want || sent.Path != "/v1/planet" {
+				t.Errorf("sent %q to %s, want %q to /v1/planet", sent.Headers.Get("Authorization"), sent.Path, want)
+			}
+		})
+	}
+}
+
+// §8.3: the password of a profile's base is no part of what was approved.
+func TestAChangedPasswordOfTheProfilesBaseStaysApproved(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "approvals.json")
+	state := func(base string, approve bool) string {
+		_, srv := newTestProxyServer(t, func(c *Config) {
+			c.StatePath, c.StationConfigPath = statePath, stationJSONWithBase(t, base, "")
+		})
+		if approve {
+			if _, err := srv.policy.Approve("voxgig-solardemo", "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return srv.policy.EffectiveFor("voxgig-solardemo").State
+	}
+	for _, c := range []struct{ base, want string }{
+		{"https://svc:first-31@api.example.com/v1", StateApproved},
+		{"https://svc:second-31@api.example.com/v1", StateApproved},
+		{"https://api.example.com/v1", StateApproved},
+		{"https://svc:second-31@api.example.com/v2", StatePending},
+		{"https://svc:se/cond-31@api.example.com/v1", StatePending},
+	} {
+		if got := state(c.base, c.base == "https://svc:first-31@api.example.com/v1"); got != c.want {
+			t.Errorf("with base %s the approval is %s, want %s", c.base, got, c.want)
+		}
+	}
+}
+
+func TestPublicBase(t *testing.T) {
+	for base, want := range map[string]string{
+		"https://api.example.com/v1":               "https://api.example.com/v1",
+		"https://api.example.com/v1/@me":           "https://api.example.com/v1/@me",
+		"https://alice:s3cret@api.example.com/v1":  "https://api.example.com/v1",
+		"https://sk-key-31@api.example.com:8443/":  "https://api.example.com:8443/",
+		"https://alice:s3@cr:et@api.example.com":   "https://api.example.com",
+		"https://alice:100%sure@api.example.com/a": "https://api.example.com/a",
+		"https://alice:s3cret@[::1]:8443/v1":       "https://[::1]:8443/v1",
+		"HTTPS://alice:s3cret@API.example.com/v1":  "HTTPS://API.example.com/v1",
+		"https://alice:s3/cret@api.example.com/v1": "",
+		"alice:s3cret@api.example.com/v1":          "",
+		"/v1":                                      "", "": "",
+	} {
+		if got := publicBase(base); got != want {
+			t.Errorf("publicBase(%q) = %q, want %q", base, got, want)
+		}
 	}
 }
 
